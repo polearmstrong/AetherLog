@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build-and-release:
-    name: Build & Publish Windows x64 Release
+    name: Build Windows x64 Installer & Release
     runs-on: windows-latest
 
     steps:
@@ -83,7 +83,6 @@ jobs:
             -o $outDir `
             --nologo
 
-          # Ensure static web assets are present and no local runtime data folder exists
           Copy-Item -Path "src/Aion2Companion.Server/wwwroot/*" -Destination "$outDir/wwwroot" -Recurse -Force
           if (Test-Path "$outDir/data") { Remove-Item -Recurse -Force "$outDir/data" }
 
@@ -116,11 +115,47 @@ jobs:
             }
           }
 
-      - name: Package ZIP archives & SHA-256 checksums
+      - name: Build Windows Installer (Inno Setup 6)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "artifacts/release" | Out-Null
+
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Host "Inno Setup 6 not found at $iscc — installing via Chocolatey..."
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup 6 compiler (ISCC.exe) not found at $iscc"
+          }
+
+          $publishDir = (Resolve-Path "artifacts/standalone/AetherLog").Path
+          $outputDir = (Resolve-Path "artifacts/release").Path
+          $baseName = "AetherLog-${{ steps.meta.outputs.tag }}-win-x64-setup"
+
+          & $iscc `
+            "/DAppVersion=${{ steps.meta.outputs.version }}" `
+            "/DPublishDir=$publishDir" `
+            "/DOutputDir=$outputDir" `
+            "/DOutputBaseFilename=$baseName" `
+            "installer/AetherLog.iss"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+          }
+
+          $installerExe = Join-Path $outputDir "$baseName.exe"
+          if (-not (Test-Path $installerExe)) {
+            throw "Expected installer was not created: $installerExe"
+          }
+          Write-Host "Built installer: $installerExe ($([Math]::Round((Get-Item $installerExe).Length / 1MB, 2)) MB)"
+
+      - name: Package Portable ZIP archives & SHA-256 checksums
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "artifacts/release" | Out-Null
           $ver = "${{ steps.meta.outputs.tag }}"
+          $installerExe = "artifacts/release/AetherLog-$ver-win-x64-setup.exe"
           $standaloneZip = "artifacts/release/AetherLog-$ver-win-x64-standalone.zip"
           $compactZip = "artifacts/release/AetherLog-$ver-win-x64-framework-dependent.zip"
 
@@ -128,7 +163,7 @@ jobs:
           Compress-Archive -Path "artifacts/compact/AetherLog" -DestinationPath $compactZip -CompressionLevel Optimal -Force
 
           $hashes = @()
-          foreach ($file in @($standaloneZip, $compactZip)) {
+          foreach ($file in @($installerExe, $standaloneZip, $compactZip)) {
             $h = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
             $name = Split-Path -Leaf $file
             $hashes += "$h  $name"
@@ -142,6 +177,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
+          $installerExe = "artifacts/release/AetherLog-$tag-win-x64-setup.exe"
           $standaloneZip = "artifacts/release/AetherLog-$tag-win-x64-standalone.zip"
           $compactZip = "artifacts/release/AetherLog-$tag-win-x64-framework-dependent.zip"
           $checksums = "artifacts/release/SHA256SUMS.txt"
@@ -150,14 +186,14 @@ jobs:
           ## AetherLog $tag — Aion 2 Desktop Companion & HUD Overlay
 
           ### Downloads
-          - **\`AetherLog-$tag-win-x64-standalone.zip\`** *(Recommended)* — Complete standalone build (includes .NET 10 runtime; unzip and run \`AetherLog.exe\`).
-          - **\`AetherLog-$tag-win-x64-framework-dependent.zip\`** — Compact build (requires [.NET 10 Desktop + ASP.NET Core Runtime](https://dotnet.microsoft.com/)).
-          - **\`SHA256SUMS.txt\`** — SHA-256 verification checksums.
+          - **\`AetherLog-$tag-win-x64-setup.exe\`** *(Recommended — Windows Installer)* — Complete self-contained installer (includes .NET 10 runtime, Start Menu & Desktop shortcuts, preserves your local \`data/\` settings on upgrades).
+          - **\`AetherLog-$tag-win-x64-standalone.zip\`** *(Portable)* — Standalone ZIP archive (unzip and run \`AetherLog.exe\`, no installation needed).
+          - **\`AetherLog-$tag-win-x64-framework-dependent.zip\`** *(Compact)* — Smaller portable build (requires [.NET 10 Desktop + ASP.NET Core Runtime](https://dotnet.microsoft.com/)).
+          - **\`SHA256SUMS.txt\`** — SHA-256 verification checksums for all downloads.
 
           ### Quick Start
-          1. Extract the ZIP to a folder of your choice.
-          2. Run \`AetherLog.exe\` (install [Npcap](https://npcap.com/) if you want live passive DPS & packet telemetry).
-          3. Press \`Alt + E\` for the in-game HUD Overlay Edit Mode, \`Ctrl + Shift + L\` to toggle click-through lock, and \`Ctrl + Shift + O\` to show/hide the overlay.
+          1. Run **\`AetherLog-$tag-win-x64-setup.exe\`** (install [Npcap](https://npcap.com/) if you want live passive DPS & packet telemetry).
+          2. Press \`Alt + E\` for the in-game HUD Overlay Edit Mode, \`Ctrl + Shift + L\` to toggle click-through lock, and \`Ctrl + Shift + O\` to show/hide the overlay.
           "@
 
           $notesFile = "artifacts/release/RELEASE_NOTES.md"
@@ -170,12 +206,13 @@ jobs:
           } catch { $exists = $false }
 
           if ($exists) {
-            Write-Host "Release $tag already exists — uploading updated assets with --clobber..."
-            gh release upload $tag $standaloneZip $compactZip $checksums --clobber
+            Write-Host "Release $tag already exists — uploading updated installer & assets with --clobber..."
+            gh release upload $tag $installerExe $standaloneZip $compactZip $checksums --clobber
+            gh release edit $tag --notes-file $notesFile
           } else {
             $argsList = @(
               "release", "create", $tag,
-              $standaloneZip, $compactZip, $checksums,
+              $installerExe, $standaloneZip, $compactZip, $checksums,
               "--target", "${{ github.sha }}",
               "--title", "AetherLog $tag",
               "--notes-file", $notesFile,
