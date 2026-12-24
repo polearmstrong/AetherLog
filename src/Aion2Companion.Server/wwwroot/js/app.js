@@ -1,0 +1,1506 @@
+// AetherLog v7.5 Main Application Bootstrap & Coordinator
+
+import { api } from './api.js';
+import {
+  state,
+  applyTheme,
+  t,
+  getPlayNcLang,
+  formatNumber,
+  formatDuration,
+  classColor,
+  getClassIconUrl,
+  renderClassIcon,
+  rarityInfo,
+  soulBindingTierInfo,
+  renderSignalBars,
+  speakAlert,
+  speakVoiceAlert,
+  stopVoiceQueue,
+  getVoiceQueueStatus,
+  playAlertChime,
+  setLiveVoiceVolume,
+  getEffectiveVoiceVolume,
+  computeNextOccurrence,
+  escapeHtml
+} from './state.js';
+
+import { renderDashboard, updateDashboardLive, tickDashboardTimers } from './views/dashboard.js';
+import { renderArmory } from './views/armory.js';
+import { renderServers } from './views/servers.js';
+import { renderDps, updateDpsLive } from './views/dps.js';
+import { renderPreBuilder, cleanupPreBuilder } from './views/prebuilder.js';
+import { renderPvp, cleanupPvp, updatePvpLive, onPvpAbyssLootEvent } from './views/pvp.js';
+import { renderTimers, tickTimers, syncTimersVoiceVolume } from './views/timers.js';
+import { renderChecklists, tickChecklistTimers } from './views/checklists.js';
+import { renderOverlayEditor, cleanupOverlayEditor, isOverlayEditorInteracting } from './views/overlayEditor.js';
+import { renderSettings } from './views/settings.js';
+
+const viewRoot = document.getElementById('view-root');
+const toastRoot = document.getElementById('toast-root');
+const cmdkRoot = document.getElementById('cmdk-root');
+const appShell = document.getElementById('app-shell');
+const isDesktopClient = Boolean(window.chrome?.webview);
+
+let isRefreshingMe = false;
+let isSwitchingLang = false;
+let cmdkOpen = false;
+let cmdkQuery = '';
+let lastNonZeroQuickVolPct = 85;
+let quickVolSaveTimer = null;
+let isDraggingQuickVol = false;
+
+function resolveAuthoritativeClassName(charObj, fallbackMe) {
+  if (!charObj) return '';
+  const me = fallbackMe || state.myCharacter;
+  const isMe = Boolean(
+    me?.name && charObj?.name &&
+    String(me.name).trim().toLowerCase() === String(charObj.name).trim().toLowerCase()
+  );
+  return (
+    charObj?.profile?.className ||
+    (isMe ? me?.profile?.className : '') ||
+    charObj?.className ||
+    (isMe ? me?.className : '') ||
+    ''
+  );
+}
+
+function isTransientBackendError(err) {
+  const status = Number(err?.status || 0);
+  if (status === 404 || status === 502 || status === 503 || status === 504) return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('http 404') ||
+    msg.includes('http 502') ||
+    msg.includes('http 503') ||
+    msg.includes('http 504')
+  );
+}
+
+function getActiveShopCharacterId() {
+  const me = state.myCharacter;
+  return String(me?.profile?.id || me?.id || me?.name || '').trim();
+}
+
+function ensureShopTrackerWidgetInSettings(settings) {
+  if (!settings || !Array.isArray(settings.dashboardWidgets)) return settings;
+  if (!settings.dashboardWidgets.some(w => w?.id === 'shop-tracker')) {
+    const shifted = settings.dashboardWidgets.map((w, i) => ({
+      ...w,
+      order: (typeof w.order === 'number' ? w.order : i) + 1
+    }));
+    settings.dashboardWidgets = [
+      { id: 'shop-tracker', title: 'Shop, Odyle Energy & Limits', enabled: true, order: 0, span: 2 },
+      ...shifted
+    ];
+  }
+  return settings;
+}
+
+function syncQuickVoiceVolumeChrome() {
+  const pct = Math.max(0, Math.min(100, Math.round(getEffectiveVoiceVolume(state.settings?.voiceVolume) * 100)));
+  if (pct > 0) lastNonZeroQuickVolPct = pct;
+  const icon = pct === 0 ? '🔇' : pct < 50 ? '🔉' : '🔊';
+
+  const card = document.getElementById('quick-voice-volume-card');
+  const iconEl = document.getElementById('quick-voice-icon');
+  const pctEl = document.getElementById('quick-voice-pct');
+  const slider = document.getElementById('quick-voice-volume');
+
+  if (card) card.classList.toggle('is-muted', pct === 0);
+  if (iconEl) iconEl.textContent = icon;
+  if (pctEl) {
+    pctEl.textContent = `${pct}%`;
+    pctEl.style.color = pct === 0 ? '#f87171' : '';
+  }
+  if (slider && !isDraggingQuickVol && Number(slider.value) !== pct) {
+    slider.value = String(pct);
+  }
+}
+
+function syncSettingsVoiceVolumeInline() {
+  if (state.activeView !== 'settings' || !viewRoot) return;
+  const pct = Math.max(0, Math.min(100, Math.round(getEffectiveVoiceVolume(state.settings?.voiceVolume) * 100)));
+  const icon = pct === 0 ? '🔇' : pct < 50 ? '🔉' : '🔊';
+  const slider = viewRoot.querySelector('#inp-voice-volume');
+  const lbl = viewRoot.querySelector('#voice-volume-val');
+  const ic1 = viewRoot.querySelector('#voice-volume-icon');
+  const ic2 = viewRoot.querySelector('#voice-mute-btn-icon');
+  if (slider && document.activeElement !== slider && Number(slider.value) !== pct) {
+    slider.value = String(pct);
+  }
+  if (lbl) {
+    lbl.textContent = pct === 0 ? t('Stumm (0%)', 'Muted (0%)') : `${pct}%`;
+    lbl.style.color = pct === 0 ? '#f87171' : 'var(--accent)';
+  }
+  if (ic1) ic1.textContent = icon;
+  if (ic2) ic2.textContent = icon;
+}
+
+function syncAllVoiceVolumeUis() {
+  syncQuickVoiceVolumeChrome();
+  if (state.activeView === 'timers' && typeof syncTimersVoiceVolume === 'function') {
+    try { syncTimersVoiceVolume(viewRoot, ctx); } catch {}
+  } else if (state.activeView === 'settings') {
+    syncSettingsVoiceVolumeInline();
+  }
+}
+
+function notifyDesktopHost(type, payload = {}) {
+  try {
+    window.chrome?.webview?.postMessage({ type, ...payload });
+  } catch {
+    // ignore outside WebView2 host
+  }
+}
+
+export { playAlertChime };
+
+function notify(message, type = 'info', duration = 3600) {
+  if (!toastRoot) return;
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  const icons = { success: '✓', error: '✕', warn: '⚠', info: '✦' };
+  el.innerHTML = `<span style="font-weight:800;">${icons[type] || '✦'}</span><span>${escapeHtml(message)}</span>`;
+  toastRoot.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(6px)';
+    el.style.transition = 'opacity 0.2s ease, transform 0.2s ease';
+    setTimeout(() => el.remove(), 220);
+  }, duration);
+}
+
+function closeMeDropdown() {
+  const wrap = document.getElementById('topbar-me-wrap');
+  const btn = document.getElementById('topbar-me-pill');
+  wrap?.classList.remove('open');
+  btn?.setAttribute('aria-expanded', 'false');
+}
+
+function syncPingChrome() {
+  const barsEl = document.getElementById('topbar-ping-bars');
+  const textEl = document.getElementById('topbar-ping-text');
+  const pill = document.getElementById('topbar-ping-pill');
+  if (!barsEl || !textEl) return;
+
+  const ms = Number(state.livePing?.pingMs || 0);
+  barsEl.innerHTML = renderSignalBars(ms);
+  if (ms > 0) {
+    textEl.textContent = `${ms} ms`;
+    const color = ms <= 55 ? '#4ade80' : ms <= 115 ? '#fbbf24' : '#f87171';
+    textEl.style.color = color;
+    if (pill) {
+      const host = state.livePing?.targetHost ? ` (${state.livePing.targetHost})` : '';
+      pill.title = t(
+        `Live-Ping: ${ms} ms${host} — klicken für Server & Ping`,
+        `Live Ping: ${ms} ms${host} — click for Servers & Ping`
+      );
+    }
+  } else {
+    textEl.textContent = '-- ms';
+    textEl.style.color = 'var(--text-muted)';
+  }
+}
+
+async function refreshLivePing(regionOverride) {
+  const region = regionOverride || state.myCharacter?.region || state.settings?.defaultRegion || 'eu';
+  try {
+    const snap = await api.getLivePing(region);
+    if (snap && typeof snap === 'object') {
+      state.livePing = {
+        region: snap.region || region,
+        pingMs: Number(snap.pingMs ?? snap.latencyMs ?? 0),
+        pingSource: String(snap.pingSource || snap.source || 'tcp').toLowerCase(),
+        targetHost: snap.targetHost || '',
+        measuredAtUtc: snap.measuredAtUtc || new Date().toISOString(),
+        status: snap.status || 'ok'
+      };
+      syncPingChrome();
+      return state.livePing;
+    }
+  } catch {
+    // Fallback to active server ping if /api/servers/ping is not yet reachable
+    const mySrvName = (state.myCharacter?.serverName || state.settings?.defaultServer || '').toLowerCase();
+    const srv = (state.servers || []).find(s => (s.name || '').toLowerCase() === mySrvName) || state.servers?.[0];
+    if (srv?.pingMs > 0) {
+      state.livePing = {
+        region,
+        pingMs: Number(srv.pingMs),
+        targetHost: srv.name || '',
+        measuredAtUtc: new Date().toISOString(),
+        status: 'server'
+      };
+      syncPingChrome();
+    }
+  }
+  return state.livePing;
+}
+
+function renderMeSwitcherDropdown() {
+  const menu = document.getElementById('topbar-me-dropdown');
+  if (!menu) return;
+
+  const roster = Array.isArray(state.roster) ? state.roster : [];
+  const activeName = (state.myCharacter?.name || '').toLowerCase();
+
+  const itemsHtml = roster.length > 0
+    ? roster.map((ch) => {
+        const isCurrent = Boolean(ch.isActive) || (activeName && (ch.name || '').toLowerCase() === activeName);
+        const clsName = resolveAuthoritativeClassName(ch, state.myCharacter);
+        const col = classColor(clsName);
+        const reg = String(ch.region || 'eu').toUpperCase();
+        const avatar = ch.profileImageUrl
+          ? `<img src="${escapeHtml(ch.profileImageUrl)}" alt="" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid ${col};" />`
+          : renderClassIcon(clsName, 24);
+
+        return `
+          <button type="button" class="me-switcher-item ${isCurrent ? 'active' : ''}" data-switch-char="${escapeHtml(ch.name)}" data-switch-server="${escapeHtml(ch.serverId || '')}" data-switch-region="${escapeHtml(ch.region || 'eu')}">
+            <div class="flex gap-sm" style="min-width:0;">
+              ${avatar}
+              <div style="min-width:0;">
+                <div class="flex gap-sm" style="align-items:center;">
+                  <strong style="font-size:0.8rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(ch.name)}</strong>
+                  ${isCurrent ? `<span class="badge badge-live" style="padding:0.05rem 0.35rem; font-size:0.62rem;">${t('Aktiv', 'Active')}</span>` : ''}
+                </div>
+                <div class="muted flex gap-sm" style="font-size:0.7rem; gap:4px;">
+                  ${clsName ? renderClassIcon(clsName, 14) : ''}
+                  <span>${escapeHtml(clsName || '-')}${ch.level ? ` · Lv.${ch.level}` : ''} · ${reg} ${escapeHtml(ch.serverName || '')}</span>
+                </div>
+              </div>
+            </div>
+            ${ch.combatPower ? `<span class="mono muted" style="font-size:0.72rem; flex-shrink:0;">${formatNumber(ch.combatPower)}</span>` : ''}
+          </button>
+        `;
+      }).join('')
+    : `<div class="muted" style="padding:0.55rem 0.5rem; font-size:0.76rem;">
+        ${t('Noch keine Account-Charaktere erkannt. Starte Aion 2 oder öffne die Armory zum Verknüpfen.', 'No account characters detected yet. Launch Aion 2 or open Armory to link.')}
+      </div>`;
+
+  menu.innerHTML = `
+    <div class="me-switcher-header">
+      <span>${t('Meine Account-Charaktere', 'My Account Characters')}</span>
+      <span class="mono">${roster.length}</span>
+    </div>
+    <div class="stack" style="gap:0.2rem;">
+      ${itemsHtml}
+    </div>
+    <div class="me-switcher-footer">
+      <button type="button" class="btn btn-xs btn-primary" style="flex:1;" data-me-action="open-armory">🛡 ${t('Armory öffnen', 'Open Armory')}</button>
+      <button type="button" class="btn btn-xs" data-me-action="refresh">↻ ${t('Sync', 'Sync')}</button>
+    </div>
+  `;
+
+  menu.querySelectorAll('[data-switch-char]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const name = btn.dataset.switchChar;
+      const serverId = Number(btn.dataset.switchServer) || 0;
+      const region = btn.dataset.switchRegion || 'eu';
+      closeMeDropdown();
+      try {
+        notify(t(`Wechsle zu ${name}…`, `Switching to ${name}…`), 'info', 2000);
+        const updated = await api.switchMe({ name, serverId, region });
+        if (updated) state.myCharacter = updated;
+        await refreshAll();
+        notify(
+          t(`Aktiver Charakter: ${state.myCharacter?.name || name}`, `Active character: ${state.myCharacter?.name || name}`),
+          'success',
+          2600
+        );
+      } catch (err) {
+        notify(err?.message || t('Wechsel fehlgeschlagen', 'Switch failed'), 'error');
+      }
+    });
+  });
+
+  menu.querySelector('[data-me-action="open-armory"]')?.addEventListener('click', () => {
+    closeMeDropdown();
+    const me = state.myCharacter;
+    if (me?.profile?.id) {
+      navigate('armory', {
+        characterId: me.profile.id,
+        serverId: me.serverId || me.profile.serverId || '',
+        region: me.region || me.profile.region || undefined
+      });
+    } else {
+      navigate('armory');
+    }
+  });
+
+  menu.querySelector('[data-me-action="refresh"]')?.addEventListener('click', () => {
+    closeMeDropdown();
+    refreshMyCharacter();
+  });
+}
+
+function syncShellChrome() {
+  const s = state.settings;
+  const lang = s?.language === 'en' ? 'en' : 'de';
+
+  document.querySelectorAll('[data-i18n-de]').forEach((el) => {
+    const val = lang === 'en' ? el.getAttribute('data-i18n-en') : el.getAttribute('data-i18n-de');
+    if (val !== null) el.textContent = val;
+  });
+
+  document.querySelectorAll('[data-i18n-title-de]').forEach((el) => {
+    const val = lang === 'en' ? el.getAttribute('data-i18n-title-en') : el.getAttribute('data-i18n-title-de');
+    if (val !== null) el.setAttribute('title', val);
+  });
+
+  document.getElementById('btn-lang-de')?.classList.toggle('active', lang === 'de');
+  document.getElementById('btn-lang-en')?.classList.toggle('active', lang === 'en');
+
+  // Active Character Switcher Pill (Portrait + Real Class Icon + Name · REGION Server)
+  const me = state.myCharacter;
+  const p = me?.profile;
+  const meText = document.getElementById('topbar-me-text');
+  const meAvatar = document.getElementById('topbar-me-avatar');
+  const meClass = document.getElementById('topbar-me-class');
+
+  if (meText && meAvatar) {
+    if (me?.detected && me.name) {
+      // Always prefer PlayNC's authoritative profile.className over cached/packet me.className
+      const cls = p?.className || me?.className || '';
+      const reg = (me?.region || p?.region || s?.defaultRegion || 'eu').toUpperCase();
+      const srv = me?.serverName || p?.server || s?.defaultServer || 'Lumiel';
+      meText.innerHTML = `<strong>${escapeHtml(me.name)}</strong> <span class="muted" style="font-weight:500;">· ${escapeHtml(reg)} ${escapeHtml(srv)}</span>`;
+      if (p?.profileImageUrl) {
+        meAvatar.innerHTML = `<img src="${escapeHtml(p.profileImageUrl)}" alt="" />`;
+      } else if (cls) {
+        meAvatar.innerHTML = renderClassIcon(cls, 20);
+      } else {
+        meAvatar.textContent = (me.name || 'A2').slice(0, 2).toUpperCase();
+      }
+      if (meClass) {
+        meClass.innerHTML = cls ? renderClassIcon(cls, 18) : '';
+        meClass.style.display = cls ? 'inline-flex' : 'none';
+      }
+    } else {
+      meAvatar.textContent = '👤';
+      if (meClass) {
+        meClass.innerHTML = '';
+        meClass.style.display = 'none';
+      }
+      meText.textContent = t('Charakter verknüpfen', 'Link Character');
+    }
+  }
+  renderMeSwitcherDropdown();
+
+  // Desktop Client chrome adjustments
+  const desktopPill = document.getElementById('topbar-desktop-pill');
+  if (desktopPill) {
+    desktopPill.style.display = isDesktopClient ? 'inline-flex' : 'none';
+  }
+
+  // Overlay Lock Toggle button states (Sidebar + Topbar)
+  const locked = Boolean(s?.overlay?.clickThrough);
+  const lockBtn = document.getElementById('btn-quick-overlay-lock');
+  const lockIcon = document.getElementById('quick-lock-icon');
+  const lockLabel = document.getElementById('quick-lock-label');
+  if (lockBtn && lockIcon && lockLabel) {
+    lockBtn.classList.toggle('overlay-locked', locked);
+    lockIcon.textContent = locked ? '🔓' : '🔒';
+    lockLabel.textContent = locked
+      ? t('Overlay entsperren', 'Unlock Overlay')
+      : t('Overlay sperren', 'Lock Overlay');
+  }
+
+  const topLockBtn = document.getElementById('btn-topbar-overlay-lock');
+  const topLockIcon = document.getElementById('topbar-lock-icon');
+  const topLockText = document.getElementById('topbar-lock-text');
+  if (topLockBtn && topLockIcon && topLockText) {
+    topLockBtn.classList.toggle('is-locked', locked);
+    topLockIcon.textContent = locked ? '🔒' : '🔓';
+    topLockText.textContent = locked
+      ? t('Entsperren', 'Unlock')
+      : t('Overlay frei', 'Unlocked');
+  }
+
+  syncPingChrome();
+  syncCombatChrome(state.combat);
+  syncQuickVoiceVolumeChrome();
+
+  // Active nav highlighting
+  const activeKey = state.activeNavKey || state.activeView;
+  document.querySelectorAll('#sidebar-nav .nav-item').forEach((btn) => {
+    const key = btn.dataset.navKey || btn.dataset.view;
+    btn.classList.toggle('active', key === activeKey);
+  });
+}
+
+function syncCombatChrome(snap) {
+  const badge = document.getElementById('topbar-mode-badge');
+  const text = document.getElementById('topbar-mode-text');
+  const simBtn = document.getElementById('btn-quick-sim');
+  const simLabel = document.getElementById('quick-sim-label');
+
+  const mode = snap?.mode || 'idle';
+  const active = Boolean(snap?.active);
+
+  if (badge && text) {
+    badge.classList.remove('badge-live', 'badge-sim', 'badge-idle');
+    const dot = badge.querySelector('.dot');
+    if (dot) dot.className = 'dot';
+
+    if (mode === 'npcap' && active) {
+      badge.classList.add('badge-live');
+      if (dot) dot.classList.add('dot-online', 'live-pulse');
+      if (snap?.inCombat) {
+        text.textContent = t(`⚔ IM KAMPF · ${formatNumber(snap.partyDps || 0)} DPS`, `⚔ IN COMBAT · ${formatNumber(snap.partyDps || 0)} DPS`);
+      } else if (snap?.streamSynchronized) {
+        text.textContent = t('Aion 2 Live', 'Aion 2 Running');
+      } else if (snap?.gameProcessDetected) {
+        text.textContent = t('Aion 2 läuft', 'Aion 2 Running');
+      } else {
+        text.textContent = t('Npcap Bereit', 'Npcap Ready');
+      }
+    } else if (mode === 'simulator' && active) {
+      badge.classList.add('badge-sim');
+      if (dot) dot.classList.add('dot-busy', 'live-pulse');
+      text.textContent = `Sim · ${formatNumber(snap.partyDps || 0)} DPS`;
+    } else if (snap?.gameProcessDetected) {
+      badge.classList.add('badge-live');
+      if (dot) dot.classList.add('dot-online');
+      text.textContent = t('Aion 2 läuft', 'Aion 2 Running');
+    } else {
+      badge.classList.add('badge-idle');
+      if (dot) dot.classList.add('dot-maintenance');
+      text.textContent = t('Bereit', 'Idle');
+    }
+  }
+
+  if (simBtn && simLabel) {
+    const simRunning = mode === 'simulator' && active;
+    simBtn.classList.toggle('sim-active', simRunning);
+    simLabel.textContent = simRunning ? t('Sim stoppen', 'Stop Sim') : t('Sim starten', 'Start Sim');
+    const iconSpan = simBtn.querySelector('span:first-child');
+    if (iconSpan) iconSpan.textContent = simRunning ? '⏹' : '▶';
+  }
+}
+
+async function saveSettings(nextSettings, { silent = false, rerender = false } = {}) {
+  const prevLang = state.settings?.language;
+  state.settings = nextSettings;
+  applyTheme(state.settings);
+  syncShellChrome();
+
+  try {
+    const saved = await api.saveSettings(state.settings);
+    if (saved) {
+      state.settings = saved;
+      applyTheme(state.settings);
+      syncShellChrome();
+    }
+    if (!silent) {
+      notify(t('Einstellungen gespeichert', 'Settings saved'), 'success', 2200);
+    }
+  } catch (err) {
+    notify(t(`Speichern fehlgeschlagen: ${err.message}`, `Failed to save: ${err.message}`), 'error');
+  }
+
+  if (prevLang && nextSettings?.language && prevLang !== nextSettings.language) {
+    await handleLanguageSwitchReload(nextSettings.language);
+    return state.settings;
+  }
+
+  if (rerender) {
+    renderActiveView();
+  }
+  return state.settings;
+}
+
+async function handleLanguageSwitchReload(lang) {
+  if (isSwitchingLang) return;
+  isSwitchingLang = true;
+  const playNcLang = lang === 'en' ? 'en-US' : 'de-DE';
+
+  try {
+    // Clear cached character & localized datasets immediately so no stale language strings remain
+    state.myCharacter = null;
+    state.shopTracker = null;
+    state.languageRevision = (state.languageRevision || 0) + 1;
+    syncShellChrome();
+
+    // Refresh character from PlayNC in target language (try /api/character/refresh first, fallback /api/me/refresh)
+    await Promise.allSettled([
+      api.refreshCharacter(playNcLang).catch(() => api.refreshMe(playNcLang))
+    ]);
+
+    await refreshAll({ langOverride: playNcLang });
+  } finally {
+    isSwitchingLang = false;
+  }
+}
+
+async function switchLanguage(lang) {
+  const normalized = lang === 'en' ? 'en' : 'de';
+  if (state.settings?.language === normalized) return;
+  const next = structuredClone(state.settings);
+  next.language = normalized;
+  state.settings = next;
+  applyTheme(next);
+  syncShellChrome();
+
+  try {
+    const saved = await api.saveSettings(next);
+    if (saved) {
+      state.settings = saved;
+      applyTheme(state.settings);
+    }
+  } catch {
+    // proceed with local language switch
+  }
+
+  notify(
+    normalized === 'en' ? 'Switched language to English — syncing live data…' : 'Sprache auf Deutsch umgestellt — synchronisiere Live-Daten…',
+    'info',
+    2200
+  );
+  await handleLanguageSwitchReload(normalized);
+}
+
+async function refreshMyCharacter() {
+  if (isRefreshingMe) return state.myCharacter;
+  isRefreshingMe = true;
+  const btn = document.getElementById('btn-global-refresh');
+  btn?.classList.add('spinning');
+  if (btn) btn.disabled = true;
+
+  try {
+    const langCode = getPlayNcLang();
+    notify(t('Synchronisiere Charakter live von PlayNC…', 'Syncing character live from PlayNC…'), 'info', 2200);
+    const updated = await api.refreshMe(langCode).catch(() => api.refreshCharacter(langCode));
+    if (updated) state.myCharacter = updated;
+    state.languageRevision = (state.languageRevision || 0) + 1;
+    await refreshAll({ langOverride: langCode });
+    const name = state.myCharacter?.name;
+    notify(
+      name
+        ? t(`↻ ${name} live aktualisiert!`, `↻ ${name} refreshed live!`)
+        : t('↻ Live-Daten aktualisiert!', '↻ Live data refreshed!'),
+      'success',
+      2800
+    );
+    return state.myCharacter;
+  } catch (err) {
+    notify(t(`Aktualisierung fehlgeschlagen: ${err?.message || err}`, `Refresh failed: ${err?.message || err}`), 'error');
+    return state.myCharacter;
+  } finally {
+    isRefreshingMe = false;
+    btn?.classList.remove('spinning');
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function refreshShopTracker({ characterId, langOverride, retries = 1 } = {}) {
+  const charId = characterId !== undefined ? characterId : getActiveShopCharacterId();
+  const langCode = langOverride || getPlayNcLang();
+  const maxAttempts = Math.max(1, Number(retries) + 1);
+  state.shopTrackerStatus = 'loading';
+  state.shopTrackerError = '';
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const data = await api.getShopTracker(charId, langCode);
+      if (data && (Array.isArray(data.items) || Array.isArray(data.entries) || Array.isArray(data))) {
+        state.shopTracker = data;
+        state.shopTrackerStatus = 'ready';
+        state.shopTrackerError = '';
+        return state.shopTracker;
+      }
+      state.shopTrackerStatus = state.shopTracker ? 'ready' : 'error';
+      return state.shopTracker;
+    } catch (err) {
+      const transient = isTransientBackendError(err);
+      if (transient && attempt < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
+        continue;
+      }
+      state.shopTrackerStatus = transient ? 'restarting' : 'error';
+      state.shopTrackerError = transient
+        ? t('Backend startet gerade neu — bitte kurz warten.', 'Backend is starting/restarting — please wait a moment.')
+        : (err?.message || t('Shop-Übersicht nicht erreichbar.', 'Shop overview unavailable.'));
+      return state.shopTracker;
+    }
+  }
+  return state.shopTracker;
+}
+
+async function refreshAll({ langOverride } = {}) {
+  // Always resolve saved settings FIRST on cold boot so initial checklists, timers, shop tracker
+  // and character profile immediately fetch in the user's persisted EN/DE language!
+  if (!langOverride) {
+    try {
+      const savedSettings = await api.getSettings();
+      if (savedSettings) {
+        state.settings = ensureShopTrackerWidgetInSettings(savedSettings);
+        setLiveVoiceVolume(state.settings.voiceVolume);
+        applyTheme(state.settings);
+      }
+    } catch {
+      // fall back to current in-memory settings
+    }
+  }
+
+  const region = state.myCharacter?.region || state.settings?.defaultRegion || 'eu';
+  const serverId = state.myCharacter?.serverId || state.myCharacter?.profile?.serverId || '';
+  const initialCharId = getActiveShopCharacterId();
+  const langCode = langOverride || getPlayNcLang();
+
+  const results = await Promise.allSettled([
+    langOverride ? api.getSettings() : Promise.resolve(state.settings),
+    api.getHealth(),
+    api.getTimers(langCode, region, serverId),
+    api.getChecklists(langCode),
+    api.getBuilds(),
+    api.getServers(region, langCode),
+    api.getPinned(),
+    api.getCombatState(),
+    api.getMe(langCode),
+    api.getRoster(),
+    api.getOverlayLayouts(),
+    api.getShopTracker(initialCharId, langCode),
+    api.getPreBuilderDrafts()
+  ]);
+
+  if (results[0].status === 'fulfilled' && results[0].value) {
+    state.settings = ensureShopTrackerWidgetInSettings(results[0].value);
+    setLiveVoiceVolume(state.settings.voiceVolume);
+    applyTheme(state.settings);
+  }
+  if (results[1].status === 'fulfilled' && results[1].value) {
+    state.health = results[1].value;
+  }
+  if (results[2].status === 'fulfilled' && Array.isArray(results[2].value)) {
+    state.timers = results[2].value;
+  }
+  if (results[3].status === 'fulfilled' && results[3].value) {
+    state.checklists = results[3].value;
+  }
+  if (results[4].status === 'fulfilled' && Array.isArray(results[4].value)) {
+    state.builds = results[4].value;
+  }
+  if (results[5].status === 'fulfilled' && Array.isArray(results[5].value)) {
+    state.servers = results[5].value;
+  }
+  if (results[6].status === 'fulfilled' && Array.isArray(results[6].value)) {
+    state.pinned = results[6].value;
+  }
+  if (results[7].status === 'fulfilled' && results[7].value) {
+    state.combat = results[7].value;
+  }
+  if (results[8].status === 'fulfilled' && results[8].value) {
+    state.myCharacter = results[8].value;
+  }
+  if (results[9].status === 'fulfilled' && Array.isArray(results[9].value)) {
+    state.roster = results[9].value;
+  }
+  if (results[10].status === 'fulfilled' && Array.isArray(results[10].value)) {
+    state.overlayLayouts = results[10].value;
+  }
+  if (results[11].status === 'fulfilled' && results[11].value) {
+    state.shopTracker = results[11].value;
+    state.shopTrackerStatus = 'ready';
+    state.shopTrackerError = '';
+  } else if (results[11].status === 'rejected') {
+    state.shopTrackerStatus = isTransientBackendError(results[11].reason) ? 'restarting' : 'error';
+  }
+  if (results[12]?.status === 'fulfilled' && Array.isArray(results[12].value)) {
+    state.prebuilderDrafts = results[12].value;
+  }
+
+  const effectiveLangCode = langOverride || getPlayNcLang();
+  const effectiveRegion = state.myCharacter?.region || state.settings?.defaultRegion || 'eu';
+  const effectiveServerId = state.myCharacter?.serverId || state.myCharacter?.profile?.serverId || '';
+  const effectiveCharId = getActiveShopCharacterId();
+  const followUps = [];
+
+  if (effectiveLangCode !== langCode) {
+    followUps.push(
+      api.getChecklists(effectiveLangCode)
+        .then((cl) => { if (cl) state.checklists = cl; })
+        .catch(() => {})
+    );
+  }
+  if (effectiveRegion !== region || effectiveLangCode !== langCode) {
+    followUps.push(
+      api.getServers(effectiveRegion, effectiveLangCode)
+        .then((srvs) => { if (Array.isArray(srvs)) state.servers = srvs; })
+        .catch(() => {})
+    );
+  }
+  if (effectiveRegion !== region || String(effectiveServerId) !== String(serverId) || effectiveLangCode !== langCode) {
+    followUps.push(
+      api.getTimers(effectiveLangCode, effectiveRegion, effectiveServerId)
+        .then((tms) => { if (Array.isArray(tms)) state.timers = tms; })
+        .catch(() => {})
+    );
+  }
+  if ((effectiveCharId && effectiveCharId !== initialCharId) || effectiveLangCode !== langCode || !state.shopTracker) {
+    followUps.push(
+      refreshShopTracker({ characterId: effectiveCharId, langOverride: effectiveLangCode, retries: 1 })
+        .catch(() => {})
+    );
+  }
+  if (followUps.length > 0) {
+    await Promise.allSettled(followUps);
+  }
+
+  refreshLivePing(effectiveRegion);
+  syncShellChrome();
+  renderActiveView();
+}
+
+const VALID_VIEWS = [
+  'dashboard',
+  'armory',
+  'prebuilder',
+  'dps',
+  'pvp',
+  'timers',
+  'checklists',
+  'servers',
+  'overlayEditor',
+  'settings'
+];
+
+function navigate(view, opts = {}) {
+  let navKey = view;
+  let normalized = view;
+  if (view === 'builds') {
+    normalized = 'prebuilder';
+    navKey = 'prebuilder';
+  } else if (view === 'overlayLayouts') {
+    normalized = 'overlayEditor';
+    navKey = 'overlayLayouts';
+    state.overlayEditorInitialTab = 'layouts';
+  } else if (view === 'overlayEditor') {
+    state.overlayEditorInitialTab = opts?.tab || 'editor';
+  }
+
+  const prevView = state.activeView;
+  const target = VALID_VIEWS.includes(normalized) ? normalized : 'dashboard';
+  if (prevView !== target) {
+    if (prevView === 'pvp') try { cleanupPvp(); } catch {}
+    if (prevView === 'prebuilder') try { cleanupPreBuilder(); } catch {}
+    if (prevView === 'overlayEditor') try { cleanupOverlayEditor(); } catch {}
+  }
+
+  state.activeView = target;
+  state.activeNavKey = navKey;
+  if (opts?.characterId) {
+    state.selectedArmoryCharacterId = opts.characterId;
+    state.selectedArmoryServerId = opts.serverId ?? null;
+  }
+  if (opts?.region) {
+    state.selectedArmoryRegion = opts.region;
+  }
+  syncShellChrome();
+  renderActiveView();
+}
+
+// ==================== GLOBAL SEARCH (Ctrl+K) ====================
+
+function closeCmdk() {
+  cmdkOpen = false;
+  if (cmdkRoot) {
+    cmdkRoot.innerHTML = '';
+    cmdkRoot.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function openCmdk() {
+  cmdkOpen = true;
+  cmdkQuery = '';
+  renderCmdk();
+  setTimeout(() => {
+    const inp = cmdkRoot?.querySelector('[data-cmdk-input]');
+    inp?.focus();
+  }, 15);
+}
+
+function renderCmdk() {
+  if (!cmdkRoot || !cmdkOpen) return;
+  cmdkRoot.setAttribute('aria-hidden', 'false');
+
+  const q = cmdkQuery.trim().toLowerCase();
+  const navEntries = [
+    { view: 'dashboard', icon: '❖', title: t('Home / Dashboard', 'Home / Dashboard'), group: t('Übersicht', 'Overview') },
+    { view: 'overlayEditor', icon: '🪟', title: t('Overlay-Editor', 'Overlay Editor'), group: t('Übersicht', 'Overview') },
+    { view: 'overlayLayouts', icon: '⧉', title: t('Overlay-Layouts', 'Overlay Layouts'), group: t('Übersicht', 'Overview') },
+    { view: 'dps', icon: '⚔', title: 'Live DPS & Logs', group: t('Im Spiel', 'In Game') },
+    { view: 'pvp', icon: '🔥', title: 'PvP & Abyss', group: t('Im Spiel', 'In Game') },
+    { view: 'timers', icon: '⏱', title: t('Event- & Boss-Timer', 'Event & Boss Timers'), group: t('Im Spiel', 'In Game') },
+    { view: 'checklists', icon: '☑', title: t('Checklisten', 'Checklists'), group: t('Im Spiel', 'In Game') },
+    { view: 'armory', icon: '🛡', title: 'Armory', group: t('Charakter', 'Character') },
+    { view: 'prebuilder', icon: '✦', title: 'Soul Binding & Pre-Builder', group: t('Charakter', 'Character') },
+    { view: 'servers', icon: '🌐', title: t('Server & Live-Ping', 'Servers & Live Ping'), group: t('Welt & System', 'World & System') },
+    { view: 'settings', icon: '⚙', title: t('Einstellungen', 'Settings'), group: t('Welt & System', 'World & System') }
+  ].filter(item => !q || item.title.toLowerCase().includes(q) || item.group.toLowerCase().includes(q));
+
+  const charMatches = [...(state.roster || []), ...(state.pinned || [])]
+    .filter((c, i, arr) => c?.name && arr.findIndex(x => x.name?.toLowerCase() === c.name?.toLowerCase()) === i)
+    .filter(c => !q || c.name.toLowerCase().includes(q) || (c.className || '').toLowerCase().includes(q))
+    .slice(0, 5);
+
+  const serverMatches = (state.servers || [])
+    .filter(s => q && (s.name || '').toLowerCase().includes(q))
+    .slice(0, 4);
+
+  cmdkRoot.innerHTML = `
+    <div class="cmdk-backdrop" data-cmdk-close>
+      <div class="cmdk-modal" role="dialog" aria-modal="true">
+        <div class="cmdk-input-row">
+          <span>🔍</span>
+          <input class="cmdk-input" data-cmdk-input value="${escapeHtml(cmdkQuery)}"
+            placeholder="${t('Ansicht, Charakter oder Server suchen…', 'Jump to view, character, or server…')}" />
+          <kbd class="kbd-chip">ESC</kbd>
+        </div>
+        <div class="cmdk-results">
+          ${q ? `
+            <div class="cmdk-group-title">${t('Direktsuche', 'Quick Actions')}</div>
+            <button type="button" class="cmdk-item" data-cmdk-armory-search="${escapeHtml(cmdkQuery.trim())}">
+              <span>🛡</span>
+              <span>${t(`In Armory nach Spieler suchen: "${cmdkQuery.trim()}"`, `Search Armory for player: "${cmdkQuery.trim()}"`)}</span>
+              <span class="muted" style="margin-left:auto;font-size:0.72rem;">Armory →</span>
+            </button>
+          ` : ''}
+
+          ${charMatches.length > 0 ? `
+            <div class="cmdk-group-title">${t('Charaktere', 'Characters')}</div>
+            ${charMatches.map(c => {
+              const clsName = resolveAuthoritativeClassName(c, state.myCharacter);
+              return `
+              <button type="button" class="cmdk-item" data-cmdk-char="${escapeHtml(c.id || c.name)}" data-cmdk-server="${escapeHtml(c.serverId || '')}" data-cmdk-region="${escapeHtml(c.region || 'eu')}">
+                ${renderClassIcon(clsName, 18)}
+                <strong>${escapeHtml(c.name)}</strong>
+                <span class="muted">${escapeHtml([clsName, c.serverName || c.server].filter(Boolean).join(' · '))}</span>
+                <span class="mono muted" style="margin-left:auto;font-size:0.74rem;">${c.combatPower ? formatNumber(c.combatPower) : ''}</span>
+              </button>
+            `;
+            }).join('')}
+          ` : ''}
+
+          ${serverMatches.length > 0 ? `
+            <div class="cmdk-group-title">${t('Server', 'Servers')}</div>
+            ${serverMatches.map(s => `
+              <button type="button" class="cmdk-item" data-cmdk-nav="servers">
+                <span>🌐</span>
+                <strong>${escapeHtml(s.name)}</strong>
+                <span class="muted">${escapeHtml(s.faction || '')} · ${escapeHtml(s.status || 'Online')}</span>
+                <span class="mono" style="margin-left:auto;font-size:0.74rem;">${s.pingMs ? `${s.pingMs} ms` : ''}</span>
+              </button>
+            `).join('')}
+          ` : ''}
+
+          <div class="cmdk-group-title">${t('Navigation', 'Navigation')}</div>
+          ${navEntries.map(n => `
+            <button type="button" class="cmdk-item" data-cmdk-nav="${n.view}">
+              <span>${n.icon}</span>
+              <span>${escapeHtml(n.title)}</span>
+              <span class="muted" style="margin-left:auto;font-size:0.72rem;">${escapeHtml(n.group)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+
+  cmdkRoot.querySelector('[data-cmdk-close]')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeCmdk();
+  });
+
+  const inp = cmdkRoot.querySelector('[data-cmdk-input]');
+  inp?.addEventListener('input', (e) => {
+    cmdkQuery = e.target.value || '';
+    const pos = e.target.selectionStart;
+    renderCmdk();
+    const nextInp = cmdkRoot.querySelector('[data-cmdk-input]');
+    if (nextInp) {
+      nextInp.focus();
+      try { nextInp.setSelectionRange(pos, pos); } catch {}
+    }
+  });
+
+  cmdkRoot.querySelectorAll('[data-cmdk-nav]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.cmdkNav;
+      closeCmdk();
+      navigate(target);
+    });
+  });
+
+  cmdkRoot.querySelectorAll('[data-cmdk-char]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.cmdkChar;
+      const serverId = btn.dataset.cmdkServer;
+      const region = btn.dataset.cmdkRegion;
+      closeCmdk();
+      navigate('armory', { characterId: id, serverId, region });
+    });
+  });
+
+  cmdkRoot.querySelector('[data-cmdk-armory-search]')?.addEventListener('click', (e) => {
+    const qVal = e.currentTarget.dataset.cmdkArmorySearch;
+    state.armoryQuickSearch = qVal;
+    closeCmdk();
+    navigate('armory');
+  });
+}
+
+const ctx = {
+  api,
+  state,
+  t,
+  notify,
+  classColor,
+  getClassIconUrl,
+  renderClassIcon,
+  rarityInfo,
+  soulBindingTierInfo,
+  renderSignalBars,
+  speakAlert,
+  speakVoiceAlert,
+  stopVoiceQueue,
+  getVoiceQueueStatus,
+  switchLanguage,
+  refreshLivePing,
+  refreshMyCharacter,
+  refreshShopTracker,
+  formatNumber,
+  formatDuration,
+  saveSettings,
+  refreshAll,
+  navigate,
+  computeNextOccurrence,
+  playAlertChime,
+  syncChrome: syncShellChrome
+};
+
+function renderActiveView() {
+  if (!viewRoot) return;
+  try {
+    switch (state.activeView) {
+      case 'dashboard':
+        renderDashboard(viewRoot, ctx);
+        break;
+      case 'armory':
+        renderArmory(viewRoot, ctx);
+        break;
+      case 'servers':
+        renderServers(viewRoot, ctx);
+        break;
+      case 'dps':
+        renderDps(viewRoot, ctx);
+        break;
+      case 'prebuilder':
+        renderPreBuilder(viewRoot, ctx);
+        break;
+      case 'pvp':
+        renderPvp(viewRoot, ctx);
+        break;
+      case 'timers':
+        renderTimers(viewRoot, ctx);
+        break;
+      case 'checklists':
+        renderChecklists(viewRoot, ctx);
+        break;
+      case 'overlayEditor':
+        renderOverlayEditor(viewRoot, ctx);
+        break;
+      case 'settings':
+        renderSettings(viewRoot, ctx);
+        break;
+      default:
+        renderDashboard(viewRoot, ctx);
+    }
+  } catch (err) {
+    console.error('View render error:', err);
+    viewRoot.innerHTML = `
+      <div class="card">
+        <h3 style="color:var(--danger); margin-bottom:0.5rem;">${t('Ansicht konnte nicht geladen werden', 'Failed to render view')}</h3>
+        <pre class="mono" style="font-size:0.78rem; color:var(--text-secondary); white-space:pre-wrap;">${escapeHtml(err?.stack || err?.message || String(err))}</pre>
+      </div>
+    `;
+  }
+}
+
+function updateClocksAndAlerts() {
+  const now = new Date();
+  const pad = (v) => String(v).padStart(2, '0');
+
+  const utcEl = document.getElementById('clock-utc');
+  if (utcEl) {
+    utcEl.textContent = `${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}`;
+  }
+
+  const locEl = document.getElementById('clock-local');
+  if (locEl) {
+    locEl.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  }
+
+  // Live timer ticks in current view
+  if (state.activeView === 'timers' && typeof tickTimers === 'function') {
+    try { tickTimers(viewRoot, ctx); } catch {}
+  } else if (state.activeView === 'dashboard' && typeof tickDashboardTimers === 'function') {
+    try { tickDashboardTimers(viewRoot, ctx); } catch {}
+  } else if (state.activeView === 'checklists' && typeof tickChecklistTimers === 'function') {
+    try { tickChecklistTimers(viewRoot, ctx); } catch {}
+  }
+
+  // Sound & Natural Neural Voice Alerts for upcoming and starting timers (strictly queued FIFO)
+  const soundOn = Boolean(state.settings?.soundAlertsEnabled);
+  const voiceOn = Boolean(state.settings?.voiceAlertsEnabled);
+  if ((soundOn || voiceOn) && Array.isArray(state.timers) && state.timers.length > 0) {
+    const leadMin = Math.max(1, Number(state.settings.alertLeadMinutes) || 5);
+    const leadSec = leadMin * 60;
+    const lang = state.settings?.language === 'en' ? 'en' : 'de';
+
+    if (state.firedAlerts.size > 400) {
+      state.firedAlerts.clear();
+    }
+
+    for (const timer of state.timers) {
+      if (!timer.alertEnabled) continue;
+      const occ = computeNextOccurrence(timer, now);
+      const triggerMinuteBucket = Math.floor(occ.nextAt.getTime() / 60_000);
+
+      // Upcoming lead warning
+      if (!occ.isActive && occ.secondsRemaining <= leadSec && occ.secondsRemaining > Math.max(0, leadSec - 3)) {
+        const key = `${timer.id}:lead:${triggerMinuteBucket}`;
+        if (!state.firedAlerts.has(key)) {
+          state.firedAlerts.add(key);
+          if (soundOn) playAlertChime();
+          if (voiceOn) {
+            const spoken = lang === 'en'
+              ? `${timer.name} starts in ${leadMin} minutes.`
+              : `Achtung, ${timer.name} startet in ${leadMin} Minuten.`;
+            speakAlert(spoken, { lang });
+          }
+          notify(
+            t(
+              `⏰ ${timer.name} startet in ${leadMin} Min. (${timer.zone || timer.category})`,
+              `⏰ ${timer.name} starts in ${leadMin} min (${timer.zone || timer.category})`
+            ),
+            'warn',
+            6000
+          );
+        }
+      }
+
+      // Active right now notification (within first 3 seconds of start)
+      if (occ.isActive) {
+        const elapsedSec = (now.getTime() - occ.nextAt.getTime()) / 1000;
+        if (elapsedSec >= 0 && elapsedSec <= 3) {
+          const startKey = `${timer.id}:start:${triggerMinuteBucket}`;
+          if (!state.firedAlerts.has(startKey)) {
+            state.firedAlerts.add(startKey);
+            if (soundOn) playAlertChime();
+            if (voiceOn) {
+              const spoken = lang === 'en'
+                ? `${timer.name} is now active.`
+                : `${timer.name} ist jetzt aktiv.`;
+              speakAlert(spoken, { lang });
+            }
+            notify(
+              t(`🔔 ${timer.name} ist jetzt aktiv!`, `🔔 ${timer.name} is now active!`),
+              'success',
+              5500
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+async function handleToggleOverlayLock() {
+  try {
+    const res = await api.toggleOverlayLock();
+    const locked = Boolean(res?.clickThrough);
+    if (state.settings?.overlay) {
+      state.settings.overlay.clickThrough = locked;
+    }
+    notifyDesktopHost('overlay:set-lock', { clickThrough: locked });
+    syncShellChrome();
+    if (state.activeView === 'settings' || state.activeView === 'overlayEditor') renderActiveView();
+    notify(
+      locked
+        ? t('🔒 Overlay gesperrt (Click-Through aktiv).', '🔒 Overlay locked (Click-Through active).')
+        : t('🔓 Overlay entsperrt — frei verschiebbar.', '🔓 Overlay unlocked — drag freely.'),
+      locked ? 'warn' : 'success',
+      3600
+    );
+  } catch (err) {
+    notify(err.message, 'error');
+  }
+}
+
+function bindShellEvents() {
+  // Sidebar navigation
+  document.querySelectorAll('#sidebar-nav .nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      navigate(btn.dataset.view);
+    });
+  });
+
+  // Sidebar collapse
+  const collapseBtn = document.getElementById('btn-collapse-sidebar');
+  if (collapseBtn) {
+    collapseBtn.addEventListener('click', () => {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
+      appShell?.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+      collapseBtn.textContent = state.sidebarCollapsed ? '▶' : '◀';
+    });
+  }
+
+  // Global Search (Ctrl+K)
+  document.getElementById('btn-global-search')?.addEventListener('click', openCmdk);
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (cmdkOpen) closeCmdk();
+      else openCmdk();
+    } else if (e.key === 'Escape' && cmdkOpen) {
+      closeCmdk();
+    }
+  });
+
+  // Language quick switch -> full language reload
+  document.querySelectorAll('.lang-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lang = btn.dataset.lang;
+      if (!lang || state.settings.language === lang) return;
+      switchLanguage(lang);
+    });
+  });
+
+  // Global Refresh Button
+  document.getElementById('btn-global-refresh')?.addEventListener('click', () => {
+    refreshMyCharacter();
+  });
+
+  // Topbar Live Ping Pill -> navigate to Servers
+  document.getElementById('topbar-ping-pill')?.addEventListener('click', () => {
+    navigate('servers');
+  });
+
+  // Topbar Overlay Quick-Unlock Button
+  document.getElementById('btn-topbar-overlay-lock')?.addEventListener('click', handleToggleOverlayLock);
+
+  // Topbar Active Character Switcher Dropdown
+  const meWrap = document.getElementById('topbar-me-wrap');
+  const meBtn = document.getElementById('topbar-me-pill');
+  meBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = meWrap?.classList.toggle('open');
+    meBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    if (isOpen) renderMeSwitcherDropdown();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (meWrap && !meWrap.contains(e.target)) {
+      closeMeDropdown();
+    }
+  });
+
+  // Quick Action: Toggle In-Game HUD Overlay Edit Mode (Alt+E) — NO extra popup window
+  document.getElementById('btn-quick-overlay-edit')?.addEventListener('click', async () => {
+    try {
+      const res = await api.sendOverlayCommand('toggle-edit');
+      notifyDesktopHost('overlay:command', { command: 'toggle-edit' });
+      notify(
+        res?.message || t('🪟 In-Game Overlay Bearbeitungsmodus (Alt+E) umgeschaltet.', '🪟 Toggled In-Game Overlay Edit Mode (Alt+E).'),
+        'success',
+        3200
+      );
+    } catch (err) {
+      notify(
+        t(`Overlay-Edit konnte nicht umgeschaltet werden: ${err.message}`, `Failed to toggle overlay edit mode: ${err.message}`),
+        'warn',
+        4200
+      );
+    }
+  });
+
+  // Quick Action: Toggle In-Game HUD Overlay Visibility (Ctrl+Shift+O) — NO extra popup window
+  document.getElementById('btn-quick-overlay-toggle')?.addEventListener('click', async () => {
+    try {
+      let res;
+      try {
+        res = await api.sendOverlayCommand('toggle-visibility');
+      } catch {
+        res = await api.toggleOverlayVisibility();
+      }
+      notifyDesktopHost('overlay:toggle-visibility');
+      notify(
+        res?.message || t('👁 In-Game Overlay Sichtbarkeit umgeschaltet (Strg+Shift+O).', '👁 Toggled In-Game Overlay visibility (Ctrl+Shift+O).'),
+        'info',
+        3000
+      );
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  });
+
+  // Quick Action: Toggle Overlay Click-Through Lock
+  document.getElementById('btn-quick-overlay-lock')?.addEventListener('click', handleToggleOverlayLock);
+
+  // Quick Action: Reset Overlay Position & Unlock
+  document.getElementById('btn-quick-overlay-reset')?.addEventListener('click', async () => {
+    try {
+      const res = await api.resetOverlayPosition();
+      if (state.settings?.overlay) {
+        state.settings.overlay.posX = res?.posX ?? 40;
+        state.settings.overlay.posY = res?.posY ?? 120;
+        state.settings.overlay.clickThrough = false;
+      }
+      notifyDesktopHost('overlay:reset-position');
+      syncShellChrome();
+      if (state.activeView === 'settings' || state.activeView === 'overlayEditor') renderActiveView();
+      notify(
+        t('⌖ Overlay entsperrt & Position zurückgesetzt.', '⌖ Overlay unlocked & position reset.'),
+        'success'
+      );
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  });
+
+  // Quick Action: Start/Stop Combat Simulator
+  document.getElementById('btn-quick-sim')?.addEventListener('click', async () => {
+    const running = state.combat?.mode === 'simulator' && state.combat?.active;
+    try {
+      if (running) {
+        await api.stopSim();
+        notify(t('Combat-Simulator gestoppt', 'Combat Simulator stopped'), 'info');
+      } else {
+        await api.startSim();
+        notify(t('Combat-Simulator gestartet', 'Combat Simulator started'), 'success');
+      }
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  });
+
+  // Quick Action: Timer Voice Volume Slider & Mute Toggle (2-way synced with Timers, Settings & SSE)
+  const quickVolSlider = document.getElementById('quick-voice-volume');
+  const quickVolMuteBtn = document.getElementById('btn-quick-voice-mute');
+
+  const persistQuickVoiceVolume = async (pct) => {
+    const clampedPct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    const next = structuredClone(state.settings);
+    next.voiceVolume = clampedPct / 100;
+    setLiveVoiceVolume(next.voiceVolume);
+    await saveSettings(next, { silent: true, rerender: false });
+  };
+
+  if (quickVolSlider) {
+    quickVolSlider.addEventListener('input', () => {
+      isDraggingQuickVol = true;
+      const pct = Math.max(0, Math.min(100, Math.round(Number(quickVolSlider.value) || 0)));
+      if (pct > 0) lastNonZeroQuickVolPct = pct;
+      setLiveVoiceVolume(pct / 100);
+      syncAllVoiceVolumeUis();
+      if (quickVolSaveTimer) clearTimeout(quickVolSaveTimer);
+      quickVolSaveTimer = setTimeout(() => {
+        quickVolSaveTimer = null;
+        persistQuickVoiceVolume(pct);
+      }, 220);
+    });
+
+    quickVolSlider.addEventListener('pointerup', () => {
+      isDraggingQuickVol = false;
+    });
+    quickVolSlider.addEventListener('blur', () => {
+      isDraggingQuickVol = false;
+    });
+
+    quickVolSlider.addEventListener('change', async () => {
+      isDraggingQuickVol = false;
+      if (quickVolSaveTimer) {
+        clearTimeout(quickVolSaveTimer);
+        quickVolSaveTimer = null;
+      }
+      const pct = Math.max(0, Math.min(100, Math.round(Number(quickVolSlider.value) || 0)));
+      if (pct > 0) lastNonZeroQuickVolPct = pct;
+      await persistQuickVoiceVolume(pct);
+      syncAllVoiceVolumeUis();
+    });
+  }
+
+  if (quickVolMuteBtn) {
+    quickVolMuteBtn.addEventListener('click', async () => {
+      if (quickVolSaveTimer) {
+        clearTimeout(quickVolSaveTimer);
+        quickVolSaveTimer = null;
+      }
+      const curPct = Math.max(0, Math.min(100, Math.round(getEffectiveVoiceVolume(state.settings?.voiceVolume) * 100)));
+      let targetPct;
+      if (curPct > 0) {
+        lastNonZeroQuickVolPct = curPct;
+        targetPct = 0;
+      } else {
+        targetPct = lastNonZeroQuickVolPct > 0 ? lastNonZeroQuickVolPct : 85;
+      }
+      setLiveVoiceVolume(targetPct / 100);
+      syncAllVoiceVolumeUis();
+      await persistQuickVoiceVolume(targetPct);
+    });
+  }
+
+  // Listen to live volume updates triggered from Timers or Settings sliders
+  window.addEventListener('aetherlog:voice-volume', () => {
+    syncQuickVoiceVolumeChrome();
+  });
+}
+
+async function boot() {
+  applyTheme(state.settings);
+  bindShellEvents();
+  syncShellChrome();
+
+  await refreshAll();
+
+  // Connect live SSE combat, settings & active-character stream
+  api.subscribeCombat(
+    (snapshot) => {
+      state.combat = snapshot;
+      syncCombatChrome(snapshot);
+      if (state.activeView === 'dps' && typeof updateDpsLive === 'function') {
+        try { updateDpsLive(viewRoot, snapshot, ctx); } catch {}
+      } else if (state.activeView === 'dashboard' && typeof updateDashboardLive === 'function') {
+        try { updateDashboardLive(viewRoot, snapshot, ctx); } catch {}
+      }
+    },
+    (status) => {
+      state.combatStreamStatus = status;
+    },
+    (updatedSettings) => {
+      if (!updatedSettings) return;
+      state.settings = ensureShopTrackerWidgetInSettings(updatedSettings);
+      setLiveVoiceVolume(state.settings.voiceVolume);
+      applyTheme(state.settings);
+      syncShellChrome();
+      syncAllVoiceVolumeUis();
+      if (state.activeView === 'overlayEditor') {
+        if (!isOverlayEditorInteracting()) renderActiveView();
+      } else if (state.activeView === 'settings') {
+        const ae = document.activeElement;
+        const isTyping = Boolean(
+          ae && viewRoot?.contains(ae) &&
+          (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && ['text', 'number', 'search', 'url', 'range'].includes((ae.type || 'text').toLowerCase())))
+        );
+        if (!isTyping) renderActiveView();
+      }
+    },
+    async (updatedMe) => {
+      if (!updatedMe) return;
+      const prevName = state.myCharacter?.name;
+      const prevServerId = state.myCharacter?.serverId || state.myCharacter?.profile?.serverId || '';
+      const prevRegion = state.myCharacter?.region || '';
+      state.myCharacter = updatedMe;
+      try {
+        const langCode = getPlayNcLang();
+        const nextRegion = updatedMe.region || state.settings?.defaultRegion || 'eu';
+        const nextServerId = updatedMe.serverId || updatedMe.profile?.serverId || '';
+        const nextCharId = getActiveShopCharacterId();
+        const serverChanged = String(nextServerId) !== String(prevServerId) || nextRegion !== prevRegion;
+        const tasks = [
+          api.getRoster(),
+          api.getChecklists(langCode),
+          api.getShopTracker(nextCharId, langCode)
+        ];
+        if (serverChanged) {
+          tasks.push(api.getTimers(langCode, nextRegion, nextServerId));
+          if (nextRegion !== prevRegion) {
+            tasks.push(api.getServers(nextRegion, langCode));
+          }
+        }
+        const resArr = await Promise.allSettled(tasks);
+        if (resArr[0].status === 'fulfilled' && Array.isArray(resArr[0].value)) {
+          state.roster = resArr[0].value;
+        }
+        if (resArr[1].status === 'fulfilled' && resArr[1].value) {
+          state.checklists = resArr[1].value;
+        }
+        if (resArr[2].status === 'fulfilled' && resArr[2].value) {
+          state.shopTracker = resArr[2].value;
+        }
+        if (serverChanged && resArr[3]?.status === 'fulfilled' && Array.isArray(resArr[3].value)) {
+          state.timers = resArr[3].value;
+        }
+        if (serverChanged && resArr[4]?.status === 'fulfilled' && Array.isArray(resArr[4].value)) {
+          state.servers = resArr[4].value;
+        }
+      } catch {}
+      syncShellChrome();
+      if (updatedMe.detected && updatedMe.name && updatedMe.name !== prevName) {
+        notify(
+          t(
+            `✨ Charakter erkannt: ${updatedMe.name}${updatedMe.serverName ? ` (${updatedMe.serverName})` : ''}`,
+            `✨ Character detected: ${updatedMe.name}${updatedMe.serverName ? ` (${updatedMe.serverName})` : ''}`
+          ),
+          'success',
+          4600
+        );
+        renderActiveView();
+      } else if (state.activeView === 'timers' || state.activeView === 'servers' || state.activeView === 'dashboard') {
+        renderActiveView();
+      }
+    },
+    {
+      onPvp: (pvpState) => {
+        if (!pvpState) return;
+        state.pvp = pvpState;
+        if (state.activeView === 'pvp' && typeof updatePvpLive === 'function') {
+          try { updatePvpLive(viewRoot, pvpState, ctx); } catch {}
+        }
+      },
+      onAbyssLoot: () => {
+        if (state.activeView === 'pvp' && typeof onPvpAbyssLootEvent === 'function') {
+          try { onPvpAbyssLootEvent(viewRoot, ctx); } catch {}
+        }
+      },
+      onShopTracker: (updatedShop) => {
+        if (!updatedShop || !Array.isArray(updatedShop.items)) return;
+        state.shopTracker = updatedShop;
+        state.shopTrackerStatus = 'ready';
+        if (state.activeView === 'dashboard') {
+          try { renderActiveView(); } catch {}
+        }
+      },
+      onBossKilled: (syncedTimer) => {
+        if (!syncedTimer || !syncedTimer.id) return;
+        if (!Array.isArray(state.timers)) state.timers = [];
+        const idx = state.timers.findIndex((tm) => tm.id === syncedTimer.id);
+        if (idx >= 0) state.timers[idx] = { ...state.timers[idx], ...syncedTimer };
+        else state.timers.push(syncedTimer);
+        notify(
+          t(
+            `☠ ${syncedTimer.name || 'Boss'} per Npcap als besiegt erkannt — Respawn synchronisiert.`,
+            `☠ ${syncedTimer.name || 'Boss'} detected killed via Npcap — respawn synced.`
+          ),
+          'info',
+          4200
+        );
+        if (state.activeView === 'timers') renderActiveView();
+      }
+    }
+  );
+
+  // 1-second clock + timer alert loop
+  updateClocksAndAlerts();
+  setInterval(updateClocksAndAlerts, 1000);
+
+  // 20-second live regional ping refresh loop
+  setInterval(() => {
+    refreshLivePing();
+  }, 20_000);
+}
+
+boot();

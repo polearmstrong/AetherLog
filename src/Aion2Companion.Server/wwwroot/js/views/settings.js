@@ -1,0 +1,835 @@
+// AetherLog v6 — Streamlined Compact Settings Studio (Themes, Class Colors, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, Widgets, Profile Export/Import)
+
+import {
+  AION2_CLASSES,
+  DEFAULT_CLASS_COLORS,
+  NEURAL_VOICES,
+  THEME_PRESETS,
+  LAYOUT_PRESETS,
+  applyTheme,
+  applyPresetToSettings,
+  renderClassIcon,
+  speakAlert,
+  stopVoiceQueue,
+  playAlertChime,
+  setLiveVoiceVolume,
+  getEffectiveVoiceVolume,
+  escapeHtml
+} from '../state.js';
+
+let activeSettingsTab = 'design';
+let lastNonZeroVolPct = 85;
+
+const REGIONS = [
+  { id: 'eu', label: 'Europe (EU)' },
+  { id: 'nae', label: 'North America East (NAE)' },
+  { id: 'naw', label: 'North America West (NAW)' },
+  { id: 'la', label: 'Latin America (LA)' },
+  { id: 'as', label: 'Asia (AS)' },
+  { id: 'kr', label: 'Korea (KR)' },
+  { id: 'tw', label: 'Taiwan (TW)' }
+];
+
+const QUICK_ACCENTS = ['#8b5cf6', '#f59e0b', '#ef4444', '#06b6d4', '#22c55e', '#ec4899', '#38bdf8', '#e4e4e7'];
+
+function renderDesignTab(s, ctx) {
+  return `
+    <div class="stack gap-md">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${ctx.t('Farbthema & Atmosphäre', 'Color Theme & Atmosphere')}</h2>
+            <p class="card-subtitle">${ctx.t('5 kuratierte Aion 2 Themes — alle Werte werden live angewendet.', '5 curated Aion 2 themes — every change updates live.')}</p>
+          </div>
+        </div>
+
+        <div class="theme-cards-grid">
+          ${THEME_PRESETS.map(th => `
+            <button class="theme-card ${s.theme === th.id ? 'active' : ''}" data-action="pick-theme" data-theme-id="${th.id}" data-default-accent="${th.defaultAccent}">
+              <div class="theme-swatch" style="background:${th.swatchBg};"></div>
+              <div style="font-weight:700;font-size:0.86rem;">${ctx.t(th.nameDe, th.nameEn)}</div>
+              <div class="muted" style="font-size:0.72rem;margin-top:2px;">${ctx.t(th.descDe, th.descEn)}</div>
+            </button>
+          `).join('')}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">${ctx.t('Akzentfarbe, Skalierung, Dichte & Sprache', 'Accent Color, Scaling, Density & Language')}</h2>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">
+              <span>${ctx.t('Eigene Akzentfarbe', 'Custom Accent Color')}</span>
+              <span class="mono" id="accent-hex-label">${escapeHtml(s.accentColor || '#818cf8')}</span>
+            </label>
+            <div class="flex-wrap">
+              <input type="color" id="inp-accent-color" value="${escapeHtml(s.accentColor || '#818cf8')}" />
+              ${QUICK_ACCENTS.map(hex => `
+                <button
+                  class="btn btn-xs btn-icon"
+                  style="background:${hex};border-color:${s.accentColor?.toLowerCase() === hex ? '#fff' : 'rgba(255,255,255,0.2)'};width:30px;height:30px;min-width:30px;min-height:30px;border-radius:8px;"
+                  data-action="quick-accent"
+                  data-hex="${hex}"
+                  title="${hex}"
+                ></button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label"><span>${ctx.t('Sprache & UI-Dichte', 'Language & UI Density')}</span></label>
+            <div class="flex-wrap">
+              <div class="tabs">
+                <button class="tab-btn ${s.density === 'compact' ? 'active' : ''}" data-action="set-density" data-val="compact">${ctx.t('Kompakt', 'Compact')}</button>
+                <button class="tab-btn ${s.density !== 'compact' ? 'active' : ''}" data-action="set-density" data-val="comfortable">${ctx.t('Komfortabel', 'Comfortable')}</button>
+              </div>
+              <div class="tabs">
+                <button class="tab-btn ${s.language !== 'en' ? 'active' : ''}" data-action="set-lang" data-val="de">Deutsch</button>
+                <button class="tab-btn ${s.language === 'en' ? 'active' : ''}" data-action="set-lang" data-val="en">English</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">
+              <span>${ctx.t('Schriftgröße (Font Scale)', 'Font Scale')}</span>
+              <span class="mono" id="font-scale-val">${Math.round((Number(s.fontScale) || 1) * 100)}%</span>
+            </label>
+            <input type="range" id="inp-font-scale" min="0.85" max="1.25" step="0.02" value="${Number(s.fontScale) || 1}" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">
+              <span>${ctx.t('Glas-Deckkraft', 'Glass Opacity')}</span>
+              <span class="mono" id="glass-opacity-val">${Math.round((Number(s.glassOpacity) || 0.92) * 100)}%</span>
+            </label>
+            <input type="range" id="inp-glass-opacity" min="0.40" max="0.98" step="0.02" value="${Number(s.glassOpacity) || 0.92}" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${ctx.t('9 Aion 2 Klassenfarben', '9 Aion 2 Class Colors')}</h2>
+            <p class="card-subtitle">${ctx.t('Synchronisiert in DPS-Meter, PvP, Armory, Checklisten & Overlay.', 'Synced across DPS meter, PvP, Armory, Checklists & Overlay.')}</p>
+          </div>
+          <button class="btn btn-sm btn-cta" data-action="reset-class-colors">↺ ${ctx.t('Standardfarben', 'Reset Colors')}</button>
+        </div>
+
+        <div class="class-color-grid">
+          ${AION2_CLASSES.map(cls => {
+            const val = s.classColors?.[cls] || DEFAULT_CLASS_COLORS[cls] || '#8b5cf6';
+            return `
+              <label class="class-color-item">
+                <span class="flex gap-sm">
+                  ${renderClassIcon(cls, 20)}
+                  <span class="dot" style="background:${escapeHtml(val)};"></span>
+                  <strong>${cls}</strong>
+                </span>
+                <input type="color" data-class-color="${cls}" value="${escapeHtml(val)}" />
+              </label>
+            `;
+          }).join('')}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderAlertsNpcapApiTab(s, ctx) {
+  const ep = s.armoryEndpoints || {};
+  const health = ctx.state.health || {};
+  const selectedVoice = s.preferredVoice || s.voiceName || '';
+  const voiceVol = getEffectiveVoiceVolume(s.voiceVolume);
+  const voiceVolPct = Math.round(voiceVol * 100);
+  const volIcon = voiceVolPct === 0 ? '🔇' : voiceVolPct < 50 ? '🔉' : '🔊';
+
+  return `
+    <div class="stack gap-md">
+      <section class="card stack">
+        <div class="card-header" style="margin-bottom:0;">
+          <div>
+            <h2 class="card-title">🔊 ${ctx.t('Natürliche Neural-Stimme, Lautstärke, Alerts & Npcap', 'Natural Neural Voice, Volume, Alerts & Npcap')}</h2>
+            <p class="card-subtitle">${ctx.t('Menschlich klingende Microsoft Neural Voices (Katja/Conrad DE, Aria/Guy EN) mit stufenloser Lautstärke (0%–100%) & strikter FIFO-Warteschlange.', 'Human-sounding Microsoft Neural Voices (Katja/Conrad DE, Aria/Guy EN) with adjustable 0%–100% volume & strict non-overlapping FIFO queue.')}</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <label class="switch panel" style="padding:9px 12px;">
+            <input type="checkbox" id="inp-voice-alerts" ${s.voiceAlertsEnabled !== false ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <span>🗣 ${ctx.t('Sprach-Erinnerungen (Neural Voice) aktivieren', 'Enable Natural Voice Alerts')}</span>
+          </label>
+          <label class="switch panel" style="padding:9px 12px;">
+            <input type="checkbox" id="inp-sound-alerts" ${s.soundAlertsEnabled !== false ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <span>🔔 ${ctx.t('Audio-Signalton für Timer', 'Enable Timer Audio Chime')}</span>
+          </label>
+          <label class="switch panel" style="padding:9px 12px;">
+            <input type="checkbox" id="inp-autostart-npcap" ${s.autoStartNpcap !== false ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <span>📡 ${ctx.t('Npcap beim Start automatisch aktivieren', 'Auto-Start Npcap Capture on Boot')}</span>
+          </label>
+          <div class="form-group panel" style="padding:9px 12px;margin:0;border-color:rgba(var(--accent-rgb),0.4);">
+            <label class="form-label" style="margin-bottom:6px;">
+              <span><span id="voice-volume-icon">${volIcon}</span> ${ctx.t('Sprach-Alert Lautstärke (0% – 100%)', 'Voice Alert Volume (0% – 100%)')}</span>
+              <span class="mono" id="voice-volume-val" style="font-weight:800;color:${voiceVolPct === 0 ? '#f87171' : 'var(--accent)'};">
+                ${voiceVolPct === 0 ? ctx.t('Stumm (0%)', 'Muted (0%)') : `${voiceVolPct}%`}
+              </span>
+            </label>
+            <div class="flex gap-sm" style="align-items:center;">
+              <button type="button" class="btn btn-sm btn-icon" data-action="toggle-voice-mute" title="${ctx.t('Stummschalten / Ton einschalten', 'Mute / Unmute Voice Alerts')}">
+                <span id="voice-mute-btn-icon">${volIcon}</span>
+              </button>
+              <input type="range" id="inp-voice-volume" min="0" max="100" step="1" value="${voiceVolPct}" style="flex:1;" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label"><span>🎙 ${ctx.t('Neural-Stimme auswählen & testen', 'Select & Test Natural Neural Voice')}</span></label>
+          <div class="flex gap-sm flex-wrap">
+            <select class="select" id="inp-voice-name" style="flex:1;min-width:210px;">
+              ${NEURAL_VOICES.map(v => `
+                <option value="${escapeHtml(v.id)}" ${selectedVoice === v.id ? 'selected' : ''}>
+                  ${ctx.t(v.labelDe, v.labelEn)}
+                </option>
+              `).join('')}
+            </select>
+            <button type="button" class="btn btn-primary btn-sm btn-cta" data-action="test-voice">
+              🔊 ${ctx.t('Stimme testen', 'Test Voice')}
+            </button>
+            <button type="button" class="btn btn-sm" data-action="test-voice-queue"
+              title="${ctx.t('Reiht 2 Ansagen zeitgleich ein, um die sequenzielle FIFO-Warteschlange ohne Überlappung zu prüfen', 'Enqueues 2 alerts simultaneously to verify sequential non-overlapping FIFO playback')}">
+              ⏭ ${ctx.t('2 Alerts nacheinander testen', 'Test Sequential Queue (2 Alerts)')}
+            </button>
+            <button type="button" class="btn btn-danger btn-sm btn-icon" data-action="stop-voice"
+              title="${ctx.t('Aktive Sprachausgabe & Warteschlange stoppen', 'Stop active voice playback & clear queue')}">
+              ⏹
+            </button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label"><span>${ctx.t('Vorlaufzeit für Timer-Ansagen (Min.)', 'Timer Alert Lead Time (min)')}</span></label>
+            <input type="number" min="1" max="60" class="input mono" id="inp-alert-lead" value="${s.alertLeadMinutes ?? 5}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label"><span>${ctx.t('Kampf-Idle Reset (Sek.)', 'Combat Idle Reset (sec)')}</span></label>
+            <input type="number" min="5" max="120" class="input mono" id="inp-idle-reset" value="${s.combatIdleResetSeconds ?? 12}" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card stack">
+        <div class="card-header" style="margin-bottom:0;">
+          <div>
+            <h2 class="card-title">🔌 ${ctx.t('Region, Client & PlayNC API Endpunkte', 'Region, Client & PlayNC API Endpoints')}</h2>
+            <p class="card-subtitle">${ctx.t('Anpassbar falls PlayNC API-Pfade oder Regionen nach einem Spiel-Patch ändern.', 'Customizable in case PlayNC API paths change after a game patch.')}</p>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="inp-prefer-live" ${ep.preferLiveApi !== false ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <span>${ctx.t('Live API bevorzugen', 'Prefer Live API')}</span>
+          </label>
+        </div>
+
+        <div class="grid-3">
+          <div class="form-group">
+            <label class="form-label"><span>${ctx.t('Standard-Region', 'Default Region')}</span></label>
+            <select class="select" id="inp-default-region">
+              ${REGIONS.map(r => `<option value="${r.id}" ${s.defaultRegion === r.id ? 'selected' : ''}>${r.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label"><span>${ctx.t('Standard-Server', 'Default Server')}</span></label>
+            <input type="text" class="input" id="inp-default-server" value="${escapeHtml(s.defaultServer || 'Lumiel')}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label"><span>${ctx.t('Aion 2 Client-Pfad', 'Aion 2 Client Path')}</span></label>
+            <input type="text" class="input mono" id="inp-client-path" placeholder="C:\\Program Files (x86)\\NCSoft\\Aion2" value="${escapeHtml(s.gameClientPath || '')}" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label"><span>Search Base URL</span></label>
+            <input type="text" class="input mono" id="inp-ep-search" value="${escapeHtml(ep.searchBaseUrl || '')}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label"><span>Character Info URL</span></label>
+            <input type="text" class="input mono" id="inp-ep-info" value="${escapeHtml(ep.infoBaseUrl || '')}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label"><span>Equipment URL</span></label>
+            <input type="text" class="input mono" id="inp-ep-equip" value="${escapeHtml(ep.equipmentBaseUrl || '')}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label"><span>CDN Base URL</span></label>
+            <input type="text" class="input mono" id="inp-ep-cdn" value="${escapeHtml(ep.cdnBaseUrl || '')}" />
+          </div>
+        </div>
+
+        <div class="flex-between flex-wrap" style="padding-top:6px;">
+          <div class="flex gap-sm">
+            <span class="badge ${health.npcapAvailable ? 'badge-live' : 'badge-idle'}">
+              <span class="dot ${health.npcapAvailable ? 'dot-online' : 'dot-maintenance'}"></span>
+              Npcap: ${health.npcapAvailable ? ctx.t('Installiert', 'Installed') : ctx.t('Nicht gefunden', 'Not Detected')}
+            </span>
+            ${health.npcapPath ? `<span class="mono muted" style="font-size:0.74rem;">${escapeHtml(health.npcapPath)}</span>` : ''}
+          </div>
+          <div class="flex gap-sm">
+            <button type="button" class="btn btn-sm" data-action="goto-overlay">🪟 ${ctx.t('Overlay-Editor öffnen →', 'Open Overlay Editor →')}</button>
+            <button type="button" class="btn btn-primary btn-cta" data-action="save-api-client">💾 ${ctx.t('Änderungen speichern', 'Save Changes')}</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function localizeWidgetDisplayTitle(w, ctx) {
+  const defaults = {
+    'dps-live': { de: 'Live DPS Meter', en: 'Live DPS Meter', aliases: ['live dps', 'live dps meter'] },
+    'timers-next': { de: 'Nächste Events & Bosse', en: 'Next Events & Bosses', aliases: ['nächste events & bosse', 'next events & bosses', 'favoriten & nächste timer'] },
+    'armory-pinned': { de: 'Account-Charaktere', en: 'Account Roster & Pins', aliases: ['gepinnte charaktere', 'account roster & pins', 'account-charaktere'] },
+    'checklists-quick': { de: 'Daily & Weekly Checkliste', en: 'Daily & Weekly Checklist', aliases: ['daily & weekly checkliste', 'daily & weekly checklist'] },
+    'server-status': { de: 'Server-Status', en: 'Server Status', aliases: ['server-status', 'server status', 'server & live-ping'] },
+    'builds-quick': { de: 'Soul Binding & Pre-Builder', en: 'Soul Binding & Pre-Builder', aliases: ['aktive builds & notizen', 'soul binding & pre-builder'] }
+  };
+  const def = defaults[w?.id];
+  const raw = String(w?.title || '').trim();
+  if (def && (!raw || def.aliases.includes(raw.toLowerCase()))) {
+    return ctx.t(def.de, def.en);
+  }
+  return raw || w?.id || '';
+}
+
+function renderWidgetsTab(s, ctx) {
+  const ordered = [...(s.dashboardWidgets || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+  return `
+    <div class="stack gap-md">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${ctx.t('Dashboard Layout-Presets', 'Dashboard Layout Presets')}</h2>
+            <p class="card-subtitle">${ctx.t('Ein Klick passt Reihenfolge, Breite & aktive Module für deinen Spielstil an.', 'One click tunes widget order, width & enabled modules for your playstyle.')}</p>
+          </div>
+        </div>
+
+        <div class="grid-4">
+          ${Object.values(LAYOUT_PRESETS).map(p => `
+            <button class="theme-card ${s.activePreset === p.id ? 'active' : ''}" data-action="settings-preset" data-preset="${p.id}">
+              <div style="font-weight:800;font-size:0.88rem;margin-bottom:4px;">${ctx.t(p.labelDe, p.labelEn)}</div>
+              <div class="muted" style="font-size:0.74rem;">${ctx.t(p.descDe, p.descEn)}</div>
+            </button>
+          `).join('')}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">${ctx.t('Dashboard Widget-Manager', 'Dashboard Widget Manager')}</h2>
+        </div>
+
+        <div class="stack" style="gap:6px;">
+          ${ordered.map((w, idx) => `
+            <div class="panel flex-between flex-wrap" style="padding:8px 11px;">
+              <div class="flex gap-md" style="flex:1;min-width:220px;">
+                <label class="switch">
+                  <input type="checkbox" data-widget-toggle="${escapeHtml(w.id)}" ${w.enabled ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+                <input type="text" class="input" style="max-width:250px;padding:4px 8px;" data-widget-title="${escapeHtml(w.id)}" value="${escapeHtml(localizeWidgetDisplayTitle(w, ctx))}" />
+                <span class="pill mono" style="font-size:0.68rem;">${escapeHtml(w.id)}</span>
+              </div>
+              <div class="flex gap-sm">
+                <button class="btn btn-xs" data-widget-span="${escapeHtml(w.id)}">
+                  ${w.span === 2 ? ctx.t('2 Spalten', '2 Cols') : ctx.t('1 Spalte', '1 Col')}
+                </button>
+                <button class="btn btn-xs" data-widget-move="${escapeHtml(w.id)}" data-dir="-1" ${idx === 0 ? 'disabled' : ''}>▲</button>
+                <button class="btn btn-xs" data-widget-move="${escapeHtml(w.id)}" data-dir="1" ${idx === ordered.length - 1 ? 'disabled' : ''}>▼</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderProfileTab(ctx) {
+  return `
+    <div class="grid-2">
+      <section class="card stack">
+        <h2 class="card-title">⬇ ${ctx.t('Profil exportieren (Backup)', 'Export Full Profile (Backup)')}</h2>
+        <p class="muted" style="font-size:0.82rem;">
+          ${ctx.t('Exportiert Design, Klassenfarben, Overlay-Einstellungen, Timer, Checklisten, Builds und Opcodes als JSON.', 'Exports theme, class colors, overlay settings, timers, checklists, builds and opcodes as JSON.')}
+        </p>
+        <div>
+          <button class="btn btn-primary btn-cta" data-action="export-profile">⬇ ${ctx.t('Profil als JSON herunterladen', 'Download Profile JSON')}</button>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--border-subtle);width:100%;" />
+
+        <h3 style="font-size:0.92rem;color:#fda4af;">↺ ${ctx.t('Auf Standard zurücksetzen', 'Reset to Defaults')}</h3>
+        <p class="muted" style="font-size:0.8rem;">
+          ${ctx.t('Setzt Theme, Dashboard-Widgets, Alerts & API-URLs auf die Werkseinstellungen zurück.', 'Resets theme, dashboard widgets, alerts & API URLs to factory defaults.')}
+        </p>
+        <div>
+          <button class="btn btn-danger btn-cta" data-action="reset-settings">↺ ${ctx.t('Einstellungen zurücksetzen', 'Reset Settings')}</button>
+        </div>
+      </section>
+
+      <section class="card stack">
+        <h2 class="card-title">⬆ ${ctx.t('Profil importieren', 'Import Profile')}</h2>
+        <p class="muted" style="font-size:0.82rem;">
+          ${ctx.t('Lade eine exportierte AetherLog JSON-Datei hoch oder füge das JSON direkt ein.', 'Upload an exported AetherLog JSON file or paste the JSON directly.')}
+        </p>
+
+        <div class="form-group">
+          <label class="form-label"><span>${ctx.t('JSON-Datei auswählen', 'Choose JSON File')}</span></label>
+          <input type="file" id="inp-import-file" accept=".json,application/json" class="input" />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label"><span>${ctx.t('Oder Profil-JSON einfügen', 'Or Paste Profile JSON')}</span></label>
+          <textarea id="inp-import-json" class="textarea mono" style="min-height:130px;font-size:0.76rem;" placeholder='{ "settings": { ... } }'></textarea>
+        </div>
+
+        <div>
+          <button class="btn btn-primary btn-cta" data-action="import-profile">⬆ ${ctx.t('Profil importieren', 'Import Profile')}</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+export function renderSettings(container, ctx) {
+  const s = ctx.state.settings;
+
+  container.innerHTML = `
+    <div class="view-header">
+      <div>
+        <h1 class="view-title">⚙ ${ctx.t('Einstellungen', 'Settings Studio')}</h1>
+        <p class="view-subtitle">${ctx.t('Kompaktes Studio für Themes, Klassenfarben, Neural-Voice Alerts, Npcap, PlayNC API & Profile.', 'Compact studio for themes, class colors, neural voice alerts, Npcap, PlayNC API & profile backups.')}</p>
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab-btn ${activeSettingsTab === 'design' ? 'active' : ''}" data-stab="design">🎨 ${ctx.t('Design & Klassen', 'Design & Classes')}</button>
+        <button class="tab-btn ${activeSettingsTab === 'api' ? 'active' : ''}" data-stab="api">🔊 ${ctx.t('Stimme, Npcap & API', 'Voice, Npcap & API')}</button>
+        <button class="tab-btn ${activeSettingsTab === 'widgets' ? 'active' : ''}" data-stab="widgets">⊞ ${ctx.t('Dashboard', 'Dashboard')}</button>
+        <button class="tab-btn ${activeSettingsTab === 'profile' ? 'active' : ''}" data-stab="profile">💾 ${ctx.t('Profil & Reset', 'Profile & Reset')}</button>
+      </div>
+    </div>
+
+    <div id="settings-tab-body">
+      ${activeSettingsTab === 'design' ? renderDesignTab(s, ctx) : ''}
+      ${activeSettingsTab === 'api' ? renderAlertsNpcapApiTab(s, ctx) : ''}
+      ${activeSettingsTab === 'widgets' ? renderWidgetsTab(s, ctx) : ''}
+      ${activeSettingsTab === 'profile' ? renderProfileTab(ctx) : ''}
+    </div>
+  `;
+
+  bindSettingsEvents(container, ctx);
+}
+
+function bindSettingsEvents(container, ctx) {
+  container.querySelectorAll('[data-stab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeSettingsTab = btn.dataset.stab;
+      renderSettings(container, ctx);
+    });
+  });
+
+  // Design & Theme
+  container.querySelectorAll('[data-action="pick-theme"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.theme = btn.dataset.themeId;
+      next.accentColor = btn.dataset.defaultAccent || next.accentColor;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderSettings(container, ctx);
+    });
+  });
+
+  const accentInp = container.querySelector('#inp-accent-color');
+  if (accentInp) {
+    accentInp.addEventListener('input', () => {
+      const next = structuredClone(ctx.state.settings);
+      next.accentColor = accentInp.value;
+      applyTheme(next);
+      const lbl = container.querySelector('#accent-hex-label');
+      if (lbl) lbl.textContent = accentInp.value;
+    });
+    accentInp.addEventListener('change', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.accentColor = accentInp.value;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+    });
+  }
+
+  container.querySelectorAll('[data-action="quick-accent"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.accentColor = btn.dataset.hex;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderSettings(container, ctx);
+    });
+  });
+
+  const fontSlider = container.querySelector('#inp-font-scale');
+  if (fontSlider) {
+    fontSlider.addEventListener('input', () => {
+      const val = Number(fontSlider.value);
+      const next = structuredClone(ctx.state.settings);
+      next.fontScale = val;
+      applyTheme(next);
+      const lbl = container.querySelector('#font-scale-val');
+      if (lbl) lbl.textContent = `${Math.round(val * 100)}%`;
+    });
+    fontSlider.addEventListener('change', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.fontScale = Number(fontSlider.value);
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+    });
+  }
+
+  const glassSlider = container.querySelector('#inp-glass-opacity');
+  if (glassSlider) {
+    glassSlider.addEventListener('input', () => {
+      const val = Number(glassSlider.value);
+      const next = structuredClone(ctx.state.settings);
+      next.glassOpacity = val;
+      applyTheme(next);
+      const lbl = container.querySelector('#glass-opacity-val');
+      if (lbl) lbl.textContent = `${Math.round(val * 100)}%`;
+    });
+    glassSlider.addEventListener('change', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.glassOpacity = Number(glassSlider.value);
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+    });
+  }
+
+  container.querySelectorAll('[data-action="set-density"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.density = btn.dataset.val;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderSettings(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-action="set-lang"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const targetLang = btn.dataset.val;
+      if (typeof ctx.switchLanguage === 'function') {
+        await ctx.switchLanguage(targetLang);
+      } else {
+        const next = structuredClone(ctx.state.settings);
+        next.language = targetLang;
+        await ctx.saveSettings(next, { silent: true, rerender: true });
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-class-color]').forEach(inp => {
+    inp.addEventListener('change', async () => {
+      const cls = inp.dataset.classColor;
+      const next = structuredClone(ctx.state.settings);
+      next.classColors = next.classColors || {};
+      next.classColors[cls] = inp.value;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderSettings(container, ctx);
+    });
+  });
+
+  container.querySelector('[data-action="reset-class-colors"]')?.addEventListener('click', async () => {
+    const next = structuredClone(ctx.state.settings);
+    next.classColors = { ...DEFAULT_CLASS_COLORS };
+    await ctx.saveSettings(next, { silent: false, rerender: false });
+    renderSettings(container, ctx);
+  });
+
+  // Natural Neural Voice selector auto-save
+  container.querySelector('#inp-voice-name')?.addEventListener('change', async (e) => {
+    const next = structuredClone(ctx.state.settings);
+    next.preferredVoice = e.target.value || '';
+    await ctx.saveSettings(next, { silent: true, rerender: false });
+  });
+
+  // TTS Voice Alert Volume (0% - 100%) slider live update + auto-save
+  const voiceVolSlider = container.querySelector('#inp-voice-volume');
+  const syncVoiceVolUi = (pct) => {
+    const clampedPct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    const icon = clampedPct === 0 ? '🔇' : clampedPct < 50 ? '🔉' : '🔊';
+    const lbl = container.querySelector('#voice-volume-val');
+    if (lbl) {
+      lbl.textContent = clampedPct === 0 ? ctx.t('Stumm (0%)', 'Muted (0%)') : `${clampedPct}%`;
+      lbl.style.color = clampedPct === 0 ? '#f87171' : 'var(--accent)';
+    }
+    const ic1 = container.querySelector('#voice-volume-icon');
+    const ic2 = container.querySelector('#voice-mute-btn-icon');
+    if (ic1) ic1.textContent = icon;
+    if (ic2) ic2.textContent = icon;
+    if (voiceVolSlider && Number(voiceVolSlider.value) !== clampedPct) {
+      voiceVolSlider.value = String(clampedPct);
+    }
+  };
+  const currentVolPct = Math.round(getEffectiveVoiceVolume(ctx.state.settings?.voiceVolume) * 100);
+  if (currentVolPct > 0) lastNonZeroVolPct = currentVolPct;
+
+  if (voiceVolSlider) {
+    voiceVolSlider.addEventListener('input', () => {
+      const pct = Math.max(0, Math.min(100, Number(voiceVolSlider.value) || 0));
+      if (pct > 0) lastNonZeroVolPct = pct;
+      setLiveVoiceVolume(pct / 100);
+      syncVoiceVolUi(pct);
+    });
+    voiceVolSlider.addEventListener('change', async () => {
+      const pct = Math.max(0, Math.min(100, Number(voiceVolSlider.value) || 0));
+      const next = structuredClone(ctx.state.settings);
+      next.voiceVolume = Math.round(pct) / 100;
+      setLiveVoiceVolume(next.voiceVolume);
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+    });
+  }
+
+  container.querySelector('[data-action="toggle-voice-mute"]')?.addEventListener('click', async () => {
+    const curPct = Math.round(getEffectiveVoiceVolume(ctx.state.settings?.voiceVolume) * 100);
+    const targetPct = curPct > 0 ? 0 : (lastNonZeroVolPct || 85);
+    if (curPct > 0) lastNonZeroVolPct = curPct;
+    const next = structuredClone(ctx.state.settings);
+    next.voiceVolume = targetPct / 100;
+    setLiveVoiceVolume(next.voiceVolume);
+    syncVoiceVolUi(targetPct);
+    await ctx.saveSettings(next, { silent: true, rerender: false });
+  });
+
+  // Alerts, Natural Voice Test, Sequential FIFO Queue Test, Npcap & API
+  container.querySelector('[data-action="test-voice"]')?.addEventListener('click', () => {
+    const vol = getEffectiveVoiceVolume(ctx.state.settings?.voiceVolume);
+    if (vol <= 0.001) {
+      ctx.notify(ctx.t('🔇 Sprach-Lautstärke steht auf 0% (Stumm). Schiebe den Regler hoch zum Testen.', '🔇 Voice volume is set to 0% (Muted). Slide volume up to test.'), 'warn', 3000);
+      return;
+    }
+    const lead = Math.max(1, Number(container.querySelector('#inp-alert-lead')?.value || ctx.state.settings?.alertLeadMinutes || 5));
+    const chosenVoice = container.querySelector('#inp-voice-name')?.value || '';
+    const isEnVoice = chosenVoice.startsWith('en-') || (!chosenVoice && ctx.state.settings?.language === 'en');
+    const lang = isEnVoice ? 'en' : 'de';
+    const msg = isEnVoice
+      ? `Shugo Festival starts in ${lead} minutes.`
+      : `Achtung, Shugo Festival startet in ${lead} Minuten.`;
+    playAlertChime(vol);
+    (ctx.speakAlert || speakAlert)(msg, { lang, voice: chosenVoice, volume: vol, force: true });
+    ctx.notify(`🔊 ${Math.round(vol * 100)}% · ${msg}`, 'info', 2800);
+  });
+
+  container.querySelector('[data-action="test-voice-queue"]')?.addEventListener('click', () => {
+    const vol = getEffectiveVoiceVolume(ctx.state.settings?.voiceVolume);
+    if (vol <= 0.001) {
+      ctx.notify(ctx.t('🔇 Sprach-Lautstärke steht auf 0% (Stumm). Schiebe den Regler hoch zum Testen.', '🔇 Voice volume is set to 0% (Muted). Slide volume up to test.'), 'warn', 3000);
+      return;
+    }
+    const lead = Math.max(1, Number(container.querySelector('#inp-alert-lead')?.value || ctx.state.settings?.alertLeadMinutes || 5));
+    const chosenVoice = container.querySelector('#inp-voice-name')?.value || '';
+    const isEnVoice = chosenVoice.startsWith('en-') || (!chosenVoice && ctx.state.settings?.language === 'en');
+    const lang = isEnVoice ? 'en' : 'de';
+    const alert1 = isEnVoice
+      ? `Alert one: Shugo Festival starts in ${lead} minutes.`
+      : `Erste Ansage: Shugo Festival startet in ${lead} Minuten.`;
+    const alert2 = isEnVoice
+      ? 'Alert two: Abyss Fortress Siege begins shortly.'
+      : 'Zweite Ansage: Abyss Festungsschlacht beginnt in Kürze.';
+    const speak = ctx.speakAlert || speakAlert;
+    playAlertChime(vol);
+    // Fire both in the exact same millisecond to prove strict non-overlapping FIFO playback
+    speak(alert1, { lang, voice: chosenVoice, volume: vol, force: true });
+    speak(alert2, { lang, voice: chosenVoice, volume: vol, force: true });
+    ctx.notify(
+      ctx.t(
+        '⏭ 2 Sprach-Alerts eingereiht — Alert 1 spricht komplett zu Ende, danach startet Alert 2.',
+        '⏭ Queued 2 voice alerts — Alert 1 finishes cleanly before Alert 2 begins.'
+      ),
+      'info',
+      4200
+    );
+  });
+
+  container.querySelector('[data-action="stop-voice"]')?.addEventListener('click', () => {
+    (ctx.stopVoiceQueue || stopVoiceQueue)();
+    ctx.notify(ctx.t('⏹ Sprach-Warteschlange gestoppt.', '⏹ Voice queue stopped.'), 'info', 2000);
+  });
+
+  container.querySelector('[data-action="goto-overlay"]')?.addEventListener('click', () => {
+    ctx.navigate('overlayEditor');
+  });
+
+  container.querySelector('[data-action="save-api-client"]')?.addEventListener('click', async () => {
+    const next = structuredClone(ctx.state.settings);
+    next.voiceAlertsEnabled = Boolean(container.querySelector('#inp-voice-alerts')?.checked);
+    next.soundAlertsEnabled = Boolean(container.querySelector('#inp-sound-alerts')?.checked);
+    next.preferredVoice = container.querySelector('#inp-voice-name')?.value || '';
+    const volSliderEl = container.querySelector('#inp-voice-volume');
+    if (volSliderEl) {
+      next.voiceVolume = Math.max(0, Math.min(1, Number(volSliderEl.value) / 100));
+    } else {
+      next.voiceVolume = getEffectiveVoiceVolume(next.voiceVolume);
+    }
+    setLiveVoiceVolume(next.voiceVolume);
+    next.autoStartNpcap = Boolean(container.querySelector('#inp-autostart-npcap')?.checked);
+    next.alertLeadMinutes = Math.max(1, Math.min(60, Number(container.querySelector('#inp-alert-lead')?.value) || 5));
+    next.combatIdleResetSeconds = Math.max(5, Math.min(120, Number(container.querySelector('#inp-idle-reset')?.value) || 12));
+    next.defaultRegion = container.querySelector('#inp-default-region')?.value || 'eu';
+    next.defaultServer = container.querySelector('#inp-default-server')?.value?.trim() || 'Lumiel';
+    next.gameClientPath = container.querySelector('#inp-client-path')?.value?.trim() || '';
+
+    const prevEp = next.armoryEndpoints || {};
+    next.armoryEndpoints = {
+      searchBaseUrl: container.querySelector('#inp-ep-search')?.value?.trim() || prevEp.searchBaseUrl || '',
+      infoBaseUrl: container.querySelector('#inp-ep-info')?.value?.trim() || prevEp.infoBaseUrl || '',
+      equipmentBaseUrl: container.querySelector('#inp-ep-equip')?.value?.trim() || prevEp.equipmentBaseUrl || '',
+      cdnBaseUrl: container.querySelector('#inp-ep-cdn')?.value?.trim() || prevEp.cdnBaseUrl || '',
+      preferLiveApi: Boolean(container.querySelector('#inp-prefer-live')?.checked)
+    };
+
+    await ctx.saveSettings(next, { silent: false, rerender: false });
+    try {
+      const servers = await ctx.api.getServers(next.defaultRegion);
+      if (Array.isArray(servers)) ctx.state.servers = servers;
+    } catch {}
+  });
+
+  // Dashboard Widgets
+  container.querySelectorAll('[data-action="settings-preset"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const next = applyPresetToSettings(ctx.state.settings, btn.dataset.preset);
+      await ctx.saveSettings(next, { silent: false, rerender: false });
+      renderSettings(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-widget-toggle]').forEach(chk => {
+    chk.addEventListener('change', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.dashboardWidgets = Array.isArray(next.dashboardWidgets) ? next.dashboardWidgets : [];
+      const w = next.dashboardWidgets.find(x => x.id === chk.dataset.widgetToggle);
+      if (w) w.enabled = chk.checked;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+    });
+  });
+
+  container.querySelectorAll('[data-widget-title]').forEach(inp => {
+    inp.addEventListener('change', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.dashboardWidgets = Array.isArray(next.dashboardWidgets) ? next.dashboardWidgets : [];
+      const w = next.dashboardWidgets.find(x => x.id === inp.dataset.widgetTitle);
+      if (w) w.title = inp.value.trim() || w.id;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+    });
+  });
+
+  container.querySelectorAll('[data-widget-span]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.dashboardWidgets = Array.isArray(next.dashboardWidgets) ? next.dashboardWidgets : [];
+      const w = next.dashboardWidgets.find(x => x.id === btn.dataset.widgetSpan);
+      if (w) w.span = w.span === 2 ? 1 : 2;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderSettings(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-widget-move]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id || btn.dataset.widgetMove;
+      const dir = Number(btn.dataset.dir);
+      const next = structuredClone(ctx.state.settings);
+      const ordered = [...(next.dashboardWidgets || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      const idx = ordered.findIndex(w => w.id === id);
+      const swapIdx = idx + dir;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= ordered.length) return;
+      [ordered[idx], ordered[swapIdx]] = [ordered[swapIdx], ordered[idx]];
+      ordered.forEach((w, i) => { w.order = i; });
+      next.dashboardWidgets = ordered;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderSettings(container, ctx);
+    });
+  });
+
+  // Profile Export / Import & Reset
+  container.querySelector('[data-action="export-profile"]')?.addEventListener('click', async () => {
+    try {
+      const bundle = await ctx.api.exportProfile();
+      const json = JSON.stringify(bundle, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `aetherlog-profile-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      ctx.notify(ctx.t('Profil erfolgreich exportiert', 'Profile exported successfully'), 'success');
+    } catch (err) {
+      ctx.notify(err.message, 'error');
+    }
+  });
+
+  const fileInput = container.querySelector('#inp-import-file');
+  if (fileInput) {
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const ta = container.querySelector('#inp-import-json');
+        if (ta) ta.value = text;
+      } catch (err) {
+        ctx.notify(ctx.t(`Datei konnte nicht gelesen werden: ${err?.message || err}`, `Failed to read file: ${err?.message || err}`), 'error');
+      }
+    });
+  }
+
+  container.querySelector('[data-action="import-profile"]')?.addEventListener('click', async () => {
+    const raw = container.querySelector('#inp-import-json')?.value?.trim();
+    if (!raw) {
+      ctx.notify(ctx.t('Bitte zuerst eine JSON-Datei wählen oder einfügen.', 'Please select or paste a JSON profile first.'), 'warn');
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      await ctx.api.importProfile(parsed);
+      await ctx.refreshAll();
+      ctx.notify(ctx.t('Profil importiert & angewendet!', 'Profile imported & applied!'), 'success');
+    } catch (err) {
+      ctx.notify(ctx.t(`Import fehlgeschlagen: ${err.message}`, `Import failed: ${err.message}`), 'error');
+    }
+  });
+
+  container.querySelector('[data-action="reset-settings"]')?.addEventListener('click', async () => {
+    const ok = window.confirm(ctx.t(
+      'Wirklich alle Einstellungen auf die Werkseinstellungen zurücksetzen?',
+      'Really reset all settings back to factory defaults?'
+    ));
+    if (!ok) return;
+    try {
+      const reset = await ctx.api.resetSettings();
+      if (reset) {
+        ctx.state.settings = reset;
+        applyTheme(reset);
+      }
+      await ctx.refreshAll();
+      ctx.notify(ctx.t('Einstellungen zurückgesetzt', 'Settings reset to defaults'), 'info');
+    } catch (err) {
+      ctx.notify(err.message, 'error');
+    }
+  });
+}

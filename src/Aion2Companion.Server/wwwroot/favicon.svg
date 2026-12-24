@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141129" />
+      <stop offset="100%" stop-color="#070812" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a78bfa" />
+      <stop offset="55%" stop-color="#8b5cf6" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+    <filter id="glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="2.6" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="url(#bg)" stroke="url(#accent)" stroke-width="3" />
+  <rect x="7" y="7" width="50" height="50" rx="11" fill="none" stroke="#8b5cf6" stroke-opacity="0.25" stroke-width="1" />
+  <text
+    x="32"
+    y="41"
+    text-anchor="middle"
+    font-family="Inter, Segoe UI, system-ui, sans-serif"
+    font-size="27"
+    font-weight="900"
+    letter-spacing="-1"
+    fill="url(#accent)"
+    filter="url(#glow)">A2</text>
+</svg>

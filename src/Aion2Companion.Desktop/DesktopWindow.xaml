@@ -1,0 +1,119 @@
+<Window x:Class="Aion2Companion.Desktop.DesktopWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="AetherLog v7.7 — Aion 2 Companion"
+        Width="1420"
+        Height="900"
+        MinWidth="980"
+        MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="#0A0C16"
+        Foreground="#E2E8F0">
+    <Grid Background="#0A0C16">
+        <wv2:WebView2 x:Name="WebView"
+                      DefaultBackgroundColor="#0A0C16" />
+
+        <!-- Native Dark Boot Splash (collapses cleanly when WebView2 finishes first load) -->
+        <Border x:Name="LoadingOverlay"
+                Background="#0A0C16"
+                Visibility="Visible">
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
+                <Border Width="72"
+                        Height="72"
+                        CornerRadius="18"
+                        HorizontalAlignment="Center"
+                        BorderThickness="1.5"
+                        BorderBrush="#9D74FF"
+                        Margin="0,0,0,18">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#1F1445" Offset="0" />
+                            <GradientStop Color="#0D1020" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Border.Effect>
+                        <DropShadowEffect Color="#8B5CF6" BlurRadius="28" ShadowDepth="0" Opacity="0.65" />
+                    </Border.Effect>
+                    <TextBlock Text="A2"
+                               FontFamily="Segoe UI"
+                               FontSize="30"
+                               FontWeight="Bold"
+                               Foreground="#F8FAFC"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                </Border>
+
+                <TextBlock Text="AetherLog v7.7"
+                           FontFamily="Segoe UI"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           Foreground="#F8FAFC"
+                           HorizontalAlignment="Center" />
+
+                <TextBlock x:Name="LoadingStatusText"
+                           Text="Aion 2 Companion wird gestartet..."
+                           FontFamily="Segoe UI"
+                           FontSize="12.5"
+                           Foreground="#94A3B8"
+                           HorizontalAlignment="Center"
+                           Margin="0,6,0,18" />
+
+                <ProgressBar Width="220"
+                             Height="4"
+                             IsIndeterminate="True"
+                             Background="#1E243B"
+                             Foreground="#8B5CF6"
+                             BorderThickness="0" />
+            </StackPanel>
+        </Border>
+
+        <!-- Fallback panel if WebView2 Runtime is unavailable -->
+        <Border x:Name="FallbackOverlay"
+                Background="#0A0C16"
+                Visibility="Collapsed"
+                Padding="36">
+            <Border MaxWidth="560"
+                    Background="#111528"
+                    BorderBrush="#3B2D6B"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Padding="28"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="WebView2 Runtime nicht verfügbar"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               Foreground="#F8FAFC" />
+                    <TextBlock x:Name="FallbackErrorText"
+                               Text="Die lokale AetherLog-Engine läuft bereits, aber Microsoft Edge WebView2 konnte nicht initialisiert werden."
+                               TextWrapping="Wrap"
+                               FontSize="13"
+                               Foreground="#94A3B8"
+                               Margin="0,10,0,18" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Im Browser öffnen"
+                                Click="OpenInBrowserButton_Click"
+                                Padding="16,9"
+                                Margin="0,0,10,0"
+                                Background="#7C3AED"
+                                Foreground="#FFFFFF"
+                                BorderThickness="0"
+                                Cursor="Hand"
+                                FontWeight="SemiBold" />
+                        <Button Content="WebView2 herunterladen"
+                                Click="DownloadWebView2Button_Click"
+                                Padding="16,9"
+                                Background="#1E243B"
+                                Foreground="#E2E8F0"
+                                BorderBrush="#334155"
+                                BorderThickness="1"
+                                Cursor="Hand" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+</Window>

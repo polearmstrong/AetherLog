@@ -1,0 +1,476 @@
+// Typed REST + SSE client wrapper for AetherLog v7.7 Aion 2 Companion API
+
+import { getPlayNcLang, getShortLang } from './state.js';
+
+const API_BASE = '';
+
+async function request(path, options = {}) {
+  const init = {
+    headers: {
+      'Accept': 'application/json',
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {})
+    },
+    ...options
+  };
+
+  if (init.body !== undefined && typeof init.body !== 'string') {
+    init.body = JSON.stringify(init.body);
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, init);
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text };
+    }
+  }
+
+  if (!res.ok) {
+    const msg = data?.error || data?.message || data?.title || `HTTP ${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+
+  return data;
+}
+
+function buildQuery(params) {
+  const usp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') {
+      usp.set(k, String(v));
+    }
+  }
+  const s = usp.toString();
+  return s ? `?${s}` : '';
+}
+
+function resolveLang(explicitLang) {
+  if (explicitLang) return explicitLang;
+  return getPlayNcLang();
+}
+
+export const api = {
+  // Health, My Account Roster & Settings
+  getHealth: () => request('/api/health'),
+  getMe: (lang) => request(`/api/me${buildQuery({ lang: resolveLang(lang) })}`),
+  getRoster: () => request('/api/me/roster'),
+  switchMe: (payload) => {
+    const body = typeof payload === 'string' ? { name: payload } : (payload || {});
+    return request(`/api/me/switch${buildQuery({ lang: resolveLang(body.lang) })}`, { method: 'POST', body });
+  },
+  removeRosterChar: (id) => request(`/api/me/roster/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  bindMe: (payload) => request(`/api/me/bind${buildQuery({ lang: resolveLang(payload?.lang) })}`, { method: 'POST', body: payload }),
+  refreshMe: (lang) => request(`/api/me/refresh${buildQuery({ lang: resolveLang(lang) })}`, { method: 'POST' }),
+  refreshCharacter: (lang) => request(`/api/character/refresh${buildQuery({ lang: resolveLang(lang) })}`, { method: 'POST' }),
+
+  getSettings: () => request('/api/settings'),
+  saveSettings: (settings) => request('/api/settings', { method: 'PUT', body: settings }),
+  resetSettings: () => request('/api/settings/reset', { method: 'POST' }),
+  exportProfile: () => request('/api/settings/export'),
+  importProfile: (bundle) => request('/api/settings/import', { method: 'POST', body: bundle }),
+
+  // Armory, Deep PlayNC, Daevanion, Soul Binding Rate & Servers + Live Ping
+  getServers: (region = 'eu', lang) =>
+    request(`/api/armory/servers${buildQuery({ region, lang: resolveLang(lang) })}`),
+
+  getLivePing: (region = 'eu') =>
+    request(`/api/servers/ping${buildQuery({ region })}`),
+
+  getServerPairings: (region = 'eu') =>
+    request(`/api/servers/pairings${buildQuery({ region })}`),
+
+  updateServerPairing: (payload) =>
+    request('/api/servers/pairings', { method: 'PUT', body: payload }),
+
+  resetServerPairings: (region = 'eu') =>
+    request(`/api/servers/pairings${buildQuery({ region })}`, { method: 'DELETE' }),
+
+  searchArmory: (keywordOrOpts = '', region = 'eu', serverId = '', live = true, lang) => {
+    const opts = typeof keywordOrOpts === 'object' && keywordOrOpts !== null
+      ? keywordOrOpts
+      : { keyword: keywordOrOpts, region, serverId, live, lang };
+    return request(`/api/armory/search${buildQuery({
+      keyword: opts.keyword ?? '',
+      region: opts.region ?? 'eu',
+      serverId: opts.serverId ?? '',
+      live: opts.live !== undefined ? opts.live : true,
+      lang: resolveLang(opts.lang)
+    })}`);
+  },
+
+  getCharacter: (idOrOpts, region = 'eu', serverIdOrLive = '', liveOrServerId = true, langOrDeep, deepArg) => {
+    let opts;
+    if (typeof idOrOpts === 'object' && idOrOpts !== null) {
+      opts = idOrOpts;
+    } else if (typeof serverIdOrLive === 'boolean') {
+      // Backward-compatible legacy positional form: (id, region, live, serverId, deep, lang)
+      opts = {
+        id: idOrOpts,
+        region,
+        live: serverIdOrLive,
+        serverId: typeof liveOrServerId === 'boolean' ? '' : (liveOrServerId ?? ''),
+        deep: typeof langOrDeep === 'boolean' ? langOrDeep : true,
+        lang: typeof deepArg === 'string' ? deepArg : (typeof langOrDeep === 'string' ? langOrDeep : undefined)
+      };
+    } else {
+      // Standard v7.5 two-phase signature: (id, region, serverId, live, lang, deep = true)
+      opts = {
+        id: idOrOpts,
+        region,
+        serverId: serverIdOrLive ?? '',
+        live: typeof liveOrServerId === 'boolean' ? liveOrServerId : true,
+        lang: typeof langOrDeep === 'string' ? langOrDeep : undefined,
+        deep: typeof deepArg === 'boolean'
+          ? deepArg
+          : (typeof langOrDeep === 'boolean' ? langOrDeep : true)
+      };
+    }
+    return request(`/api/armory/character${buildQuery({
+      id: opts.id ?? '',
+      region: opts.region ?? 'eu',
+      serverId: opts.serverId ?? '',
+      live: opts.live !== undefined ? opts.live : true,
+      deep: opts.deep !== undefined ? opts.deep : true,
+      lang: resolveLang(opts.lang)
+    })}`);
+  },
+
+  getCharacterDeep: (idOrOpts, region = 'eu', serverId = '', lang) => {
+    const opts = typeof idOrOpts === 'object' && idOrOpts !== null
+      ? idOrOpts
+      : { id: idOrOpts, region, serverId, lang };
+    return request(`/api/armory/character/deep${buildQuery({
+      id: opts.id ?? '',
+      region: opts.region ?? 'eu',
+      serverId: opts.serverId ?? '',
+      lang: resolveLang(opts.lang)
+    })}`).catch((err) => {
+      if (err?.status === 404) {
+        return api.getCharacter({ ...opts, live: true, deep: true });
+      }
+      throw err;
+    });
+  },
+
+  getCharacterSpecialties: (id, region = 'eu', serverId = '') =>
+    request(`/api/armory/specialties${buildQuery({ id: id ?? '', region: region ?? 'eu', serverId: serverId ?? '' })}`),
+
+  saveCharacterSpecialties: (payload) =>
+    request('/api/armory/specialties', { method: 'PUT', body: payload }),
+
+  resetCharacterSpecialties: (id, region = 'eu', serverId = '') =>
+    request(`/api/armory/specialties${buildQuery({ id: id ?? '', region: region ?? 'eu', serverId: serverId ?? '' })}`, { method: 'DELETE' }),
+
+  getDaevanionBoard: (idOrOpts, boardId = 11, region = 'eu', serverId = '', lang) => {
+    const opts = typeof idOrOpts === 'object' && idOrOpts !== null
+      ? idOrOpts
+      : { id: idOrOpts, boardId, region, serverId, lang };
+    return request(`/api/armory/daevanion${buildQuery({
+      id: opts.id ?? '',
+      region: opts.region ?? 'eu',
+      serverId: opts.serverId ?? '',
+      boardId: opts.boardId ?? 11,
+      lang: resolveLang(opts.lang)
+    })}`);
+  },
+
+  getResonance: (idOrOpts, mode = 'pve', region = 'eu', serverId = '', lang) => {
+    const opts = typeof idOrOpts === 'object' && idOrOpts !== null
+      ? idOrOpts
+      : { id: idOrOpts, mode, region, serverId, lang };
+    return request(`/api/armory/resonance${buildQuery({
+      id: opts.id ?? '',
+      region: opts.region ?? 'eu',
+      serverId: opts.serverId ?? '',
+      mode: opts.mode ?? 'pve',
+      lang: resolveLang(opts.lang)
+    })}`);
+  },
+
+  getPinned: () => request('/api/armory/pinned'),
+  pinCharacter: (character) => request('/api/armory/pinned', { method: 'POST', body: character }),
+  unpinCharacter: (id) => request(`/api/armory/pinned/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Legion Roster Database (Location-Bound PlayNC Armory Discovery + In-Game S2C Harvester + Batch Import)
+  getLegion: (name, serverId = '', region = 'eu') =>
+    request(`/api/armory/legion${buildQuery({ name, serverId, region })}`),
+  discoverLegion: ({ legionName, name, serverId = 0, region = 'eu', faction = '', deepScan = true } = {}) => {
+    const cleanName = legionName || name || '';
+    return request('/api/armory/legion/discover', {
+      method: 'POST',
+      body: {
+        legionName: cleanName,
+        serverId: Number(serverId) || 0,
+        region: region || 'eu',
+        faction: faction || '',
+        deepScan: deepScan !== false
+      }
+    });
+  },
+  getLegionDiscoveryStatus: (name, serverId = '', region = 'eu') =>
+    request(`/api/armory/legion/discover/status${buildQuery({ name, serverId, region })}`),
+  stopLegionDiscovery: ({ legionName, name, serverId = 0, region = 'eu' } = {}) => {
+    const cleanName = legionName || name || '';
+    return request('/api/armory/legion/discover/stop', {
+      method: 'POST',
+      body: {
+        legionName: cleanName,
+        name: cleanName,
+        serverId: Number(serverId) || 0,
+        region: region || 'eu'
+      }
+    });
+  },
+  addLegionMember: (payload) =>
+    request('/api/armory/legion/member', { method: 'POST', body: payload }),
+  batchImportLegion: (payload) =>
+    request('/api/armory/legion/batch', { method: 'POST', body: payload }),
+  refreshLegion: (name, serverId = '', region = 'eu') =>
+    request(`/api/armory/legion/refresh${buildQuery({ name, serverId, region })}`, {
+      method: 'POST',
+      body: { legionName: name, name, serverId: Number(serverId) || 0, region }
+    }),
+
+  // Pre-Builder & Meta Guides
+  getPreBuilderMeta: (classNameOrOpts = 'Gladiator', mode = 'pve', level = 45, lang) => {
+    const opts = typeof classNameOrOpts === 'object' && classNameOrOpts !== null
+      ? classNameOrOpts
+      : { className: classNameOrOpts, mode, level, lang };
+    return request(`/api/prebuilder/meta${buildQuery({
+      className: opts.className ?? 'Gladiator',
+      mode: opts.mode ?? 'pve',
+      level: opts.level ?? 45,
+      lang: resolveLang(opts.lang)
+    })}`);
+  },
+  getPreBuilderDrafts: () => request('/api/prebuilder/drafts'),
+  savePreBuilderDraft: (draft) => request('/api/prebuilder/drafts', { method: 'POST', body: draft }),
+  deletePreBuilderDraft: (id) => request(`/api/prebuilder/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Combat, Simulator, Npcap, Protocol & Community Meta
+  getDevices: () => request('/api/combat/devices'),
+  getCombatState: () => request('/api/combat/state'),
+  getCombatTelemetry: () => request('/api/combat/telemetry'),
+  startSim: (encounter) => {
+    const body = typeof encounter === 'object' && encounter !== null
+      ? encounter
+      : (encounter ? { encounter } : {});
+    return request('/api/combat/simulator/start', { method: 'POST', body });
+  },
+  stopSim: () => request('/api/combat/simulator/stop', { method: 'POST' }),
+  startCapture: (deviceNameOrOpts, filter) => {
+    const body = typeof deviceNameOrOpts === 'object' && deviceNameOrOpts !== null
+      ? deviceNameOrOpts
+      : { deviceName: deviceNameOrOpts, ...(filter ? { filter } : {}) };
+    return request('/api/combat/capture/start', { method: 'POST', body });
+  },
+  stopCapture: () => request('/api/combat/capture/stop', { method: 'POST' }),
+  resetCombat: () => request('/api/combat/reset', { method: 'POST' }),
+  getCombatHistory: () => request('/api/combat/history'),
+  deleteCombatHistory: (id) => request(`/api/combat/history/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getProtocol: () => request('/api/combat/protocol'),
+  saveProtocol: (protocol) => request('/api/combat/protocol', { method: 'PUT', body: protocol }),
+  getCommunityMeta: (boss = 'all') => request(`/api/community/meta${buildQuery({ boss })}`),
+  importCommunityLogs: (logs) => request('/api/community/logs/import', { method: 'POST', body: logs }),
+
+  // PvP (Abyss Sessions, Loot Tracking & Arena of Solitude)
+  getPvpState: () => request('/api/pvp/state'),
+  startAbyssSession: (payload = {}) => {
+    const body = typeof payload === 'string' ? { zone: payload } : (payload || {});
+    return request('/api/pvp/abyss/start', { method: 'POST', body });
+  },
+  stopAbyssSession: () => request('/api/pvp/abyss/stop', { method: 'POST' }),
+  recordAbyssEvent: (evt) => request('/api/pvp/abyss/event', { method: 'POST', body: evt }),
+  getAbyssLoot: () => request('/api/pvp/abyss-loot'),
+  addAbyssLoot: (payload) => request('/api/pvp/abyss-loot', { method: 'POST', body: payload }),
+  deleteAbyssLoot: (id) => request(`/api/pvp/abyss-loot/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  addArenaMatch: (match) => request('/api/pvp/arena', { method: 'POST', body: match }),
+  deleteArenaMatch: (id) => request(`/api/pvp/arena/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Timers (Bound to Active Character Region & Server + On-Demand Live Sync)
+  getTimers: (lang, region, serverId) =>
+    request(`/api/timers${buildQuery({ lang: resolveLang(lang), region, serverId })}`),
+  syncLiveTimers: (region) =>
+    request(`/api/timers/sync-live${buildQuery({ region })}`, {
+      method: 'POST',
+      body: region ? { region } : {}
+    }),
+  createTimer: (timer) => request('/api/timers', { method: 'POST', body: timer }),
+  updateTimer: (idOrTimer, maybeTimer) => {
+    const isObj = typeof idOrTimer === 'object' && idOrTimer !== null;
+    const id = isObj ? idOrTimer.id : idOrTimer;
+    const body = isObj ? idOrTimer : maybeTimer;
+    return request(`/api/timers/${encodeURIComponent(id)}`, { method: 'PUT', body });
+  },
+  deleteTimer: (id) => request(`/api/timers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Checklists
+  getChecklists: (lang) => request(`/api/checklists${buildQuery({ lang: resolveLang(lang) })}`),
+  addCharacter: (character) => request('/api/checklists/characters', { method: 'POST', body: character }),
+  deleteCharacter: (charId) => request(`/api/checklists/characters/${encodeURIComponent(charId)}`, { method: 'DELETE' }),
+  addTask: (task) => request('/api/checklists/tasks', { method: 'POST', body: task }),
+  updateTask: (idOrTask, maybeTask) => {
+    const isObj = typeof idOrTask === 'object' && idOrTask !== null;
+    const id = isObj ? idOrTask.id : idOrTask;
+    const body = isObj ? idOrTask : maybeTask;
+    return request(`/api/checklists/tasks/${encodeURIComponent(id)}`, { method: 'PUT', body });
+  },
+  deleteTask: (taskId) => request(`/api/checklists/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' }),
+  toggleChecklist: (charIdOrReq, taskId, setCount) => {
+    const body = typeof charIdOrReq === 'object' && charIdOrReq !== null
+      ? charIdOrReq
+      : { characterId: charIdOrReq, taskId, ...(setCount !== undefined ? { setCount } : {}) };
+    return request('/api/checklists/toggle', { method: 'POST', body });
+  },
+  resetChecklists: (cadence = 'daily') =>
+    request(`/api/checklists/reset${buildQuery({ cadence })}`, { method: 'POST', body: { cadence } }),
+
+  // Shop, Odyle Energy & Daily/Weekly Limit Tracker
+  getShopTracker: (characterIdOrOpts = '', lang) => {
+    const opts = typeof characterIdOrOpts === 'object' && characterIdOrOpts !== null
+      ? characterIdOrOpts
+      : { characterId: characterIdOrOpts, lang };
+    return request(`/api/shop-tracker${buildQuery({
+      characterId: opts.characterId ?? '',
+      lang: resolveLang(opts.lang)
+    })}`);
+  },
+  updateShopTracker: (payload) =>
+    request('/api/shop-tracker/update', { method: 'POST', body: payload }),
+  resetShopTracker: (payload = {}) =>
+    request('/api/shop-tracker/reset', { method: 'POST', body: payload }),
+  saveCustomShopItem: (payload) =>
+    request('/api/shop-tracker/custom', { method: 'POST', body: payload }),
+
+  // Neural Voice TTS
+  getVoiceUrl: (text, lang, voice = '') =>
+    `${API_BASE}/api/voice/speak${buildQuery({
+      text: text || '',
+      lang: lang || getShortLang(),
+      voice
+    })}`,
+  getVoiceVoices: () => request('/api/voice/voices'),
+
+  // Builds (Legacy / Quick Builds)
+  getBuilds: () => request('/api/builds'),
+  createBuild: (build) => request('/api/builds', { method: 'POST', body: build }),
+  updateBuild: (idOrBuild, maybeBuild) => {
+    const isObj = typeof idOrBuild === 'object' && idOrBuild !== null;
+    const id = isObj ? idOrBuild.id : idOrBuild;
+    const body = isObj ? idOrBuild : maybeBuild;
+    return request(`/api/builds/${encodeURIComponent(id)}`, { method: 'PUT', body });
+  },
+  deleteBuild: (id) => request(`/api/builds/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Local Game Data / Client Importer
+  getGameData: (qOrOpts = '', category = 'all') => {
+    const opts = typeof qOrOpts === 'object' && qOrOpts !== null
+      ? qOrOpts
+      : { q: qOrOpts, category };
+    return request(`/api/gamedata${buildQuery({ q: opts.q ?? '', category: opts.category ?? 'all' })}`);
+  },
+  getGameDataStats: () => request('/api/gamedata/stats'),
+  importGameData: (payload) => request('/api/gamedata/import', { method: 'POST', body: payload }),
+
+  // System / Admin Elevation
+  elevateAdmin: () => request('/api/system/elevate', { method: 'POST' }),
+
+  // Native Overlay Controls, 4-Category Widgets, Layouts & Share Codes
+  sendOverlayCommand: (command, extra = {}) =>
+    request('/api/overlay/command', { method: 'POST', body: { command, ...extra } }),
+  toggleOverlayEdit: () =>
+    request('/api/overlay/command', { method: 'POST', body: { command: 'toggle-edit' } }),
+  launchOverlay: () => request('/api/overlay/launch', { method: 'POST' }),
+  toggleOverlayLock: () => request('/api/overlay/toggle-lock', { method: 'POST' }),
+  setOverlayLock: (clickThrough) =>
+    request('/api/overlay/set-lock', { method: 'POST', body: { clickThrough: Boolean(clickThrough) } }),
+  toggleOverlayVisibility: () => request('/api/overlay/toggle-visibility', { method: 'POST' }),
+  resetOverlayPosition: () => request('/api/overlay/reset-position', { method: 'POST' }),
+  getOverlayWidgets: () => request('/api/overlay/widgets'),
+  saveOverlayWidgets: (payload) => request('/api/overlay/widgets', { method: 'PUT', body: payload }),
+  resetOverlayWidgets: () => request('/api/overlay/widgets/reset', { method: 'POST' }),
+  updateOverlayWidget: (id, patch) =>
+    request(`/api/overlay/widgets/${encodeURIComponent(id)}`, { method: 'PUT', body: patch }),
+
+  getOverlayLayouts: () => request('/api/overlay/layouts'),
+  createOverlayLayout: (layout) => request('/api/overlay/layouts', { method: 'POST', body: layout }),
+  updateOverlayLayout: (idOrLayout, maybeLayout) => {
+    const isObj = typeof idOrLayout === 'object' && idOrLayout !== null;
+    const id = isObj ? idOrLayout.id : idOrLayout;
+    const body = isObj ? idOrLayout : maybeLayout;
+    return request(`/api/overlay/layouts/${encodeURIComponent(id)}`, { method: 'PUT', body });
+  },
+  deleteOverlayLayout: (id) => request(`/api/overlay/layouts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  activateOverlayLayout: (id) => request(`/api/overlay/layouts/${encodeURIComponent(id)}/activate`, { method: 'POST' }),
+  importOverlayShareCode: (codeOrObj) => {
+    const body = typeof codeOrObj === 'string' ? { code: codeOrObj } : (codeOrObj || {});
+    return request('/api/overlay/layouts/import-code', { method: 'POST', body });
+  },
+
+  // Live SSE Combat, Settings, My-Character, PvP, Abyss-Loot & Boss-Kill Stream
+  subscribeCombat: (onSnapshot, onStatus, onSettings, onMyCharacter, extraHandlers = {}) => {
+    let es = null;
+    let closed = false;
+    let retryTimer = null;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        es = new EventSource(`${API_BASE}/api/combat/stream`);
+        onStatus?.('connecting');
+
+        es.onopen = () => {
+          onStatus?.('connected');
+        };
+
+        const parseAndCall = (fn) => (evt) => {
+          if (typeof fn !== 'function') return;
+          try {
+            const payload = JSON.parse(evt.data);
+            fn(payload);
+          } catch {
+            // ignore malformed frame
+          }
+        };
+
+        const handleData = parseAndCall(onSnapshot);
+        es.addEventListener('snapshot', handleData);
+        es.addEventListener('settings', parseAndCall(onSettings));
+        es.addEventListener('my-character', parseAndCall(onMyCharacter));
+        es.addEventListener('pvp', parseAndCall(extraHandlers.onPvp));
+        es.addEventListener('abyss-loot', parseAndCall(extraHandlers.onAbyssLoot));
+        es.addEventListener('boss-killed', parseAndCall(extraHandlers.onBossKilled));
+        es.addEventListener('shop-tracker', parseAndCall(extraHandlers.onShopTracker));
+        es.onmessage = handleData;
+
+        es.onerror = () => {
+          onStatus?.('reconnecting');
+          if (es && es.readyState === EventSource.CLOSED && !closed) {
+            retryTimer = setTimeout(connect, 2500);
+          }
+        };
+      } catch {
+        onStatus?.('reconnecting');
+        retryTimer = setTimeout(connect, 3000);
+      }
+    };
+
+    connect();
+
+    return {
+      close() {
+        closed = true;
+        if (retryTimer) clearTimeout(retryTimer);
+        if (es) es.close();
+        onStatus?.('disconnected');
+      }
+    };
+  }
+};

@@ -1,0 +1,59 @@
+# Build outputs & publish artifacts
+bin/
+obj/
+dist/
+out/
+publish/
+*.exe
+*.dll
+*.pdb
+*.nupkg
+*.snupkg
+*.vsidx
+*.cache
+
+# Runtime user data, local caches & logs (never commit personal game/session data!)
+data/
+**/data/
+logs/
+*.log
+*.tmp
+*.bak
+*.dmp
+*.pcap
+*.pcapng
+
+# Secrets, credentials & local configuration overrides
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+*.crt
+*.secrets.json
+appsettings.Development.json
+appsettings.Local.json
+appsettings.*.local.json
+
+# IDE, OS & local editor files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Internal agent instructions, planning specs & tooling directories
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+V2_SPEC.md
+ARCHITECTURE.md
+.gemini/
+.claude/
+.cursor/
+.antigravity/

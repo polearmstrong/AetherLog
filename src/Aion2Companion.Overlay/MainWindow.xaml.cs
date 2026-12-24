@@ -1,0 +1,7543 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Drawing = System.Drawing;
+using Drawing2D = System.Drawing.Drawing2D;
+using WinForms = System.Windows.Forms;
+
+namespace Aion2Companion.Overlay;
+
+public partial class MainWindow : Window
+{
+    private const int WM_HOTKEY = 0x0312;
+    private const int HotkeyIdControlsAltE = 0xA250;
+    private const int HotkeyIdControlsCustom = 0xA251;
+    private const int GridSnapSize = 16;
+
+    private sealed class WidgetHost
+    {
+        public required string Id { get; init; }
+        public required WidgetDefinition Definition { get; init; }
+        public required Grid OuterContainer { get; init; }
+        public required Border CardSurface { get; init; }
+        public required Grid BodyHost { get; init; }
+        public required Grid EditChromeLayer { get; init; }
+        public required Border EditHighlightBorder { get; init; }
+        public required Thumb DragThumb { get; init; }
+        public required Border EditTitleBar { get; init; }
+        public required TextBlock SizeBadgeText { get; init; }
+        public required Thumb ResizeThumb { get; init; }
+    }
+
+    private static readonly ConcurrentDictionary<Color, SolidColorBrush> _frozenBrushCache = new();
+
+    private static SolidColorBrush GetFrozenBrush(Color color)
+    {
+        return _frozenBrushCache.GetOrAdd(color, static c =>
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        });
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    private static bool IsOwnProcessInForeground()
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        _ = GetWindowThreadProcessId(fg, out uint pid);
+        return pid == (uint)Environment.ProcessId;
+    }
+
+    private readonly OverlayClient _client;
+    private readonly OverlayIconLoader _iconLoader;
+    private readonly GameStateDetector _gameStateDetector;
+    private readonly DispatcherTimer _tickTimer;
+    private readonly DispatcherTimer _settingsSaveDebounceTimer;
+    private readonly DispatcherTimer _widgetSaveDebounceTimer;
+    private readonly DispatcherTimer _iconRefreshDebounceTimer;
+    private readonly bool _enableStandaloneTray;
+    private readonly Dictionary<string, ToggleButton> _widgetToggleButtons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Button> _stylePresetButtons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, WidgetHost> _widgetHosts = new(StringComparer.OrdinalIgnoreCase);
+
+    private Win32Interop.HotkeyRegistration? _hotkeyRegistration;
+    private HwndSource? _hwndSource;
+    private bool _altERegistered;
+    private bool _customControlsHotkeyRegistered;
+    private string _registeredControlsHotkey = "";
+
+    private Window? _gamePillWindow;
+    private Border? _gamePillBorder;
+    private Ellipse? _gamePillDot;
+    private TextBlock? _gamePillLabel;
+    private bool _pillDragging;
+    private bool _pillMoved;
+    private Point _pillMouseStartScreen;
+    private Point _pillWindowStartPos;
+
+    private WinForms.NotifyIcon? _trayIcon;
+    private WinForms.ToolStripMenuItem? _trayLockItem;
+    private WinForms.ToolStripMenuItem? _trayVisibilityItem;
+    private Drawing.Icon? _trayBadgeIcon;
+    private IntPtr _trayBadgeIconHandle;
+
+    private UserSettingsDto _settings = new();
+    private CombatSnapshotDto _latestSnapshot = new();
+    private LiveTelemetryDto _latestTelemetry = new();
+    private PvpOverlayStateDto _latestPvp = new();
+    private ChecklistOverlayStateDto _latestChecklists = new();
+    private List<TimerEventItemDto> _timers = [];
+    private List<OverlayLayoutPresetDto> _layouts = [];
+    private List<AbyssLootOverlayDto> _recentLoot = [];
+    private LivePingSnapshotDto? _latestPing;
+    private DetectedCharacterOverlayDto? _detectedCharacter;
+
+    // Play Mode (Locked / Click-Through) is default so 100% of clicks go straight to Aion 2!
+    private bool _isClickThrough = true;
+    private bool _isSettingsDrawerOpen;
+    private bool _isControlsCollapsed;
+    private bool _controlsMenuHasCustomPos;
+    private bool _isDraggingControlsMenu;
+    private string _activeControlsTab = "widgets";
+    private bool _isConnected;
+    private string _connectionStatusText = "Connecting...";
+    private string? _selectedWidgetId;
+
+    private bool _isDragging;
+    private WidgetHost? _draggedHost;
+    private Point _dragStartCanvasPt;
+    private double _dragStartLeft;
+    private double _dragStartTop;
+    private Point _controlsDragStartCanvasPt;
+    private double _controlsDragStartLeft;
+    private double _controlsDragStartTop;
+    private WidgetHost? _resizingHost;
+    private Point _resizeStartCanvasPt;
+    private double _resizeStartW;
+    private double _resizeStartH;
+    private double _resizeDraftW;
+    private double _resizeDraftH;
+    private int _lastResizeRenderedW;
+    private int _lastResizeRenderedH;
+
+    private bool _isUpdatingDrawerControls;
+    private bool _hasSyncedSettingsFromServer;
+    private bool _initialRenderReady;
+    private Border? _inlineWidgetPopover;
+    private string? _inlinePopoverWidgetId;
+    private bool _isClosed;
+    private OverlayWidgetStateDto? _pendingDebouncedWidgetSave;
+    private PhysicalRect _lastAppliedPhysicalRect;
+    private DateTime _localEditGraceUntilUtc = DateTime.MinValue;
+    private DateTime _lastCombatRenderUtc = DateTime.MinValue;
+    private int _nextZIndex = 10;
+
+    private Color _accentColor = Color.FromRgb(0x63, 0x66, 0xF1);
+    private OverlayStyleTheme _activeTheme = OverlayWidgetCatalog.StylePresets[0];
+    private GameUiState _currentGameUiState = GameUiState.NotFocused;
+    private Visibility? _lastAppliedCanvasVisibility;
+    private double _lastAppliedCanvasOpacity = double.NaN;
+    private double _lastAppliedPillOpacity = double.NaN;
+    private string _registeredEditHotkeySetting = "";
+    private string _registeredToggleHotkeySetting = "";
+
+    public bool IsClickThrough => _isClickThrough;
+    public bool IsOverlayEnabled => _settings.Overlay?.Enabled ?? true;
+    public bool IsEditModeOpen => !_isClickThrough && _isSettingsDrawerOpen;
+    public string ActiveLockHotkeyLabel { get; private set; } = "Alt+E / Ctrl+Shift+L";
+    public string ActiveVisibilityHotkeyLabel { get; private set; } = "Ctrl+Shift+O / Alt+Shift+O";
+
+    public event Action<bool>? ClickThroughChanged;
+    public event Action<bool>? OverlayEnabledChanged;
+
+    public MainWindow() : this(null, true)
+    {
+    }
+
+    public MainWindow(string? apiBaseUrl = null, bool enableStandaloneTray = true)
+    {
+        _enableStandaloneTray = enableStandaloneTray;
+        InitializeComponent();
+
+        BuildCategoryWidgetToggles();
+        BuildStylePresetCards();
+        SetActiveControlsTab("widgets");
+        EnsureDefaultWidgetsInitialized();
+
+        _client = new OverlayClient(apiBaseUrl);
+        _iconLoader = new OverlayIconLoader(_client.BaseUrl, OnIconAssetReady);
+        _client.SnapshotReceived += OnSnapshotReceived;
+        _client.TelemetryUpdated += OnTelemetryUpdated;
+        _client.PvpUpdated += OnPvpUpdated;
+        _client.AbyssLootReceived += OnAbyssLootReceived;
+        _client.SettingsUpdated += OnSettingsUpdated;
+        _client.SettingsPushed += OnSettingsPushed;
+        _client.WidgetLayoutUpdated += OnWidgetLayoutUpdated;
+        _client.TimersUpdated += OnTimersUpdated;
+        _client.ChecklistsUpdated += OnChecklistsUpdated;
+        _client.LayoutsUpdated += OnLayoutsUpdated;
+        _client.PingUpdated += OnPingUpdated;
+        _client.CharacterUpdated += OnCharacterUpdated;
+        _client.ConnectionStatusChanged += OnConnectionStatusChanged;
+
+        _gameStateDetector = new GameStateDetector(pollIntervalMs: 250, debounceMs: 280);
+        _gameStateDetector.StateChanged += OnGameUiStateChanged;
+        _gameStateDetector.GameBoundsChanged += OnGameBoundsChanged;
+
+        _tickTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _tickTimer.Tick += (_, _) => RenderTimeSensitiveWidgets();
+
+        _settingsSaveDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(220)
+        };
+        _settingsSaveDebounceTimer.Tick += (_, _) =>
+        {
+            _settingsSaveDebounceTimer.Stop();
+            PersistSettingsAndWidgetsIfSynced();
+        };
+
+        _widgetSaveDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(220)
+        };
+        _widgetSaveDebounceTimer.Tick += (_, _) =>
+        {
+            _widgetSaveDebounceTimer.Stop();
+            var pending = _pendingDebouncedWidgetSave;
+            _pendingDebouncedWidgetSave = null;
+            if (pending is not null)
+            {
+                PersistSingleWidgetImmediately(pending);
+            }
+        };
+
+        _iconRefreshDebounceTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(200)
+        };
+        _iconRefreshDebounceTimer.Tick += (_, _) =>
+        {
+            _iconRefreshDebounceTimer.Stop();
+            if (_isClosed || IsCanvasHiddenForRender)
+            {
+                return;
+            }
+
+            RenderAllEnabledWidgets();
+        };
+
+        if (!_enableStandaloneTray)
+        {
+            DrawerCloseOverlayButton.ToolTip = "Hide overlay (Ctrl+Shift+O)";
+        }
+
+        SourceInitialized += OnSourceInitialized;
+        Loaded += OnLoaded;
+        SizeChanged += OnWindowSizeChanged;
+        Closed += OnWindowClosed;
+    }
+
+    // ==================== EXTERNAL API (USED BY DESKTOP APP & TRAY) ====================
+
+    public void SetClickThroughExternal(bool enabled)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetClickThroughExternal(enabled));
+            return;
+        }
+
+        SetClickThroughAndPersist(enabled, openDrawerOnUnlock: !enabled);
+    }
+
+    public void ToggleControlsDrawerExternal()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(ToggleControlsDrawerExternal);
+            return;
+        }
+
+        ToggleControlsFromHotkeyOrPill();
+    }
+
+    public void SetOverlayEnabledExternal(bool enabled, bool persist = false)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetOverlayEnabledExternal(enabled, persist));
+            return;
+        }
+
+        ApplyOverlayEnabledState(enabled, persist);
+    }
+
+    public void ToggleVisibilityExternal()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(ToggleVisibilityExternal);
+            return;
+        }
+
+        bool nextEnabled = Visibility != Visibility.Visible;
+        ApplyOverlayEnabledState(nextEnabled, persist: true);
+    }
+
+    private void ApplyOverlayEnabledState(bool enabled, bool persist)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        bool stateChanged = ov.Enabled != enabled || (Visibility == Visibility.Visible) != enabled;
+        ov.Enabled = enabled;
+
+        if (!enabled)
+        {
+            if (!_isClickThrough)
+            {
+                ov.ClickThrough = true;
+                ApplyClickThroughState(true, raiseEvent: true);
+            }
+
+            if (_isSettingsDrawerOpen)
+            {
+                SetSettingsDrawerOpen(false);
+            }
+
+            if (Visibility == Visibility.Visible)
+            {
+                Hide();
+            }
+
+            HideGamePill();
+        }
+        else
+        {
+            if (Visibility != Visibility.Visible)
+            {
+                Show();
+            }
+
+            FitWindowToGameOrMonitor();
+            bool desiredTopmost = ov.AlwaysOnTop;
+            if (Topmost != desiredTopmost)
+            {
+                Topmost = desiredTopmost;
+            }
+            ApplyClickThroughState(_isClickThrough, raiseEvent: false);
+            UpdateGamePillVisibility();
+            UpdateAutoHideVisualState(animate: false);
+        }
+
+        UpdateTrayMenuLabels();
+
+        if (persist)
+        {
+            _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+            PersistSettingsAndWidgetsIfSynced();
+        }
+
+        if (stateChanged)
+        {
+            OverlayEnabledChanged?.Invoke(enabled);
+        }
+    }
+
+    public void ResetPositionExternal()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(ResetPositionExternal);
+            return;
+        }
+
+        ResetAllWidgetPositions(openDrawer: true);
+    }
+
+    // ==================== WINDOW LIFECYCLE & DPI-SAFE VIEWPORT ALIGNMENT ====================
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        // Keep canvas invisible until initial bounds, Win32 styles, settings & widgets finish rendering (eliminates startup flicker!)
+        OverlayCanvas.Opacity = 0.0;
+        _lastAppliedCanvasOpacity = 0.0;
+        _lastAppliedCanvasVisibility = OverlayCanvas.Visibility;
+        FitWindowToGameOrMonitor();
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        _hwndSource = HwndSource.FromHwnd(hwnd);
+        _hwndSource?.AddHook(ControlsHotkeyWndProc);
+
+        RegisterGlobalHotkeysFromSettings(
+            _settings.OverlayEditHotkey,
+            _settings.OverlayToggleHotkey,
+            _settings.Overlay?.HotkeyControls);
+
+        // Immediately enforce Play Mode click-through + WS_EX_TOOLWINDOW (no taskbar button!)
+        ApplyClickThroughState(_isClickThrough, raiseEvent: false);
+
+        if (_enableStandaloneTray)
+        {
+            InitializeStandaloneTrayIcon();
+        }
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        FitWindowToGameOrMonitor();
+        EnsureDefaultWidgetsInitialized();
+        ApplySettings(_settings, applyPositionAndSize: true);
+        RenderAllEnabledWidgets();
+
+        _gameStateDetector.Start();
+        _currentGameUiState = _gameStateDetector.CurrentState;
+        UpdateGameStatePill(_currentGameUiState);
+        UpdateGamePillVisibility();
+
+        // Single clean reveal after layout, styles & initial widgets are fully ready (zero startup strobe!)
+        _initialRenderReady = true;
+        UpdateAutoHideVisualState(animate: true);
+
+        _tickTimer.Start();
+        _client.Start();
+    }
+
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!IsLoaded || _isDragging || _resizingHost is not null || _isDraggingControlsMenu)
+        {
+            return;
+        }
+
+        SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+        PositionControlsCardInsideViewport();
+        PositionGamePillInsideViewport();
+    }
+
+    private void OnGameBoundsChanged()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnGameBoundsChanged);
+            return;
+        }
+
+        if (_isClosed || _isDragging || _resizingHost is not null)
+        {
+            return;
+        }
+
+        FitWindowToGameOrMonitor();
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+
+        if (_isClosed || !IsLoaded || _isDragging || _resizingHost is not null || _isDraggingControlsMenu)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+            PositionControlsCardInsideViewport();
+            PositionGamePillInsideViewport();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        _isClosed = true;
+        _tickTimer.Stop();
+        _settingsSaveDebounceTimer.Stop();
+        _widgetSaveDebounceTimer.Stop();
+        _iconRefreshDebounceTimer.Stop();
+        _pendingDebouncedWidgetSave = null;
+
+        _gameStateDetector.StateChanged -= OnGameUiStateChanged;
+        _gameStateDetector.GameBoundsChanged -= OnGameBoundsChanged;
+        _gameStateDetector.Dispose();
+
+        UnregisterControlsHotkeys();
+        _hwndSource?.RemoveHook(ControlsHotkeyWndProc);
+        _hwndSource = null;
+
+        _hotkeyRegistration?.Dispose();
+        _hotkeyRegistration = null;
+
+        CloseGamePillWindow();
+        DisposeStandaloneTrayIcon();
+
+        _client.SnapshotReceived -= OnSnapshotReceived;
+        _client.TelemetryUpdated -= OnTelemetryUpdated;
+        _client.PvpUpdated -= OnPvpUpdated;
+        _client.AbyssLootReceived -= OnAbyssLootReceived;
+        _client.SettingsUpdated -= OnSettingsUpdated;
+        _client.SettingsPushed -= OnSettingsPushed;
+        _client.WidgetLayoutUpdated -= OnWidgetLayoutUpdated;
+        _client.TimersUpdated -= OnTimersUpdated;
+        _client.ChecklistsUpdated -= OnChecklistsUpdated;
+        _client.LayoutsUpdated -= OnLayoutsUpdated;
+        _client.PingUpdated -= OnPingUpdated;
+        _client.CharacterUpdated -= OnCharacterUpdated;
+        _client.ConnectionStatusChanged -= OnConnectionStatusChanged;
+        _client.Dispose();
+        _iconLoader.Dispose();
+    }
+
+    private void FitWindowToGameOrMonitor()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        try
+        {
+            int monitorIdx = _settings.Overlay?.MonitorIndex ?? 1;
+            var bounds = _gameStateDetector.GetGameMonitorBounds(this, monitorIdx);
+            if (bounds.Width < 320 || bounds.Height < 240)
+            {
+                return;
+            }
+
+            var hwnd = new WindowInteropHelper(this).Handle;
+            bool appliedPhysical = false;
+
+            if (hwnd != IntPtr.Zero && bounds.PhysicalBounds.IsValid)
+            {
+                bool physChanged = !Win32Interop.TryGetWindowRectPhysical(hwnd, out var currentPhys)
+                    || currentPhys != bounds.PhysicalBounds
+                    || _lastAppliedPhysicalRect != bounds.PhysicalBounds;
+
+                if (physChanged)
+                {
+                    appliedPhysical = Win32Interop.SetWindowBoundsPhysical(hwnd, bounds.PhysicalBounds);
+                    if (appliedPhysical)
+                    {
+                        _lastAppliedPhysicalRect = bounds.PhysicalBounds;
+                        if (IsLoaded)
+                        {
+                            SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+                            PositionControlsCardInsideViewport();
+                            PositionGamePillInsideViewport();
+                        }
+                        return;
+                    }
+                }
+                else
+                {
+                    return;
+                }
+            }
+
+            bool changed = Math.Abs(Left - bounds.Left) > 1.0
+                || Math.Abs(Top - bounds.Top) > 1.0
+                || Math.Abs(Width - bounds.Width) > 1.0
+                || Math.Abs(Height - bounds.Height) > 1.0;
+
+            if (changed)
+            {
+                Left = bounds.Left;
+                Top = bounds.Top;
+                Width = bounds.Width;
+                Height = bounds.Height;
+
+                if (IsLoaded)
+                {
+                    SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+                    PositionControlsCardInsideViewport();
+                    PositionGamePillInsideViewport();
+                }
+            }
+        }
+        catch
+        {
+            Left = 0;
+            Top = 0;
+            Width = SystemParameters.PrimaryScreenWidth;
+            Height = SystemParameters.PrimaryScreenHeight;
+        }
+    }
+
+    private double GetCanvasWidth() =>
+        OverlayCanvas.ActualWidth > 320 ? OverlayCanvas.ActualWidth : (Width > 320 ? Width : SystemParameters.PrimaryScreenWidth);
+
+    private double GetCanvasHeight() =>
+        OverlayCanvas.ActualHeight > 240 ? OverlayCanvas.ActualHeight : (Height > 240 ? Height : SystemParameters.PrimaryScreenHeight);
+
+    private double LogicalToCanvasX(int logicalX) =>
+        logicalX * (GetCanvasWidth() / OverlayWidgetCatalog.LogicalCanvasWidth);
+
+    private double LogicalToCanvasY(int logicalY) =>
+        logicalY * (GetCanvasHeight() / OverlayWidgetCatalog.LogicalCanvasHeight);
+
+    private int CanvasToLogicalX(double canvasX) =>
+        Math.Clamp((int)Math.Round(canvasX * (OverlayWidgetCatalog.LogicalCanvasWidth / Math.Max(320.0, GetCanvasWidth()))), 0, 1920);
+
+    private int CanvasToLogicalY(double canvasY) =>
+        Math.Clamp((int)Math.Round(canvasY * (OverlayWidgetCatalog.LogicalCanvasHeight / Math.Max(240.0, GetCanvasHeight()))), 0, 1080);
+
+    // ==================== GLOBAL HOTKEYS ====================
+
+    private void RegisterGlobalHotkeysFromSettings(string? editHotkey, string? toggleHotkey, string? controlsHotkey)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        string normalizedEdit = (editHotkey ?? "Ctrl+Shift+L").Trim();
+        string normalizedToggle = (toggleHotkey ?? "Ctrl+Shift+O").Trim();
+        string normalizedControls = string.IsNullOrWhiteSpace(controlsHotkey) ? "Alt+E" : controlsHotkey.Trim();
+
+        if (_hotkeyRegistration is null
+            || !string.Equals(_registeredEditHotkeySetting, normalizedEdit, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(_registeredToggleHotkeySetting, normalizedToggle, StringComparison.OrdinalIgnoreCase))
+        {
+            _hotkeyRegistration?.Dispose();
+            _hotkeyRegistration = Win32Interop.RegisterGlobalHotkeys(
+                this,
+                ToggleClickThroughFromHotkey,
+                ToggleVisibilityFromHotkey,
+                preferredLockHotkey: normalizedEdit,
+                preferredVisibilityHotkey: normalizedToggle);
+
+            _registeredEditHotkeySetting = normalizedEdit;
+            _registeredToggleHotkeySetting = normalizedToggle;
+        }
+
+        if (!string.Equals(_registeredControlsHotkey, normalizedControls, StringComparison.OrdinalIgnoreCase)
+            || (!_altERegistered && !_customControlsHotkeyRegistered))
+        {
+            RegisterControlsHotkeys(normalizedControls);
+        }
+
+        string lockPart = _hotkeyRegistration?.RegisteredLockHotkeys ?? "Ctrl+Shift+L";
+        ActiveLockHotkeyLabel = _altERegistered ? $"Alt+E / {lockPart}" : lockPart;
+        ActiveVisibilityHotkeyLabel = _hotkeyRegistration?.RegisteredVisibilityHotkeys ?? "Ctrl+Shift+O";
+        UpdateTrayMenuLabels();
+    }
+
+    private void RegisterControlsHotkeys(string controlsHotkey)
+    {
+        UnregisterControlsHotkeys();
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _registeredControlsHotkey = controlsHotkey;
+        _altERegistered = Win32Interop.RegisterHotKey(
+            hwnd,
+            HotkeyIdControlsAltE,
+            Win32Interop.MOD_ALT | Win32Interop.MOD_NOREPEAT,
+            Win32Interop.VK_E);
+
+        if (!string.Equals(controlsHotkey, "Alt+E", StringComparison.OrdinalIgnoreCase)
+            && Win32Interop.TryParseHotkey(controlsHotkey, out var chord))
+        {
+            _customControlsHotkeyRegistered = Win32Interop.RegisterHotKey(
+                hwnd,
+                HotkeyIdControlsCustom,
+                chord.Modifiers | Win32Interop.MOD_NOREPEAT,
+                chord.VirtualKey);
+        }
+    }
+
+    private void UnregisterControlsHotkeys()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            if (_altERegistered)
+            {
+                Win32Interop.UnregisterHotKey(hwnd, HotkeyIdControlsAltE);
+            }
+
+            if (_customControlsHotkeyRegistered)
+            {
+                Win32Interop.UnregisterHotKey(hwnd, HotkeyIdControlsCustom);
+            }
+        }
+
+        _altERegistered = false;
+        _customControlsHotkeyRegistered = false;
+    }
+
+    private IntPtr ControlsHotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_HOTKEY)
+        {
+            int id = wParam.ToInt32();
+            if (id == HotkeyIdControlsAltE || id == HotkeyIdControlsCustom)
+            {
+                Dispatcher.BeginInvoke(ToggleControlsFromHotkeyOrPill);
+                handled = true;
+            }
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && !_isClickThrough)
+        {
+            if (_inlineWidgetPopover is not null)
+            {
+                CloseInlineWidgetPopover();
+                e.Handled = true;
+                return;
+            }
+
+            SetClickThroughAndPersist(true, openDrawerOnUnlock: false);
+            e.Handled = true;
+        }
+    }
+
+    private void EditBackdropLayer_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_inlineWidgetPopover is not null)
+        {
+            CloseInlineWidgetPopover();
+            e.Handled = true;
+        }
+    }
+
+    // ==================== FLOATING "Alt+E" GAME PILL WINDOW ====================
+
+    private void EnsureGamePillWindow()
+    {
+        if (_isClosed || _gamePillWindow is not null)
+        {
+            return;
+        }
+
+        _gamePillDot = new Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            Fill = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            Margin = new Thickness(0, 0, 5, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        _gamePillLabel = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(_settings.Overlay?.HotkeyControls) ? "Alt+E" : _settings.Overlay.HotkeyControls,
+            Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 10.5,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var stack = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        stack.Children.Add(_gamePillDot);
+        stack.Children.Add(_gamePillLabel);
+
+        _gamePillBorder = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xDC, 0x0A, 0x0E, 0x19)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xB0, 0x38, 0xBD, 0xF8)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(10, 4, 10, 4),
+            Cursor = Cursors.Hand,
+            Child = stack,
+            ToolTip = "AetherLog Overlay Controls (Alt+E) — Click to toggle Edit Mode, drag to move"
+        };
+
+        _gamePillWindow = new Window
+        {
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+            Topmost = true,
+            ShowInTaskbar = false,
+            ResizeMode = ResizeMode.NoResize,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            Content = _gamePillBorder,
+            Owner = this,
+            Left = Left + Math.Max(40, Width - 104),
+            Top = Top + 74
+        };
+
+        _gamePillWindow.SourceInitialized += (_, _) =>
+        {
+            var pillHwnd = new WindowInteropHelper(_gamePillWindow).Handle;
+            Win32Interop.SetNonActivatingToolWindow(pillHwnd);
+        };
+
+        _gamePillBorder.MouseLeftButtonDown += (_, e) =>
+        {
+            _pillDragging = true;
+            _pillMoved = false;
+            _pillMouseStartScreen = _gamePillWindow.PointToScreen(e.GetPosition(_gamePillWindow));
+            _pillWindowStartPos = new Point(_gamePillWindow.Left, _gamePillWindow.Top);
+            _gamePillBorder.CaptureMouse();
+            e.Handled = true;
+        };
+
+        _gamePillBorder.MouseMove += (_, e) =>
+        {
+            if (!_pillDragging || e.LeftButton != MouseButtonState.Pressed)
+            {
+                return;
+            }
+
+            var currentScreen = _gamePillWindow.PointToScreen(e.GetPosition(_gamePillWindow));
+            var dpi = VisualTreeHelper.GetDpi(_gamePillWindow);
+            double dx = (currentScreen.X - _pillMouseStartScreen.X) / (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0);
+            double dy = (currentScreen.Y - _pillMouseStartScreen.Y) / (dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0);
+
+            if (Math.Abs(dx) > 5 || Math.Abs(dy) > 5)
+            {
+                _pillMoved = true;
+            }
+
+            if (_pillMoved)
+            {
+                double pillW = _gamePillWindow.ActualWidth > 20 ? _gamePillWindow.ActualWidth : 78;
+                double pillH = _gamePillWindow.ActualHeight > 16 ? _gamePillWindow.ActualHeight : 28;
+                double hostW = GetCanvasWidth();
+                double hostH = GetCanvasHeight();
+                double vMinX = SystemParameters.VirtualScreenLeft + 4;
+                double vMaxX = SystemParameters.VirtualScreenLeft + Math.Max(4, SystemParameters.VirtualScreenWidth - pillW - 4);
+                double vMinY = SystemParameters.VirtualScreenTop + 4;
+                double vMaxY = SystemParameters.VirtualScreenTop + Math.Max(4, SystemParameters.VirtualScreenHeight - pillH - 4);
+                double minX = Math.Clamp(Left + 4, vMinX, vMaxX);
+                double maxX = Math.Clamp(Left + Math.Max(4, hostW - pillW - 4), minX, vMaxX);
+                double minY = Math.Clamp(Top + 4, vMinY, vMaxY);
+                double maxY = Math.Clamp(Top + Math.Max(4, hostH - pillH - 4), minY, vMaxY);
+                _gamePillWindow.Left = Math.Clamp(_pillWindowStartPos.X + dx, minX, maxX);
+                _gamePillWindow.Top = Math.Clamp(_pillWindowStartPos.Y + dy, minY, maxY);
+            }
+        };
+
+        _gamePillBorder.LostMouseCapture += (_, _) =>
+        {
+            _pillDragging = false;
+        };
+
+        _gamePillBorder.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!_pillDragging)
+            {
+                return;
+            }
+
+            _pillDragging = false;
+            _gamePillBorder.ReleaseMouseCapture();
+
+            if (!_pillMoved)
+            {
+                ToggleControlsFromHotkeyOrPill();
+            }
+
+            e.Handled = true;
+        };
+    }
+
+    private void PositionGamePillInsideViewport()
+    {
+        if (_gamePillWindow is null)
+        {
+            return;
+        }
+
+        double pillW = _gamePillWindow.ActualWidth > 20 ? _gamePillWindow.ActualWidth : 78;
+        double pillH = _gamePillWindow.ActualHeight > 16 ? _gamePillWindow.ActualHeight : 28;
+        double hostW = GetCanvasWidth();
+        double hostH = GetCanvasHeight();
+
+        double vMinX = SystemParameters.VirtualScreenLeft + 4;
+        double vMaxX = SystemParameters.VirtualScreenLeft + Math.Max(4, SystemParameters.VirtualScreenWidth - pillW - 4);
+        double vMinY = SystemParameters.VirtualScreenTop + 4;
+        double vMaxY = SystemParameters.VirtualScreenTop + Math.Max(4, SystemParameters.VirtualScreenHeight - pillH - 4);
+
+        double minX = Math.Clamp(Left + 4, vMinX, vMaxX);
+        double maxX = Math.Clamp(Left + Math.Max(4, hostW - pillW - 4), minX, vMaxX);
+        double minY = Math.Clamp(Top + 4, vMinY, vMaxY);
+        double maxY = Math.Clamp(Top + Math.Max(4, hostH - pillH - 4), minY, vMaxY);
+
+        if (_gamePillWindow.Left < minX || _gamePillWindow.Left > maxX)
+        {
+            _gamePillWindow.Left = Math.Clamp(Left + hostW - pillW - 24, minX, maxX);
+        }
+
+        if (_gamePillWindow.Top < minY || _gamePillWindow.Top > maxY)
+        {
+            _gamePillWindow.Top = Math.Clamp(Top + 74, minY, maxY);
+        }
+    }
+
+    private void UpdateGamePillVisibility()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        bool suppressForMinimizedGame = _isClickThrough
+            && _gameStateDetector.IsAion2Minimized
+            && !string.Equals(_settings.Overlay?.AutoHideMode, "off", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(_latestSnapshot.Mode, "simulator", StringComparison.OrdinalIgnoreCase);
+
+        bool shouldShow = (_settings.Overlay?.Enabled ?? true)
+            && (_settings.Overlay?.ShowGameButton ?? true)
+            && Visibility == Visibility.Visible
+            && IsLoaded
+            && !suppressForMinimizedGame;
+
+        if (shouldShow)
+        {
+            EnsureGamePillWindow();
+            if (_gamePillWindow is not null)
+            {
+                if (_gamePillLabel is not null)
+                {
+                    string pillText = string.IsNullOrWhiteSpace(_settings.Overlay?.HotkeyControls)
+                        ? "Alt+E"
+                        : _settings.Overlay.HotkeyControls;
+                    if (!string.Equals(_gamePillLabel.Text, pillText, StringComparison.Ordinal))
+                    {
+                        _gamePillLabel.Text = pillText;
+                    }
+                }
+
+                if (_gamePillBorder is not null)
+                {
+                    var pillBorderBrush = GetFrozenBrush(_isSettingsDrawerOpen
+                        ? Color.FromRgb(0x4A, 0xDE, 0x80)
+                        : Color.FromArgb(0xB8, 0x38, 0xBD, 0xF8));
+                    if (!ReferenceEquals(_gamePillBorder.BorderBrush, pillBorderBrush))
+                    {
+                        _gamePillBorder.BorderBrush = pillBorderBrush;
+                    }
+                }
+
+                if (_gamePillDot is not null)
+                {
+                    var pillDotBrush = GetFrozenBrush(_isSettingsDrawerOpen
+                        ? Color.FromRgb(0x4A, 0xDE, 0x80)
+                        : Color.FromRgb(0x38, 0xBD, 0xF8));
+                    if (!ReferenceEquals(_gamePillDot.Fill, pillDotBrush))
+                    {
+                        _gamePillDot.Fill = pillDotBrush;
+                    }
+                }
+
+                PositionGamePillInsideViewport();
+                if (!_gamePillWindow.IsVisible)
+                {
+                    _gamePillWindow.Show();
+                }
+
+                bool desiredPillTopmost = _settings.Overlay?.AlwaysOnTop ?? true;
+                if (_gamePillWindow.Topmost != desiredPillTopmost)
+                {
+                    _gamePillWindow.Topmost = desiredPillTopmost;
+                }
+            }
+        }
+        else
+        {
+            HideGamePill();
+        }
+    }
+
+    private void HideGamePill()
+    {
+        if (_gamePillWindow is not null && _gamePillWindow.IsVisible)
+        {
+            _gamePillWindow.Hide();
+        }
+    }
+
+    private void CloseGamePillWindow()
+    {
+        if (_gamePillWindow is not null)
+        {
+            try { _gamePillWindow.Close(); } catch { }
+            _gamePillWindow = null;
+            _gamePillBorder = null;
+            _gamePillDot = null;
+            _gamePillLabel = null;
+            _lastAppliedPillOpacity = double.NaN;
+        }
+    }
+
+    // ==================== STANDALONE TRAY ICON ====================
+
+    private void InitializeStandaloneTrayIcon()
+    {
+        if (_trayIcon is not null)
+        {
+            return;
+        }
+
+        var menu = new WinForms.ContextMenuStrip();
+        var controlsItem = new WinForms.ToolStripMenuItem("Overlay Controls (Alt+E)", null, (_, _) => ToggleControlsDrawerExternal());
+        _trayLockItem = new WinForms.ToolStripMenuItem("Overlay sperren", null, (_, _) => SetClickThroughExternal(!_isClickThrough));
+        _trayVisibilityItem = new WinForms.ToolStripMenuItem("Overlay ausblenden", null, (_, _) => ToggleVisibilityExternal());
+        var resetPosItem = new WinForms.ToolStripMenuItem("Position zurücksetzen", null, (_, _) => ResetPositionExternal());
+        var exitItem = new WinForms.ToolStripMenuItem("Beenden", null, (_, _) => Dispatcher.BeginInvoke(Close));
+
+        menu.Items.Add(controlsItem);
+        menu.Items.Add(_trayLockItem);
+        menu.Items.Add(_trayVisibilityItem);
+        menu.Items.Add(resetPosItem);
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        menu.Items.Add(exitItem);
+
+        (_trayBadgeIcon, _trayBadgeIconHandle) = CreateBadgeTrayIcon();
+
+        _trayIcon = new WinForms.NotifyIcon
+        {
+            Icon = _trayBadgeIcon,
+            Text = "AetherLog v7.9 HUD (Alt+E für Controls)",
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.BeginInvoke(ToggleControlsFromHotkeyOrPill);
+        UpdateTrayMenuLabels();
+    }
+
+    private void UpdateTrayMenuLabels()
+    {
+        if (_trayIcon is null)
+        {
+            return;
+        }
+
+        if (_trayLockItem is not null)
+        {
+            _trayLockItem.Text = _isClickThrough
+                ? $"Overlay entsperren ({ActiveLockHotkeyLabel})"
+                : $"Overlay sperren ({ActiveLockHotkeyLabel})";
+            _trayLockItem.Checked = _isClickThrough;
+        }
+
+        if (_trayVisibilityItem is not null)
+        {
+            _trayVisibilityItem.Text = Visibility == Visibility.Visible
+                ? $"Overlay ausblenden ({ActiveVisibilityHotkeyLabel})"
+                : $"Overlay anzeigen ({ActiveVisibilityHotkeyLabel})";
+        }
+    }
+
+    private void DisposeStandaloneTrayIcon()
+    {
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.ContextMenuStrip?.Dispose();
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+
+        _trayLockItem = null;
+        _trayVisibilityItem = null;
+
+        if (_trayBadgeIcon is not null)
+        {
+            _trayBadgeIcon.Dispose();
+            _trayBadgeIcon = null;
+        }
+
+        if (_trayBadgeIconHandle != IntPtr.Zero)
+        {
+            Win32Interop.DestroyIcon(_trayBadgeIconHandle);
+            _trayBadgeIconHandle = IntPtr.Zero;
+        }
+    }
+
+    private static (Drawing.Icon Icon, IntPtr Handle) CreateBadgeTrayIcon()
+    {
+        using var bmp = new Drawing.Bitmap(32, 32);
+        using (var g = Drawing.Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(Drawing.Color.Transparent);
+
+            using var bgBrush = new Drawing2D.LinearGradientBrush(
+                new Drawing.Rectangle(1, 1, 30, 30),
+                Drawing.Color.FromArgb(255, 12, 22, 44),
+                Drawing.Color.FromArgb(255, 14, 165, 233),
+                45f);
+            using var borderPen = new Drawing.Pen(Drawing.Color.FromArgb(255, 125, 211, 252), 2f);
+
+            g.FillEllipse(bgBrush, 1, 1, 29, 29);
+            g.DrawEllipse(borderPen, 1.5f, 1.5f, 28f, 28f);
+
+            using var font = new Drawing.Font("Segoe UI", 11.5f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
+            using var textBrush = new Drawing.SolidBrush(Drawing.Color.White);
+            using var sf = new Drawing.StringFormat
+            {
+                Alignment = Drawing.StringAlignment.Center,
+                LineAlignment = Drawing.StringAlignment.Center
+            };
+            g.DrawString("A2", font, textBrush, new Drawing.RectangleF(0, 1, 32, 31), sf);
+        }
+
+        IntPtr hIcon = bmp.GetHicon();
+        var icon = Drawing.Icon.FromHandle(hIcon);
+        return (icon, hIcon);
+    }
+
+    // ==================== GAME UI AUTO-HIDE / AUTO-FADE ====================
+
+    private void OnGameUiStateChanged(GameUiState state)
+    {
+        _currentGameUiState = state;
+        UpdateGameStatePill(state);
+        UpdateAutoHideVisualState(animate: true);
+    }
+
+    private void UpdateGameStatePill(GameUiState state)
+    {
+        switch (state)
+        {
+            case GameUiState.InGameCombat:
+                GameStatePillText.Text = "COMBAT";
+                GameStatePillText.Foreground = GetFrozenBrush(Color.FromRgb(0x4A, 0xDE, 0x80));
+                GameStatePill.Background = GetFrozenBrush(Color.FromArgb(0x22, 0x4A, 0xDE, 0x80));
+                GameStatePill.BorderBrush = GetFrozenBrush(Color.FromArgb(0x55, 0x4A, 0xDE, 0x80));
+                break;
+            case GameUiState.InGameMenuOrInventory:
+                GameStatePillText.Text = "MENU/INV";
+                GameStatePillText.Foreground = GetFrozenBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+                GameStatePill.Background = GetFrozenBrush(Color.FromArgb(0x24, 0xF5, 0x9E, 0x0B));
+                GameStatePill.BorderBrush = GetFrozenBrush(Color.FromArgb(0x55, 0xF5, 0x9E, 0x0B));
+                break;
+            default:
+                bool gameRunning = _gameStateDetector.IsAion2Running;
+                GameStatePillText.Text = gameRunning ? (_gameStateDetector.IsAion2Minimized ? "MINIMIZED" : "AION2 BG") : "PREVIEW";
+                GameStatePillText.Foreground = GetFrozenBrush(Color.FromRgb(0x7D, 0xD3, 0xFC));
+                GameStatePill.Background = GetFrozenBrush(Color.FromArgb(0x1E, 0x38, 0xBD, 0xF8));
+                GameStatePill.BorderBrush = GetFrozenBrush(Color.FromArgb(0x44, 0x38, 0xBD, 0xF8));
+                break;
+        }
+    }
+
+    private void UpdateAutoHideVisualState(bool animate)
+    {
+        if (!_initialRenderReady)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        if (!ov.Enabled || Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        double configuredOpacity = Math.Clamp(ov.Opacity, 0.25, 1.0);
+        string autoHideMode = (ov.AutoHideMode ?? "fade").Trim().ToLowerInvariant();
+
+        bool isEditMode = !_isClickThrough;
+        bool isSimulator = string.Equals(_latestSnapshot.Mode, "simulator", StringComparison.OrdinalIgnoreCase);
+
+        bool ownProcessFocused = _gameStateDetector.IsOwnProcessFocused || IsOwnProcessInForeground();
+        bool menuOpen = _currentGameUiState == GameUiState.InGameMenuOrInventory;
+        bool gameMinimized = _gameStateDetector.IsAion2Minimized;
+        bool gameBg = _gameStateDetector.IsAion2Running
+            && _currentGameUiState == GameUiState.NotFocused
+            && !ownProcessFocused;
+
+        bool shouldSuppress = false;
+        bool shouldFullHide = false;
+
+        if (!isEditMode && !isSimulator && autoHideMode != "off")
+        {
+            if (autoHideMode == "minimized")
+            {
+                shouldSuppress = gameMinimized;
+                shouldFullHide = gameMinimized;
+            }
+            else
+            {
+                shouldSuppress = gameMinimized || menuOpen || gameBg;
+                shouldFullHide = shouldSuppress && (autoHideMode == "hide" || gameMinimized);
+            }
+        }
+
+        Visibility targetVis;
+        double targetOpacity;
+        double targetPillOpacity;
+        bool hidePill = false;
+
+        if (shouldFullHide)
+        {
+            targetVis = Visibility.Hidden;
+            targetOpacity = 0.0;
+            hidePill = gameMinimized;
+            targetPillOpacity = 0.30;
+        }
+        else if (shouldSuppress)
+        {
+            targetVis = Visibility.Visible;
+            targetOpacity = Math.Clamp(ov.MenuFadeOpacity, 0.05, Math.Min(0.65, configuredOpacity));
+            targetPillOpacity = Math.Max(0.40, targetOpacity);
+        }
+        else
+        {
+            targetVis = Visibility.Visible;
+            targetOpacity = 1.0;
+            targetPillOpacity = 0.96;
+        }
+
+        bool wasHidden = OverlayCanvas.Visibility != Visibility.Visible
+            || (_lastAppliedCanvasVisibility.HasValue && _lastAppliedCanvasVisibility.Value != Visibility.Visible);
+        bool visChanged = !_lastAppliedCanvasVisibility.HasValue
+            || _lastAppliedCanvasVisibility.Value != targetVis
+            || OverlayCanvas.Visibility != targetVis;
+        bool opacityChanged = double.IsNaN(_lastAppliedCanvasOpacity)
+            || Math.Abs(_lastAppliedCanvasOpacity - targetOpacity) >= 0.01;
+
+        if (visChanged)
+        {
+            OverlayCanvas.Visibility = targetVis;
+            _lastAppliedCanvasVisibility = targetVis;
+        }
+
+        if (opacityChanged)
+        {
+            _lastAppliedCanvasOpacity = targetOpacity;
+            if (targetVis == Visibility.Hidden || !animate)
+            {
+                OverlayCanvas.BeginAnimation(UIElement.OpacityProperty, null);
+                OverlayCanvas.Opacity = targetOpacity;
+            }
+            else
+            {
+                var anim = new DoubleAnimation
+                {
+                    To = targetOpacity,
+                    Duration = TimeSpan.FromMilliseconds(shouldSuppress ? 180 : 150),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                OverlayCanvas.BeginAnimation(UIElement.OpacityProperty, anim);
+            }
+        }
+
+        if (hidePill)
+        {
+            HideGamePill();
+        }
+        else
+        {
+            if (!shouldSuppress)
+            {
+                UpdateGamePillVisibility();
+            }
+
+            if (_gamePillWindow is not null)
+            {
+                if (double.IsNaN(_lastAppliedPillOpacity)
+                    || Math.Abs(_lastAppliedPillOpacity - targetPillOpacity) >= 0.01
+                    || Math.Abs(_gamePillWindow.Opacity - targetPillOpacity) >= 0.01)
+                {
+                    _gamePillWindow.Opacity = targetPillOpacity;
+                    _lastAppliedPillOpacity = targetPillOpacity;
+                }
+            }
+        }
+
+        if (wasHidden && targetVis == Visibility.Visible)
+        {
+            RenderAllEnabledWidgets();
+        }
+    }
+
+    // ==================== FLOATING DRAGGABLE & COLLAPSIBLE CONTROLS CARD (Alt+E) ====================
+
+    private void PositionControlsCardInsideViewport()
+    {
+        double canvasW = GetCanvasWidth();
+        double canvasH = GetCanvasHeight();
+
+        // Keep card + scrollable body dynamically bounded inside high-DPI / small windowed game viewports
+        double dynamicMaxH = Math.Max(180, Math.Min(520, canvasH - 16));
+        ControlsDrawerBorder.MaxHeight = dynamicMaxH;
+        ControlsScrollBody.MaxHeight = Math.Max(72, dynamicMaxH - 112);
+
+        double cardW = ControlsDrawerBorder.ActualWidth > 100 ? ControlsDrawerBorder.ActualWidth : ControlsDrawerBorder.Width;
+        if (double.IsNaN(cardW) || cardW < 100) cardW = 264;
+        double cardH = _isControlsCollapsed
+            ? 36
+            : (ControlsDrawerBorder.ActualHeight > 36 ? Math.Min(ControlsDrawerBorder.ActualHeight, dynamicMaxH) : Math.Min(480, dynamicMaxH));
+
+        double maxLeft = Math.Max(4, canvasW - cardW - 4);
+        double maxTop = Math.Max(4, canvasH - cardH - 4);
+
+        if (!_controlsMenuHasCustomPos)
+        {
+            Canvas.SetLeft(ControlsDrawerBorder, Math.Clamp(canvasW - cardW - 16, 4, maxLeft));
+            Canvas.SetTop(ControlsDrawerBorder, Math.Clamp(56, 4, maxTop));
+        }
+        else
+        {
+            double curLeft = Canvas.GetLeft(ControlsDrawerBorder);
+            double curTop = Canvas.GetTop(ControlsDrawerBorder);
+            if (double.IsNaN(curLeft)) curLeft = canvasW - cardW - 16;
+            if (double.IsNaN(curTop)) curTop = 56;
+            Canvas.SetLeft(ControlsDrawerBorder, Math.Clamp(curLeft, 4, maxLeft));
+            Canvas.SetTop(ControlsDrawerBorder, Math.Clamp(curTop, 4, maxTop));
+        }
+
+        Panel.SetZIndex(ControlsDrawerBorder, 100000);
+    }
+
+    private void ControlsDragThumb_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        _isDraggingControlsMenu = true;
+        _controlsDragStartCanvasPt = Mouse.GetPosition(OverlayCanvas);
+        double curLeft = Canvas.GetLeft(ControlsDrawerBorder);
+        double curTop = Canvas.GetTop(ControlsDrawerBorder);
+        _controlsDragStartLeft = double.IsNaN(curLeft) ? Math.Max(4, GetCanvasWidth() - 280) : curLeft;
+        _controlsDragStartTop = double.IsNaN(curTop) ? 56 : curTop;
+        Panel.SetZIndex(ControlsDrawerBorder, 100000);
+    }
+
+    private void ControlsDragThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (!_isDraggingControlsMenu)
+        {
+            return;
+        }
+
+        var curPt = Mouse.GetPosition(OverlayCanvas);
+        double cardW = ControlsDrawerBorder.ActualWidth > 100 ? ControlsDrawerBorder.ActualWidth : 264;
+        double cardH = ControlsDrawerBorder.ActualHeight > 30 ? ControlsDrawerBorder.ActualHeight : (_isControlsCollapsed ? 36 : 480);
+
+        double maxLeft = Math.Max(4, GetCanvasWidth() - cardW - 4);
+        double maxTop = Math.Max(4, GetCanvasHeight() - cardH - 4);
+
+        double nextLeft = Math.Clamp(_controlsDragStartLeft + (curPt.X - _controlsDragStartCanvasPt.X), 4, maxLeft);
+        double nextTop = Math.Clamp(_controlsDragStartTop + (curPt.Y - _controlsDragStartCanvasPt.Y), 4, maxTop);
+
+        Canvas.SetLeft(ControlsDrawerBorder, nextLeft);
+        Canvas.SetTop(ControlsDrawerBorder, nextTop);
+        _controlsMenuHasCustomPos = true;
+    }
+
+    private void ControlsDragThumb_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        _isDraggingControlsMenu = false;
+    }
+
+    private void ControlsCollapseButton_Click(object sender, RoutedEventArgs e)
+    {
+        _isControlsCollapsed = !_isControlsCollapsed;
+        ApplyControlsCollapsedState();
+    }
+
+    private void ApplyControlsCollapsedState()
+    {
+        var bodyVis = _isControlsCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        ControlsTabStrip.Visibility = bodyVis;
+        ControlsScrollBody.Visibility = bodyVis;
+        ControlsFooterBorder.Visibility = bodyVis;
+        ControlsHeaderBorder.BorderThickness = _isControlsCollapsed ? new Thickness(0) : new Thickness(0, 0, 0, 1);
+        ControlsHeaderBorder.CornerRadius = _isControlsCollapsed ? new CornerRadius(12) : new CornerRadius(12, 12, 0, 0);
+        ControlsCollapseButton.Content = _isControlsCollapsed ? "▸" : "▾";
+        ControlsCollapseButton.ToolTip = _isControlsCollapsed ? "Expand Overlay Controls" : "Collapse to 264×36 bar";
+
+        if (!_isControlsCollapsed)
+        {
+            ControlsDrawerBorder.UpdateLayout();
+            PositionControlsCardInsideViewport();
+            Dispatcher.BeginInvoke(PositionControlsCardInsideViewport, DispatcherPriority.Render);
+        }
+    }
+
+    private void ControlsTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tab)
+        {
+            SetActiveControlsTab(tab);
+        }
+    }
+
+    private void SetActiveControlsTab(string tab)
+    {
+        _activeControlsTab = string.Equals(tab, "global", StringComparison.OrdinalIgnoreCase) ? "global" : "widgets";
+        bool isWidgets = _activeControlsTab == "widgets";
+        WidgetsTabContent.Visibility = isWidgets ? Visibility.Visible : Visibility.Collapsed;
+        GlobalTabContent.Visibility = isWidgets ? Visibility.Collapsed : Visibility.Visible;
+
+        StyleControlsTabButton(TabWidgetsBtn, isWidgets);
+        StyleControlsTabButton(TabGlobalBtn, !isWidgets);
+        ControlsScrollBody.ScrollToTop();
+    }
+
+    private static void StyleControlsTabButton(Button btn, bool active)
+    {
+        btn.Background = new SolidColorBrush(active
+            ? Color.FromArgb(0x36, 0x0E, 0xA5, 0xE9)
+            : Color.FromArgb(0x12, 0x94, 0xA3, 0xB8));
+        btn.BorderBrush = new SolidColorBrush(active
+            ? Color.FromArgb(0xBB, 0x38, 0xBD, 0xF8)
+            : Color.FromArgb(0x1E, 0x94, 0xA3, 0xB8));
+        btn.Foreground = new SolidColorBrush(active
+            ? Color.FromRgb(0xF8, 0xFA, 0xFC)
+            : Color.FromRgb(0x94, 0xA3, 0xB8));
+    }
+
+    // ==================== CLEAN 35-WIDGET RESPONSIVE BOX HOST ENGINE (ZERO SCALETRANSFORM SHRINKING!) ====================
+
+    private static Thickness GetResponsiveCardPadding(int width, int height)
+    {
+        if (height < 56) return new Thickness(6, 3, 6, 3);
+        if (width < 260) return new Thickness(6, 5, 6, 5);
+        return new Thickness(9, 7, 9, 7);
+    }
+
+    private WidgetHost GetOrCreateWidgetHost(WidgetDefinition def)
+    {
+        if (_widgetHosts.TryGetValue(def.Id, out var existing))
+        {
+            return existing;
+        }
+
+        var bodyHost = new Grid { ClipToBounds = true };
+        // True responsive box: Width = widget.W, Height = widget.H (text stays crisp & readable!)
+        // Zero DropShadowEffect on fullscreen layered HWND -> zero software shader flicker/lag!
+        var cardSurface = new Border
+        {
+            Width = def.DefaultW,
+            Height = def.DefaultH,
+            Background = GetFrozenBrush(Color.FromArgb(0xE6, 0x0B, 0x0F, 0x1A)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0x88, 0x38, 0xBD, 0xF8)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = GetResponsiveCardPadding(def.DefaultW, def.DefaultH),
+            ClipToBounds = true,
+            Child = bodyHost
+        };
+
+        // Edit-Mode Highlight Frame + 3 decorative QuestLog blue L-bracket corner accents
+        var editHighlight = new Border
+        {
+            IsHitTestVisible = false,
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0xAA, 0x38, 0xBD, 0xF8)),
+            BorderThickness = new Thickness(1.2),
+            CornerRadius = new CornerRadius(8),
+            Background = GetFrozenBrush(Color.FromArgb(0x0D, 0x38, 0xBD, 0xF8))
+        };
+
+        var cornerTicks = BuildDecorativeCornerBrackets();
+
+        // Dedicated full-body transparent WPF Thumb for DPI-safe, capture-safe 60fps dragging!
+        var dragThumb = new Thumb
+        {
+            Style = (Style)FindResource("WidgetDragThumbStyle"),
+            Tag = def.Id,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        dragThumb.DragStarted += WidgetDragThumb_DragStarted;
+        dragThumb.DragDelta += WidgetDragThumb_DragDelta;
+        dragThumb.DragCompleted += WidgetDragThumb_DragCompleted;
+
+        // Floating Edit-Mode Title Pill
+        var titleDock = new DockPanel();
+        var hideBtn = new Button
+        {
+            Style = (Style)FindResource("CloseButtonStyle"),
+            Content = "×",
+            Width = 16,
+            Height = 16,
+            FontSize = 11,
+            Padding = new Thickness(0, -2, 0, 0),
+            Tag = def.Id,
+            ToolTip = $"Hide {def.Label}"
+        };
+        hideBtn.Click += QuickHideWidgetButton_Click;
+        DockPanel.SetDock(hideBtn, Dock.Right);
+        titleDock.Children.Add(hideBtn);
+
+        // Direct per-widget Gear (⚙) settings button — configure every widget right on its window!
+        var gearBtn = new Button
+        {
+            Style = (Style)FindResource("IconButtonStyle"),
+            Content = "⚙",
+            Width = 18,
+            Height = 16,
+            FontSize = 10,
+            Padding = new Thickness(0, -1, 0, 0),
+            Margin = new Thickness(2, 0, 2, 0),
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+            Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFB, 0xBF, 0x24)),
+            Tag = def.Id,
+            ToolTip = $"Configure {def.Label} directly (Font, Opacity, Options)"
+        };
+        gearBtn.Click += QuickGearWidgetButton_Click;
+        DockPanel.SetDock(gearBtn, Dock.Right);
+        titleDock.Children.Add(gearBtn);
+
+        var sizeBadgeText = new TextBlock
+        {
+            Text = $"{def.DefaultW}×{def.DefaultH}",
+            Foreground = new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 8,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 5, 0)
+        };
+        DockPanel.SetDock(sizeBadgeText, Dock.Right);
+        titleDock.Children.Add(sizeBadgeText);
+
+        titleDock.Children.Add(new TextBlock
+        {
+            Text = def.Label.ToUpperInvariant(),
+            Foreground = new SolidColorBrush(Color.FromRgb(0xE0, 0xF2, 0xFE)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 8.5,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 4, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        var editTitleBar = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(4, -20, 4, 0),
+            Background = new SolidColorBrush(Color.FromArgb(0xF0, 0x0B, 0x15, 0x28)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0x38, 0xBD, 0xF8)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5, 5, 0, 0),
+            Padding = new Thickness(4, 1, 2, 1),
+            Child = titleDock
+        };
+
+        // Dedicated Blue L-Bracket Corner Resize Thumb — resizes W × H directly without shrinking text!
+        var resizeThumb = new Thumb
+        {
+            Style = (Style)FindResource("QuestLogCornerResizeThumbStyle"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -4, -4),
+            Tag = def.Id,
+            ToolTip = "Drag blue corner bracket to resize widget box (text stays readable)"
+        };
+        resizeThumb.DragStarted += WidgetResizeThumb_DragStarted;
+        resizeThumb.DragDelta += WidgetResizeThumb_DragDelta;
+        resizeThumb.DragCompleted += WidgetResizeThumb_DragCompleted;
+
+        // Edit chrome layer sits on top of cardSurface and is completely Collapsed in Play Mode!
+        // Explicit Z-index ensures EditTitleBar (⚙ / ×) and ResizeThumb always beat DragThumb hit-testing!
+        Panel.SetZIndex(editHighlight, 1);
+        Panel.SetZIndex(cornerTicks, 2);
+        Panel.SetZIndex(dragThumb, 10);
+        Panel.SetZIndex(resizeThumb, 20);
+        Panel.SetZIndex(editTitleBar, 30);
+
+        var editChromeLayer = new Grid
+        {
+            Visibility = Visibility.Collapsed,
+            ClipToBounds = false
+        };
+        editChromeLayer.Children.Add(editHighlight);
+        editChromeLayer.Children.Add(cornerTicks);
+        editChromeLayer.Children.Add(dragThumb);
+        editChromeLayer.Children.Add(resizeThumb);
+        editChromeLayer.Children.Add(editTitleBar);
+
+        var outerContainer = new Grid
+        {
+            Tag = def.Id,
+            Visibility = Visibility.Collapsed,
+            ClipToBounds = false
+        };
+        outerContainer.Children.Add(cardSurface);
+        outerContainer.Children.Add(editChromeLayer);
+
+        Canvas.SetLeft(outerContainer, LogicalToCanvasX(def.DefaultX));
+        Canvas.SetTop(outerContainer, LogicalToCanvasY(def.DefaultY));
+        Panel.SetZIndex(outerContainer, 5);
+        OverlayCanvas.Children.Add(outerContainer);
+
+        var host = new WidgetHost
+        {
+            Id = def.Id,
+            Definition = def,
+            OuterContainer = outerContainer,
+            CardSurface = cardSurface,
+            BodyHost = bodyHost,
+            EditChromeLayer = editChromeLayer,
+            EditHighlightBorder = editHighlight,
+            DragThumb = dragThumb,
+            EditTitleBar = editTitleBar,
+            SizeBadgeText = sizeBadgeText,
+            ResizeThumb = resizeThumb
+        };
+
+        _widgetHosts[def.Id] = host;
+        return host;
+    }
+
+    private static Grid BuildDecorativeCornerBrackets()
+    {
+        var g = new Grid { IsHitTestVisible = false, Margin = new Thickness(-2) };
+        var stroke = new SolidColorBrush(Color.FromArgb(0xBB, 0x38, 0xBD, 0xF8));
+
+        g.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 0,10 L 0,0 L 10,0"),
+            Stroke = stroke,
+            StrokeThickness = 2,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        });
+        g.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 0,0 L 10,0 L 10,10"),
+            Stroke = stroke,
+            StrokeThickness = 2,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top
+        });
+        g.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M 0,0 L 0,10 L 10,10"),
+            Stroke = stroke,
+            StrokeThickness = 2,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom
+        });
+
+        return g;
+    }
+
+    private void SyncAllWidgetHostContainers(bool applyPositionsAndSizes)
+    {
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        double globalOpacity = Math.Clamp(ov.Opacity, 0.25, 1.0);
+        double canvasW = GetCanvasWidth();
+        double canvasH = GetCanvasHeight();
+
+        var bgColor = ParseHexColor(
+            string.IsNullOrWhiteSpace(ov.BackgroundHex) ? _activeTheme.PanelBgHex : ov.BackgroundHex,
+            ParseHexColor(_activeTheme.PanelBgHex, Color.FromRgb(0x0B, 0x0F, 0x1A)));
+        var borderColor = ParseHexColor(_activeTheme.BorderHex, _accentColor);
+        var radius = new CornerRadius(_activeTheme.CornerRadius);
+        var cardBgBrush = GetFrozenBrush(Color.FromArgb(_activeTheme.PanelBgAlpha, bgColor.R, bgColor.G, bgColor.B));
+        byte borderAlpha = _activeTheme.NeonGlow ? (byte)0xCC : (byte)0x88;
+        var cardBorderBrush = GetFrozenBrush(Color.FromArgb(borderAlpha, borderColor.R, borderColor.G, borderColor.B));
+        var cardBorderThickness = new Thickness(1);
+        var zeroBorderThickness = new Thickness(0);
+
+        foreach (var def in OverlayWidgetCatalog.All)
+        {
+            var state = GetOrCreateWidget(def.Id);
+            if (!state.Enabled && !_widgetHosts.ContainsKey(def.Id))
+            {
+                continue;
+            }
+
+            var host = GetOrCreateWidgetHost(def);
+            bool shouldShow = state.Enabled;
+            var targetVis = shouldShow ? Visibility.Visible : Visibility.Collapsed;
+            if (host.OuterContainer.Visibility != targetVis)
+            {
+                host.OuterContainer.Visibility = targetVis;
+            }
+
+            if (!shouldShow)
+            {
+                continue;
+            }
+
+            state.BaseW = def.DefaultW;
+            state.BaseH = def.DefaultH;
+            int boxW = Math.Clamp(state.W > 0 ? state.W : def.DefaultW, def.MinW, def.MaxW);
+            int boxH = Math.Clamp(state.H > 0 ? state.H : def.DefaultH, def.MinH, def.MaxH);
+            state.W = boxW;
+            state.H = boxH;
+            state.FontScale = Math.Clamp(state.FontScale <= 0 ? 1.0 : state.FontScale, 0.65, 1.80);
+
+            double renderedW = Math.Min(boxW, Math.Max(def.MinW, canvasW - 8));
+            double renderedH = Math.Min(boxH, Math.Max(def.MinH, canvasH - 8));
+            if (double.IsNaN(host.CardSurface.Width) || Math.Abs(host.CardSurface.Width - renderedW) > 0.5)
+            {
+                host.CardSurface.Width = renderedW;
+            }
+
+            if (double.IsNaN(host.CardSurface.Height) || Math.Abs(host.CardSurface.Height - renderedH) > 0.5)
+            {
+                host.CardSurface.Height = renderedH;
+            }
+
+            var targetPadding = GetResponsiveCardPadding((int)renderedW, (int)renderedH);
+            if (host.CardSurface.Padding != targetPadding)
+            {
+                host.CardSurface.Padding = targetPadding;
+            }
+
+            string targetSizeText = $"{boxW}×{boxH}";
+            if (!string.Equals(host.SizeBadgeText.Text, targetSizeText, StringComparison.Ordinal))
+            {
+                host.SizeBadgeText.Text = targetSizeText;
+            }
+
+            double widgetOpacity = Math.Clamp(state.Opacity <= 0 ? 1.0 : state.Opacity, 0.25, 1.0);
+            double targetOpacity = Math.Clamp(widgetOpacity * globalOpacity, 0.15, 1.0);
+            if (Math.Abs(host.OuterContainer.Opacity - targetOpacity) > 0.005)
+            {
+                host.OuterContainer.Opacity = targetOpacity;
+            }
+
+            if (state.ShowBackground)
+            {
+                if (!ReferenceEquals(host.CardSurface.Background, cardBgBrush))
+                {
+                    host.CardSurface.Background = cardBgBrush;
+                }
+
+                if (!ReferenceEquals(host.CardSurface.BorderBrush, cardBorderBrush))
+                {
+                    host.CardSurface.BorderBrush = cardBorderBrush;
+                }
+
+                if (host.CardSurface.BorderThickness != cardBorderThickness)
+                {
+                    host.CardSurface.BorderThickness = cardBorderThickness;
+                }
+
+                if (host.CardSurface.CornerRadius != radius)
+                {
+                    host.CardSurface.CornerRadius = radius;
+                }
+            }
+            else
+            {
+                if (!ReferenceEquals(host.CardSurface.Background, Brushes.Transparent))
+                {
+                    host.CardSurface.Background = Brushes.Transparent;
+                }
+
+                if (!ReferenceEquals(host.CardSurface.BorderBrush, Brushes.Transparent))
+                {
+                    host.CardSurface.BorderBrush = Brushes.Transparent;
+                }
+
+                if (host.CardSurface.BorderThickness != zeroBorderThickness)
+                {
+                    host.CardSurface.BorderThickness = zeroBorderThickness;
+                }
+            }
+
+            if (applyPositionsAndSizes)
+            {
+                double maxLeft = Math.Max(0, canvasW - renderedW);
+                double maxTop = Math.Max(0, canvasH - renderedH);
+                double targetLeft = Math.Clamp(LogicalToCanvasX(state.X), 0, maxLeft);
+                double targetTop = Math.Clamp(LogicalToCanvasY(state.Y), 0, maxTop);
+
+                double curLeft = Canvas.GetLeft(host.OuterContainer);
+                if (double.IsNaN(curLeft) || Math.Abs(curLeft - targetLeft) > 0.5)
+                {
+                    Canvas.SetLeft(host.OuterContainer, targetLeft);
+                }
+
+                double curTop = Canvas.GetTop(host.OuterContainer);
+                if (double.IsNaN(curTop) || Math.Abs(curTop - targetTop) > 0.5)
+                {
+                    Canvas.SetTop(host.OuterContainer, targetTop);
+                }
+            }
+
+            UpdateWidgetEditChrome(host);
+        }
+
+        _client.FetchChecklists = IsWidgetEnabled("checklist") || IsWidgetEnabled("tracker");
+        _client.FetchPvp = IsWidgetEnabled("pvp-hud")
+            || IsWidgetEnabled("loot-popup")
+            || IsWidgetEnabled("loot-tracker")
+            || IsWidgetEnabled("tracker-map")
+            || IsWidgetEnabled("currencies")
+            || IsWidgetEnabled("character-card");
+        _client.UpdateRateMs = Math.Clamp(ov.UpdateRateMs, 50, 1000);
+    }
+
+    private void UpdateWidgetEditChrome(WidgetHost host)
+    {
+        bool editMode = !_isClickThrough;
+        bool selected = editMode && string.Equals(_selectedWidgetId, host.Id, StringComparison.OrdinalIgnoreCase);
+
+        var targetVis = editMode ? Visibility.Visible : Visibility.Collapsed;
+        if (host.EditChromeLayer.Visibility != targetVis)
+        {
+            host.EditChromeLayer.Visibility = targetVis;
+        }
+
+        if (!editMode)
+        {
+            return;
+        }
+
+        var hiBorder = GetFrozenBrush(selected
+            ? Color.FromRgb(0x38, 0xBD, 0xF8)
+            : Color.FromArgb(0x78, 0x38, 0xBD, 0xF8));
+        if (!ReferenceEquals(host.EditHighlightBorder.BorderBrush, hiBorder))
+        {
+            host.EditHighlightBorder.BorderBrush = hiBorder;
+        }
+
+        var hiThickness = new Thickness(selected ? 2.0 : 1.0);
+        if (host.EditHighlightBorder.BorderThickness != hiThickness)
+        {
+            host.EditHighlightBorder.BorderThickness = hiThickness;
+        }
+
+        var hiBg = GetFrozenBrush(selected
+            ? Color.FromArgb(0x14, 0x38, 0xBD, 0xF8)
+            : Color.FromArgb(0x06, 0x38, 0xBD, 0xF8));
+        if (!ReferenceEquals(host.EditHighlightBorder.Background, hiBg))
+        {
+            host.EditHighlightBorder.Background = hiBg;
+        }
+
+        var titleBorder = GetFrozenBrush(selected
+            ? Color.FromRgb(0x7D, 0xD3, 0xFC)
+            : Color.FromArgb(0x99, 0x38, 0xBD, 0xF8));
+        if (!ReferenceEquals(host.EditTitleBar.BorderBrush, titleBorder))
+        {
+            host.EditTitleBar.BorderBrush = titleBorder;
+        }
+
+        PositionWidgetEditTitleBar(host);
+    }
+
+    private static void PositionWidgetEditTitleBar(WidgetHost host)
+    {
+        double top = Canvas.GetTop(host.OuterContainer);
+        bool nearTopEdge = !double.IsNaN(top) && top < 22;
+        if (nearTopEdge)
+        {
+            host.EditTitleBar.VerticalAlignment = VerticalAlignment.Bottom;
+            host.EditTitleBar.Margin = new Thickness(4, 0, 4, -20);
+            host.EditTitleBar.CornerRadius = new CornerRadius(0, 0, 5, 5);
+        }
+        else
+        {
+            host.EditTitleBar.VerticalAlignment = VerticalAlignment.Top;
+            host.EditTitleBar.Margin = new Thickness(4, -20, 4, 0);
+            host.EditTitleBar.CornerRadius = new CornerRadius(5, 5, 0, 0);
+        }
+    }
+
+    private void SelectWidget(string? widgetId)
+    {
+        _selectedWidgetId = widgetId;
+        foreach (var host in _widgetHosts.Values)
+        {
+            UpdateWidgetEditChrome(host);
+        }
+
+        SyncSelectedWidgetInspector();
+    }
+
+    private void SyncSelectedWidgetInspector()
+    {
+        if (_isClickThrough || string.IsNullOrWhiteSpace(_selectedWidgetId) || !IsWidgetEnabled(_selectedWidgetId))
+        {
+            SelectedWidgetCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var state = GetOrCreateWidget(_selectedWidgetId);
+        var def = OverlayWidgetCatalog.GetDefinition(_selectedWidgetId);
+        SelectedWidgetCard.Visibility = Visibility.Visible;
+
+        _isUpdatingDrawerControls = true;
+        try
+        {
+            double fontScale = Math.Clamp(state.FontScale <= 0 ? 1.0 : state.FontScale, 0.65, 1.80);
+            int fontPct = (int)Math.Round(fontScale * 100);
+            SelectedWidgetTitleText.Text = def?.Label ?? state.Label;
+            SelectedWidgetMetaText.Text = $"{state.W}×{state.H} · Font {fontPct}%";
+
+            WidgetFontScaleSlider.Value = Math.Round(fontScale, 2);
+            WidgetFontScaleValueText.Text = $"{fontPct}%";
+
+            double wOpacity = Math.Clamp(state.Opacity <= 0 ? 1.0 : state.Opacity, 0.25, 1.0);
+            WidgetOpacitySlider.Value = wOpacity;
+            WidgetOpacityValueText.Text = $"{(int)Math.Round(wOpacity * 100)}%";
+
+            WidgetHeaderToggle.IsChecked = state.ShowHeader;
+            WidgetBgToggle.IsChecked = state.ShowBackground;
+            WidgetCompactToggle.IsChecked = state.CompactMode;
+        }
+        finally
+        {
+            _isUpdatingDrawerControls = false;
+        }
+    }
+
+    // ==================== DPI-SAFE WPF THUMB DRAG & TRUE RESPONSIVE BOX RESIZE ====================
+
+    private void WidgetDragThumb_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (_isClickThrough || sender is not Thumb thumb || thumb.Tag is not string widgetId)
+        {
+            return;
+        }
+
+        if (!_widgetHosts.TryGetValue(widgetId, out var host))
+        {
+            return;
+        }
+
+        CloseInlineWidgetPopover();
+        SelectWidget(widgetId);
+        Panel.SetZIndex(host.OuterContainer, ++_nextZIndex);
+        Panel.SetZIndex(ControlsDrawerBorder, Math.Max(100000, _nextZIndex + 10));
+        _isDragging = true;
+        _draggedHost = host;
+        _dragStartCanvasPt = Mouse.GetPosition(OverlayCanvas);
+        double curLeft = Canvas.GetLeft(host.OuterContainer);
+        double curTop = Canvas.GetTop(host.OuterContainer);
+        _dragStartLeft = double.IsNaN(curLeft) ? 0 : curLeft;
+        _dragStartTop = double.IsNaN(curTop) ? 0 : curTop;
+    }
+
+    private void WidgetDragThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (_isClickThrough || !_isDragging || _draggedHost is null)
+        {
+            return;
+        }
+
+        var host = _draggedHost;
+        var outer = host.OuterContainer;
+        var widget = GetOrCreateWidget(host.Id);
+
+        var curPt = Mouse.GetPosition(OverlayCanvas);
+        double boxW = host.CardSurface.ActualWidth > 20 ? host.CardSurface.ActualWidth : Math.Clamp(widget.W > 0 ? widget.W : host.Definition.DefaultW, host.Definition.MinW, host.Definition.MaxW);
+        double boxH = host.CardSurface.ActualHeight > 20 ? host.CardSurface.ActualHeight : Math.Clamp(widget.H > 0 ? widget.H : host.Definition.DefaultH, host.Definition.MinH, host.Definition.MaxH);
+        double maxLeft = Math.Max(0, GetCanvasWidth() - boxW);
+        double maxTop = Math.Max(0, GetCanvasHeight() - boxH);
+
+        double nextLeft = Math.Clamp(_dragStartLeft + (curPt.X - _dragStartCanvasPt.X), 0, maxLeft);
+        double nextTop = Math.Clamp(_dragStartTop + (curPt.Y - _dragStartCanvasPt.Y), 0, maxTop);
+
+        Canvas.SetLeft(outer, nextLeft);
+        Canvas.SetTop(outer, nextTop);
+        PositionWidgetEditTitleBar(host);
+
+        widget.X = CanvasToLogicalX(nextLeft);
+        widget.Y = CanvasToLogicalY(nextTop);
+
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        SelectedWidgetMetaText.Text = $"{widget.W}×{widget.H} · ({widget.X},{widget.Y})";
+    }
+
+    private void WidgetDragThumb_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (!_isDragging || _draggedHost is null)
+        {
+            return;
+        }
+
+        var host = _draggedHost;
+        var outer = host.OuterContainer;
+        var widget = GetOrCreateWidget(host.Id);
+        _isDragging = false;
+        _draggedHost = null;
+
+        double curLeft = Canvas.GetLeft(outer);
+        double curTop = Canvas.GetTop(outer);
+        if (double.IsNaN(curLeft)) curLeft = 0;
+        if (double.IsNaN(curTop)) curTop = 0;
+
+        double boxW = Math.Clamp(widget.W > 0 ? widget.W : host.Definition.DefaultW, host.Definition.MinW, host.Definition.MaxW);
+        double boxH = Math.Clamp(widget.H > 0 ? widget.H : host.Definition.DefaultH, host.Definition.MinH, host.Definition.MaxH);
+        double maxLeft = Math.Max(0, GetCanvasWidth() - boxW);
+        double maxTop = Math.Max(0, GetCanvasHeight() - boxH);
+
+        if (_settings.Overlay?.SnapToGrid ?? true)
+        {
+            curLeft = Math.Clamp(Math.Round(curLeft / GridSnapSize) * GridSnapSize, 0, maxLeft);
+            curTop = Math.Clamp(Math.Round(curTop / GridSnapSize) * GridSnapSize, 0, maxTop);
+            Canvas.SetLeft(outer, curLeft);
+            Canvas.SetTop(outer, curTop);
+        }
+
+        PositionWidgetEditTitleBar(host);
+
+        widget.X = CanvasToLogicalX(curLeft);
+        widget.Y = CanvasToLogicalY(curTop);
+
+        if (string.Equals(host.Id, "damage-meter", StringComparison.OrdinalIgnoreCase) && _settings.Overlay is not null)
+        {
+            _settings.Overlay.PosX = widget.X;
+            _settings.Overlay.PosY = widget.Y;
+        }
+
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        SyncSelectedWidgetInspector();
+        PersistSingleWidgetImmediately(widget);
+    }
+
+    private void WidgetResizeThumb_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (_isClickThrough || sender is not Thumb thumb || thumb.Tag is not string widgetId)
+        {
+            return;
+        }
+
+        if (!_widgetHosts.TryGetValue(widgetId, out var host))
+        {
+            return;
+        }
+
+        CloseInlineWidgetPopover();
+        SelectWidget(widgetId);
+        Panel.SetZIndex(host.OuterContainer, ++_nextZIndex);
+        Panel.SetZIndex(ControlsDrawerBorder, Math.Max(100000, _nextZIndex + 10));
+
+        var widget = GetOrCreateWidget(widgetId);
+        _resizingHost = host;
+        _resizeStartCanvasPt = Mouse.GetPosition(OverlayCanvas);
+        _resizeStartW = Math.Clamp(widget.W > 0 ? widget.W : host.Definition.DefaultW, host.Definition.MinW, host.Definition.MaxW);
+        _resizeStartH = Math.Clamp(widget.H > 0 ? widget.H : host.Definition.DefaultH, host.Definition.MinH, host.Definition.MaxH);
+        _resizeDraftW = _resizeStartW;
+        _resizeDraftH = _resizeStartH;
+        _lastResizeRenderedW = (int)Math.Round(_resizeDraftW);
+        _lastResizeRenderedH = (int)Math.Round(_resizeDraftH);
+    }
+
+    private void WidgetResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (_isClickThrough || _resizingHost is null)
+        {
+            return;
+        }
+
+        var host = _resizingHost;
+        var def = host.Definition;
+        var widget = GetOrCreateWidget(host.Id);
+
+        double curLeft = Canvas.GetLeft(host.OuterContainer);
+        double curTop = Canvas.GetTop(host.OuterContainer);
+        if (double.IsNaN(curLeft)) curLeft = 0;
+        if (double.IsNaN(curTop)) curTop = 0;
+
+        double maxViewportW = Math.Max(def.MinW, GetCanvasWidth() - curLeft);
+        double maxViewportH = Math.Max(def.MinH, GetCanvasHeight() - curTop);
+        double maxW = Math.Min(def.MaxW, maxViewportW);
+        double maxH = Math.Min(def.MaxH, maxViewportH);
+
+        var curPt = Mouse.GetPosition(OverlayCanvas);
+        _resizeDraftW = Math.Clamp(_resizeStartW + (curPt.X - _resizeStartCanvasPt.X), def.MinW, maxW);
+        _resizeDraftH = Math.Clamp(_resizeStartH + (curPt.Y - _resizeStartCanvasPt.Y), def.MinH, maxH);
+
+        int prevW = widget.W;
+        int nextW = (int)Math.Round(_resizeDraftW);
+        int nextH = (int)Math.Round(_resizeDraftH);
+
+        widget.BaseW = def.DefaultW;
+        widget.BaseH = def.DefaultH;
+        widget.W = nextW;
+        widget.H = nextH;
+
+        host.CardSurface.Width = nextW;
+        host.CardSurface.Height = nextH;
+        host.CardSurface.Padding = GetResponsiveCardPadding(nextW, nextH);
+        host.SizeBadgeText.Text = $"{nextW}×{nextH}";
+
+        if (string.Equals(host.Id, "damage-meter", StringComparison.OrdinalIgnoreCase) && _settings.Overlay is not null)
+        {
+            _settings.Overlay.Width = nextW;
+        }
+
+        bool crossedThreshold = (prevW < 260) != (nextW < 260) || (prevW < 340) != (nextW < 340);
+        if (crossedThreshold || Math.Abs(nextW - _lastResizeRenderedW) >= 8 || Math.Abs(nextH - _lastResizeRenderedH) >= 8)
+        {
+            _lastResizeRenderedW = nextW;
+            _lastResizeRenderedH = nextH;
+            RenderWidget(host.Id);
+        }
+
+        int fontPct = (int)Math.Round(Math.Clamp(widget.FontScale <= 0 ? 1.0 : widget.FontScale, 0.65, 1.80) * 100);
+        SelectedWidgetMetaText.Text = $"{nextW}×{nextH} · Font {fontPct}%";
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+    }
+
+    private void WidgetResizeThumb_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_resizingHost is null)
+        {
+            return;
+        }
+
+        var host = _resizingHost;
+        var def = host.Definition;
+        var widget = GetOrCreateWidget(host.Id);
+        _resizingHost = null;
+
+        int finalW = (int)Math.Round(_resizeDraftW);
+        int finalH = (int)Math.Round(_resizeDraftH);
+
+        if (_settings.Overlay?.SnapToGrid ?? true)
+        {
+            finalW = (int)(Math.Round(finalW / 8.0) * 8);
+            finalH = (int)(Math.Round(finalH / 8.0) * 8);
+        }
+
+        double curLeft = Canvas.GetLeft(host.OuterContainer);
+        double curTop = Canvas.GetTop(host.OuterContainer);
+        if (double.IsNaN(curLeft)) curLeft = 0;
+        if (double.IsNaN(curTop)) curTop = 0;
+
+        int maxViewportW = (int)Math.Max(def.MinW, Math.Floor(GetCanvasWidth() - curLeft));
+        int maxViewportH = (int)Math.Max(def.MinH, Math.Floor(GetCanvasHeight() - curTop));
+
+        finalW = Math.Clamp(finalW, def.MinW, Math.Min(def.MaxW, maxViewportW));
+        finalH = Math.Clamp(finalH, def.MinH, Math.Min(def.MaxH, maxViewportH));
+
+        widget.BaseW = def.DefaultW;
+        widget.BaseH = def.DefaultH;
+        widget.W = finalW;
+        widget.H = finalH;
+
+        host.CardSurface.Width = finalW;
+        host.CardSurface.Height = finalH;
+        host.CardSurface.Padding = GetResponsiveCardPadding(finalW, finalH);
+        host.SizeBadgeText.Text = $"{finalW}×{finalH}";
+
+        if (string.Equals(host.Id, "damage-meter", StringComparison.OrdinalIgnoreCase) && _settings.Overlay is not null)
+        {
+            _settings.Overlay.Width = finalW;
+        }
+
+        RenderWidget(host.Id);
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        SyncSelectedWidgetInspector();
+        PersistSingleWidgetImmediately(widget);
+    }
+
+    private void QuickHideWidgetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string widgetId)
+        {
+            return;
+        }
+
+        if (string.Equals(_inlinePopoverWidgetId, widgetId, StringComparison.OrdinalIgnoreCase))
+        {
+            CloseInlineWidgetPopover();
+        }
+
+        ToggleWidgetEnabled(widgetId, false);
+        e.Handled = true;
+    }
+
+    private void QuickGearWidgetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string widgetId)
+        {
+            return;
+        }
+
+        if (string.Equals(_inlinePopoverWidgetId, widgetId, StringComparison.OrdinalIgnoreCase) && _inlineWidgetPopover is not null)
+        {
+            CloseInlineWidgetPopover();
+        }
+        else
+        {
+            SelectWidget(widgetId);
+            OpenInlineWidgetPopover(widgetId);
+        }
+
+        e.Handled = true;
+    }
+
+    private void CloseInlineWidgetPopover()
+    {
+        if (_inlineWidgetPopover is not null)
+        {
+            OverlayCanvas.Children.Remove(_inlineWidgetPopover);
+            _inlineWidgetPopover = null;
+        }
+
+        _inlinePopoverWidgetId = null;
+    }
+
+    private void OpenInlineWidgetPopover(string widgetId)
+    {
+        CloseInlineWidgetPopover();
+        if (_isClickThrough || !_widgetHosts.TryGetValue(widgetId, out var host))
+        {
+            return;
+        }
+
+        var widget = GetOrCreateWidget(widgetId);
+        var def = OverlayWidgetCatalog.GetDefinition(widgetId);
+        widget.Options ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var rootStack = new StackPanel { Margin = new Thickness(0) };
+
+        // Header row: ⚙ Title + Reset Size + Close
+        var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var closeBtn = new Button
+        {
+            Style = (Style)FindResource("CloseButtonStyle"),
+            Content = "×",
+            Width = 20,
+            Height = 20,
+            FontSize = 12,
+            ToolTip = "Close"
+        };
+        closeBtn.Click += (_, _) => CloseInlineWidgetPopover();
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        hdr.Children.Add(closeBtn);
+
+        var resetBtn = new Button
+        {
+            Style = (Style)FindResource("IconButtonStyle"),
+            Content = "↺ Size",
+            FontSize = 9.5,
+            Padding = new Thickness(6, 2, 6, 2),
+            Margin = new Thickness(0, 0, 4, 0),
+            ToolTip = "Reset widget size to default"
+        };
+        resetBtn.Click += (_, _) =>
+        {
+            if (def is null) return;
+            widget.W = def.DefaultW;
+            widget.H = def.DefaultH;
+            widget.FontScale = 1.0;
+            widget.Opacity = 1.0;
+            _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+            SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+            RenderWidget(widgetId);
+            SyncSelectedWidgetInspector();
+            PersistSingleWidgetImmediately(widget);
+            OpenInlineWidgetPopover(widgetId);
+        };
+        DockPanel.SetDock(resetBtn, Dock.Right);
+        hdr.Children.Add(resetBtn);
+
+        hdr.Children.Add(new TextBlock
+        {
+            Text = $"⚙ {(def?.Label ?? widget.Label)}",
+            Foreground = GetFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+            FontSize = 11.5,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        rootStack.Children.Add(hdr);
+
+        void ApplyWidgetChange()
+        {
+            _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+            SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+            RenderWidget(widgetId);
+            SyncSelectedWidgetInspector();
+            PersistSingleWidgetImmediately(widget);
+        }
+
+        // Font Size Slider (Independent of box size!)
+        double curFont = Math.Clamp(widget.FontScale <= 0 ? 1.0 : widget.FontScale, 0.65, 1.80);
+        var fontLabelRow = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+        var fontValText = new TextBlock
+        {
+            Text = $"{(int)Math.Round(curFont * 100)}%",
+            Foreground = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 10,
+            FontWeight = FontWeights.Bold
+        };
+        DockPanel.SetDock(fontValText, Dock.Right);
+        fontLabelRow.Children.Add(fontValText);
+        fontLabelRow.Children.Add(new TextBlock
+        {
+            Text = "Font Size (independent)",
+            Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+            FontSize = 10
+        });
+        rootStack.Children.Add(fontLabelRow);
+
+        var fontSlider = new Slider
+        {
+            Minimum = 0.65,
+            Maximum = 1.80,
+            SmallChange = 0.05,
+            LargeChange = 0.1,
+            Value = curFont,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        fontSlider.ValueChanged += (_, args) =>
+        {
+            widget.FontScale = Math.Round(args.NewValue, 2);
+            fontValText.Text = $"{(int)Math.Round(widget.FontScale * 100)}%";
+            ApplyWidgetChange();
+        };
+        rootStack.Children.Add(fontSlider);
+
+        // Opacity Slider
+        double curOp = Math.Clamp(widget.Opacity <= 0 ? 1.0 : widget.Opacity, 0.25, 1.0);
+        var opLabelRow = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+        var opValText = new TextBlock
+        {
+            Text = $"{(int)Math.Round(curOp * 100)}%",
+            Foreground = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 10,
+            FontWeight = FontWeights.Bold
+        };
+        DockPanel.SetDock(opValText, Dock.Right);
+        opLabelRow.Children.Add(opValText);
+        opLabelRow.Children.Add(new TextBlock
+        {
+            Text = "Opacity",
+            Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+            FontSize = 10
+        });
+        rootStack.Children.Add(opLabelRow);
+
+        var opSlider = new Slider
+        {
+            Minimum = 0.25,
+            Maximum = 1.0,
+            SmallChange = 0.05,
+            LargeChange = 0.1,
+            Value = curOp,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        opSlider.ValueChanged += (_, args) =>
+        {
+            widget.Opacity = Math.Round(args.NewValue, 2);
+            opValText.Text = $"{(int)Math.Round(widget.Opacity * 100)}%";
+            ApplyWidgetChange();
+        };
+        rootStack.Children.Add(opSlider);
+
+        // Core Checkboxes
+        CheckBox MakeCheck(string label, bool initial, Action<bool> onChanged)
+        {
+            var cb = new CheckBox
+            {
+                Content = label,
+                IsChecked = initial,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                FontSize = 10.5,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            cb.Checked += (_, _) => { onChanged(true); ApplyWidgetChange(); };
+            cb.Unchecked += (_, _) => { onChanged(false); ApplyWidgetChange(); };
+            return cb;
+        }
+
+        rootStack.Children.Add(MakeCheck("Show Header", widget.ShowHeader, v => widget.ShowHeader = v));
+        rootStack.Children.Add(MakeCheck("Show Background", widget.ShowBackground, v => widget.ShowBackground = v));
+        rootStack.Children.Add(MakeCheck("Compact Mode", widget.CompactMode, v => widget.CompactMode = v));
+
+        // Direct Widget-Specific Options (no submenu required!)
+        void AddBoolOpt(string key, string label, bool defaultVal)
+        {
+            bool cur = !widget.Options.TryGetValue(key, out var raw)
+                ? defaultVal
+                : !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase) && raw != "0";
+            rootStack.Children.Add(MakeCheck(label, cur, v => widget.Options[key] = v ? "true" : "false"));
+        }
+
+        var specificAdded = false;
+        void EnsureDivider()
+        {
+            if (specificAdded) return;
+            specificAdded = true;
+            rootStack.Children.Add(new Border
+            {
+                Height = 1,
+                Background = new SolidColorBrush(Color.FromArgb(0x33, 0x94, 0xA3, 0xB8)),
+                Margin = new Thickness(0, 6, 0, 5)
+            });
+            rootStack.Children.Add(new TextBlock
+            {
+                Text = "WIDGET OPTIONS",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                FontSize = 9,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 3)
+            });
+        }
+
+        switch (widgetId.ToLowerInvariant())
+        {
+            case "action-bars":
+                EnsureDivider();
+                AddBoolOpt("showKeybinds", "Show Keybinds", true);
+                AddBoolOpt("showCooldownNumbers", "Show Cooldown Numbers", true);
+                break;
+            case "damage-meter":
+                EnsureDivider();
+                AddBoolOpt("showBossHp", "Show Boss HP Bar", true);
+                AddBoolOpt("showClassIcons", "Show Class Icons", true);
+                AddBoolOpt("showMultiHit", "Show Multi-Hit %", true);
+                break;
+            case "damage-numbers":
+                EnsureDivider();
+                AddBoolOpt("critOnly", "Crits Only", false);
+                AddBoolOpt("showSkillName", "Show Skill Name", true);
+                AddBoolOpt("showMultiHitBadge", "Show Multi-Hit Badge", true);
+                break;
+            case "class-stacks":
+                EnsureDivider();
+                AddBoolOpt("showLabels", "Show Stack Labels", true);
+                break;
+            case "training-dummy":
+                EnsureDivider();
+                AddBoolOpt("showCritRate", "Show Crit Rate", true);
+                break;
+            case "target-health":
+                EnsureDivider();
+                AddBoolOpt("showExactHp", "Show Exact HP", true);
+                break;
+            case "event-alerts":
+                EnsureDivider();
+                AddBoolOpt("favoritesOnly", "Favorites Only (★)", false);
+                break;
+            case "checklist":
+            case "tracker":
+                EnsureDivider();
+                AddBoolOpt("hideCompleted", "Hide Completed", false);
+                break;
+            case "clock":
+                EnsureDivider();
+                AddBoolOpt("use24Hour", "24-Hour Format", true);
+                AddBoolOpt("showUtc", "Show UTC Time", true);
+                break;
+            case "ping":
+                EnsureDivider();
+                AddBoolOpt("showRegion", "Show Region", true);
+                AddBoolOpt("showBars", "Show Signal Bars", true);
+                break;
+            case "party-check":
+                EnsureDivider();
+                AddBoolOpt("showGearScore", "Show Item Level / GS", true);
+                break;
+        }
+
+        var popover = new Border
+        {
+            Width = 236,
+            Background = GetFrozenBrush(Color.FromArgb(0xF6, 0x0B, 0x11, 0x20)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0xDD, 0xFB, 0xBF, 0x24)),
+            BorderThickness = new Thickness(1.2),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(11, 9, 11, 10),
+            Child = rootStack
+        };
+
+        double hostLeft = Canvas.GetLeft(host.OuterContainer);
+        double hostTop = Canvas.GetTop(host.OuterContainer);
+        if (double.IsNaN(hostLeft)) hostLeft = 20;
+        if (double.IsNaN(hostTop)) hostTop = 20;
+
+        double hostW = host.CardSurface.Width > 0 ? host.CardSurface.Width : widget.W;
+        double canvasW = OverlayCanvas.ActualWidth > 100 ? OverlayCanvas.ActualWidth : Width;
+        double canvasH = OverlayCanvas.ActualHeight > 100 ? OverlayCanvas.ActualHeight : Height;
+
+        double popLeft = hostLeft + hostW + 10;
+        if (popLeft + 244 > canvasW)
+            popLeft = Math.Max(10, hostLeft - 246);
+        double popTop = Math.Clamp(hostTop, 10, Math.Max(10, canvasH - 310));
+
+        Canvas.SetLeft(popover, popLeft);
+        Canvas.SetTop(popover, popTop);
+        Panel.SetZIndex(popover, Math.Max(200000, ++_nextZIndex + 100));
+
+        OverlayCanvas.Children.Add(popover);
+        _inlineWidgetPopover = popover;
+        _inlinePopoverWidgetId = widgetId;
+    }
+
+    // ==================== CLIENT EVENT HANDLERS ====================
+
+    private void OnSnapshotReceived(CombatSnapshotDto snapshot)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            bool modeChanged = !string.Equals(_latestSnapshot.Mode, snapshot.Mode, StringComparison.OrdinalIgnoreCase);
+            _latestSnapshot = snapshot;
+
+            int updateRateMs = Math.Max(150, Math.Clamp(_settings.Overlay?.UpdateRateMs ?? 150, 50, 1000));
+            var now = DateTime.UtcNow;
+            if (!modeChanged && (now - _lastCombatRenderUtc).TotalMilliseconds < updateRateMs)
+            {
+                return;
+            }
+
+            _lastCombatRenderUtc = now;
+            RenderCombatAndHealthWidgets();
+            if (modeChanged)
+            {
+                UpdateAutoHideVisualState(animate: false);
+            }
+        });
+    }
+
+    private void OnTelemetryUpdated(LiveTelemetryDto telemetry)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _latestTelemetry = telemetry;
+            int updateRateMs = Math.Max(150, Math.Clamp(_settings.Overlay?.UpdateRateMs ?? 150, 50, 1000));
+            var now = DateTime.UtcNow;
+            if ((now - _lastCombatRenderUtc).TotalMilliseconds < updateRateMs)
+            {
+                return;
+            }
+
+            _lastCombatRenderUtc = now;
+            RenderCombatAndHealthWidgets();
+            RenderWorldTelemetryWidgets();
+            if (telemetry.LiveGamePingMs is > 0 && !IsCanvasHiddenForRender)
+            {
+                RenderWidgetIfEnabled("ping");
+                RenderWidgetIfEnabled("character-card");
+            }
+        });
+    }
+
+    private void OnPvpUpdated(PvpOverlayStateDto pvp)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _latestPvp = pvp;
+            if (pvp.ActiveAbyssSession?.LootItems is { Count: > 0 } sessionLoot)
+            {
+                _recentLoot = sessionLoot.TakeLast(200).Reverse().ToList();
+            }
+            else if (pvp.EffectiveLootItems is { Count: > 0 } allLoot)
+            {
+                _recentLoot = allLoot.TakeLast(200).Reverse().ToList();
+            }
+
+            RenderWidgetIfEnabled("pvp-hud");
+            RenderWidgetIfEnabled("loot-popup");
+            RenderWidgetIfEnabled("loot-tracker");
+            RenderWidgetIfEnabled("currencies");
+            RenderWidgetIfEnabled("tracker-map");
+            RenderWidgetIfEnabled("character-card");
+        });
+    }
+
+    private void OnAbyssLootReceived(AbyssLootOverlayDto loot)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _recentLoot.Insert(0, loot);
+            if (_recentLoot.Count > 200)
+            {
+                _recentLoot.RemoveAt(_recentLoot.Count - 1);
+            }
+
+            RenderWidgetIfEnabled("loot-popup");
+            RenderWidgetIfEnabled("loot-tracker");
+            RenderWidgetIfEnabled("currencies");
+        });
+    }
+
+    private void OnSettingsPushed(UserSettingsDto incoming)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _hasSyncedSettingsFromServer = true;
+            bool inLocalGrace = _isDragging
+                || _resizingHost is not null
+                || DateTime.UtcNow < _localEditGraceUntilUtc
+                || _client.IsWithinLocalSaveGrace();
+            ApplyIncomingSettings(
+                incoming,
+                forceApplyLocalEditable: !inLocalGrace,
+                allowRemoteClickThroughSync: _enableStandaloneTray && !inLocalGrace && !_isSettingsDrawerOpen);
+        });
+    }
+
+    private void OnSettingsUpdated(UserSettingsDto incoming)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _hasSyncedSettingsFromServer = true;
+            bool inLocalGrace = _isDragging
+                || _resizingHost is not null
+                || DateTime.UtcNow < _localEditGraceUntilUtc
+                || _client.IsWithinLocalSaveGrace();
+            ApplyIncomingSettings(incoming, forceApplyLocalEditable: !inLocalGrace, allowRemoteClickThroughSync: false);
+        });
+    }
+
+    private void OnWidgetLayoutUpdated(OverlayWidgetLayoutFromServerDto layout)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            bool inLocalGrace = _isDragging
+                || _resizingHost is not null
+                || DateTime.UtcNow < _localEditGraceUntilUtc
+                || _client.IsWithinLocalSaveGrace();
+            if (inLocalGrace || layout.Widgets is null || layout.Widgets.Count == 0)
+            {
+                return;
+            }
+
+            var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+            ov.Widgets ??= new Dictionary<string, OverlayWidgetStateDto>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var inst in layout.Widgets)
+            {
+                if (string.IsNullOrWhiteSpace(inst.Id) || OverlayWidgetCatalog.IsRemovedWidgetId(inst.Id))
+                {
+                    continue;
+                }
+
+                var def = OverlayWidgetCatalog.GetDefinition(inst.Id);
+                if (def is null)
+                {
+                    continue;
+                }
+
+                var target = GetOrCreateWidget(inst.Id);
+                target.Enabled = inst.Enabled;
+                target.X = Math.Clamp(inst.X, 0, 1920);
+                target.Y = Math.Clamp(inst.Y, 0, 1080);
+
+                target.BaseW = def.DefaultW;
+                target.BaseH = def.DefaultH;
+
+                int incomingW = inst.W > 0 ? inst.W : def.DefaultW;
+                int incomingH = inst.H > 0 ? inst.H : def.DefaultH;
+                target.W = Math.Clamp(incomingW, def.MinW, def.MaxW);
+                target.H = Math.Clamp(incomingH, def.MinH, def.MaxH);
+                target.Scale = Math.Round(Math.Clamp(inst.Scale > 0 ? inst.Scale : 1.0, 0.50, 2.00), 2);
+
+                if (inst.Opacity > 0) target.Opacity = Math.Clamp(inst.Opacity, 0.25, 1.0);
+                if (inst.ShowHeader.HasValue) target.ShowHeader = inst.ShowHeader.Value;
+                if (inst.ShowBackground.HasValue) target.ShowBackground = inst.ShowBackground.Value;
+                if (inst.CompactMode.HasValue) target.CompactMode = inst.CompactMode.Value;
+                if (inst.FontScale > 0) target.FontScale = Math.Clamp(inst.FontScale, 0.65, 1.80);
+                if (inst.MaxItems > 0) target.MaxItems = Math.Clamp(inst.MaxItems, 1, 20);
+                var opts = inst.Options ?? inst.CustomOptions;
+                if (opts is { Count: > 0 })
+                {
+                    target.Options = new Dictionary<string, string>(opts, StringComparer.OrdinalIgnoreCase);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(layout.StylePreset)) ov.StylePreset = layout.StylePreset;
+            if (layout.UiScale > 0) ov.Scale = Math.Clamp(layout.UiScale, 0.65, 1.60);
+            if (layout.Opacity > 0) ov.Opacity = Math.Clamp(layout.Opacity, 0.25, 1.0);
+            if (layout.UpdateRateMs > 0) ov.UpdateRateMs = Math.Clamp(layout.UpdateRateMs, 50, 1000);
+            ov.SnapToGrid = layout.SnapToGrid;
+            ov.ShowGameButton = layout.ShowGameButton;
+            if (!string.IsNullOrWhiteSpace(layout.GameButtonHotkey)) ov.HotkeyControls = layout.GameButtonHotkey;
+            if (layout.ActiveMonitor is >= 1 and <= 8) ov.MonitorIndex = layout.ActiveMonitor;
+
+            ApplySettings(_settings, applyPositionAndSize: true);
+            RenderAllEnabledWidgets();
+        });
+    }
+
+    private void ApplyIncomingSettings(UserSettingsDto incoming, bool forceApplyLocalEditable, bool allowRemoteClickThroughSync = false)
+    {
+        incoming.Overlay ??= new OverlaySettingsDto();
+        incoming.Overlay.Widgets ??= new Dictionary<string, OverlayWidgetStateDto>(StringComparer.OrdinalIgnoreCase);
+
+        // Preserve Play Mode / Edit Mode lock state unless explicitly changed via hotkey, pill, or Desktop command
+        if (!forceApplyLocalEditable)
+        {
+            var cur = _settings.Overlay;
+            incoming.Overlay.Enabled = cur.Enabled;
+            incoming.Overlay.PosX = cur.PosX;
+            incoming.Overlay.PosY = cur.PosY;
+            incoming.Overlay.ClickThrough = _isClickThrough;
+            incoming.Overlay.Width = cur.Width;
+            incoming.Overlay.Opacity = cur.Opacity;
+            incoming.Overlay.Scale = cur.Scale;
+            incoming.Overlay.ShowDpsModule = cur.ShowDpsModule;
+            incoming.Overlay.ShowTimerModule = cur.ShowTimerModule;
+            incoming.Overlay.ShowFavoriteTimersOnly = cur.ShowFavoriteTimersOnly;
+            incoming.Overlay.ShowSkillIcons = cur.ShowSkillIcons;
+            incoming.Overlay.ShowTotalColumn = cur.ShowTotalColumn;
+            incoming.Overlay.ShowCritColumn = cur.ShowCritColumn;
+            incoming.Overlay.ShowHpsColumn = cur.ShowHpsColumn;
+            incoming.Overlay.ShowClassBadge = cur.ShowClassBadge;
+            incoming.Overlay.AutoHideMode = cur.AutoHideMode;
+            incoming.Overlay.ActiveLayoutId = cur.ActiveLayoutId;
+            incoming.Overlay.UpdateRateMs = cur.UpdateRateMs;
+            incoming.Overlay.SnapToGrid = cur.SnapToGrid;
+            incoming.Overlay.ShowGameButton = cur.ShowGameButton;
+            incoming.Overlay.StylePreset = cur.StylePreset;
+            incoming.Overlay.MonitorIndex = cur.MonitorIndex;
+            incoming.Overlay.HotkeyControls = cur.HotkeyControls;
+            incoming.Overlay.Widgets = cur.Widgets;
+        }
+        else if (!allowRemoteClickThroughSync)
+        {
+            // Never accidentally lock or unlock from a periodic poll or SSE widget-save echo
+            incoming.Overlay.ClickThrough = _isClickThrough;
+        }
+
+        _settings = incoming;
+        _client.PingRegion = string.IsNullOrWhiteSpace(_settings.DefaultRegion) ? "eu" : _settings.DefaultRegion;
+        EnsureDefaultWidgetsInitialized();
+
+        RegisterGlobalHotkeysFromSettings(
+            _settings.OverlayEditHotkey,
+            _settings.OverlayToggleHotkey,
+            _settings.Overlay.HotkeyControls);
+
+        ApplySettings(_settings, applyPositionAndSize: forceApplyLocalEditable);
+        RenderAllEnabledWidgets();
+    }
+
+    private void OnTimersUpdated(List<TimerEventItemDto> timers)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _timers = timers;
+            RenderWidgetIfEnabled("timers");
+            RenderWidgetIfEnabled("event-alerts");
+            RenderWidgetIfEnabled("tracker-map");
+        });
+    }
+
+    private void OnChecklistsUpdated(ChecklistOverlayStateDto checklists)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _latestChecklists = checklists;
+            RenderWidgetIfEnabled("checklist");
+            RenderWidgetIfEnabled("tracker");
+        });
+    }
+
+    private void OnLayoutsUpdated(List<OverlayLayoutPresetDto> layouts)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _layouts = layouts;
+            PopulateLayoutComboBox();
+        });
+    }
+
+    private void OnPingUpdated(LivePingSnapshotDto ping)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _latestPing = ping;
+            RenderWidgetIfEnabled("ping");
+            RenderWidgetIfEnabled("character-card");
+        });
+    }
+
+    private void OnCharacterUpdated(DetectedCharacterOverlayDto character)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _detectedCharacter = character;
+            RenderWidgetIfEnabled("character-card");
+            RenderWidgetIfEnabled("currencies");
+            RenderWidgetIfEnabled("party-check");
+            RenderWidgetIfEnabled("action-bars");
+        });
+    }
+
+    private void OnIconAssetReady()
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            if (!_iconRefreshDebounceTimer.IsEnabled)
+            {
+                _iconRefreshDebounceTimer.Start();
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    private void OnConnectionStatusChanged(bool isConnected, string statusText)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            _isConnected = isConnected;
+            _connectionStatusText = statusText;
+            DrawerConnectionDot.Fill = new SolidColorBrush(isConnected
+                ? Color.FromRgb(0x4A, 0xDE, 0x80)
+                : Color.FromRgb(0xFA, 0xCC, 0x15));
+            DrawerSyncStatusText.Text = isConnected ? "Synced" : statusText;
+            RenderWidgetIfEnabled("damage-meter");
+        });
+    }
+
+    // ==================== CONTROLS DRAWER & HOTKEY HANDLERS ====================
+
+    private void ToggleControlsFromHotkeyOrPill()
+    {
+        if (Visibility != Visibility.Visible || !(_settings.Overlay?.Enabled ?? true))
+        {
+            ApplyOverlayEnabledState(true, persist: false);
+        }
+
+        if (_isClickThrough || !_isSettingsDrawerOpen)
+        {
+            SetClickThroughAndPersist(false, openDrawerOnUnlock: true);
+        }
+        else
+        {
+            SetClickThroughAndPersist(true, openDrawerOnUnlock: false);
+        }
+    }
+
+    private void ToggleClickThroughFromHotkey()
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            bool nextLocked = !_isClickThrough;
+            if (!nextLocked && (Visibility != Visibility.Visible || !(_settings.Overlay?.Enabled ?? true)))
+            {
+                ApplyOverlayEnabledState(true, persist: false);
+            }
+
+            SetClickThroughAndPersist(nextLocked, openDrawerOnUnlock: !nextLocked);
+        });
+    }
+
+    private void ToggleVisibilityFromHotkey() => ToggleVisibilityExternal();
+
+    private void DoneButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetClickThroughAndPersist(true, openDrawerOnUnlock: false);
+    }
+
+    private void ResetCombatButton_Click(object sender, RoutedEventArgs e)
+    {
+        _ = _client.ResetCombatAsync();
+    }
+
+    private void ResetLayoutButton_Click(object sender, RoutedEventArgs e)
+    {
+        ResetAllWidgetPositions(openDrawer: true);
+    }
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_enableStandaloneTray)
+        {
+            // When hosted inside AetherLog Desktop, hide cleanly instead of destroying the HWND
+            // so global hotkeys (Alt+E, Ctrl+Shift+O, Ctrl+Shift+L) remain active!
+            ToggleVisibilityExternal();
+            return;
+        }
+
+        Close();
+    }
+
+    private void ResetAllWidgetPositions(bool openDrawer)
+    {
+        var defaults = OverlayWidgetCatalog.CreateDefaultWidgetMap();
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+
+        foreach (var kvp in defaults)
+        {
+            if (ov.Widgets.TryGetValue(kvp.Key, out var existing))
+            {
+                existing.X = kvp.Value.X;
+                existing.Y = kvp.Value.Y;
+                existing.W = kvp.Value.W;
+                existing.H = kvp.Value.H;
+                existing.BaseW = kvp.Value.BaseW;
+                existing.BaseH = kvp.Value.BaseH;
+                existing.Scale = 1.0;
+                existing.FontScale = 1.0;
+                existing.Opacity = 1.0;
+            }
+            else
+            {
+                ov.Widgets[kvp.Key] = kvp.Value;
+            }
+        }
+
+        ov.PosX = defaults["damage-meter"].X;
+        ov.PosY = defaults["damage-meter"].Y;
+        ov.Width = defaults["damage-meter"].W;
+        ov.Scale = 1.0;
+        ov.ClickThrough = false;
+
+        _controlsMenuHasCustomPos = false;
+        _isControlsCollapsed = false;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        if (Visibility != Visibility.Visible)
+        {
+            Show();
+        }
+
+        FitWindowToGameOrMonitor();
+        SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+        RenderAllEnabledWidgets();
+        ApplyClickThroughState(false, raiseEvent: true);
+        SetSettingsDrawerOpen(openDrawer);
+        SyncSelectedWidgetInspector();
+        Activate();
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void SetSettingsDrawerOpen(bool open)
+    {
+        _isSettingsDrawerOpen = open && !_isClickThrough;
+        ControlsDrawerBorder.Visibility = _isSettingsDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
+        EditBackdropLayer.Visibility = _isSettingsDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
+        SnapGridVisual.Visibility = (_isSettingsDrawerOpen && (_settings.Overlay?.SnapToGrid ?? true))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        if (_isSettingsDrawerOpen)
+        {
+            PositionControlsCardInsideViewport();
+            ApplyControlsCollapsedState();
+            SyncDrawerControlsFromSettings();
+            SyncSelectedWidgetInspector();
+            _ = _client.RefreshLayoutsAsync();
+            _ = _client.RefreshPingAsync();
+            _ = _client.RefreshChecklistsAsync();
+            _ = _client.RefreshPvpAsync();
+        }
+
+        UpdateGamePillVisibility();
+        RenderAllEnabledWidgets();
+    }
+
+    private void SetClickThroughAndPersist(bool enabled, bool openDrawerOnUnlock)
+    {
+        _settings.Overlay.ClickThrough = enabled;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        bool willOpenDrawer = !enabled && openDrawerOnUnlock;
+        ApplyClickThroughState(enabled, raiseEvent: true, renderWidgets: !willOpenDrawer);
+
+        if (enabled)
+        {
+            SetSettingsDrawerOpen(false);
+        }
+        else if (willOpenDrawer)
+        {
+            SetSettingsDrawerOpen(true);
+            Activate();
+        }
+
+        UpdateAutoHideVisualState(animate: false);
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void ApplyClickThroughState(bool enabled, bool raiseEvent, bool renderWidgets = true)
+    {
+        bool changed = _isClickThrough != enabled;
+        _isClickThrough = enabled;
+
+        if (ResizeMode != ResizeMode.NoResize)
+        {
+            ResizeMode = ResizeMode.NoResize;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            Win32Interop.SetClickThrough(hwnd, enabled);
+        }
+
+        if (enabled)
+        {
+            CloseInlineWidgetPopover();
+            _isDragging = false;
+            _draggedHost = null;
+            _resizingHost = null;
+            _isDraggingControlsMenu = false;
+            _selectedWidgetId = null;
+            if (_isSettingsDrawerOpen)
+            {
+                _isSettingsDrawerOpen = false;
+                ControlsDrawerBorder.Visibility = Visibility.Collapsed;
+                EditBackdropLayer.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        foreach (var host in _widgetHosts.Values)
+        {
+            UpdateWidgetEditChrome(host);
+        }
+
+        SyncSelectedWidgetInspector();
+        UpdateTrayMenuLabels();
+        UpdateGamePillVisibility();
+        UpdateAutoHideVisualState(animate: false);
+        if (renderWidgets)
+        {
+            RenderAllEnabledWidgets();
+        }
+
+        if (raiseEvent || changed)
+        {
+            ClickThroughChanged?.Invoke(_isClickThrough);
+        }
+    }
+
+    // ==================== BUILD CONTROLS DRAWER WIDGETS & STYLES ====================
+
+    private void BuildCategoryWidgetToggles()
+    {
+        CombatCategoryPanel.Children.Clear();
+        HealthPartyCategoryPanel.Children.Clear();
+        WorldTravelCategoryPanel.Children.Clear();
+        StatusCategoryPanel.Children.Clear();
+        _widgetToggleButtons.Clear();
+
+        var chipStyle = (Style)FindResource("WidgetChipToggleStyle");
+
+        foreach (var def in OverlayWidgetCatalog.All)
+        {
+            var btn = new ToggleButton
+            {
+                Style = chipStyle,
+                Content = def.Label,
+                Tag = def.Id,
+                IsChecked = def.DefaultEnabled
+            };
+            btn.Click += WidgetCategoryToggle_Click;
+
+            _widgetToggleButtons[def.Id] = btn;
+
+            WrapPanel target = def.Category switch
+            {
+                "Combat" => CombatCategoryPanel,
+                "Health and party" => HealthPartyCategoryPanel,
+                "World and travel" => WorldTravelCategoryPanel,
+                _ => StatusCategoryPanel
+            };
+            target.Children.Add(btn);
+        }
+    }
+
+    private void BuildStylePresetCards()
+    {
+        StylePresetGrid.Children.Clear();
+        _stylePresetButtons.Clear();
+
+        foreach (var theme in OverlayWidgetCatalog.StylePresets)
+        {
+            var bg = ParseHexColor(theme.PanelBgHex, Color.FromRgb(0x0B, 0x0F, 0x1A));
+            var border = ParseHexColor(theme.BorderHex, Color.FromRgb(0x38, 0xBD, 0xF8));
+            var accent = ParseHexColor(theme.AccentHex, Color.FromRgb(0x63, 0x66, 0xF1));
+
+            var swatch = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var previewBar = new Border
+            {
+                Width = 36,
+                Height = 12,
+                CornerRadius = new CornerRadius(Math.Min(5, theme.CornerRadius / 2)),
+                Background = new SolidColorBrush(bg),
+                BorderBrush = new SolidColorBrush(border),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 0, 3),
+                Child = new Border
+                {
+                    Width = 20,
+                    Height = 3.5,
+                    CornerRadius = new CornerRadius(2),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(3, 0, 0, 0),
+                    Background = new SolidColorBrush(accent)
+                }
+            };
+
+            var nameText = new TextBlock
+            {
+                Text = theme.Name,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                FontSize = 8.5,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+
+            swatch.Children.Add(previewBar);
+            swatch.Children.Add(nameText);
+
+            var cardBtn = new Button
+            {
+                Tag = theme.Name,
+                Content = swatch,
+                Margin = new Thickness(0, 0, 3, 4),
+                Padding = new Thickness(3, 5, 3, 4),
+                Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(Color.FromRgb(0x13, 0x19, 0x28)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)),
+                BorderThickness = new Thickness(1)
+            };
+
+            var template = new ControlTemplate(typeof(Button));
+            var bdFactory = new FrameworkElementFactory(typeof(Border), "Bd");
+            bdFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            bdFactory.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            bdFactory.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            bdFactory.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            bdFactory.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            var cpFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+            cpFactory.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cpFactory.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bdFactory.AppendChild(cpFactory);
+            template.VisualTree = bdFactory;
+            cardBtn.Template = template;
+
+            cardBtn.Click += StylePresetButton_Click;
+            StylePresetGrid.Children.Add(cardBtn);
+            _stylePresetButtons[theme.Name] = cardBtn;
+        }
+    }
+
+    private void EnsureDefaultWidgetsInitialized()
+    {
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.Widgets ??= new Dictionary<string, OverlayWidgetStateDto>(StringComparer.OrdinalIgnoreCase);
+
+        // Strip removed legacy module widgets if present in persisted data
+        ov.Widgets.Remove("black-market");
+        ov.Widgets.Remove("black-market-cards");
+        ov.Widgets.Remove("inventory");
+        ov.Widgets.Remove("wiki");
+        ov.Widgets.Remove("legion");
+        ov.Widgets.Remove("shop-advisor");
+
+        var defaults = OverlayWidgetCatalog.CreateDefaultWidgetMap();
+
+        bool wasEmpty = ov.Widgets.Count == 0;
+        foreach (var kvp in defaults)
+        {
+            var def = OverlayWidgetCatalog.GetDefinition(kvp.Key);
+            if (!ov.Widgets.TryGetValue(kvp.Key, out var existing))
+            {
+                var item = kvp.Value;
+                if (wasEmpty)
+                {
+                    if (kvp.Key == "damage-meter")
+                    {
+                        item.Enabled = ov.ShowDpsModule;
+                        item.X = Math.Clamp(ov.PosX, 0, 1920);
+                        item.Y = Math.Clamp(ov.PosY, 0, 1080);
+                    }
+                    else if (kvp.Key == "timers")
+                    {
+                        item.Enabled = ov.ShowTimerModule;
+                    }
+                }
+
+                ov.Widgets[kvp.Key] = item;
+            }
+            else
+            {
+                existing.BaseW = kvp.Value.BaseW;
+                existing.BaseH = kvp.Value.BaseH;
+                int minW = def?.MinW ?? 80;
+                int maxW = def?.MaxW ?? 1400;
+                int minH = def?.MinH ?? 24;
+                int maxH = def?.MaxH ?? 1000;
+                existing.W = Math.Clamp(existing.W > 0 ? existing.W : kvp.Value.W, minW, maxW);
+                existing.H = Math.Clamp(existing.H > 0 ? existing.H : kvp.Value.H, minH, maxH);
+                existing.Scale = Math.Clamp(existing.Scale <= 0 ? 1.0 : existing.Scale, 0.50, 2.00);
+                existing.FontScale = Math.Clamp(existing.FontScale <= 0 ? 1.0 : existing.FontScale, 0.65, 1.80);
+                if (existing.Opacity <= 0) existing.Opacity = 1.0;
+                if (string.IsNullOrWhiteSpace(existing.Label)) existing.Label = kvp.Value.Label;
+                if (string.IsNullOrWhiteSpace(existing.Category)) existing.Category = kvp.Value.Category;
+                existing.Options ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+    }
+
+    private OverlayWidgetStateDto GetOrCreateWidget(string id)
+    {
+        EnsureDefaultWidgetsInitialized();
+        if (_settings.Overlay.Widgets.TryGetValue(id, out var widget))
+        {
+            return widget;
+        }
+
+        var def = OverlayWidgetCatalog.GetDefinition(id);
+        var created = new OverlayWidgetStateDto
+        {
+            Id = id,
+            Category = def?.Category ?? "Combat",
+            Label = def?.Label ?? id,
+            Enabled = def?.DefaultEnabled ?? false,
+            X = def?.DefaultX ?? 60,
+            Y = def?.DefaultY ?? 120,
+            W = def?.DefaultW ?? 320,
+            H = def?.DefaultH ?? 140,
+            BaseW = def?.DefaultW ?? 320,
+            BaseH = def?.DefaultH ?? 140,
+            Scale = 1.0,
+            Opacity = 1.0,
+            ShowHeader = true,
+            ShowBackground = true
+        };
+        _settings.Overlay.Widgets[id] = created;
+        return created;
+    }
+
+    private bool IsWidgetEnabled(string id)
+    {
+        if (_settings.Overlay?.Widgets is not null
+            && _settings.Overlay.Widgets.TryGetValue(id, out var w))
+        {
+            return w.Enabled;
+        }
+
+        return OverlayWidgetCatalog.GetDefinition(id)?.DefaultEnabled ?? false;
+    }
+
+    // ==================== CONTROLS DRAWER EVENT HANDLERS ====================
+
+    private void WidgetCategoryToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls || sender is not ToggleButton toggle || toggle.Tag is not string widgetId)
+        {
+            return;
+        }
+
+        ToggleWidgetEnabled(widgetId, toggle.IsChecked == true);
+    }
+
+    private void ToggleWidgetEnabled(string widgetId, bool isOn)
+    {
+        var widget = GetOrCreateWidget(widgetId);
+        widget.Enabled = isOn;
+
+        if (_widgetToggleButtons.TryGetValue(widgetId, out var chip))
+        {
+            _isUpdatingDrawerControls = true;
+            chip.IsChecked = isOn;
+            _isUpdatingDrawerControls = false;
+        }
+
+        if (widgetId == "damage-meter") _settings.Overlay.ShowDpsModule = isOn;
+        if (widgetId == "timers") _settings.Overlay.ShowTimerModule = isOn;
+
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+        RenderWidgetIfEnabled(widgetId);
+
+        if (isOn && !_isClickThrough)
+        {
+            SelectWidget(widgetId);
+            if (_widgetHosts.TryGetValue(widgetId, out var host))
+            {
+                Panel.SetZIndex(host.OuterContainer, ++_nextZIndex);
+                Panel.SetZIndex(ControlsDrawerBorder, Math.Max(100000, _nextZIndex + 10));
+            }
+        }
+        else if (!isOn && string.Equals(_selectedWidgetId, widgetId, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectWidget(null);
+        }
+
+        if (isOn && widgetId is "checklist" or "tracker")
+        {
+            _ = _client.RefreshChecklistsAsync();
+        }
+        else if (isOn && widgetId is "pvp-hud" or "loot-popup" or "loot-tracker" or "tracker-map" or "currencies" or "character-card")
+        {
+            _ = _client.RefreshPvpAsync();
+        }
+
+        PersistSingleWidgetImmediately(widget);
+    }
+
+    private void WidgetFontScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || _isUpdatingDrawerControls || string.IsNullOrWhiteSpace(_selectedWidgetId))
+        {
+            return;
+        }
+
+        var widget = GetOrCreateWidget(_selectedWidgetId);
+        double val = Math.Clamp(Math.Round(e.NewValue, 2), 0.65, 1.80);
+        widget.FontScale = val;
+        int pct = (int)Math.Round(val * 100);
+        WidgetFontScaleValueText.Text = $"{pct}%";
+        SelectedWidgetMetaText.Text = $"{widget.W}×{widget.H} · Font {pct}%";
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+
+        RenderWidgetIfEnabled(widget.Id);
+        ScheduleDebouncedSingleWidgetSave(widget);
+    }
+
+    private void WidgetOpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || _isUpdatingDrawerControls || string.IsNullOrWhiteSpace(_selectedWidgetId))
+        {
+            return;
+        }
+
+        var widget = GetOrCreateWidget(_selectedWidgetId);
+        double val = Math.Clamp(Math.Round(e.NewValue, 2), 0.25, 1.0);
+        widget.Opacity = val;
+        WidgetOpacityValueText.Text = $"{(int)Math.Round(val * 100)}%";
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+
+        SyncAllWidgetHostContainers(applyPositionsAndSizes: false);
+        ScheduleDebouncedSingleWidgetSave(widget);
+    }
+
+    private void WidgetOptionToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls || string.IsNullOrWhiteSpace(_selectedWidgetId))
+        {
+            return;
+        }
+
+        var widget = GetOrCreateWidget(_selectedWidgetId);
+        widget.ShowHeader = WidgetHeaderToggle.IsChecked == true;
+        widget.ShowBackground = WidgetBgToggle.IsChecked == true;
+        widget.CompactMode = WidgetCompactToggle.IsChecked == true;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+
+        SyncAllWidgetHostContainers(applyPositionsAndSizes: false);
+        RenderWidgetIfEnabled(widget.Id);
+        PersistSingleWidgetImmediately(widget);
+    }
+
+    private void WidgetResetSizeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_selectedWidgetId))
+        {
+            return;
+        }
+
+        var def = OverlayWidgetCatalog.GetDefinition(_selectedWidgetId);
+        var widget = GetOrCreateWidget(_selectedWidgetId);
+        widget.BaseW = def?.DefaultW ?? widget.BaseW;
+        widget.BaseH = def?.DefaultH ?? widget.BaseH;
+        widget.Scale = 1.0;
+        widget.FontScale = 1.0;
+        widget.W = widget.BaseW;
+        widget.H = widget.BaseH;
+        widget.Opacity = 1.0;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+
+        SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
+        RenderWidgetIfEnabled(widget.Id);
+        SyncSelectedWidgetInspector();
+        PersistSingleWidgetImmediately(widget);
+    }
+
+    private void WidgetHideBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_selectedWidgetId))
+        {
+            ToggleWidgetEnabled(_selectedWidgetId, false);
+        }
+    }
+
+    private void DpsColumnToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.ShowFavoriteTimersOnly = ToggleFavTimersOnly.IsChecked == true;
+        ov.ShowSkillIcons = ToggleSkillIcons.IsChecked == true;
+        ov.ShowTotalColumn = ToggleTotalCol.IsChecked == true;
+        ov.ShowCritColumn = ToggleCritCol.IsChecked == true;
+        ov.ShowHpsColumn = ToggleHpsCol.IsChecked == true;
+        ov.ShowClassBadge = ToggleClassBadge.IsChecked == true;
+
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        RenderWidgetIfEnabled("damage-meter");
+        RenderWidgetIfEnabled("timers");
+        RenderWidgetIfEnabled("event-alerts");
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void SwitchToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.SnapToGrid = SnapToGridToggle.IsChecked == true;
+        ov.ShowGameButton = ShowGameButtonToggle.IsChecked == true;
+
+        SnapGridVisual.Visibility = (_isSettingsDrawerOpen && ov.SnapToGrid)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        UpdateGamePillVisibility();
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void UpdateRateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls || sender is not Button btn || btn.Tag is not string raw)
+        {
+            return;
+        }
+
+        if (!int.TryParse(raw, out int rateMs))
+        {
+            return;
+        }
+
+        _settings.Overlay.UpdateRateMs = Math.Clamp(rateMs, 50, 1000);
+        _client.UpdateRateMs = _settings.Overlay.UpdateRateMs;
+        UpdateRateSegmentButtons(_settings.Overlay.UpdateRateMs);
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void StylePresetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls || sender is not Button btn || btn.Tag is not string presetName)
+        {
+            return;
+        }
+
+        var theme = OverlayWidgetCatalog.GetTheme(presetName);
+        _settings.Overlay.StylePreset = theme.Name;
+        _settings.Overlay.BackgroundHex = theme.PanelBgHex;
+        _settings.Overlay.BarStyle = theme.BarStyle;
+        _settings.AccentColor = theme.AccentHex;
+
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        ApplySettings(_settings, applyPositionAndSize: false);
+        RenderAllEnabledWidgets();
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void AutoHideModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls || sender is not Button btn || btn.Tag is not string mode)
+        {
+            return;
+        }
+
+        _settings.Overlay.AutoHideMode = mode;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        UpdateAutoHideSegmentButtons(mode);
+        UpdateAutoHideVisualState(animate: false);
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void OpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || _isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        double value = Math.Clamp(Math.Round(e.NewValue, 2), 0.25, 1.0);
+        _settings.Overlay.Opacity = value;
+        OpacityValueText.Text = $"{(int)Math.Round(value * 100)}%";
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+
+        SyncAllWidgetHostContainers(applyPositionsAndSizes: false);
+        UpdateAutoHideVisualState(animate: false);
+        ScheduleDebouncedSettingsSave();
+    }
+
+    private void ScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || _isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        double value = Math.Clamp(Math.Round(e.NewValue, 2), 0.75, 1.50);
+        _settings.Overlay.Scale = value;
+        ScaleValueText.Text = $"{(int)Math.Round(value * 100)}%";
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+
+        RenderAllEnabledWidgets();
+        ScheduleDebouncedSettingsSave();
+    }
+
+    private void LayoutComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls || LayoutComboBox.SelectedItem is not OverlayLayoutPresetDto preset)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(preset.Id))
+        {
+            return;
+        }
+
+        bool preserveUnlocked = !_isClickThrough;
+        if (preset.Overlay is not null)
+        {
+            var src = preset.Overlay;
+            var dst = _settings.Overlay;
+            dst.Opacity = src.Opacity;
+            dst.Scale = src.Scale;
+            dst.Width = src.Width;
+            dst.MaxRows = src.MaxRows;
+            dst.ShowDpsModule = src.ShowDpsModule;
+            dst.ShowTimerModule = src.ShowTimerModule;
+            dst.ShowHpsColumn = src.ShowHpsColumn;
+            dst.ShowCritColumn = src.ShowCritColumn;
+            dst.ShowTotalColumn = src.ShowTotalColumn;
+            dst.ShowClassBadge = src.ShowClassBadge;
+            dst.ShowFavoriteTimersOnly = src.ShowFavoriteTimersOnly;
+            dst.ShowSkillIcons = src.ShowSkillIcons;
+            dst.AutoHideMode = src.AutoHideMode;
+            dst.MenuFadeOpacity = src.MenuFadeOpacity;
+            dst.BarStyle = src.BarStyle;
+            dst.BackgroundHex = src.BackgroundHex;
+            dst.StylePreset = string.IsNullOrWhiteSpace(src.StylePreset) ? dst.StylePreset : src.StylePreset;
+            dst.UpdateRateMs = src.UpdateRateMs > 0 ? src.UpdateRateMs : dst.UpdateRateMs;
+            dst.ActiveLayoutId = preset.Id;
+
+            if (src.Widgets is { Count: > 0 })
+            {
+                dst.Widgets = new Dictionary<string, OverlayWidgetStateDto>(src.Widgets, StringComparer.OrdinalIgnoreCase);
+            }
+            else
+            {
+                GetOrCreateWidget("damage-meter").Enabled = src.ShowDpsModule;
+                GetOrCreateWidget("timers").Enabled = src.ShowTimerModule;
+            }
+
+            if (preserveUnlocked)
+            {
+                dst.ClickThrough = false;
+            }
+        }
+        else
+        {
+            _settings.Overlay.ActiveLayoutId = preset.Id;
+        }
+
+        if (!string.IsNullOrWhiteSpace(preset.AccentColor))
+        {
+            _settings.AccentColor = preset.AccentColor;
+        }
+
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        ApplySettings(_settings, applyPositionAndSize: true);
+        RenderAllEnabledWidgets();
+        string settingsJson = OverlayClient.SerializeSettingsSnapshot(_settings);
+        string widgetsJson = OverlayClient.SerializeWidgetsSnapshot(_settings.Overlay);
+        _ = ActivateLayoutWithUnlockPreservedAsync(preset.Id, preserveUnlocked, settingsJson, widgetsJson);
+    }
+
+    private async Task ActivateLayoutWithUnlockPreservedAsync(
+        string layoutId,
+        bool preserveUnlocked,
+        string settingsJson,
+        string widgetsJson)
+    {
+        bool ok = await _client.ActivateLayoutAsync(layoutId).ConfigureAwait(false);
+        if (!ok || preserveUnlocked)
+        {
+            await _client.SaveSettingsJsonAsync(settingsJson).ConfigureAwait(false);
+            await _client.SaveWidgetsJsonAsync(widgetsJson).ConfigureAwait(false);
+        }
+    }
+
+    private void PopulateLayoutComboBox()
+    {
+        _isUpdatingDrawerControls = true;
+        try
+        {
+            LayoutComboBox.Items.Clear();
+
+            if (_layouts.Count == 0)
+            {
+                string fallbackId = string.IsNullOrWhiteSpace(_settings.Overlay.ActiveLayoutId)
+                    ? "default-raid"
+                    : _settings.Overlay.ActiveLayoutId;
+                LayoutComboBox.Items.Add(new OverlayLayoutPresetDto { Id = fallbackId, Name = fallbackId });
+                LayoutComboBox.SelectedIndex = 0;
+                return;
+            }
+
+            int selectedIndex = 0;
+            for (int i = 0; i < _layouts.Count; i++)
+            {
+                var preset = _layouts[i];
+                LayoutComboBox.Items.Add(preset);
+                if (string.Equals(preset.Id, _settings.Overlay.ActiveLayoutId, StringComparison.OrdinalIgnoreCase))
+                {
+                    selectedIndex = i;
+                }
+            }
+
+            LayoutComboBox.SelectedIndex = selectedIndex;
+        }
+        finally
+        {
+            _isUpdatingDrawerControls = false;
+        }
+    }
+
+    private void SyncDrawerControlsFromSettings()
+    {
+        _isUpdatingDrawerControls = true;
+        try
+        {
+            var ov = _settings.Overlay ?? new OverlaySettingsDto();
+            foreach (var kvp in _widgetToggleButtons)
+            {
+                kvp.Value.IsChecked = IsWidgetEnabled(kvp.Key);
+            }
+
+            ToggleFavTimersOnly.IsChecked = ov.ShowFavoriteTimersOnly;
+            ToggleSkillIcons.IsChecked = ov.ShowSkillIcons;
+            ToggleTotalCol.IsChecked = ov.ShowTotalColumn;
+            ToggleCritCol.IsChecked = ov.ShowCritColumn;
+            ToggleHpsCol.IsChecked = ov.ShowHpsColumn;
+            ToggleClassBadge.IsChecked = ov.ShowClassBadge;
+
+            SnapToGridToggle.IsChecked = ov.SnapToGrid;
+            ShowGameButtonToggle.IsChecked = ov.ShowGameButton;
+
+            double opacity = Math.Clamp(ov.Opacity, 0.25, 1.0);
+            OpacitySlider.Value = opacity;
+            OpacityValueText.Text = $"{(int)Math.Round(opacity * 100)}%";
+
+            double scale = Math.Clamp(ov.Scale, 0.75, 1.50);
+            ScaleSlider.Value = scale;
+            ScaleValueText.Text = $"{(int)Math.Round(scale * 100)}%";
+
+            UpdateRateSegmentButtons(ov.UpdateRateMs);
+            UpdateAutoHideSegmentButtons(ov.AutoHideMode);
+            UpdateStylePresetHighlights(ov.StylePreset);
+            PopulateLayoutComboBox();
+        }
+        finally
+        {
+            _isUpdatingDrawerControls = false;
+        }
+    }
+
+    private void UpdateRateSegmentButtons(int rateMs)
+    {
+        StyleSegmentButton(Rate50Btn, rateMs <= 50);
+        StyleSegmentButton(Rate100Btn, rateMs is > 50 and <= 150);
+        StyleSegmentButton(Rate250Btn, rateMs is > 150 and <= 350);
+        StyleSegmentButton(Rate500Btn, rateMs is > 350 and <= 750);
+        StyleSegmentButton(Rate1000Btn, rateMs > 750);
+    }
+
+    private void UpdateAutoHideSegmentButtons(string? mode)
+    {
+        string normalized = (mode ?? "fade").Trim().ToLowerInvariant();
+        StyleSegmentButton(AutoHideMinimizedBtn, normalized == "minimized");
+        StyleSegmentButton(AutoHideFadeBtn, normalized == "fade");
+        StyleSegmentButton(AutoHideHideBtn, normalized == "hide");
+        StyleSegmentButton(AutoHideOffBtn, normalized == "off");
+    }
+
+    private void UpdateStylePresetHighlights(string? activePreset)
+    {
+        string target = string.IsNullOrWhiteSpace(activePreset) ? "Default" : activePreset.Trim();
+        foreach (var kvp in _stylePresetButtons)
+        {
+            bool active = string.Equals(kvp.Key, target, StringComparison.OrdinalIgnoreCase);
+            kvp.Value.Background = new SolidColorBrush(active
+                ? Color.FromArgb(0x38, 0x0E, 0xA5, 0xE9)
+                : Color.FromRgb(0x13, 0x19, 0x28));
+            kvp.Value.BorderBrush = new SolidColorBrush(active
+                ? Color.FromRgb(0x38, 0xBD, 0xF8)
+                : Color.FromArgb(0x28, 0x94, 0xA3, 0xB8));
+        }
+    }
+
+    private void StyleSegmentButton(Button button, bool active)
+    {
+        button.Background = new SolidColorBrush(active
+            ? Color.FromArgb(0x3D, 0x0E, 0xA5, 0xE9)
+            : Color.FromRgb(0x15, 0x1B, 0x2B));
+        button.BorderBrush = new SolidColorBrush(active
+            ? Color.FromRgb(0x38, 0xBD, 0xF8)
+            : Color.FromArgb(0x24, 0x94, 0xA3, 0xB8));
+        button.Foreground = new SolidColorBrush(active
+            ? Color.FromRgb(0xF8, 0xFA, 0xFC)
+            : Color.FromRgb(0x94, 0xA3, 0xB8));
+    }
+
+    private void ScheduleDebouncedSettingsSave()
+    {
+        _settingsSaveDebounceTimer.Stop();
+        _settingsSaveDebounceTimer.Start();
+    }
+
+    private void ScheduleDebouncedSingleWidgetSave(OverlayWidgetStateDto widget)
+    {
+        _pendingDebouncedWidgetSave = widget;
+        _widgetSaveDebounceTimer.Stop();
+        _widgetSaveDebounceTimer.Start();
+    }
+
+    private void PersistSingleWidgetImmediately(OverlayWidgetStateDto widget)
+    {
+        if (_isClosed || !_hasSyncedSettingsFromServer)
+        {
+            return;
+        }
+
+        var copy = new OverlayWidgetStateDto
+        {
+            Id = widget.Id,
+            Category = widget.Category,
+            Label = widget.Label,
+            Enabled = widget.Enabled,
+            X = widget.X,
+            Y = widget.Y,
+            W = widget.W,
+            H = widget.H,
+            BaseW = widget.BaseW,
+            BaseH = widget.BaseH,
+            Scale = widget.Scale,
+            Opacity = widget.Opacity,
+            ShowHeader = widget.ShowHeader,
+            ShowBackground = widget.ShowBackground,
+            CompactMode = widget.CompactMode,
+            FontScale = widget.FontScale,
+            MaxItems = widget.MaxItems,
+            Options = new Dictionary<string, string>(widget.Options ?? new(), StringComparer.OrdinalIgnoreCase)
+        };
+
+        // Snapshot widgets payload on UI thread before handing off to ThreadPool (thread-safe!)
+        string fallbackWidgetsJson = OverlayClient.SerializeWidgetsSnapshot(_settings.Overlay);
+
+        _ = Task.Run(async () =>
+        {
+            bool singleOk = await _client.UpdateSingleWidgetAsync(copy).ConfigureAwait(false);
+            if (!singleOk)
+            {
+                await _client.SaveWidgetsJsonAsync(fallbackWidgetsJson).ConfigureAwait(false);
+            }
+        });
+    }
+
+    private void PersistSettingsAndWidgetsIfSynced()
+    {
+        if (_isClosed || !_hasSyncedSettingsFromServer)
+        {
+            return;
+        }
+
+        // Snapshot immutable JSON strings on the UI thread to prevent concurrent collection mutation
+        string settingsJson = OverlayClient.SerializeSettingsSnapshot(_settings);
+        string widgetsJson = OverlayClient.SerializeWidgetsSnapshot(_settings.Overlay);
+
+        _ = Task.Run(async () =>
+        {
+            await _client.SaveSettingsJsonAsync(settingsJson).ConfigureAwait(false);
+            await _client.SaveWidgetsJsonAsync(widgetsJson).ConfigureAwait(false);
+        });
+    }
+
+    // ==================== SETTINGS & THEME APPLICATION ====================
+
+    private void ApplySettings(UserSettingsDto settings, bool applyPositionAndSize)
+    {
+        var ov = settings.Overlay ?? new OverlaySettingsDto();
+        _activeTheme = OverlayWidgetCatalog.GetTheme(ov.StylePreset);
+        _accentColor = ParseHexColor(
+            string.IsNullOrWhiteSpace(settings.AccentColor) ? _activeTheme.AccentHex : settings.AccentColor,
+            ParseHexColor(_activeTheme.AccentHex, Color.FromRgb(0x63, 0x66, 0xF1)));
+
+        bool desiredTopmost = ov.AlwaysOnTop;
+        if (Topmost != desiredTopmost)
+        {
+            Topmost = desiredTopmost;
+        }
+
+        if (IsLoaded && ((Visibility == Visibility.Visible) != ov.Enabled))
+        {
+            ApplyOverlayEnabledState(ov.Enabled, persist: false);
+        }
+
+        if (applyPositionAndSize)
+        {
+            if (ov.Enabled)
+            {
+                FitWindowToGameOrMonitor();
+            }
+            if (ov.ClickThrough != _isClickThrough)
+            {
+                ApplyClickThroughState(ov.ClickThrough, raiseEvent: true);
+            }
+        }
+
+        SyncAllWidgetHostContainers(applyPositionAndSize);
+
+        UpdateGamePillVisibility();
+        UpdateAutoHideVisualState(animate: false);
+        SyncDrawerControlsFromSettings();
+        SyncSelectedWidgetInspector();
+    }
+
+    // ==================== RENDER DISPATCHERS FOR ALL 35 WIDGETS ====================
+
+    private double GetEffectiveFontMultiplier(OverlayWidgetStateDto state)
+    {
+        double widgetFont = Math.Clamp(state.FontScale <= 0 ? 1.0 : state.FontScale, 0.65, 1.80);
+        double globalScale = Math.Clamp(_settings.Overlay?.Scale ?? 1.0, 0.75, 1.50);
+        return Math.Clamp(widgetFont * globalScale, 0.70, 2.00);
+    }
+
+    private double ReadableFont(OverlayWidgetStateDto state, double basePx, double minPx = 10.5, double maxPx = 18.0) =>
+        Math.Round(Math.Clamp(basePx * GetEffectiveFontMultiplier(state), minPx, maxPx), 1);
+
+    private static int ComputeVisibleRows(int widgetH, bool showHeader, double headerReserve, double rowHeight, int maxConfigured)
+    {
+        double reserve = showHeader ? headerReserve : 16.0;
+        int byHeight = Math.Max(1, (int)((widgetH - reserve) / Math.Max(16.0, rowHeight)));
+        return Math.Clamp(byHeight, 1, Math.Max(1, maxConfigured));
+    }
+
+    private void RenderAllEnabledWidgets()
+    {
+        foreach (var def in OverlayWidgetCatalog.All)
+        {
+            if (IsWidgetEnabled(def.Id))
+            {
+                RenderWidget(def.Id);
+            }
+        }
+    }
+
+    private bool IsCanvasHiddenForRender =>
+        !_initialRenderReady
+        || Visibility != Visibility.Visible
+        || OverlayCanvas.Visibility != Visibility.Visible
+        || OverlayCanvas.Opacity < 0.02;
+
+    private void RenderTimeSensitiveWidgets()
+    {
+        if (IsCanvasHiddenForRender)
+        {
+            return;
+        }
+
+        RenderWidgetIfEnabled("timers");
+        RenderWidgetIfEnabled("event-alerts");
+        RenderWidgetIfEnabled("clock");
+        RenderWidgetIfEnabled("pvp-hud");
+        RenderWidgetIfEnabled("flight-time");
+        RenderWidgetIfEnabled("ping");
+        RenderWidgetIfEnabled("character-card");
+        RenderWidgetIfEnabled("tracker-map");
+    }
+
+    private void RenderCombatAndHealthWidgets()
+    {
+        if (IsCanvasHiddenForRender)
+        {
+            return;
+        }
+
+        string[] ids =
+        [
+            "action-bars", "class-stacks", "damage-meter", "damage-numbers",
+            "damage-taken", "death-recap", "loss-of-control", "pvp-hud",
+            "skill-popups", "training-dummy",
+            "boss-health", "buffs", "debuffs", "party-debuffs", "party-frames",
+            "player-health", "player-stamina", "target-buffs", "target-debuffs",
+            "target-health", "target-player", "party-check"
+        ];
+        foreach (var id in ids)
+        {
+            RenderWidgetIfEnabled(id);
+        }
+    }
+
+    private void RenderWorldTelemetryWidgets()
+    {
+        if (IsCanvasHiddenForRender)
+        {
+            return;
+        }
+
+        string[] ids = ["flight-time", "hidden-cubes", "loot-popup", "loot-tracker", "tracker", "tracker-map"];
+        foreach (var id in ids)
+        {
+            RenderWidgetIfEnabled(id);
+        }
+    }
+
+    private void RenderWidgetIfEnabled(string id)
+    {
+        if (IsWidgetEnabled(id))
+        {
+            RenderWidget(id);
+        }
+    }
+
+    private void RenderWidget(string id)
+    {
+        var def = OverlayWidgetCatalog.GetDefinition(id);
+        if (def is null)
+        {
+            return;
+        }
+
+        var host = GetOrCreateWidgetHost(def);
+        var state = GetOrCreateWidget(id);
+        bool isEn = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase);
+        bool editPreview = !_isClickThrough;
+
+        host.BodyHost.Children.Clear();
+        UIElement content = id switch
+        {
+            // Combat (10)
+            "action-bars" => BuildActionBarsWidget(state, isEn, editPreview),
+            "class-stacks" => BuildClassStacksWidget(state, isEn, editPreview),
+            "damage-meter" => BuildDamageMeterWidget(state, isEn, editPreview),
+            "damage-numbers" => BuildDamageNumbersWidget(state, isEn, editPreview),
+            "damage-taken" => BuildDamageTakenWidget(state, isEn, editPreview),
+            "death-recap" => BuildDeathRecapWidget(state, isEn, editPreview),
+            "loss-of-control" => BuildLossOfControlWidget(state, isEn, editPreview),
+            "pvp-hud" => BuildPvpHudWidget(state, isEn, editPreview),
+            "skill-popups" => BuildSkillPopupsWidget(state, isEn, editPreview),
+            "training-dummy" => BuildTrainingDummyWidget(state, isEn, editPreview),
+
+            // Health and party (11)
+            "boss-health" => BuildBossHealthWidget(state, isEn, editPreview),
+            "buffs" => BuildAuraStripWidget(state, isEn, "BUFFS", _latestTelemetry.Buffs, isDebuff: false, editPreview),
+            "debuffs" => BuildAuraStripWidget(state, isEn, "DEBUFFS", _latestTelemetry.Debuffs, isDebuff: true, editPreview),
+            "party-debuffs" => BuildPartyDebuffsWidget(state, isEn, editPreview),
+            "party-frames" => BuildPartyFramesWidget(state, isEn, editPreview),
+            "player-health" => BuildPlayerHealthWidget(state, isEn, editPreview),
+            "player-stamina" => BuildPlayerStaminaWidget(state, isEn, editPreview),
+            "target-buffs" => BuildAuraStripWidget(state, isEn, isEn ? "TARGET BUFFS" : "ZIEL-BUFFS", _latestTelemetry.TargetBuffs, isDebuff: false, editPreview),
+            "target-debuffs" => BuildAuraStripWidget(state, isEn, isEn ? "TARGET DEBUFFS" : "ZIEL-DEBUFFS", _latestTelemetry.TargetDebuffs, isDebuff: true, editPreview),
+            "target-health" => BuildTargetHealthWidget(state, isEn, editPreview),
+            "target-player" => BuildTargetPlayerWidget(state, isEn, editPreview),
+
+            // World and travel (8)
+            "event-alerts" => BuildEventAlertsWidget(state, isEn, editPreview),
+            "flight-time" => BuildFlightTimeWidget(state, isEn, editPreview),
+            "hidden-cubes" => BuildHiddenCubesWidget(state, isEn, editPreview),
+            "loot-popup" => BuildLootPopupWidget(state, isEn, editPreview),
+            "loot-tracker" => BuildLootTrackerWidget(state, isEn, editPreview),
+            "timers" => BuildTimersWidget(state, isEn),
+            "tracker" => BuildTrackerWidget(state, isEn, editPreview),
+            "tracker-map" => BuildTrackerMapWidget(state, isEn),
+
+            // Status (6)
+            "checklist" => BuildChecklistWidget(state, isEn),
+            "clock" => BuildClockWidget(state),
+            "currencies" => BuildCurrenciesWidget(state, isEn),
+            "party-check" => BuildPartyCheckWidget(state, isEn, editPreview),
+            "ping" => BuildPingWidget(state),
+            "character-card" => BuildCharacterCardWidget(state, isEn, editPreview),
+            _ => new TextBlock { Text = def.Label, Foreground = Brushes.White }
+        };
+
+        host.BodyHost.Children.Add(content);
+    }
+
+    // ==================== COMBAT WIDGETS (10) ====================
+
+    private UIElement BuildActionBarsWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 260;
+        double titleFont = ReadableFont(state, 10.5, 10.5, 14.0);
+        double cdFont = ReadableFont(state, 12.5, 10.5, 17.5);
+        string[] defaultHotkeys = ["1", "2", "3", "4", "5", "6", "Q", "E"];
+
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        bool showHdr = state.ShowHeader && !state.CompactMode && state.H >= 72;
+        if (showHdr)
+        {
+            root.Children.Add(MakeWidgetHeader(
+                isEn ? "ACTION BARS" : "AKTIONSLEISTEN",
+                isNarrow ? "" : "CD",
+                Color.FromRgb(0x38, 0xBD, 0xF8),
+                titleFont,
+                iconKind: "sword"));
+        }
+
+        bool showKeybinds = state.GetOptionBool("showKeybinds", true);
+        bool showCooldownNumbers = state.GetOptionBool("showCooldownNumbers", true);
+        int configuredSlots = Math.Clamp(state.GetOptionInt("slotCount", state.MaxItems > 0 ? state.MaxItems : 6), 2, 12);
+
+        double availableH = Math.Clamp(state.H - (showHdr ? 32 : 12), 34, 140);
+        bool multiRow = state.H >= 110;
+        double targetRowH = multiRow ? Math.Clamp((availableH - 4) / 2.0, 34, 56) : Math.Clamp(availableH, 34, 64);
+        int maxColsByWidth = Math.Clamp((int)Math.Floor((state.W - 14) / Math.Max(36, Math.Min(targetRowH + 4, 54))), 2, 8);
+        int cols = multiRow
+            ? Math.Clamp(configuredSlots, 2, Math.Min(12, maxColsByWidth * 2))
+            : Math.Clamp(Math.Min(configuredSlots, maxColsByWidth), 2, 8);
+
+        var list = (_latestTelemetry.ActionBarCooldowns ?? [])
+            .Take(cols)
+            .ToList();
+
+        // Fallback 1: Real PlayNC equipped skills from the bound character profile (real CDN icons!)
+        if (list.Count == 0 && _detectedCharacter?.Profile is { } prof)
+        {
+            var profileSkills = (prof.Skills ?? [])
+                .Concat(prof.StigmaSkills ?? [])
+                .Where(s => !string.IsNullOrWhiteSpace(s.Name))
+                .OrderByDescending(s => s.Equipped)
+                .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.IconUrl))
+                .ThenByDescending(s => s.EffectiveLevel)
+                .Take(cols)
+                .ToList();
+
+            for (int i = 0; i < profileSkills.Count; i++)
+            {
+                var ps = profileSkills[i];
+                list.Add(new TelemetryActionCooldownDto
+                {
+                    SkillCode = ps.Id,
+                    SkillName = ps.Name,
+                    IconUrl = ps.IconUrl,
+                    RemainingSeconds = 0,
+                    CooldownTotalSeconds = 10,
+                    IsReady = true,
+                    Hotkey = i < defaultHotkeys.Length ? defaultHotkeys[i] : (i + 1).ToString(CultureInfo.InvariantCulture)
+                });
+            }
+        }
+
+        // Fallback 2: Stylized preview slots ONLY in Edit Mode
+        if (list.Count == 0 && editPreview)
+        {
+            list =
+            [
+                new TelemetryActionCooldownDto { SkillName = "Aether Strike", Hotkey = "1", RemainingSeconds = 0, CooldownTotalSeconds = 6 },
+                new TelemetryActionCooldownDto { SkillName = "Dragon Cleave", Hotkey = "2", RemainingSeconds = 3.4, CooldownTotalSeconds = 8 },
+                new TelemetryActionCooldownDto { SkillName = "Soul Breaker", Hotkey = "3", RemainingSeconds = 7.8, CooldownTotalSeconds = 12 },
+                new TelemetryActionCooldownDto { SkillName = "Wrath Flame", Hotkey = "4", RemainingSeconds = 0, CooldownTotalSeconds = 10 },
+                new TelemetryActionCooldownDto { SkillName = "Iron Shield", Hotkey = "Q", RemainingSeconds = 12.1, CooldownTotalSeconds = 20 },
+                new TelemetryActionCooldownDto { SkillName = "Wing Dash", Hotkey = "E", RemainingSeconds = 0, CooldownTotalSeconds = 15 }
+            ];
+            list = list.Take(cols).ToList();
+        }
+
+        if (list.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(
+                isEn ? "Cast skills or bind character to populate Action Bar" : "Skills wirken oder Charakter verknüpfen...",
+                ReadableFont(state, 10.5, 10.0, 14.0)));
+            return root;
+        }
+
+        int slotsPerRow = multiRow ? Math.Max(2, (int)Math.Ceiling(list.Count / 2.0)) : Math.Max(1, list.Count);
+        double maxSlotW = Math.Floor((state.W - 14 - (slotsPerRow * 4)) / Math.Max(1.0, slotsPerRow));
+        double slotSize = Math.Clamp(Math.Min(targetRowH, maxSlotW), 32, 62);
+
+        Panel row = multiRow
+            ? new WrapPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+            : new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            var sk = list[i];
+            string hk = !string.IsNullOrWhiteSpace(sk.Hotkey)
+                ? sk.Hotkey
+                : (i < defaultHotkeys.Length ? defaultHotkeys[i] : (i + 1).ToString(CultureInfo.InvariantCulture));
+            var icon = TryGetCachedIcon(sk.IconUrl);
+            var slotEl = OverlayVisuals.BuildActionBarSlot(
+                icon,
+                sk.DisplayName,
+                hk,
+                sk.RemainingSeconds,
+                sk.EffectiveTotalSeconds,
+                slotSize,
+                _accentColor,
+                cdFont,
+                i,
+                showKeybinds,
+                showCooldownNumbers);
+            if (multiRow)
+            {
+                slotEl.Margin = new Thickness(2, 2, 2, 2);
+            }
+            row.Children.Add(slotEl);
+        }
+
+        root.Children.Add(row);
+        return root;
+    }
+
+    private UIElement BuildClassStacksWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        var stackBuff = (_latestTelemetry.ClassStacks ?? []).FirstOrDefault();
+        string name = !string.IsNullOrWhiteSpace(stackBuff?.DisplayName)
+            ? stackBuff!.DisplayName
+            : editPreview
+                ? (isEn ? "Aether Charge" : "Äther-Ladung")
+                : (isEn ? "Class Stacks" : "Klassen-Stacks");
+        int stacks = stackBuff?.Stacks ?? (editPreview ? 4 : 0);
+        int maxStacks = Math.Clamp(stackBuff?.MaxStacks ?? 5, 3, 8);
+        double rem = stackBuff?.RemainingSeconds ?? (editPreview ? 11.4 : 0);
+        double dur = Math.Max(rem, stackBuff?.EffectiveDuration ?? (editPreview ? 15.0 : 10.0));
+        bool showLabels = state.ShowHeader && state.GetOptionBool("showLabels", true);
+
+        Color stackColor = Color.FromRgb(0xC0, 0x84, 0xFC);
+        double titleFont = ReadableFont(state, 10.5, 10.5, 14.5);
+        double iconSize = Math.Clamp(state.H - 18, 26, 40);
+
+        var outer = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        // Left framed Skill / Class Aether Icon
+        var skillIcon = TryGetCachedIcon(stackBuff?.EffectiveIconUrl);
+        var iconFrame = OverlayVisuals.BuildFramedSkillIcon(skillIcon, "crystal", iconSize, stackColor);
+        iconFrame.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(iconFrame, Dock.Left);
+        outer.Children.Add(iconFrame);
+
+        var right = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        if (showLabels)
+        {
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+
+            var rightBadges = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            rightBadges.Children.Add(MakeMiniBadge($"{stacks}/{maxStacks}", stackColor, Math.Min(12.0, titleFont)));
+            if (rem > 0.05)
+            {
+                rightBadges.Children.Add(new TextBlock
+                {
+                    Text = $"{rem:0.0}s",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = Math.Clamp(titleFont, 10.0, 14.0),
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            DockPanel.SetDock(rightBadges, Dock.Right);
+            top.Children.Add(rightBadges);
+
+            top.Children.Add(new TextBlock
+            {
+                Text = name.ToUpperInvariant(),
+                Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9)),
+                FontSize = Math.Clamp(titleFont, 10.0, 14.0),
+                FontWeight = FontWeights.Bold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0)
+            });
+            right.Children.Add(top);
+        }
+
+        // Glowing Faceted Aether Crystal Pips
+        double pipsAreaW = Math.Max(80, state.W - iconSize - 32);
+        double pipW = Math.Clamp((pipsAreaW / maxStacks) - 3, 14, 42);
+        double pipH = Math.Clamp(state.H - (showLabels ? 38 : 22), 14, 24);
+
+        var pipRow = new UniformGrid { Columns = maxStacks, Margin = new Thickness(0, 1, 0, 4) };
+        for (int i = 0; i < maxStacks; i++)
+        {
+            bool lit = i < stacks;
+            pipRow.Children.Add(OverlayVisuals.BuildCrystalPip(lit, pipW, pipH, stackColor));
+        }
+        right.Children.Add(pipRow);
+
+        // Remaining-time progress bar underneath
+        double timeRatio = rem > 0.05 ? Math.Clamp(rem / Math.Max(0.1, dur), 0.0, 1.0) : (stacks > 0 ? (double)stacks / maxStacks : 0.0);
+        right.Children.Add(MakeProgressBar(timeRatio, 4.5, Color.FromRgb(0x7C, 0x3A, 0xED), Color.FromRgb(0xE8, 0x79, 0xF9)));
+
+        outer.Children.Add(right);
+        return outer;
+    }
+
+    private UIElement BuildDamageMeterWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        var root = new StackPanel();
+
+        bool isNarrow = state.W < 260;
+        bool isMedium = state.W < 340;
+        double mult = GetEffectiveFontMultiplier(state);
+        double titleFont = ReadableFont(state, 12.0, 10.5, 18.0);
+        double bodyFont = ReadableFont(state, 11.0, 10.5, 17.5);
+        double subFont = ReadableFont(state, 10.5, 10.5, 15.0);
+
+        if (state.ShowHeader)
+        {
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var dot = new Ellipse
+            {
+                Width = 7,
+                Height = 7,
+                Fill = new SolidColorBrush(_isConnected ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xFA, 0xCC, 0x15)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0),
+                ToolTip = _connectionStatusText
+            };
+            Grid.SetColumn(dot, 0);
+            header.Children.Add(dot);
+
+            string encounter = string.IsNullOrWhiteSpace(_latestSnapshot.EncounterName)
+                ? (isEn ? "Ready" : "Bereit")
+                : _latestSnapshot.EncounterName;
+            var title = new TextBlock
+            {
+                Text = encounter,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+                FontSize = titleFont,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            };
+            Grid.SetColumn(title, 1);
+            header.Children.Add(title);
+
+            if (!isNarrow)
+            {
+                var modeBadge = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(0x28, _accentColor.R, _accentColor.G, _accentColor.B)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, _accentColor.R, _accentColor.G, _accentColor.B)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = (_latestSnapshot.Mode ?? "idle").ToUpperInvariant(),
+                        Foreground = new SolidColorBrush(LightenColor(_accentColor, 0.35)),
+                        FontFamily = new FontFamily("Consolas"),
+                        FontSize = 9.0,
+                        FontWeight = FontWeights.Bold
+                    }
+                };
+                Grid.SetColumn(modeBadge, 2);
+                header.Children.Add(modeBadge);
+            }
+
+            root.Children.Add(header);
+        }
+
+        // Sub-Header Stats: TIME | PARTY DPS | BOSS HP% (auto-reflows cleanly when narrow or short!)
+        bool showSubStats = state.H >= 112 && !state.CompactMode;
+        if (showSubStats)
+        {
+            var sub = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            sub.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sub.ColumnDefinitions.Add(new ColumnDefinition { Width = isNarrow ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            if (!isNarrow)
+            {
+                sub.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
+
+            var timeStack = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, isNarrow ? 6 : 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            if (!isNarrow)
+            {
+                timeStack.Children.Add(new TextBlock { Text = "TIME ", Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            }
+            timeStack.Children.Add(new TextBlock { Text = FormatDuration(_latestSnapshot.DurationSeconds), Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontFamily = new FontFamily("Consolas"), FontSize = subFont, FontWeight = FontWeights.SemiBold });
+            Grid.SetColumn(timeStack, 0);
+            sub.Children.Add(timeStack);
+
+            var dpsStack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, isNarrow ? 0 : 10, 0),
+                HorizontalAlignment = isNarrow ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (!isNarrow)
+            {
+                dpsStack.Children.Add(new TextBlock { Text = "PARTY ", Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            }
+            dpsStack.Children.Add(new TextBlock { Text = $"{FormatNumber(_latestSnapshot.PartyDps)}/s", Foreground = new SolidColorBrush(LightenColor(_accentColor, 0.25)), FontFamily = new FontFamily("Consolas"), FontSize = subFont, FontWeight = FontWeights.Bold });
+            Grid.SetColumn(dpsStack, 1);
+            sub.Children.Add(dpsStack);
+
+            bool showBossHp = !isNarrow
+                && state.GetOptionBool("showBossHp", true)
+                && (_latestSnapshot.BossMaxHp > 0 || (_latestSnapshot.InCombat && _latestSnapshot.BossHpPercent < 99.95));
+
+            if (showBossHp)
+            {
+                double bossHp = Math.Clamp(_latestSnapshot.BossHpPercent, 0, 100);
+                var bossCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                var bossTop = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+                bossTop.Children.Add(new TextBlock { Text = "BOSS", Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8, FontWeight = FontWeights.Bold });
+                bossTop.Children.Add(new TextBlock { Text = $"{bossHp:0.0}%", Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)), FontFamily = new FontFamily("Consolas"), FontSize = 9.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right });
+                bossCol.Children.Add(bossTop);
+                bossCol.Children.Add(MakeProgressBar(bossHp / 100.0, 5, Color.FromRgb(0xF4, 0x3F, 0x5E), Color.FromRgb(0xFB, 0x71, 0x85)));
+                Grid.SetColumn(bossCol, 2);
+                sub.Children.Add(bossCol);
+            }
+
+            root.Children.Add(sub);
+            root.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(0, 0, 0, 3) });
+        }
+
+        // Responsive Column Auto-Reflow: hide secondary columns cleanly when narrow (< 260px) or medium (< 340px)
+        bool showTotal = !isNarrow && state.GetOptionBool("showTotal", ov.ShowTotalColumn) && !state.CompactMode;
+        bool showCrit = !isNarrow && !isMedium && state.GetOptionBool("showCrit", ov.ShowCritColumn) && !state.CompactMode;
+        bool showMulti = showCrit && state.GetOptionBool("showMultiHit", true);
+        bool showHps = !isNarrow && !isMedium && state.GetOptionBool("showHps", ov.ShowHpsColumn) && !state.CompactMode;
+        bool showClassIcons = state.GetOptionBool("showClassIcons", ov.ShowClassBadge);
+
+        double dpsColW = Math.Round(Math.Clamp(54 * Math.Sqrt(mult), 52, 78));
+        double totalColW = showTotal ? Math.Round(Math.Clamp(48 * Math.Sqrt(mult), 46, 68)) : 0;
+        double critColW = showCrit ? Math.Round(Math.Clamp(38 * Math.Sqrt(mult), 36, 52)) : 0;
+        double multiColW = showMulti ? Math.Round(Math.Clamp(38 * Math.Sqrt(mult), 36, 52)) : 0;
+        double hpsColW = showHps ? Math.Round(Math.Clamp(46 * Math.Sqrt(mult), 44, 62)) : 0;
+
+        bool showColHeaders = state.H >= 132 && !state.CompactMode;
+        if (showColHeaders)
+        {
+            var hdr = new Grid { Margin = new Thickness(isNarrow ? 1 : 2, 0, isNarrow ? 1 : 2, 2) };
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(dpsColW) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(totalColW) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(critColW) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(multiColW) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hpsColW) });
+
+            AddColHeader(hdr, 0, "#", HorizontalAlignment.Left);
+            AddColHeader(hdr, 1, "COMBATANT", HorizontalAlignment.Left);
+            AddColHeader(hdr, 2, "DPS", HorizontalAlignment.Right);
+            if (showTotal) AddColHeader(hdr, 3, "TOTAL", HorizontalAlignment.Right);
+            if (showCrit) AddColHeader(hdr, 4, "CRIT", HorizontalAlignment.Right);
+            if (showMulti) AddColHeader(hdr, 5, "MLT", HorizontalAlignment.Right);
+            if (showHps) AddColHeader(hdr, 6, "HPS", HorizontalAlignment.Right);
+            root.Children.Add(hdr);
+        }
+
+        double rowHeight = Math.Round(Math.Clamp(24 * Math.Max(0.95, mult * 0.92), 23, 34));
+        double headerReserve = (state.ShowHeader ? 26 : 0) + (showSubStats ? 28 : 0) + (showColHeaders ? 16 : 0) + 14;
+        int configuredMax = Math.Clamp(state.MaxItems > 0 ? state.MaxItems : ov.MaxRows, 1, 12);
+        int visibleRows = ComputeVisibleRows(state.H, showHeader: true, headerReserve: headerReserve, rowHeight: rowHeight + 3, maxConfigured: configuredMax);
+
+        var combatants = (_latestSnapshot.Combatants ?? [])
+            .OrderByDescending(c => c.Dps)
+            .ThenByDescending(c => c.TotalDamage)
+            .Take(visibleRows)
+            .ToList();
+
+        if (combatants.Count == 0 && editPreview)
+        {
+            combatants =
+            [
+                new CombatantDto { Name = GetActiveCharacterName(editPreview), ClassName = GetActiveCharacterClass(editPreview), IsSelf = true, Dps = 84200, TotalDamage = 5_120_000, CritPercent = 54, MultihitPercent = 31, Hps = 4200 },
+                new CombatantDto { Name = "Lyra", ClassName = "Sorcerer", Dps = 76800, TotalDamage = 4_650_000, CritPercent = 48, MultihitPercent = 24 },
+                new CombatantDto { Name = "Kratos", ClassName = "Templar", Dps = 41500, TotalDamage = 2_490_000, CritPercent = 37, MultihitPercent = 18 },
+                new CombatantDto { Name = "Seraphine", ClassName = "Cleric", Dps = 22400, TotalDamage = 1_340_000, CritPercent = 29, Hps = 46800 },
+                new CombatantDto { Name = "Vex", ClassName = "Assassin", Dps = 69100, TotalDamage = 4_140_000, CritPercent = 51, MultihitPercent = 27 }
+            ];
+            combatants = combatants.Take(visibleRows).ToList();
+        }
+
+        if (combatants.Count == 0)
+        {
+            root.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 10, 8, 10),
+                Margin = new Thickness(0, 4, 0, 0),
+                Child = new TextBlock
+                {
+                    Text = isEn ? "Waiting for combat data..." : "Warte auf Kampfdaten...",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    FontSize = bodyFont,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center
+                }
+            });
+            return root;
+        }
+
+        double maxDps = Math.Max(1.0, combatants[0].Dps);
+        string barStyle = (state.GetOptionString("barStyle", ov.BarStyle ?? _activeTheme.BarStyle ?? "gradient")).ToLowerInvariant();
+
+        for (int i = 0; i < combatants.Count; i++)
+        {
+            var c = combatants[i];
+            double ratio = Math.Clamp(c.Dps / maxDps, 0.0, 1.0);
+            var classColor = ResolveClassColor(c.ClassName);
+            root.Children.Add(BuildCombatantRow(
+                i + 1, c, ratio, classColor, barStyle, ov,
+                showTotal, showCrit, showMulti, showHps, showClassIcons,
+                isNarrow, rowHeight, bodyFont, subFont, dpsColW, totalColW, critColW, multiColW, hpsColW));
+        }
+
+        return root;
+    }
+
+    private UIElement BuildCombatantRow(
+        int rank,
+        CombatantDto combatant,
+        double ratio,
+        Color classColor,
+        string barStyle,
+        OverlaySettingsDto ov,
+        bool showTotal,
+        bool showCrit,
+        bool showMulti,
+        bool showHps,
+        bool showClassIcons,
+        bool isNarrow,
+        double rowHeight,
+        double bodyFont,
+        double secondaryFont,
+        double dpsColW,
+        double totalColW,
+        double critColW,
+        double multiColW,
+        double hpsColW)
+    {
+        var rowBorder = new Border
+        {
+            Height = rowHeight,
+            CornerRadius = new CornerRadius(5),
+            Margin = new Thickness(0, 1.5, 0, 1.5),
+            Background = new SolidColorBrush(combatant.IsSelf
+                ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)
+                : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = combatant.IsSelf ? new Thickness(1) : new Thickness(0),
+            BorderBrush = combatant.IsSelf
+                ? new SolidColorBrush(Color.FromArgb(0x99, classColor.R, classColor.G, classColor.B))
+                : Brushes.Transparent,
+            ClipToBounds = true
+        };
+
+        var rootGrid = new Grid();
+        if (ratio > 0.005)
+        {
+            var barGrid = new Grid();
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - ratio), GridUnitType.Star) });
+
+            Border fillElement;
+            if (barStyle == "minimal")
+            {
+                fillElement = new Border
+                {
+                    Height = 3,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    CornerRadius = new CornerRadius(2),
+                    Background = new SolidColorBrush(Color.FromArgb(0xE6, classColor.R, classColor.G, classColor.B))
+                };
+            }
+            else if (barStyle == "solid")
+            {
+                fillElement = new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Background = new SolidColorBrush(Color.FromArgb(0x6E, classColor.R, classColor.G, classColor.B))
+                };
+            }
+            else
+            {
+                var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+                gradient.GradientStops.Add(new GradientStop(Color.FromArgb(0x88, classColor.R, classColor.G, classColor.B), 0.0));
+                gradient.GradientStops.Add(new GradientStop(Color.FromArgb(0x22, classColor.R, classColor.G, classColor.B), 1.0));
+                fillElement = new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Background = gradient,
+                    BorderThickness = new Thickness(2.5, 0, 0, 0),
+                    BorderBrush = new SolidColorBrush(classColor)
+                };
+            }
+
+            Grid.SetColumn(fillElement, 0);
+            barGrid.Children.Add(fillElement);
+            rootGrid.Children.Add(barGrid);
+        }
+
+        var dataGrid = new Grid { Margin = new Thickness(isNarrow ? 3 : 4, 0, isNarrow ? 3 : 4, 0) };
+        dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(dpsColW) });
+        dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(totalColW) });
+        dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(critColW) });
+        dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(multiColW) });
+        dataGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hpsColW) });
+
+        var rankText = new TextBlock
+        {
+            Text = rank.ToString(CultureInfo.InvariantCulture),
+            Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = secondaryFont,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(rankText, 0);
+        dataGrid.Children.Add(rankText);
+
+        var namePanel = new DockPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        if (showClassIcons && !string.IsNullOrWhiteSpace(combatant.ClassName))
+        {
+            double iconSize = Math.Clamp(rowHeight - 7, 15, 22);
+            var iconEl = MakeClassIconElement(combatant.ClassName, combatant.ClassIconUrl, iconSize, classColor);
+            DockPanel.SetDock(iconEl, Dock.Left);
+            namePanel.Children.Add(iconEl);
+        }
+
+        if (ov.ShowSkillIcons && !isNarrow)
+        {
+            var topSkill = combatant.TopSkills?.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.IconUrl));
+            var skillImg = topSkill is not null ? TryGetCachedIcon(topSkill.IconUrl) : null;
+            if (skillImg is not null)
+            {
+                var skBorder = new Border
+                {
+                    Width = 14,
+                    Height = 14,
+                    CornerRadius = new CornerRadius(3),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ClipToBounds = true,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new Image { Source = skillImg, Stretch = Stretch.UniformToFill }
+                };
+                DockPanel.SetDock(skBorder, Dock.Left);
+                namePanel.Children.Add(skBorder);
+            }
+        }
+
+        namePanel.Children.Add(new TextBlock
+        {
+            Text = combatant.Name,
+            Foreground = new SolidColorBrush(combatant.IsSelf ? Colors.White : Color.FromRgb(0xE2, 0xE8, 0xF0)),
+            FontSize = bodyFont,
+            FontWeight = combatant.IsSelf ? FontWeights.Bold : FontWeights.Medium,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Grid.SetColumn(namePanel, 1);
+        dataGrid.Children.Add(namePanel);
+
+        AddRightValue(dataGrid, 2, FormatNumber(combatant.Dps), Colors.White, bodyFont, FontWeights.Bold);
+        if (showTotal) AddRightValue(dataGrid, 3, FormatNumber(combatant.TotalDamage), Color.FromRgb(0xCB, 0xD5, 0xE1), secondaryFont, FontWeights.Normal);
+        if (showCrit)
+        {
+            AddRightValue(dataGrid, 4, $"{combatant.CritPercent:0}%", Color.FromRgb(0xFD, 0xE0, 0x47), secondaryFont, FontWeights.Normal);
+        }
+        if (showMulti)
+        {
+            AddRightValue(dataGrid, 5, combatant.MultihitPercent > 0 ? $"{combatant.MultihitPercent:0}%" : "-", combatant.MultihitPercent > 0 ? Color.FromRgb(0x38, 0xBD, 0xF8) : Color.FromRgb(0x64, 0x74, 0x8B), secondaryFont, FontWeights.Normal);
+        }
+        if (showHps)
+        {
+            AddRightValue(dataGrid, 6, combatant.Hps > 0 ? FormatNumber(combatant.Hps) : "-", combatant.Hps > 0 ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0x64, 0x74, 0x8B), secondaryFont, FontWeights.Normal);
+        }
+
+        rootGrid.Children.Add(dataGrid);
+        rowBorder.Child = rootGrid;
+        return rowBorder;
+    }
+
+    private UIElement BuildDamageNumbersWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 230;
+        double critFont = ReadableFont(state, 13.0, 11.0, 18.0);
+        double normalFont = ReadableFont(state, 11.5, 10.5, 16.5);
+        double skillFont = ReadableFont(state, 10.5, 10.5, 14.5);
+
+        var root = new StackPanel();
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "DAMAGE NUMBERS" : "SCHADENSZAHLEN", isNarrow ? "" : "LIVE", Color.FromRgb(0xFB, 0xBF, 0x24), skillFont, iconKind: "bolt"));
+        }
+
+        bool critOnly = state.GetOptionBool("critOnly", false);
+        bool showSkillName = state.GetOptionBool("showSkillName", true);
+        bool showMultiBadge = state.GetOptionBool("showMultiHitBadge", true);
+        int minDamage = Math.Max(0, state.GetOptionInt("minDamage", 0));
+
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(24, critFont + 11), maxConfigured: 8);
+        var rawHits = (_latestTelemetry.RecentDamageNumbers ?? []).AsEnumerable();
+        if (critOnly) rawHits = rawHits.Where(h => h.IsCrit);
+        if (minDamage > 0) rawHits = rawHits.Where(h => h.Amount >= minDamage);
+        var hits = rawHits.TakeLast(visibleRows).Reverse().ToList();
+        if (hits.Count == 0 && (_latestSnapshot.RecentEvents?.Count ?? 0) > 0)
+        {
+            var evQuery = _latestSnapshot.RecentEvents!
+                .Where(e => !string.Equals(e.Type, "heal", StringComparison.OrdinalIgnoreCase));
+            if (critOnly) evQuery = evQuery.Where(e => e.IsCrit);
+            if (minDamage > 0) evQuery = evQuery.Where(e => e.Amount >= minDamage);
+            hits = evQuery
+                .TakeLast(visibleRows)
+                .Reverse()
+                .Select(e => new TelemetryDamageNumberDto
+                {
+                    SkillCode = e.SkillCode,
+                    Skill = e.Skill,
+                    SkillIconUrl = e.SkillIconUrl,
+                    Amount = e.Amount,
+                    IsCrit = e.IsCrit,
+                    IsDouble = e.IsDouble,
+                    IsMulti = e.IsMulti
+                })
+                .ToList();
+        }
+
+        if (hits.Count == 0 && editPreview)
+        {
+            hits =
+            [
+                new TelemetryDamageNumberDto { Skill = "Dragon Cleave", Amount = 114200, IsCrit = true, IsDouble = true },
+                new TelemetryDamageNumberDto { Skill = "Aether Strike", Amount = 74600, IsCrit = true },
+                new TelemetryDamageNumberDto { Skill = "Soul Breaker", Amount = 42800, IsMulti = true },
+                new TelemetryDamageNumberDto { Skill = "Auto Attack", Amount = 16900 }
+            ];
+        }
+
+        if (hits.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "Waiting for combat hits..." : "Warte auf Treffer...", skillFont));
+            return root;
+        }
+
+        double iconSize = Math.Clamp(critFont + 5, 16, 22);
+        foreach (var hit in hits.Take(visibleRows))
+        {
+            Color numColor = hit.IsCrit
+                ? Color.FromRgb(0xFD, 0xE0, 0x47)
+                : hit.IsDouble
+                    ? Color.FromRgb(0xF4, 0x72, 0xB6)
+                    : hit.IsMulti
+                        ? Color.FromRgb(0x38, 0xBD, 0xF8)
+                        : Colors.White;
+
+            var dp = new DockPanel { Margin = new Thickness(0, 1.5, 0, 1.5) };
+
+            var iconBox = OverlayVisuals.BuildFramedSkillIcon(
+                TryGetCachedIcon(hit.EffectiveIconUrl),
+                OverlayVisuals.InferSkillVectorKind(hit.DisplaySkill),
+                iconSize,
+                hit.IsCrit ? Color.FromRgb(0xF5, 0x9E, 0x0B) : numColor);
+            iconBox.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(iconBox, Dock.Left);
+            dp.Children.Add(iconBox);
+
+            var leftCluster = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            leftCluster.Children.Add(new TextBlock
+            {
+                Text = FormatNumber(hit.Amount),
+                Foreground = new SolidColorBrush(numColor),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = hit.IsCrit ? critFont : normalFont,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            });
+
+            if (hit.IsCrit && hit.IsDouble)
+            {
+                leftCluster.Children.Add(MakeMiniBadge("CRIT 2x", Color.FromRgb(0xF5, 0x9E, 0x0B), 9.5));
+            }
+            else if (hit.IsCrit)
+            {
+                leftCluster.Children.Add(MakeMiniBadge("CRIT", Color.FromRgb(0xFB, 0xBF, 0x24), 9.5));
+            }
+            else if (hit.IsDouble)
+            {
+                leftCluster.Children.Add(MakeMiniBadge("DOUBLE", Color.FromRgb(0xEC, 0x48, 0x99), 9.5));
+            }
+            else if (hit.IsMulti && showMultiBadge)
+            {
+                leftCluster.Children.Add(MakeMiniBadge("MULTI", Color.FromRgb(0x38, 0xBD, 0xF8), 9.5));
+            }
+
+            DockPanel.SetDock(leftCluster, Dock.Left);
+            dp.Children.Add(leftCluster);
+
+            if (!isNarrow && showSkillName)
+            {
+                dp.Children.Add(new TextBlock
+                {
+                    Text = hit.DisplaySkill,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    FontSize = skillFont,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(4, 0, 0, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
+
+            root.Children.Add(dp);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildDamageTakenWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double bodyFont = ReadableFont(state, 11.0, 10.5, 16.5);
+        double hdrFont = ReadableFont(state, 10.5, 10.5, 15.0);
+
+        var root = new StackPanel();
+        long total = _latestTelemetry.DamageTakenTotal;
+        double dtps = _latestTelemetry.DamageTakenDps;
+        var entries = (_latestTelemetry.DamageTakenRecap?.Count > 0 ? _latestTelemetry.DamageTakenRecap : _latestTelemetry.DeathRecap) ?? [];
+
+        if (total == 0 && entries.Count == 0 && editPreview)
+        {
+            total = 148200;
+            dtps = 4850;
+            entries =
+            [
+                new TelemetryDamageTakenItemDto { Source = "Ludra", Skill = "Abyssal Cleave", Amount = 54200, IsCrit = true },
+                new TelemetryDamageTakenItemDto { Source = "Ludra", Skill = "Void Pulse", Amount = 38900 },
+                new TelemetryDamageTakenItemDto { Source = "Ketu", Skill = "Eclipse Burn", Amount = 24100 }
+            ];
+        }
+
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "DAMAGE TAKEN" : "ERLITTENER SCHADEN", $"{FormatNumber(dtps)}/s", Color.FromRgb(0xFB, 0x71, 0x85), hdrFont, iconKind: "shield"));
+        }
+
+        bool showTotalLine = state.H >= 100;
+        if (showTotalLine)
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = $"{(isEn ? "Total" : "Gesamt")}: {FormatNumber(total)}",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = hdrFont,
+                Margin = new Thickness(0, 0, 0, 3)
+            });
+        }
+
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: showTotalLine ? 62 : 42, rowHeight: Math.Max(26, bodyFont + 15), maxConfigured: 6);
+        if (entries.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "No incoming damage yet." : "Noch kein erlittener Schaden.", bodyFont));
+            return root;
+        }
+
+        long maxAmt = Math.Max(1, entries.Select(x => x.Amount).DefaultIfEmpty(1).Max());
+        foreach (var e in entries.Take(visibleRows))
+        {
+            var rowDock = new DockPanel { Margin = new Thickness(0, 1.5, 0, 1.5) };
+            var iconBox = OverlayVisuals.BuildFramedSkillIcon(
+                TryGetCachedIcon(e.EffectiveIconUrl),
+                e.IsCrit ? "flame" : "shield",
+                20,
+                Color.FromRgb(0xF4, 0x3F, 0x5E));
+            iconBox.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(iconBox, Dock.Left);
+            rowDock.Children.Add(iconBox);
+
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var dp = new DockPanel();
+            var rightStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (e.IsCrit)
+            {
+                rightStack.Children.Add(MakeMiniBadge("CRIT", Color.FromRgb(0xEF, 0x44, 0x44), 9.0));
+            }
+            rightStack.Children.Add(new TextBlock
+            {
+                Text = $"-{FormatNumber(e.Amount)}",
+                Foreground = new SolidColorBrush(e.IsCrit ? Color.FromRgb(0xFD, 0xE0, 0x47) : Color.FromRgb(0xF8, 0x71, 0x71)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = bodyFont,
+                FontWeight = FontWeights.Bold
+            });
+            DockPanel.SetDock(rightStack, Dock.Right);
+            dp.Children.Add(rightStack);
+
+            dp.Children.Add(new TextBlock
+            {
+                Text = state.W < 230 ? e.DisplaySkill : $"{e.DisplaySource} · {e.DisplaySkill}",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                FontSize = bodyFont,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 4, 0)
+            });
+            sp.Children.Add(dp);
+            sp.Children.Add(MakeProgressBar((double)e.Amount / maxAmt, 4, Color.FromRgb(0xDC, 0x26, 0x26), Color.FromRgb(0xF8, 0x71, 0x71)));
+            rowDock.Children.Add(sp);
+            root.Children.Add(rowDock);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildDeathRecapWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 250;
+        double bodyFont = ReadableFont(state, 11.0, 10.5, 16.5);
+        double hdrFont = ReadableFont(state, 10.5, 10.5, 15.0);
+
+        var root = new StackPanel();
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "DEATH RECAP" : "TODESÜBERSICHT", isNarrow ? "" : (isEn ? "LAST HITS" : "LETZTE HITS"), Color.FromRgb(0xEF, 0x44, 0x44), hdrFont, iconKind: "skull"));
+        }
+
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(27, bodyFont + 16), maxConfigured: 8);
+        var recap = (_latestTelemetry.DeathRecap ?? []).TakeLast(visibleRows).Reverse().ToList();
+        if (recap.Count == 0 && editPreview)
+        {
+            recap =
+            [
+                new TelemetryDamageTakenItemDto { Timestamp = "-0.4s", Source = "Ludra", Skill = "Cataclysm Slam", Amount = 42800, IsCrit = true },
+                new TelemetryDamageTakenItemDto { Timestamp = "-1.8s", Source = "Ludra", Skill = "Void Rift", Amount = 26400 },
+                new TelemetryDamageTakenItemDto { Timestamp = "-3.1s", Source = "Abyssal Add", Skill = "Shadow Bolt", Amount = 14900 },
+                new TelemetryDamageTakenItemDto { Timestamp = "-4.5s", Source = "Ludra", Skill = "Soul Drain", Amount = 11200 }
+            ];
+        }
+
+        if (recap.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "No lethal hits recorded." : "Keine tödlichen Treffer.", bodyFont));
+            return root;
+        }
+
+        foreach (var hit in recap.Take(visibleRows))
+        {
+            var row = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0x22, 0xEF, 0x44, 0x44)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xEF, 0x44, 0x44)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(isNarrow ? 4 : 6, 3, isNarrow ? 4 : 6, 3),
+                Margin = new Thickness(0, 1.5, 0, 1.5)
+            };
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = isNarrow ? new GridLength(0) : new GridLength(38) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var iconBox = OverlayVisuals.BuildFramedSkillIcon(
+                TryGetCachedIcon(hit.EffectiveIconUrl),
+                hit.IsCrit ? "skull" : "flame",
+                19,
+                Color.FromRgb(0xEF, 0x44, 0x44));
+            iconBox.Margin = new Thickness(0, 0, 5, 0);
+            Grid.SetColumn(iconBox, 0);
+            g.Children.Add(iconBox);
+
+            if (!isNarrow)
+            {
+                var ts = new TextBlock { Text = string.IsNullOrWhiteSpace(hit.Timestamp) ? "-1s" : hit.Timestamp, Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontFamily = new FontFamily("Consolas"), FontSize = hdrFont, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(ts, 1);
+                g.Children.Add(ts);
+            }
+
+            var desc = new TextBlock { Text = isNarrow ? hit.DisplaySkill : $"{hit.DisplaySource}: {hit.DisplaySkill}", Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)), FontSize = bodyFont, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(desc, 2);
+            g.Children.Add(desc);
+
+            var dmgStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            if (hit.IsCrit)
+            {
+                dmgStack.Children.Add(MakeMiniBadge("CRIT", Color.FromRgb(0xF5, 0x9E, 0x0B), 9.0));
+            }
+            dmgStack.Children.Add(new TextBlock { Text = $"-{FormatNumber(hit.Amount)}", Foreground = new SolidColorBrush(hit.IsCrit ? Color.FromRgb(0xFD, 0xE0, 0x47) : Color.FromRgb(0xF8, 0x71, 0x71)), FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            Grid.SetColumn(dmgStack, 3);
+            g.Children.Add(dmgStack);
+
+            row.Child = g;
+            root.Children.Add(row);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildLossOfControlWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double mainFont = ReadableFont(state, 12.5, 10.5, 18.0);
+        var cc = (_latestTelemetry.LossOfControl ?? []).FirstOrDefault();
+        if (cc is null && !editPreview)
+        {
+            var clearRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var shield = OverlayVisuals.BuildVectorBadgeIcon("shield", 16, Color.FromRgb(0x4A, 0xDE, 0x80));
+            shield.Margin = new Thickness(0, 0, 6, 0);
+            clearRow.Children.Add(shield);
+            clearRow.Children.Add(new TextBlock
+            {
+                Text = isEn ? "Clear — No Active CC" : "Frei — Kein aktiver CC",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)),
+                FontSize = ReadableFont(state, 11.0, 10.5, 16.0),
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            return clearRow;
+        }
+
+        string ccName = cc?.DisplayName ?? "STUNNED";
+        double rem = cc?.RemainingSeconds ?? 1.8;
+        double dur = Math.Max(rem, cc?.EffectiveDuration ?? 3.0);
+        double iconSize = Math.Clamp(state.H - 16, 26, 40);
+
+        var outer = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var ccIcon = OverlayVisuals.BuildFramedSkillIcon(
+            TryGetCachedIcon(cc?.EffectiveIconUrl),
+            "chain",
+            iconSize,
+            Color.FromRgb(0xEF, 0x44, 0x44));
+        ccIcon.BorderThickness = new Thickness(1.5);
+        ccIcon.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(ccIcon, Dock.Left);
+        outer.Children.Add(ccIcon);
+
+        var right = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var timeTb = new TextBlock
+        {
+            Text = $"{rem:0.0}s",
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = mainFont,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(6, 0, 0, 0)
+        };
+        DockPanel.SetDock(timeTb, Dock.Right);
+        top.Children.Add(timeTb);
+
+        top.Children.Add(new TextBlock
+        {
+            Text = ccName.ToUpperInvariant(),
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xCA, 0xCA)),
+            FontSize = mainFont,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        right.Children.Add(top);
+        right.Children.Add(MakeProgressBar(rem / Math.Max(0.1, dur), 9, Color.FromRgb(0xDC, 0x26, 0x26), Color.FromRgb(0xF5, 0x9E, 0x0B)));
+        outer.Children.Add(right);
+        return outer;
+    }
+
+    private UIElement BuildPvpHudWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 250;
+        double hdrFont = ReadableFont(state, 10.5, 10.5, 15.0);
+        double bodyFont = ReadableFont(state, 11.5, 10.5, 16.5);
+
+        var root = new StackPanel();
+        var arena = _latestPvp.ActiveArenaMatch ?? _latestPvp.Diagnostics?.ActiveArenaMatch;
+        var abyss = _latestPvp.ActiveAbyssSession;
+
+        if (arena is not null && !string.IsNullOrWhiteSpace(arena.OpponentName))
+        {
+            root.Children.Add(MakeWidgetHeader($"ARENA · {arena.Mode}", "LIVE", Color.FromRgb(0xF4, 0x3F, 0x5E), hdrFont, iconKind: "sword"));
+            var oppRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 5) };
+            oppRow.Children.Add(MakeClassIconElement(arena.OpponentClass, arena.OpponentClassIconUrl, 20, ResolveClassColor(arena.OpponentClass)));
+            oppRow.Children.Add(new TextBlock { Text = $"vs {arena.OpponentName}", Foreground = Brushes.White, FontSize = bodyFont, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            root.Children.Add(oppRow);
+
+            var grid = new UniformGrid { Columns = 2 };
+            grid.Children.Add(MakeKpiTile(isEn ? "DEALT" : "SCHADEN", FormatNumber(arena.DamageDealt), Color.FromRgb(0x4A, 0xDE, 0x80), bodyFont));
+            grid.Children.Add(MakeKpiTile(isEn ? "TAKEN" : "ERLITTEN", FormatNumber(arena.DamageTaken), Color.FromRgb(0xFB, 0x71, 0x85), bodyFont));
+            root.Children.Add(grid);
+            return root;
+        }
+
+        var pvpSummary = _latestTelemetry.PvpSummary;
+        string zone = !string.IsNullOrWhiteSpace(abyss?.Zone)
+            ? abyss!.Zone
+            : !string.IsNullOrWhiteSpace(pvpSummary?.Zone)
+                ? pvpSummary!.Zone
+                : !string.IsNullOrWhiteSpace(_latestPvp.AutoDetect?.CurrentZone)
+                    ? _latestPvp.AutoDetect!.CurrentZone
+                    : (editPreview ? "Reshanta (Abyss)" : (isEn ? "Abyss PvP Sensor" : "Abyss PvP-Sensor"));
+
+        int kills = abyss?.Kills ?? (pvpSummary?.Kills > 0 ? pvpSummary.Kills : (editPreview ? 7 : 0));
+        int deaths = abyss?.Deaths ?? (pvpSummary?.Deaths > 0 ? pvpSummary.Deaths : (editPreview ? 1 : 0));
+        long ap = abyss?.EffectiveApGained ?? (pvpSummary?.ApGained > 0 ? pvpSummary.ApGained : (editPreview ? 18450 : 0));
+        string opponentServer = ResolveDetectedAbyssOpponentServer(editPreview);
+        string badge = (abyss is not null || pvpSummary?.InAbyss == true) ? "LIVE" : (_latestPvp.Diagnostics?.NpcapActive == true ? "ON" : "IDLE");
+
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(zone.ToUpperInvariant(), isNarrow ? "" : badge, abyss is not null ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0x38, 0xBD, 0xF8), hdrFont, iconKind: "sword"));
+        }
+
+        var kpi = new UniformGrid { Columns = isNarrow ? 2 : 3, Margin = new Thickness(0, 2, 0, 4) };
+        kpi.Children.Add(MakeKpiTile(isNarrow ? "K/D" : "KILLS", isNarrow ? $"{kills}/{deaths}" : kills.ToString(CultureInfo.InvariantCulture), Color.FromRgb(0x4A, 0xDE, 0x80), bodyFont));
+        if (!isNarrow)
+        {
+            kpi.Children.Add(MakeKpiTile("DEATHS", deaths.ToString(CultureInfo.InvariantCulture), Color.FromRgb(0xFB, 0x71, 0x85), bodyFont));
+        }
+        kpi.Children.Add(MakeKpiTile("AP", $"+{FormatNumber(ap)}", Color.FromRgb(0x38, 0xBD, 0xF8), bodyFont));
+        root.Children.Add(kpi);
+
+        if (state.H >= 112)
+        {
+            var oppRow2 = new DockPanel { Margin = new Thickness(0, 1, 0, 0) };
+            if (!string.IsNullOrWhiteSpace(opponentServer))
+            {
+                var oppPill = MakeMiniBadge(
+                    isNarrow ? $"⚔ {opponentServer}" : $"{(isEn ? "OPP" : "GEGNER")}: {opponentServer}",
+                    Color.FromRgb(0xF4, 0x3F, 0x5E),
+                    Math.Min(12.5, hdrFont));
+                DockPanel.SetDock(oppPill, Dock.Left);
+                oppRow2.Children.Add(oppPill);
+            }
+
+            if (!isNarrow)
+            {
+                int wins = _latestPvp.ArenaMatches.Count(m => string.Equals(m.Result, "win", StringComparison.OrdinalIgnoreCase));
+                int losses = _latestPvp.ArenaMatches.Count(m => string.Equals(m.Result, "loss", StringComparison.OrdinalIgnoreCase));
+                oppRow2.Children.Add(new TextBlock
+                {
+                    Text = $"Arena {wins}W-{losses}L",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = hdrFont,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            root.Children.Add(oppRow2);
+        }
+
+        return root;
+    }
+
+    private string ResolveDetectedAbyssOpponentServer(bool editPreview)
+    {
+        if (!string.IsNullOrWhiteSpace(_latestPvp.ActiveAbyssSession?.EffectiveOpponentServer))
+        {
+            return _latestPvp.ActiveAbyssSession.EffectiveOpponentServer;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_latestPvp.DetectedOpponentServerName))
+        {
+            return _latestPvp.DetectedOpponentServerName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_latestPvp.AutoDetect?.EffectiveOpponentServer))
+        {
+            return _latestPvp.AutoDetect.EffectiveOpponentServer;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_latestPvp.Diagnostics?.EffectiveOpponentServer))
+        {
+            return _latestPvp.Diagnostics.EffectiveOpponentServer;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_latestTelemetry.AbyssOpponentServer))
+        {
+            return _latestTelemetry.AbyssOpponentServer;
+        }
+
+        if (_latestTelemetry.TargetPlayer is { IsHostile: true } hostileTarget
+            && !string.IsNullOrWhiteSpace(hostileTarget.ServerName))
+        {
+            return hostileTarget.ServerName;
+        }
+
+        return editPreview ? "Siel (Asmo)" : "";
+    }
+
+    private UIElement BuildSkillPopupsWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double mainFont = ReadableFont(state, 11.5, 10.5, 16.5);
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        int maxCards = state.H >= 96 ? 2 : 1;
+        var popups = (_latestTelemetry.SkillPopups ?? []).Take(maxCards).ToList();
+        if (popups.Count == 0 && editPreview)
+        {
+            popups =
+            [
+                new TelemetrySkillPopupDto { Skill = "Theostone: Lightning", Tag = "PROC", Amount = 48600, IsCrit = true },
+                new TelemetrySkillPopupDto { Skill = "Aether Burst", Tag = "CRIT", Amount = 82400, IsCrit = true }
+            ];
+            popups = popups.Take(maxCards).ToList();
+        }
+
+        if (popups.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "Waiting for Theostone / burst procs..." : "Warte auf Theostone- / Burst-Procs...", mainFont));
+            return root;
+        }
+
+        double iconSize = maxCards > 1 ? 26 : Math.Clamp(state.H - 24, 26, 36);
+        foreach (var popup in popups)
+        {
+            Color accent = popup.IsCrit ? Color.FromRgb(0xF5, 0x9E, 0x0B) : Color.FromRgb(0x38, 0xBD, 0xF8);
+            var banner = new Border
+            {
+                Background = new LinearGradientBrush(
+                    Color.FromArgb(0x36, accent.R, accent.G, accent.B),
+                    Color.FromArgb(0x18, 0x0B, 0x0F, 0x1A),
+                    0),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xB8, accent.R, accent.G, accent.B)),
+                BorderThickness = new Thickness(1.2),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(6, 4, 7, 4),
+                Margin = new Thickness(0, 1.5, 0, 1.5)
+            };
+
+            var dp = new DockPanel();
+            var skIcon = OverlayVisuals.BuildFramedSkillIcon(
+                TryGetCachedIcon(popup.IconUrl),
+                "bolt",
+                iconSize,
+                accent);
+            skIcon.Margin = new Thickness(0, 0, 7, 0);
+            DockPanel.SetDock(skIcon, Dock.Left);
+            dp.Children.Add(skIcon);
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            string tagText = string.IsNullOrWhiteSpace(popup.Tag) ? (popup.IsCrit ? "CRIT" : "PROC") : popup.Tag.ToUpperInvariant();
+            right.Children.Add(MakeMiniBadge(tagText, accent, 9.5));
+            if (popup.Amount > 0)
+            {
+                right.Children.Add(new TextBlock
+                {
+                    Text = $"+{FormatNumber(popup.Amount)}",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = mainFont,
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            DockPanel.SetDock(right, Dock.Right);
+            dp.Children.Add(right);
+
+            dp.Children.Add(new TextBlock
+            {
+                Text = popup.DisplaySkill,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xF3, 0xC7)),
+                FontSize = mainFont,
+                FontWeight = FontWeights.Bold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            banner.Child = dp;
+            root.Children.Add(banner);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildTrainingDummyWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double hdrFont = ReadableFont(state, 10.5, 10.5, 15.0);
+        double heroFont = ReadableFont(state, 17.0, 13.0, 24.0);
+        double subFont = ReadableFont(state, 10.5, 10.5, 15.0);
+
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var dummy = _latestTelemetry.TrainingDummy;
+        bool active = dummy?.IsActive == true;
+        double dps = active ? dummy!.Dps : (editPreview ? 91450 : 0);
+        long total = active ? dummy!.TotalDamage : (editPreview ? 5_487_000 : 0);
+        double dur = active ? dummy!.DurationSeconds : (editPreview ? 60 : 0);
+        double critPct = active ? dummy!.CritPercent : (editPreview ? 52.4 : 0);
+
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "TRAINING DUMMY" : "TRAININGSPUPPE", state.W < 220 ? "" : (active ? "PARSING" : "READY"), Color.FromRgb(0x4A, 0xDE, 0x80), hdrFont, iconKind: "target"));
+        }
+
+        root.Children.Add(new TextBlock
+        {
+            Text = $"{FormatNumber(dps)} DPS",
+            Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = heroFont,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 1, 0, 3)
+        });
+
+        if (state.H >= 92)
+        {
+            var sub = new DockPanel();
+            string rightMeta = (state.GetOptionBool("showCritRate", true) && critPct > 0 && state.W >= 220)
+                ? $"C:{critPct:0}% · {FormatDuration(dur)}"
+                : FormatDuration(dur);
+            var durTb = new TextBlock { Text = rightMeta, Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontFamily = new FontFamily("Consolas"), FontSize = subFont, Margin = new Thickness(6, 0, 0, 0) };
+            DockPanel.SetDock(durTb, Dock.Right);
+            sub.Children.Add(durTb);
+            sub.Children.Add(new TextBlock { Text = $"{(isEn ? "Total" : "Gesamt")}: {FormatNumber(total)}", Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontFamily = new FontFamily("Consolas"), FontSize = subFont, TextTrimming = TextTrimming.CharacterEllipsis });
+            root.Children.Add(sub);
+        }
+
+        return root;
+    }
+
+    // ==================== HEALTH & PARTY WIDGETS (11) ====================
+
+    private UIElement BuildBossHealthWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 260;
+        double nameFont = ReadableFont(state, 12.0, 10.5, 17.5);
+        double pctFont = ReadableFont(state, 11.5, 10.5, 17.0);
+
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var boss = _latestTelemetry.BossHealth;
+        long cur = boss?.EffectiveCurrent > 0 ? boss.EffectiveCurrent : _latestSnapshot.BossCurrentHp;
+        long max = boss?.EffectiveMax > 0 ? boss.EffectiveMax : _latestSnapshot.BossMaxHp;
+
+        // Clean idle state instead of misleading "100.0%" when no live boss target exists
+        if (max <= 0 && !editPreview)
+        {
+            var idleRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
+            var crownIdle = OverlayVisuals.BuildVectorBadgeIcon("crown", 15, Color.FromRgb(0x64, 0x74, 0x8B));
+            crownIdle.Margin = new Thickness(0, 0, 6, 0);
+            idleRow.Children.Add(crownIdle);
+            idleRow.Children.Add(new TextBlock
+            {
+                Text = isEn ? "No Boss Target" : "Kein Boss-Ziel",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
+                FontSize = nameFont,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            root.Children.Add(idleRow);
+            root.Children.Add(MakeProgressBar(0, Math.Clamp(state.H - 36, 8, 16), Color.FromRgb(0x47, 0x55, 0x69), Color.FromRgb(0x64, 0x74, 0x8B)));
+            return root;
+        }
+
+        string name = !string.IsNullOrWhiteSpace(boss?.Name)
+            ? boss!.Name
+            : (!string.IsNullOrWhiteSpace(_latestSnapshot.EncounterName)
+               && !string.Equals(_latestSnapshot.EncounterName, "Bereit", StringComparison.OrdinalIgnoreCase)
+               && !string.Equals(_latestSnapshot.EncounterName, "Ready", StringComparison.OrdinalIgnoreCase)
+                ? _latestSnapshot.EncounterName
+                : "Abyssal Forge: Ludra");
+
+        if (max <= 0 && editPreview)
+        {
+            cur = 34_200_000;
+            max = 50_000_000;
+        }
+
+        double pct = boss is not null && boss.EffectiveMax > 0
+            ? Math.Clamp(boss.Percent, 0, 100)
+            : max > 0 ? Math.Clamp((double)cur / max * 100.0, 0, 100) : 68.4;
+
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var valTb = new TextBlock
+        {
+            Text = (!isNarrow && max > 0) ? $"{FormatNumber(cur)} / {FormatNumber(max)} ({pct:0.0}%)" : $"{pct:0.0}%",
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = pctFont,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        DockPanel.SetDock(valTb, Dock.Right);
+        top.Children.Add(valTb);
+
+        var titleStack = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var crownIcon = OverlayVisuals.BuildVectorBadgeIcon("crown", 16, Color.FromRgb(0xFB, 0xBF, 0x24));
+        crownIcon.Margin = new Thickness(0, 0, 6, 0);
+        DockPanel.SetDock(crownIcon, Dock.Left);
+        titleStack.Children.Add(crownIcon);
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = name,
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xCA, 0xCA)),
+            FontSize = nameFont,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        top.Children.Add(titleStack);
+        root.Children.Add(top);
+
+        double barH = Math.Clamp(state.H - 36, 11, 22);
+        var barWrap = new Grid { Height = barH };
+        barWrap.Children.Add(MakeProgressBar(pct / 100.0, barH, Color.FromRgb(0xDC, 0x26, 0x26), Color.FromRgb(0xFB, 0x71, 0x85)));
+        var tickGrid = new UniformGrid { Columns = 4, IsHitTestVisible = false };
+        string[] phaseMarks = ["25%", "50%", "75%", ""];
+        for (int i = 0; i < 4; i++)
+        {
+            var cell = new Border
+            {
+                BorderBrush = i < 3 ? new SolidColorBrush(Color.FromArgb(0x88, 0x05, 0x08, 0x12)) : Brushes.Transparent,
+                BorderThickness = new Thickness(0, 0, i < 3 ? 1.5 : 0, 0)
+            };
+            if (i < 3 && barH >= 15 && !isNarrow)
+            {
+                cell.Child = new TextBlock
+                {
+                    Text = phaseMarks[i],
+                    Foreground = new SolidColorBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 8.0,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 3, 0)
+                };
+            }
+            tickGrid.Children.Add(cell);
+        }
+        barWrap.Children.Add(tickGrid);
+        root.Children.Add(barWrap);
+        return root;
+    }
+
+    private UIElement BuildAuraStripWidget(
+        OverlayWidgetStateDto state,
+        bool isEn,
+        string headerTitle,
+        List<TelemetryBuffItemDto>? source,
+        bool isDebuff,
+        bool editPreview)
+    {
+        double hdrFont = ReadableFont(state, 10.5, 10.5, 14.5);
+        double tileFont = ReadableFont(state, 10.0, 9.5, 13.0);
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        bool showHdr = state.ShowHeader && !state.CompactMode && state.H >= 64;
+        if (showHdr)
+        {
+            root.Children.Add(MakeWidgetHeader(
+                headerTitle,
+                (source?.Count ?? 0).ToString(CultureInfo.InvariantCulture),
+                isDebuff ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x4A, 0xDE, 0x80),
+                hdrFont,
+                iconKind: isDebuff ? "flame" : "buff"));
+        }
+
+        int maxAuras = Math.Clamp(state.MaxItems > 0 ? state.MaxItems : 8, 2, 14);
+        var items = (source ?? []).Take(maxAuras).ToList();
+        if (items.Count == 0 && editPreview)
+        {
+            items = isDebuff
+                ? [
+                    new TelemetryBuffItemDto { Name = "Bleed", RemainingSeconds = 8.2, DurationSeconds = 12.0, Stacks = 2, IsDebuff = true },
+                    new TelemetryBuffItemDto { Name = "Armor Break", RemainingSeconds = 11.5, DurationSeconds = 15.0, Stacks = 1, IsDebuff = true },
+                    new TelemetryBuffItemDto { Name = "Eclipse Curse", RemainingSeconds = 4.6, DurationSeconds = 10.0, Stacks = 1, IsDebuff = true, Dispellable = true }
+                  ]
+                : [
+                    new TelemetryBuffItemDto { Name = "Fury", RemainingSeconds = 18.4, DurationSeconds = 30.0, Stacks = 3 },
+                    new TelemetryBuffItemDto { Name = "Haste", RemainingSeconds = 24.0, DurationSeconds = 30.0, Stacks = 1 },
+                    new TelemetryBuffItemDto { Name = "Aegis Shield", RemainingSeconds = 9.2, DurationSeconds = 15.0, Stacks = 1 },
+                    new TelemetryBuffItemDto { Name = "Aether", RemainingSeconds = 42.0, DurationSeconds = 60.0, Stacks = 5 }
+                  ];
+        }
+
+        if (items.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "None active" : "Keine aktiv", hdrFont));
+            return root;
+        }
+
+        double tileSize = state.CompactMode
+            ? 32
+            : Math.Clamp(state.H - (showHdr ? 30 : 12), 34, 42);
+
+        var wrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        foreach (var aura in items)
+        {
+            var icon = TryGetCachedIcon(aura.EffectiveIconUrl);
+            wrap.Children.Add(OverlayVisuals.BuildAuraTile(
+                icon,
+                aura.DisplayName,
+                aura.Stacks,
+                aura.RemainingSeconds,
+                aura.EffectiveDuration,
+                isDebuff || aura.IsDebuff,
+                aura.Dispellable,
+                tileSize,
+                tileFont));
+        }
+
+        root.Children.Add(wrap);
+        return root;
+    }
+
+    private UIElement BuildPartyDebuffsWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double bodyFont = ReadableFont(state, 10.5, 10.5, 16.0);
+        var root = new StackPanel();
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "PARTY DEBUFFS" : "GRUPPEN-DEBUFFS", state.W < 230 ? "" : "DISPEL", Color.FromRgb(0xF4, 0x3F, 0x5E), bodyFont, iconKind: "dispel"));
+        }
+
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(29, bodyFont + 18), maxConfigured: 8);
+        var debuffs = (_latestTelemetry.PartyDebuffs ?? [])
+            .OrderByDescending(d => d.Dispellable)
+            .ThenBy(d => d.RemainingSeconds)
+            .Take(visibleRows)
+            .ToList();
+        if (debuffs.Count == 0 && editPreview)
+        {
+            debuffs =
+            [
+                new TelemetryBuffItemDto { MemberName = "Kratos", Name = "Eclipse Curse", RemainingSeconds = 6.4, DurationSeconds = 10.0, Dispellable = true },
+                new TelemetryBuffItemDto { MemberName = "Lyra", Name = "Heal Block", RemainingSeconds = 4.1, DurationSeconds = 8.0, Dispellable = true },
+                new TelemetryBuffItemDto { MemberName = GetActiveCharacterName(editPreview), Name = "Void Burn", RemainingSeconds = 9.0, DurationSeconds = 12.0, Dispellable = false }
+            ];
+        }
+
+        if (debuffs.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "Party clean — 0 dispels" : "Gruppe sauber — 0 Dispels", bodyFont));
+            return root;
+        }
+
+        foreach (var d in debuffs.Take(visibleRows))
+        {
+            Color accent = d.Dispellable ? Color.FromRgb(0xF5, 0x9E, 0x0B) : Color.FromRgb(0xEF, 0x44, 0x44);
+            var row = new Border
+            {
+                Background = new SolidColorBrush(d.Dispellable ? Color.FromArgb(0x2C, 0xF5, 0x9E, 0x0B) : Color.FromArgb(0x20, 0xEF, 0x44, 0x44)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(d.Dispellable ? (byte)0xB0 : (byte)0x55, accent.R, accent.G, accent.B)),
+                BorderThickness = new Thickness(d.Dispellable ? 1.2 : 1.0),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(5, 3, 5, 3),
+                Margin = new Thickness(0, 1.5, 0, 1.5)
+            };
+
+            var dp = new DockPanel();
+            var iconBox = OverlayVisuals.BuildFramedSkillIcon(
+                TryGetCachedIcon(d.EffectiveIconUrl),
+                d.Dispellable ? "dispel" : "flame",
+                22,
+                accent);
+            iconBox.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(iconBox, Dock.Left);
+            dp.Children.Add(iconBox);
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
+            if (d.Dispellable && state.W >= 220)
+            {
+                right.Children.Add(MakeMiniBadge("DISPEL", Color.FromRgb(0xF5, 0x9E, 0x0B), 9.0));
+            }
+            right.Children.Add(new TextBlock
+            {
+                Text = $"{d.RemainingSeconds:0.0}s",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = bodyFont,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            DockPanel.SetDock(right, Dock.Right);
+            dp.Children.Add(right);
+
+            var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            mid.Children.Add(new TextBlock
+            {
+                Text = state.W < 220 ? d.DisplayName : $"{d.MemberName} · {d.DisplayName}",
+                Foreground = Brushes.White,
+                FontSize = bodyFont,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            mid.Children.Add(MakeProgressBar(
+                Math.Clamp(d.RemainingSeconds / Math.Max(0.1, d.EffectiveDuration), 0, 1),
+                3,
+                accent,
+                LightenColor(accent, 0.3)));
+            dp.Children.Add(mid);
+
+            row.Child = dp;
+            root.Children.Add(row);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildPartyFramesWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double bodyFont = ReadableFont(state, 11.0, 10.5, 16.5);
+        double rowH = Math.Round(Math.Clamp(bodyFont + 14, 24, 34));
+
+        var root = new StackPanel();
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "PARTY FRAMES" : "GRUPPENFENSTER", state.W < 220 ? "" : "HP", Color.FromRgb(0x4A, 0xDE, 0x80), ReadableFont(state, 10.5, 10.5, 15.0)));
+        }
+
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: rowH + 3, maxConfigured: 6);
+        var members = (_latestTelemetry.PartyFrames ?? []).Take(visibleRows).ToList();
+        if (members.Count == 0 && (_latestSnapshot.Combatants?.Count ?? 0) > 0)
+        {
+            members = _latestSnapshot.Combatants!.Take(visibleRows).Select(c => new TelemetryPartyMemberDto
+            {
+                Name = c.Name,
+                ClassName = c.ClassName,
+                ClassIconUrl = c.ClassIconUrl,
+                Role = c.Role,
+                HpPercent = 100,
+                IsSelf = c.IsSelf
+            }).ToList();
+        }
+        if (members.Count == 0 && editPreview)
+        {
+            members =
+            [
+                new TelemetryPartyMemberDto { Name = GetActiveCharacterName(editPreview), ClassName = GetActiveCharacterClass(editPreview), HpPercent = 96, IsSelf = true },
+                new TelemetryPartyMemberDto { Name = "Kratos", ClassName = "Templar", HpPercent = 84 },
+                new TelemetryPartyMemberDto { Name = "Lyra", ClassName = "Sorcerer", HpPercent = 100 },
+                new TelemetryPartyMemberDto { Name = "Seraphine", ClassName = "Cleric", HpPercent = 91 }
+            ];
+        }
+
+        if (members.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "No party members detected." : "Keine Gruppenmitglieder erkannt.", bodyFont));
+            return root;
+        }
+
+        foreach (var m in members.Take(visibleRows))
+        {
+            var clsColor = ResolveClassColor(m.ClassName);
+            double hp = Math.Clamp(m.HpPercent, 0, 100);
+            var bar = new Border
+            {
+                Height = rowH,
+                CornerRadius = new CornerRadius(5),
+                Margin = new Thickness(0, 1.5, 0, 1.5),
+                Background = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = new SolidColorBrush(m.IsSelf ? clsColor : Color.FromArgb(0x30, clsColor.R, clsColor.G, clsColor.B)),
+                BorderThickness = new Thickness(1),
+                ClipToBounds = true
+            };
+
+            var g = new Grid();
+            var fillColor = hp > 45 ? Color.FromRgb(0x16, 0xA3, 0x4A) : hp > 20 ? Color.FromRgb(0xD9, 0x77, 0x06) : Color.FromRgb(0xDC, 0x26, 0x26);
+            var fillGrid = new Grid();
+            fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, hp), GridUnitType.Star) });
+            fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 100.0 - hp), GridUnitType.Star) });
+            var fill = new Border { Background = new SolidColorBrush(Color.FromArgb(0x55, fillColor.R, fillColor.G, fillColor.B)) };
+            Grid.SetColumn(fill, 0);
+            fillGrid.Children.Add(fill);
+            g.Children.Add(fillGrid);
+
+            var dp = new DockPanel { Margin = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
+            var icon = MakeClassIconElement(m.ClassName, m.ClassIconUrl, Math.Clamp(rowH - 8, 15, 22), clsColor);
+            DockPanel.SetDock(icon, Dock.Left);
+            dp.Children.Add(icon);
+
+            var hpTb = new TextBlock { Text = $"{hp:0}%", Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)), FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(hpTb, Dock.Right);
+            dp.Children.Add(hpTb);
+
+            dp.Children.Add(new TextBlock { Text = m.Name, Foreground = Brushes.White, FontSize = bodyFont, FontWeight = m.IsSelf ? FontWeights.Bold : FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            g.Children.Add(dp);
+            bar.Child = g;
+            root.Children.Add(bar);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildPlayerHealthWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 235;
+        double font = ReadableFont(state, 10.5, 10.5, 16.0);
+
+        var hp = _latestTelemetry.PlayerHealth;
+        bool hasLiveHp = hp is not null && hp.EffectiveMax > 0;
+        long cur = hasLiveHp ? hp!.EffectiveCurrent : (editPreview ? 28450 : 0);
+        long max = hasLiveHp ? hp!.EffectiveMax : (editPreview ? 30800 : 0);
+        long shield = hasLiveHp ? Math.Max(0, hp!.Shield) : (editPreview ? 4200 : 0);
+        double pct = hasLiveHp
+            ? Math.Clamp(hp!.Percent > 0 ? hp.Percent : (double)cur / max * 100.0, 0, 100)
+            : (editPreview ? 92.4 : 0.0);
+        int lowWarnPct = state.GetOptionInt("lowHpWarnPct", 30);
+        bool showShield = state.GetOptionBool("showShieldBar", true) && shield > 0;
+
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+
+        var rightVals = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+        if (showShield && !isNarrow)
+        {
+            rightVals.Children.Add(new TextBlock
+            {
+                Text = $"+{FormatNumber(shield)} ",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = Math.Max(9.5, font - 0.5),
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        rightVals.Children.Add(new TextBlock
+        {
+            Text = (!hasLiveHp && !editPreview)
+                ? "--"
+                : (!isNarrow && max > 0 && state.GetOptionBool("showExactNumbers", true)
+                    ? $"{FormatNumber(cur)} / {FormatNumber(max)} ({pct:0}%)"
+                    : $"{pct:0}%"),
+            Foreground = new SolidColorBrush(!hasLiveHp && !editPreview ? Color.FromRgb(0x64, 0x74, 0x8B) : Colors.White),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = font,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        DockPanel.SetDock(rightVals, Dock.Right);
+        top.Children.Add(rightVals);
+
+        var leftLbl = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var shieldIcon = OverlayVisuals.BuildVectorBadgeIcon("shield", 14, showShield ? Color.FromRgb(0x38, 0xBD, 0xF8) : Color.FromRgb(0x4A, 0xDE, 0x80));
+        shieldIcon.Margin = new Thickness(0, 0, 5, 0);
+        DockPanel.SetDock(shieldIcon, Dock.Left);
+        leftLbl.Children.Add(shieldIcon);
+        leftLbl.Children.Add(new TextBlock
+        {
+            Text = isEn ? "PLAYER HP" : "SPIELER-HP",
+            Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC)),
+            FontSize = font,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        top.Children.Add(leftLbl);
+        root.Children.Add(top);
+
+        double barH = Math.Clamp(state.H - 28, 9, 18);
+        var barHost = new Grid { Height = barH };
+        Color barStart = (!hasLiveHp && !editPreview)
+            ? Color.FromRgb(0x47, 0x55, 0x69)
+            : pct <= lowWarnPct ? Color.FromRgb(0xDC, 0x26, 0x26) : Color.FromRgb(0x16, 0xA3, 0x4A);
+        Color barEnd = (!hasLiveHp && !editPreview)
+            ? Color.FromRgb(0x64, 0x74, 0x8B)
+            : pct <= lowWarnPct ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x4A, 0xDE, 0x80);
+        barHost.Children.Add(MakeProgressBar(pct / 100.0, barH, barStart, barEnd));
+
+        // Player Shield overlay bar when hp.Shield > 0
+        if (showShield)
+        {
+            double shieldRatio = max > 0 ? Math.Clamp((double)shield / max, 0.04, 1.0) : 0.15;
+            var shieldOverlay = new Grid { IsHitTestVisible = false };
+            shieldOverlay.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(shieldRatio, GridUnitType.Star) });
+            shieldOverlay.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - shieldRatio), GridUnitType.Star) });
+            var shieldFill = new Border
+            {
+                CornerRadius = new CornerRadius(barH / 2.0),
+                Background = new LinearGradientBrush(
+                    Color.FromArgb(0xC8, 0x38, 0xBD, 0xF8),
+                    Color.FromArgb(0xAA, 0xE0, 0xF2, 0xFE),
+                    0),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)),
+                BorderThickness = new Thickness(0.8),
+                Height = Math.Max(4, barH * 0.44),
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            Grid.SetColumn(shieldFill, 0);
+            shieldOverlay.Children.Add(shieldFill);
+            barHost.Children.Add(shieldOverlay);
+        }
+
+        root.Children.Add(barHost);
+        return root;
+    }
+
+    private UIElement BuildPlayerStaminaWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double font = ReadableFont(state, 10.5, 10.5, 16.0);
+        var st = _latestTelemetry.PlayerStamina;
+        bool hasLive = st is not null && st.EffectiveMax > 0;
+        double pct = hasLive
+            ? Math.Clamp(st!.Percent > 0 ? st.Percent : (double)st.EffectiveCurrent / st.EffectiveMax * 100.0, 0, 100)
+            : (editPreview ? 78.0 : 0.0);
+        int lowWarn = state.GetOptionInt("lowStaminaWarnPct", 25);
+
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+        var valTb = new TextBlock
+        {
+            Text = (!hasLive && !editPreview) ? "--" : $"{pct:0}%",
+            Foreground = new SolidColorBrush(!hasLive && !editPreview ? Color.FromRgb(0x64, 0x74, 0x8B) : Color.FromRgb(0xFE, 0xF0, 0x8A)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = font,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        DockPanel.SetDock(valTb, Dock.Right);
+        top.Children.Add(valTb);
+
+        var leftLbl = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var boltIcon = OverlayVisuals.BuildVectorBadgeIcon("bolt", 14, Color.FromRgb(0xFA, 0xCC, 0x15));
+        boltIcon.Margin = new Thickness(0, 0, 5, 0);
+        DockPanel.SetDock(boltIcon, Dock.Left);
+        leftLbl.Children.Add(boltIcon);
+        leftLbl.Children.Add(new TextBlock { Text = isEn ? "STAMINA" : "AUSDAUER", Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        top.Children.Add(leftLbl);
+        root.Children.Add(top);
+        Color startCol = (!hasLive && !editPreview) ? Color.FromRgb(0x47, 0x55, 0x69) : pct <= lowWarn ? Color.FromRgb(0xDC, 0x26, 0x26) : Color.FromRgb(0xCA, 0x8A, 0x04);
+        Color endCol = (!hasLive && !editPreview) ? Color.FromRgb(0x64, 0x74, 0x8B) : pct <= lowWarn ? Color.FromRgb(0xFB, 0x71, 0x85) : Color.FromRgb(0xFA, 0xCC, 0x15);
+        root.Children.Add(MakeProgressBar(pct / 100.0, Math.Clamp(state.H - 26, 7, 16), startCol, endCol));
+        return root;
+    }
+
+    private UIElement BuildTargetHealthWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double font = ReadableFont(state, 11.0, 10.5, 16.5);
+        var tgt = _latestTelemetry.TargetHealth;
+        bool hasLiveTarget = (tgt is not null && tgt.EffectiveMax > 0) || _latestSnapshot.BossMaxHp > 0;
+
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        if (!hasLiveTarget && !editPreview)
+        {
+            var idle = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 3) };
+            var tgtIdle = OverlayVisuals.BuildVectorBadgeIcon("target", 14, Color.FromRgb(0x64, 0x74, 0x8B));
+            tgtIdle.Margin = new Thickness(0, 0, 5, 0);
+            idle.Children.Add(tgtIdle);
+            idle.Children.Add(new TextBlock { Text = isEn ? "No Target" : "Kein Ziel", Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = font, FontWeight = FontWeights.SemiBold });
+            root.Children.Add(idle);
+            root.Children.Add(MakeProgressBar(0, Math.Clamp(state.H - 28, 7, 14), Color.FromRgb(0x47, 0x55, 0x69), Color.FromRgb(0x64, 0x74, 0x8B)));
+            return root;
+        }
+
+        bool isNarrow = state.W < 250;
+        string name = !string.IsNullOrWhiteSpace(tgt?.Name) ? tgt!.Name : (editPreview ? "Archon Centurion" : _latestSnapshot.EncounterName);
+        long curHp = tgt is not null && tgt.EffectiveMax > 0 ? tgt.EffectiveCurrent : _latestSnapshot.BossCurrentHp;
+        long maxHp = tgt is not null && tgt.EffectiveMax > 0 ? tgt.EffectiveMax : _latestSnapshot.BossMaxHp;
+        double pct = tgt is not null && tgt.EffectiveMax > 0
+            ? Math.Clamp(tgt.Percent > 0 ? tgt.Percent : (double)curHp / maxHp * 100.0, 0, 100)
+            : _latestSnapshot.BossMaxHp > 0 ? Math.Clamp(_latestSnapshot.BossHpPercent, 0, 100) : 74.5;
+
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+        string hpRightText = (!isNarrow && maxHp > 0 && state.GetOptionBool("showExactHp", true))
+            ? $"{FormatNumber(curHp)} / {FormatNumber(maxHp)} ({pct:0.0}%)"
+            : $"{pct:0.0}%";
+        var pctTb = new TextBlock { Text = hpRightText, Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0x92, 0x3C)), FontFamily = new FontFamily("Consolas"), FontSize = font, FontWeight = FontWeights.Bold, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(pctTb, Dock.Right);
+        top.Children.Add(pctTb);
+
+        var leftLbl = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var targetIcon = OverlayVisuals.BuildVectorBadgeIcon("target", 14, Color.FromRgb(0xFB, 0x92, 0x3C));
+        targetIcon.Margin = new Thickness(0, 0, 5, 0);
+        DockPanel.SetDock(targetIcon, Dock.Left);
+        leftLbl.Children.Add(targetIcon);
+        leftLbl.Children.Add(new TextBlock { Text = name, Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xD7, 0xAA)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        top.Children.Add(leftLbl);
+        root.Children.Add(top);
+        root.Children.Add(MakeProgressBar(pct / 100.0, Math.Clamp(state.H - 28, 8, 18), Color.FromRgb(0xEA, 0x58, 0x0C), Color.FromRgb(0xFB, 0x92, 0x3C)));
+        return root;
+    }
+
+    private UIElement BuildTargetPlayerWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 245;
+        double nameFont = ReadableFont(state, 12.0, 10.5, 17.5);
+        double subFont = ReadableFont(state, 10.5, 10.5, 15.0);
+
+        var tp = _latestTelemetry.TargetPlayer;
+        if (tp is null || string.IsNullOrWhiteSpace(tp.Name))
+        {
+            if (!editPreview)
+            {
+                return MakeEmptyNote(isEn ? "Target a player to inspect..." : "Spieler anvisieren...", subFont);
+            }
+
+            tp = new TelemetryTargetPlayerDto
+            {
+                Name = "Valkyrie",
+                ClassName = "Templar",
+                CombatPower = 3_420_000,
+                GearScore = 1605,
+                ServerName = "Ariel",
+                IsHostile = true
+            };
+        }
+
+        var clsColor = ResolveClassColor(tp.ClassName);
+        var root = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var icon = MakeClassIconElement(tp.ClassName, tp.ClassIconUrl, isNarrow ? 28 : 34, clsColor);
+        icon.Margin = new Thickness(0, 0, 7, 0);
+        DockPanel.SetDock(icon, Dock.Left);
+        root.Children.Add(icon);
+
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var row1 = new DockPanel();
+        var stanceTb = new TextBlock
+        {
+            Text = tp.IsHostile ? "HOSTILE" : "ALLY",
+            Foreground = new SolidColorBrush(tp.IsHostile ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x4A, 0xDE, 0x80)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 9.5,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(5, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        DockPanel.SetDock(stanceTb, Dock.Right);
+        row1.Children.Add(stanceTb);
+        row1.Children.Add(new TextBlock { Text = tp.Name, Foreground = Brushes.White, FontSize = nameFont, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis });
+        info.Children.Add(row1);
+
+        if (state.H >= 74)
+        {
+            info.Children.Add(new TextBlock
+            {
+                Text = $"{tp.ClassName} · {(string.IsNullOrWhiteSpace(tp.ServerName) ? $"S{tp.ServerId}" : tp.ServerName)}",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                FontSize = subFont,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 1, 0, 2)
+            });
+        }
+
+        var badges = new StackPanel { Orientation = Orientation.Horizontal };
+        badges.Children.Add(MakeMiniBadge($"CP {FormatNumber(tp.CombatPower)}", Color.FromRgb(0xA7, 0x8B, 0xFA), Math.Min(12.5, subFont)));
+        if (!isNarrow && tp.GearScore > 0)
+        {
+            badges.Children.Add(MakeMiniBadge($"GS {tp.GearScore:N0}", Color.FromRgb(0x38, 0xBD, 0xF8), Math.Min(12.5, subFont)));
+        }
+        info.Children.Add(badges);
+        root.Children.Add(info);
+        return root;
+    }
+
+    // ==================== WORLD & TRAVEL WIDGETS (8) ====================
+
+    private UIElement BuildEventAlertsWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double nameFont = ReadableFont(state, 11.5, 10.5, 17.0);
+        double cdFont = ReadableFont(state, 13.0, 11.0, 18.0);
+        double subFont = ReadableFont(state, 10.5, 10.5, 14.0);
+
+        var nowUtc = DateTime.UtcNow;
+        bool favOnly = state.GetOptionBool("favoritesOnly", false);
+        int leadMin = Math.Max(2, state.GetOptionInt("leadMinutes", _settings.AlertLeadMinutes));
+        var upcoming = TimerScheduleCalculator.GetUpcoming(_timers, nowUtc, take: 2, favoritesOnly: favOnly);
+        var urgent = upcoming.FirstOrDefault();
+
+        if (urgent is null)
+        {
+            return MakeEmptyNote(isEn ? "No upcoming Shugo / World Boss events" : "Keine anstehenden Events", subFont);
+        }
+
+        bool isLive = urgent.IsActive;
+        bool isSoon = !isLive && urgent.Remaining.TotalMinutes <= leadMin;
+        Color accent = isLive ? Color.FromRgb(0x4A, 0xDE, 0x80) : isSoon ? Color.FromRgb(0xF5, 0x9E, 0x0B) : _accentColor;
+
+        var box = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x28, accent.R, accent.G, accent.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, accent.R, accent.G, accent.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(state.W < 250 ? 6 : 9, 5, state.W < 250 ? 6 : 9, 5),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var dp = new DockPanel();
+        var iconEl = OverlayVisuals.BuildVectorBadgeIcon(isLive ? "bolt" : "clock", 18, LightenColor(accent, 0.25));
+        iconEl.Margin = new Thickness(0, 0, 7, 0);
+        DockPanel.SetDock(iconEl, Dock.Left);
+        dp.Children.Add(iconEl);
+
+        var cd = new TextBlock
+        {
+            Text = TimerScheduleCalculator.FormatCountdown(urgent.Remaining),
+            Foreground = new SolidColorBrush(isLive ? Color.FromRgb(0x86, 0xEF, 0xAC) : Color.FromRgb(0xFD, 0xE0, 0x47)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = cdFont,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0)
+        };
+        DockPanel.SetDock(cd, Dock.Right);
+        dp.Children.Add(cd);
+
+        bool isLiveServer = string.Equals(urgent.Timer.SpawnSource, "live-server", StringComparison.OrdinalIgnoreCase);
+        var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var nameRow = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        if (isLiveServer)
+        {
+            var liveDot = new Ellipse
+            {
+                Width = 6.5,
+                Height = 6.5,
+                Fill = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)),
+                Margin = new Thickness(0, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(liveDot, Dock.Left);
+            nameRow.Children.Add(liveDot);
+        }
+        if (isLiveServer && !string.IsNullOrWhiteSpace(urgent.Timer.ServerName) && state.W >= 260)
+        {
+            var srvBadge = MakeMiniBadge(urgent.Timer.ServerName, Color.FromRgb(0x22, 0xC5, 0x5E), 9.0);
+            srvBadge.Margin = new Thickness(6, 0, 0, 0);
+            DockPanel.SetDock(srvBadge, Dock.Right);
+            nameRow.Children.Add(srvBadge);
+        }
+        nameRow.Children.Add(new TextBlock
+        {
+            Text = urgent.Timer.Name,
+            Foreground = Brushes.White,
+            FontSize = nameFont,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        mid.Children.Add(nameRow);
+        if (state.H >= 60 && state.W >= 230)
+        {
+            string subLine = !string.IsNullOrWhiteSpace(urgent.Timer.ServerName) && isLiveServer
+                ? $"{urgent.Timer.Category} · {urgent.Timer.Zone} · {urgent.Timer.ServerName}"
+                : $"{urgent.Timer.Category} · {urgent.Timer.Zone}";
+            mid.Children.Add(new TextBlock { Text = subLine, Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontSize = subFont, TextTrimming = TextTrimming.CharacterEllipsis });
+        }
+        dp.Children.Add(mid);
+        box.Child = dp;
+        return box;
+    }
+
+    private UIElement BuildTimersWidget(OverlayWidgetStateDto state, bool isEn)
+    {
+        bool isNarrow = state.W < 250;
+        double bodyFont = ReadableFont(state, 11.0, 10.5, 16.5);
+        double hdrFont = ReadableFont(state, 10.5, 10.5, 15.0);
+
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        var root = new StackPanel();
+        var nowUtc = DateTime.UtcNow;
+
+        bool favOnly = state.GetOptionBool("favoritesOnly", ov.ShowFavoriteTimersOnly);
+        bool hasFav = _timers.Any(t => t.Favorite);
+        string title = (favOnly && hasFav)
+            ? (isEn ? "FAV TIMERS ★" : "FAV-TIMER ★")
+            : (isEn ? "SHUGO & BOSS TIMERS" : "SHUGO & BOSS-TIMER");
+
+        string? liveServerHeader = _timers
+            .FirstOrDefault(t => string.Equals(t.SpawnSource, "live-server", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(t.ServerName))
+            ?.ServerName;
+        string rightHdr = isNarrow
+            ? ""
+            : (!string.IsNullOrWhiteSpace(liveServerHeader) ? $"● {liveServerHeader} · {nowUtc:HH:mm} UTC" : $"{nowUtc:HH:mm:ss} UTC");
+
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(title, rightHdr, !string.IsNullOrWhiteSpace(liveServerHeader) ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xF5, 0x9E, 0x0B), hdrFont, iconKind: "clock"));
+        }
+
+        double rowH = Math.Max(25, bodyFont + 15);
+        int configuredMax = Math.Clamp(state.MaxItems > 0 ? state.MaxItems : 6, 1, 10);
+        int take = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: rowH, maxConfigured: configuredMax);
+
+        var upcoming = TimerScheduleCalculator.GetUpcoming(_timers, nowUtc, take: take, favoritesOnly: favOnly);
+        if (upcoming.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "Loading timers..." : "Lade Timer...", bodyFont));
+            return root;
+        }
+
+        foreach (var occ in upcoming)
+        {
+            var timerColor = ParseHexColor(occ.Timer.Color, _accentColor);
+            bool isSoon = !occ.IsActive && occ.Remaining.TotalMinutes <= Math.Max(1, _settings.AlertLeadMinutes);
+            bool isLiveServer = string.Equals(occ.Timer.SpawnSource, "live-server", StringComparison.OrdinalIgnoreCase);
+
+            var strip = new Border
+            {
+                Background = new SolidColorBrush(occ.IsActive ? Color.FromArgb(0x28, 0x4A, 0xDE, 0x80) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = new SolidColorBrush(occ.IsActive ? Color.FromArgb(0x77, 0x4A, 0xDE, 0x80) : isSoon ? Color.FromArgb(0x66, 0xFA, 0xCC, 0x15) : isLiveServer ? Color.FromArgb(0x45, 0x22, 0xC5, 0x5E) : Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(isNarrow ? 5 : 6, 3, isNarrow ? 5 : 6, 3),
+                Margin = new Thickness(0, 1.5, 0, 1.5)
+            };
+
+            var dp = new DockPanel();
+            var dot = new Ellipse
+            {
+                Width = 6.5,
+                Height = 6.5,
+                Fill = new SolidColorBrush(occ.IsActive || isLiveServer ? Color.FromRgb(0x4A, 0xDE, 0x80) : timerColor),
+                Margin = new Thickness(0, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(dot, Dock.Left);
+            dp.Children.Add(dot);
+
+            var rightCluster = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            if (isLiveServer && !string.IsNullOrWhiteSpace(occ.Timer.ServerName) && !isNarrow)
+            {
+                rightCluster.Children.Add(MakeMiniBadge(occ.Timer.ServerName, Color.FromRgb(0x22, 0xC5, 0x5E), 9.0));
+            }
+            rightCluster.Children.Add(new TextBlock
+            {
+                Text = occ.IsActive ? $"LIVE {TimerScheduleCalculator.FormatCountdown(occ.Remaining)}" : TimerScheduleCalculator.FormatCountdown(occ.Remaining),
+                Foreground = new SolidColorBrush(occ.IsActive ? Color.FromRgb(0x4A, 0xDE, 0x80) : isSoon ? Color.FromRgb(0xFA, 0xCC, 0x15) : LightenColor(_accentColor, 0.3)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = bodyFont,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            DockPanel.SetDock(rightCluster, Dock.Right);
+            dp.Children.Add(rightCluster);
+
+            dp.Children.Add(new TextBlock
+            {
+                Text = (occ.Timer.Favorite ? "★ " : "") + occ.Timer.Name,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                FontSize = bodyFont,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            strip.Child = dp;
+            root.Children.Add(strip);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildFlightTimeWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double font = ReadableFont(state, 10.5, 10.5, 16.0);
+        double maxSec = Math.Max(60, _latestTelemetry.FlightTimeMaxSeconds > 0 ? _latestTelemetry.FlightTimeMaxSeconds : 120);
+        bool hasLiveFlight = _latestTelemetry.FlightTimeSeconds > 0;
+        double sec = hasLiveFlight ? _latestTelemetry.FlightTimeSeconds : (editPreview ? 94 : 0);
+        double pct = (hasLiveFlight || editPreview) ? Math.Clamp(sec / maxSec, 0, 1) : 0.0;
+        int warnSec = Math.Max(5, state.GetOptionInt("warnSeconds", 20));
+        Color barCol = (!hasLiveFlight && !editPreview)
+            ? Color.FromRgb(0x64, 0x74, 0x8B)
+            : sec <= warnSec
+                ? Color.FromRgb(0xEF, 0x44, 0x44)
+                : pct < 0.45 ? Color.FromRgb(0xF5, 0x9E, 0x0B) : Color.FromRgb(0x38, 0xBD, 0xF8);
+
+        var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+        var timeTb = new TextBlock
+        {
+            Text = (hasLiveFlight || editPreview) ? FormatDuration(sec) : (isEn ? "Ready" : "Bereit"),
+            Foreground = new SolidColorBrush(barCol),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = font,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        DockPanel.SetDock(timeTb, Dock.Right);
+        top.Children.Add(timeTb);
+
+        var leftLbl = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var wingIcon = OverlayVisuals.BuildVectorBadgeIcon("wing", 15, (hasLiveFlight || editPreview) ? barCol : Color.FromRgb(0x38, 0xBD, 0xF8));
+        wingIcon.Margin = new Thickness(0, 0, 5, 0);
+        DockPanel.SetDock(wingIcon, Dock.Left);
+        leftLbl.Children.Add(wingIcon);
+        leftLbl.Children.Add(new TextBlock { Text = isEn ? "FLIGHT TIME" : "FLUGZEIT", Foreground = new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        top.Children.Add(leftLbl);
+
+        root.Children.Add(top);
+        root.Children.Add(MakeProgressBar(pct, Math.Clamp(state.H - 26, 7, 16), barCol, LightenColor(barCol, 0.25)));
+        return root;
+    }
+
+    private UIElement BuildHiddenCubesWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 235;
+        double titleFont = ReadableFont(state, 10.5, 10.5, 14.5);
+        double bodyFont = ReadableFont(state, 11.0, 10.5, 15.0);
+
+        var cube = _latestTelemetry.HiddenCubeAlert;
+        bool active = cube?.Active == true;
+        bool showNearbyVisual = active || editPreview;
+        int keys = cube?.KeysRemaining > 0 ? cube.KeysRemaining : (editPreview ? 25 : 0);
+        int distMeters = active && cube!.DistanceMeters > 0
+            ? cube.DistanceMeters
+            : (editPreview ? 32 : 0);
+
+        Color primaryCyan = Color.FromRgb(0x22, 0xD3, 0xEE);
+        Color accentViolet = Color.FromRgb(0xA8, 0x55, 0xF7);
+        Color goldKey = Color.FromRgb(0xFB, 0xBF, 0x24);
+
+        var card = new Border
+        {
+            Background = new LinearGradientBrush(
+                showNearbyVisual ? Color.FromArgb(0x32, 0x22, 0xD3, 0xEE) : Color.FromArgb(0x18, 0x1E, 0x29, 0x3B),
+                showNearbyVisual ? Color.FromArgb(0x24, 0x7C, 0x3A, 0xED) : Color.FromArgb(0x10, 0x0B, 0x0F, 0x1A),
+                0),
+            BorderBrush = new SolidColorBrush(showNearbyVisual ? Color.FromArgb(0xAA, 0x22, 0xD3, 0xEE) : Color.FromArgb(0x45, 0x64, 0x74, 0x8B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(isNarrow ? 6 : 8, 5, isNarrow ? 6 : 8, 5),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var dp = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        // Left: 3D Isometric Glowing Vector Cube Emblem (with radar rings when nearby!)
+        double emblemSize = Math.Clamp(state.H - 22, 34, 54);
+        var cubeArt = OverlayVisuals.BuildHiddenCubeEmblem(showNearbyVisual, emblemSize, primaryCyan, accentViolet);
+        var cubeWrap = new Border
+        {
+            Margin = new Thickness(0, 0, isNarrow ? 6 : 9, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = cubeArt
+        };
+        DockPanel.SetDock(cubeWrap, Dock.Left);
+        dp.Children.Add(cubeWrap);
+
+        // Right: Golden Key Vector Badge (Keys Remaining)
+        var keyBadge = new Border
+        {
+            Background = new LinearGradientBrush(
+                Color.FromArgb(0x36, 0xF5, 0x9E, 0x0B),
+                Color.FromArgb(0x18, 0x78, 0x35, 0x0F),
+                90),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xBB, 0xFB, 0xBF, 0x24)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6, 4, 6, 4),
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var keyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var keyRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var keyIcon = OverlayVisuals.BuildKeyEmblem(15);
+        keyIcon.Margin = new Thickness(0, 0, 3, 0);
+        keyRow.Children.Add(keyIcon);
+        keyRow.Children.Add(new TextBlock
+        {
+            Text = keys > 0 ? keys.ToString(CultureInfo.InvariantCulture) : "--",
+            Foreground = new SolidColorBrush(keys > 0 ? Color.FromRgb(0xFE, 0xF0, 0x8A) : Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = Math.Clamp(bodyFont + 1, 11.5, 16.0),
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        keyStack.Children.Add(keyRow);
+        if (!isNarrow && state.H >= 74)
+        {
+            keyStack.Children.Add(new TextBlock
+            {
+                Text = isEn ? "KEYS" : "KEYS",
+                Foreground = new SolidColorBrush(goldKey),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 7.5,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+        }
+        keyBadge.Child = keyStack;
+        DockPanel.SetDock(keyBadge, Dock.Right);
+        dp.Children.Add(keyBadge);
+
+        // Center: Header + Signal Strength Bars + Zone/Status + Proximity Distance Gauge
+        var center = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        var titleRow = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+        int signalBars = !showNearbyVisual ? 1
+            : distMeters is > 0 and <= 25 ? 4
+            : distMeters is > 0 and <= 60 ? 3
+            : distMeters is > 0 and <= 110 ? 2
+            : 3;
+
+        var sigPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 0, 0, 1) };
+        double[] barHeights = [4, 7, 10, 13];
+        for (int i = 0; i < 4; i++)
+        {
+            sigPanel.Children.Add(new Border
+            {
+                Width = 3,
+                Height = barHeights[i],
+                CornerRadius = new CornerRadius(1),
+                Margin = new Thickness(0, 0, 1.5, 0),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Background = new SolidColorBrush(i < signalBars
+                    ? (showNearbyVisual ? primaryCyan : Color.FromRgb(0x64, 0x74, 0x8B))
+                    : Color.FromArgb(0x32, 0x94, 0xA3, 0xB8))
+            });
+        }
+        DockPanel.SetDock(sigPanel, Dock.Right);
+        titleRow.Children.Add(sigPanel);
+
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = showNearbyVisual
+                ? (isEn ? "HIDDEN CUBE NEARBY" : "WÜRFEL IN DER NÄHE")
+                : (isEn ? "HIDDEN CUBES" : "VERSTECKTE WÜRFEL"),
+            Foreground = new SolidColorBrush(showNearbyVisual ? Color.FromRgb(0x67, 0xE8, 0xF9) : Color.FromRgb(0xCB, 0xD5, 0xE1)),
+            FontSize = titleFont,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        center.Children.Add(titleRow);
+
+        string statusLine = active
+            ? (!string.IsNullOrWhiteSpace(cube!.DisplayMessage) ? cube.DisplayMessage : $"{(string.IsNullOrWhiteSpace(cube.Zone) ? "Reshanta" : cube.Zone)} · {distMeters}m")
+            : (editPreview ? $"Reshanta Upper · {distMeters}m" : (isEn ? "Scanning zone..." : "Scanne Zone..."));
+
+        center.Children.Add(new TextBlock
+        {
+            Text = statusLine,
+            Foreground = new SolidColorBrush(showNearbyVisual ? Color.FromRgb(0xF8, 0xFA, 0xFC) : Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontSize = Math.Max(10.0, bodyFont - 0.5),
+            FontWeight = showNearbyVisual ? FontWeights.SemiBold : FontWeights.Normal,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+
+        // Proximity distance gauge bar (closer = fuller cyan-to-violet bar)
+        double proxRatio = showNearbyVisual
+            ? (distMeters > 0 ? Math.Clamp(1.0 - (distMeters / 160.0), 0.18, 1.0) : 0.72)
+            : 0.12;
+        center.Children.Add(MakeProgressBar(
+            proxRatio,
+            5,
+            showNearbyVisual ? primaryCyan : Color.FromRgb(0x47, 0x55, 0x69),
+            showNearbyVisual ? accentViolet : Color.FromRgb(0x64, 0x74, 0x8B)));
+
+        dp.Children.Add(center);
+        card.Child = dp;
+        return card;
+    }
+
+    private UIElement BuildLootPopupWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double mainFont = ReadableFont(state, 11.5, 10.5, 16.5);
+        double subFont = ReadableFont(state, 10.5, 10.5, 14.5);
+
+        var loot = _recentLoot.FirstOrDefault();
+        if (loot is null && (_latestTelemetry.RecentLootPopups?.Count ?? 0) > 0)
+        {
+            var t = _latestTelemetry.RecentLootPopups![0];
+            loot = new AbyssLootOverlayDto
+            {
+                ItemName = t.DisplayName,
+                Rarity = t.Rarity,
+                IconUrl = t.IconUrl,
+                Quantity = t.Quantity,
+                EstimatedKinah = t.EstimatedKinah,
+                Source = t.Source
+            };
+        }
+
+        if (loot is null && editPreview)
+        {
+            loot = new AbyssLootOverlayDto { ItemName = "Heroic Amplify Stone", Rarity = "Heroic", Quantity = 3, EstimatedKinah = 75000, Source = "Reshanta Boss" };
+        }
+
+        if (loot is null)
+        {
+            return MakeEmptyNote(isEn ? "Waiting for Heroic/Unique drops..." : "Warte auf Heroic/Unique-Drops...", subFont);
+        }
+
+        var rCol = ResolveRarityColor(loot.Rarity);
+        var box = new Border
+        {
+            Background = new LinearGradientBrush(
+                Color.FromArgb(0x2E, rCol.R, rCol.G, rCol.B),
+                Color.FromArgb(0x18, 0x0B, 0x0F, 0x1A),
+                0),
+            BorderBrush = new SolidColorBrush(rCol),
+            BorderThickness = new Thickness(1.3),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(7, 5, 8, 5),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var outer = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        // Left: Framed Rarity Item Slot (PlayNC icon or faceted rarity crystal/chest vector art)
+        double slotSize = Math.Clamp(state.H - 28, 30, 44);
+        var itemSlot = OverlayVisuals.BuildRarityItemSlot(TryGetCachedIcon(loot.IconUrl), loot.Rarity, slotSize);
+        var slotWrap = new Border { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Child = itemSlot };
+        DockPanel.SetDock(slotWrap, Dock.Left);
+        outer.Children.Add(slotWrap);
+
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var top = new DockPanel();
+
+        var priceWrap = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+        var coinIcon = OverlayVisuals.BuildVectorBadgeIcon("coin", 12, Color.FromRgb(0xFB, 0xBF, 0x24));
+        coinIcon.Margin = new Thickness(0, 0, 3, 0);
+        priceWrap.Children.Add(coinIcon);
+        priceWrap.Children.Add(new TextBlock
+        {
+            Text = $"~{FormatNumber(loot.EstimatedKinah * Math.Max(1, loot.Quantity))}",
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = subFont,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        DockPanel.SetDock(priceWrap, Dock.Right);
+        top.Children.Add(priceWrap);
+
+        top.Children.Add(new TextBlock
+        {
+            Text = $"{loot.ItemName} ×{Math.Max(1, loot.Quantity)}",
+            Foreground = new SolidColorBrush(LightenColor(rCol, 0.18)),
+            FontSize = mainFont,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        sp.Children.Add(top);
+
+        if (state.H >= 70)
+        {
+            var subRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            subRow.Children.Add(MakeMiniBadge((loot.Rarity ?? "Unique").ToUpperInvariant(), rCol, 9.0));
+            subRow.Children.Add(new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(loot.Source) ? "Loot Drop" : loot.Source,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                FontSize = subFont,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            sp.Children.Add(subRow);
+        }
+
+        outer.Children.Add(sp);
+        box.Child = outer;
+        return box;
+    }
+
+    private UIElement BuildLootTrackerWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double bodyFont = ReadableFont(state, 10.5, 10.5, 16.0);
+        var root = new StackPanel();
+
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(24, bodyFont + 13), maxConfigured: 8);
+        var allLoot = _recentLoot;
+        if (allLoot.Count == 0 && (_latestTelemetry.RecentLootPopups?.Count ?? 0) > 0)
+        {
+            allLoot = _latestTelemetry.RecentLootPopups!
+                .Select(t => new AbyssLootOverlayDto
+                {
+                    ItemName = t.DisplayName,
+                    Rarity = t.Rarity,
+                    IconUrl = t.IconUrl,
+                    Quantity = t.Quantity,
+                    EstimatedKinah = t.EstimatedKinah,
+                    Source = t.Source,
+                    TimestampUtc = t.TimestampUtc
+                })
+                .ToList();
+        }
+        var items = allLoot.Take(visibleRows).ToList();
+        bool usingPreview = false;
+        if (items.Count == 0 && editPreview)
+        {
+            usingPreview = true;
+            items =
+            [
+                new AbyssLootOverlayDto { ItemName = "Abyssal Relic Chest", Rarity = "Heroic", Quantity = 2, EstimatedKinah = 120000 },
+                new AbyssLootOverlayDto { ItemName = "Manastone: Crit +18", Rarity = "Unique", Quantity = 4, EstimatedKinah = 48000 },
+                new AbyssLootOverlayDto { ItemName = "Empyrean Trace", Rarity = "Special", Quantity = 12, EstimatedKinah = 24000 }
+            ];
+        }
+
+        // FIXED: Sum ALL _recentLoot across the session, NOT just visibleRows!
+        long totalKinah = usingPreview
+            ? items.Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity))
+            : allLoot.Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity));
+
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "LOOT TRACKER" : "BEUTE-TRACKER", $"{FormatNumber(totalKinah)} K", Color.FromRgb(0xFB, 0xBF, 0x24), bodyFont, iconKind: "coin"));
+        }
+
+        if (items.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "No session loot logged yet." : "Noch keine Session-Beute.", bodyFont));
+            return root;
+        }
+
+        foreach (var it in items.Take(visibleRows))
+        {
+            var dp = new DockPanel { Margin = new Thickness(0, 1.5, 0, 1.5) };
+            var slot = OverlayVisuals.BuildRarityItemSlot(TryGetCachedIcon(it.IconUrl), it.Rarity, 20);
+            var slotWrap = new Border { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Child = slot };
+            DockPanel.SetDock(slotWrap, Dock.Left);
+            dp.Children.Add(slotWrap);
+
+            var valTb = new TextBlock
+            {
+                Text = $"{FormatNumber(it.EstimatedKinah * Math.Max(1, it.Quantity))} K",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = bodyFont,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(valTb, Dock.Right);
+            dp.Children.Add(valTb);
+
+            dp.Children.Add(new TextBlock
+            {
+                Text = $"{it.ItemName} ×{Math.Max(1, it.Quantity)}",
+                Foreground = new SolidColorBrush(ResolveRarityColor(it.Rarity)),
+                FontSize = bodyFont,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            root.Children.Add(dp);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildTrackerWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 230;
+        bool hideCompleted = state.GetOptionBool("hideCompleted", false);
+        double bodyFont = ReadableFont(state, 10.5, 10.5, 16.0);
+        var root = new StackPanel();
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "OBJECTIVE TRACKER" : "ZIEL-TRACKER", isNarrow ? "" : "PINNED", Color.FromRgb(0x38, 0xBD, 0xF8), bodyFont));
+        }
+
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(20, bodyFont + 9), maxConfigured: 8);
+        var taskQuery = (_latestChecklists.Tasks ?? []).AsEnumerable();
+        if (hideCompleted)
+        {
+            taskQuery = taskQuery.Where(t => _latestChecklists.GetTaskProgress(t.Id) < Math.Max(1, t.MaxCount));
+        }
+
+        var tasks = taskQuery.Take(visibleRows).ToList();
+        if (tasks.Count == 0 && editPreview)
+        {
+            tasks =
+            [
+                new ChecklistTaskOverlayDto { Title = isEn ? "Shugo Festival Coins" : "Shugo-Festival-Münzen", Cadence = "daily" },
+                new ChecklistTaskOverlayDto { Title = isEn ? "Abyss Supply Requests" : "Abyss Supply-Aufträge", Cadence = "daily" },
+                new ChecklistTaskOverlayDto { Title = "Abyssal Forge: Ludra", Cadence = "weekly" }
+            ];
+        }
+
+        if (tasks.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "No active objectives." : "Keine aktiven Ziele.", bodyFont));
+            return root;
+        }
+
+        foreach (var t in tasks.Take(visibleRows))
+        {
+            int doneCount = _latestChecklists.GetTaskProgress(t.Id);
+            int maxCount = Math.Max(1, t.MaxCount);
+            bool completed = doneCount >= maxCount;
+            var dp = new DockPanel { Margin = new Thickness(0, 1.5, 0, 1.5) };
+            if (!isNarrow)
+            {
+                var cadTb = new TextBlock { Text = t.Cadence.ToUpperInvariant(), Foreground = new SolidColorBrush(t.Cadence == "weekly" ? Color.FromRgb(0xC0, 0x84, 0xFC) : Color.FromRgb(0x38, 0xBD, 0xF8)), FontFamily = new FontFamily("Consolas"), FontSize = 9.5, FontWeight = FontWeights.Bold, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(cadTb, Dock.Right);
+                dp.Children.Add(cadTb);
+            }
+            string suffix = maxCount > 1 ? $" ({Math.Min(doneCount, maxCount)}/{maxCount})" : "";
+            dp.Children.Add(new TextBlock
+            {
+                Text = (completed ? "☑ " : "▸ ") + t.Title + suffix,
+                Foreground = new SolidColorBrush(completed ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                FontSize = bodyFont,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            root.Children.Add(dp);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildTrackerMapWidget(OverlayWidgetStateDto state, bool isEn)
+    {
+        double hdrFont = ReadableFont(state, 10.5, 10.5, 15.0);
+        var artifacts = _latestPvp.EffectiveArtifacts;
+        var root = new StackPanel();
+        if (state.ShowHeader)
+        {
+            string rightTag = state.W < 210
+                ? ""
+                : artifacts.Count > 0 ? $"{artifacts.Count} ART" : "LIVE";
+            root.Children.Add(MakeWidgetHeader(isEn ? "RESHANTA RADAR" : "RESHANTA-RADAR", rightTag, Color.FromRgb(0x2D, 0xD4, 0xBF), hdrFont, iconKind: "target"));
+        }
+
+        double radarW = Math.Max(110, state.W - (state.W < 260 ? 16 : 22));
+        double radarH = Math.Max(80, state.H - (state.ShowHeader ? 42 : 18));
+        double cx = radarW / 2.0;
+        double cy = radarH / 2.0;
+        double minDim = Math.Min(radarW, radarH);
+
+        // Deep radial dark-abyss gradient background
+        var radialBg = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.5, 0.5),
+            Center = new Point(0.5, 0.5),
+            RadiusX = 0.65,
+            RadiusY = 0.65
+        };
+        radialBg.GradientStops.Add(new GradientStop(Color.FromArgb(0xCC, 0x0E, 0x1D, 0x35), 0.0));
+        radialBg.GradientStops.Add(new GradientStop(Color.FromArgb(0xE0, 0x08, 0x0F, 0x1E), 0.65));
+        radialBg.GradientStops.Add(new GradientStop(Color.FromArgb(0xEE, 0x04, 0x07, 0x12), 1.0));
+
+        var radarCanvas = new Canvas
+        {
+            Width = radarW,
+            Height = radarH,
+            Background = radialBg,
+            ClipToBounds = true
+        };
+
+        // Concentric Abyss radar rings
+        foreach (double frac in new[] { 0.16, 0.30, 0.44 })
+        {
+            double r = minDim * frac;
+            var ring = new Ellipse
+            {
+                Width = r * 2,
+                Height = r * 2,
+                Stroke = new SolidColorBrush(Color.FromArgb(frac > 0.4 ? (byte)0x52 : (byte)0x30, 0x38, 0xBD, 0xF8)),
+                StrokeThickness = frac > 0.4 ? 1.1 : 0.9
+            };
+            Canvas.SetLeft(ring, cx - r);
+            Canvas.SetTop(ring, cy - r);
+            radarCanvas.Children.Add(ring);
+        }
+
+        // Crosshairs
+        radarCanvas.Children.Add(new Line { X1 = cx, Y1 = 12, X2 = cx, Y2 = radarH - 12, Stroke = new SolidColorBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)), StrokeThickness = 1 });
+        radarCanvas.Children.Add(new Line { X1 = 12, Y1 = cy, X2 = radarW - 12, Y2 = cy, Stroke = new SolidColorBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)), StrokeThickness = 1 });
+
+        // N / E / S / W compass ticks
+        double compassFont = ReadableFont(state, 9.0, 8.5, 12.5);
+        void AddCompassLabel(string txt, double lx, double ly, Color col)
+        {
+            var tb = new TextBlock
+            {
+                Text = txt,
+                Foreground = new SolidColorBrush(col),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = compassFont,
+                FontWeight = FontWeights.Bold
+            };
+            Canvas.SetLeft(tb, lx);
+            Canvas.SetTop(tb, ly);
+            radarCanvas.Children.Add(tb);
+        }
+        AddCompassLabel("N", cx - 3.5, 1, Color.FromRgb(0x7D, 0xD3, 0xFC));
+        AddCompassLabel("S", cx - 3.5, Math.Max(14, radarH - 13), Color.FromRgb(0x64, 0x74, 0x8B));
+        AddCompassLabel("W", 3, cy - 6, Color.FromRgb(0x64, 0x74, 0x8B));
+        AddCompassLabel("E", Math.Max(16, radarW - 11), cy - 6, Color.FromRgb(0x64, 0x74, 0x8B));
+
+        // Center Self Player Marker (glowing emerald chevron/dot)
+        var selfGlow = new Ellipse { Width = 14, Height = 14, Fill = new SolidColorBrush(Color.FromArgb(0x40, 0x4A, 0xDE, 0x80)) };
+        Canvas.SetLeft(selfGlow, cx - 7);
+        Canvas.SetTop(selfGlow, cy - 7);
+        radarCanvas.Children.Add(selfGlow);
+        var selfDot = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)), Stroke = Brushes.White, StrokeThickness = 1 };
+        Canvas.SetLeft(selfDot, cx - 3.5);
+        Canvas.SetTop(selfDot, cy - 3.5);
+        radarCanvas.Children.Add(selfDot);
+
+        double radarLblFont = ReadableFont(state, 9.0, 8.5, 12.5);
+
+        // Live Abyss Artifact Nodes (Elyos = Cyan, Asmodian = Violet, Balaur = Crimson)
+        if (artifacts.Count > 0)
+        {
+            int count = Math.Min(artifacts.Count, 8);
+            for (int i = 0; i < count; i++)
+            {
+                var art = artifacts[i];
+                double angle = ((2.0 * Math.PI * i) / count) - (Math.PI / 2.0) + 0.35;
+                double radiusFrac = art.Layer switch { 1 => 0.24, 2 => 0.34, _ => 0.42 };
+                double r = minDim * radiusFrac;
+                double ax = Math.Clamp(cx + Math.Cos(angle) * r, 14, radarW - 18);
+                double ay = Math.Clamp(cy + Math.Sin(angle) * r, 14, radarH - 18);
+
+                string faction = (art.OwnerFaction ?? "").Trim().ToLowerInvariant();
+                Color nodeCol = faction.Contains("ely") ? Color.FromRgb(0x38, 0xBD, 0xF8)
+                    : faction.Contains("asmo") ? Color.FromRgb(0xC0, 0x84, 0xFC)
+                    : faction.Contains("balaur") ? Color.FromRgb(0xF4, 0x3F, 0x5E)
+                    : Color.FromRgb(0x94, 0xA3, 0xB8);
+
+                // Glowing diamond artifact node
+                var diamond = new Polygon
+                {
+                    Points = [new Point(5, 0), new Point(10, 5), new Point(5, 10), new Point(0, 5)],
+                    Fill = new SolidColorBrush(nodeCol),
+                    Stroke = new SolidColorBrush(Colors.White),
+                    StrokeThickness = 0.9,
+                    ToolTip = $"{art.Name} (L{art.Layer} · {art.OwnerFaction})"
+                };
+                Canvas.SetLeft(diamond, ax - 5);
+                Canvas.SetTop(diamond, ay - 5);
+                radarCanvas.Children.Add(diamond);
+
+                if (radarW >= 180)
+                {
+                    string shortName = string.IsNullOrWhiteSpace(art.Name) ? $"A{art.Layer}" : art.Name.Split(' ')[0];
+                    if (shortName.Length > 7) shortName = shortName[..7];
+                    var artLbl = new TextBlock
+                    {
+                        Text = shortName,
+                        Foreground = new SolidColorBrush(LightenColor(nodeCol, 0.2)),
+                        FontSize = radarLblFont - 0.5,
+                        FontWeight = FontWeights.Bold
+                    };
+                    Canvas.SetLeft(artLbl, Math.Clamp(ax + 7, 12, Math.Max(12, radarW - 44)));
+                    Canvas.SetTop(artLbl, Math.Clamp(ay - 6, 10, Math.Max(10, radarH - 14)));
+                    radarCanvas.Children.Add(artLbl);
+                }
+            }
+        }
+
+        // Live Server Boss Blips
+        var upcoming = TimerScheduleCalculator.GetUpcoming(_timers, DateTime.UtcNow, take: 3);
+        (double Fx, double Fy)[] relCoords = [(0.26, 0.26), (0.74, 0.34), (0.66, 0.74)];
+        for (int i = 0; i < Math.Min(3, upcoming.Count); i++)
+        {
+            var occ = upcoming[i];
+            bool isLiveSrv = string.Equals(occ.Timer.SpawnSource, "live-server", StringComparison.OrdinalIgnoreCase);
+            var col = occ.IsActive ? Color.FromRgb(0x4A, 0xDE, 0x80) : isLiveSrv ? Color.FromRgb(0x38, 0xBD, 0xF8) : Color.FromRgb(0xF5, 0x9E, 0x0B);
+            double bx = radarW * relCoords[i].Fx;
+            double by = radarH * relCoords[i].Fy;
+
+            var blipHalo = new Ellipse { Width = 13, Height = 13, Fill = new SolidColorBrush(Color.FromArgb(0x38, col.R, col.G, col.B)) };
+            Canvas.SetLeft(blipHalo, bx - 3);
+            Canvas.SetTop(blipHalo, by - 3);
+            radarCanvas.Children.Add(blipHalo);
+
+            var blip = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(col), Stroke = Brushes.White, StrokeThickness = 0.8 };
+            Canvas.SetLeft(blip, bx);
+            Canvas.SetTop(blip, by);
+            radarCanvas.Children.Add(blip);
+
+            var lbl = new TextBlock { Text = occ.Timer.Name.Split(' ')[0], Foreground = new SolidColorBrush(col), FontSize = radarLblFont, FontWeight = FontWeights.Bold };
+            Canvas.SetLeft(lbl, Math.Min(radarW - 44, bx + 9));
+            Canvas.SetTop(lbl, Math.Max(10, by - 3));
+            radarCanvas.Children.Add(lbl);
+        }
+
+        root.Children.Add(new Border { CornerRadius = new CornerRadius(7), ClipToBounds = true, BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x38, 0xBD, 0xF8)), BorderThickness = new Thickness(1), Child = radarCanvas });
+        return root;
+    }
+
+    // ==================== STATUS WIDGETS (6 — Black Market Removed!) ====================
+
+    private UIElement BuildChecklistWidget(OverlayWidgetStateDto state, bool isEn)
+    {
+        double bodyFont = ReadableFont(state, 10.5, 10.5, 15.5);
+        var root = new StackPanel();
+        int dDone = _latestChecklists.DailyCompleted;
+        int dTot = _latestChecklists.DailyTotal;
+        int wDone = _latestChecklists.WeeklyCompleted;
+        int wTot = _latestChecklists.WeeklyTotal;
+
+        if (dTot == 0 && wTot == 0 && _latestChecklists.Tasks.Count > 0)
+        {
+            dTot = _latestChecklists.Tasks.Count(t => string.Equals(t.Cadence, "daily", StringComparison.OrdinalIgnoreCase));
+            wTot = _latestChecklists.Tasks.Count(t => string.Equals(t.Cadence, "weekly", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "CHECKLIST" : "CHECKLISTE", state.W < 230 ? "" : GetActiveCharacterName(), Color.FromRgb(0x4A, 0xDE, 0x80), bodyFont));
+        }
+
+        var dTop = new DockPanel { Margin = new Thickness(0, 1, 0, 2) };
+        var dVal = new TextBlock { Text = $"{dDone}/{dTot}", Foreground = Brushes.White, FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold };
+        DockPanel.SetDock(dVal, Dock.Right);
+        dTop.Children.Add(dVal);
+        dTop.Children.Add(new TextBlock { Text = isEn ? "Daily" : "Täglich", Foreground = new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)), FontSize = bodyFont, FontWeight = FontWeights.Bold });
+        root.Children.Add(dTop);
+        root.Children.Add(MakeProgressBar(dTot > 0 ? (double)dDone / dTot : 0.0, 5, Color.FromRgb(0x02, 0x84, 0xC7), Color.FromRgb(0x38, 0xBD, 0xF8)));
+
+        var wTop = new DockPanel { Margin = new Thickness(0, 4, 0, 2) };
+        var wVal = new TextBlock { Text = $"{wDone}/{wTot}", Foreground = Brushes.White, FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold };
+        DockPanel.SetDock(wVal, Dock.Right);
+        wTop.Children.Add(wVal);
+        wTop.Children.Add(new TextBlock { Text = isEn ? "Weekly" : "Wöchentlich", Foreground = new SolidColorBrush(Color.FromRgb(0xD8, 0xB4, 0xFE)), FontSize = bodyFont, FontWeight = FontWeights.Bold });
+        root.Children.Add(wTop);
+        root.Children.Add(MakeProgressBar(wTot > 0 ? (double)wDone / wTot : 0.0, 5, Color.FromRgb(0x7C, 0x3A, 0xED), Color.FromRgb(0xC0, 0x84, 0xFC)));
+
+        string cadenceFilter = state.GetOptionString("cadenceFilter", "all").ToLowerInvariant();
+        bool hideCompleted = state.GetOptionBool("hideCompleted", false);
+        int remainingH = state.H - (state.ShowHeader ? 102 : 76);
+        int taskRows = Math.Clamp((int)Math.Floor(remainingH / Math.Max(18, bodyFont + 7)), 0, 8);
+        var taskList = (_latestChecklists.Tasks ?? []).AsEnumerable();
+        if (cadenceFilter is "daily" or "weekly")
+        {
+            taskList = taskList.Where(t => string.Equals(t.Cadence, cadenceFilter, StringComparison.OrdinalIgnoreCase));
+        }
+        if (hideCompleted)
+        {
+            taskList = taskList.Where(t => _latestChecklists.GetTaskProgress(t.Id) < Math.Max(1, t.MaxCount));
+        }
+        foreach (var t in taskList.Take(taskRows))
+        {
+            int doneCount = _latestChecklists.GetTaskProgress(t.Id);
+            int maxCount = Math.Max(1, t.MaxCount);
+            bool completed = doneCount >= maxCount;
+            string prefix = completed ? "☑ " : "☐ ";
+            string suffix = maxCount > 1 ? $" ({Math.Min(doneCount, maxCount)}/{maxCount})" : "";
+            root.Children.Add(new TextBlock
+            {
+                Text = prefix + t.Title + suffix,
+                Foreground = new SolidColorBrush(completed ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                FontSize = bodyFont,
+                Margin = new Thickness(0, 2.5, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+
+        return root;
+    }
+
+    private UIElement BuildClockWidget(OverlayWidgetStateDto state)
+    {
+        double mainFont = ReadableFont(state, 13.0, 10.5, 18.0);
+        double subFont = ReadableFont(state, 10.5, 10.5, 14.5);
+        bool use24h = state.GetOptionBool("use24Hour", true);
+        bool showUtc = state.GetOptionBool("showUtc", true);
+        var now = DateTime.Now;
+        var utc = DateTime.UtcNow;
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(new TextBlock
+        {
+            Text = now.ToString(use24h ? "HH:mm:ss" : "hh:mm:ss tt", CultureInfo.InvariantCulture),
+            Foreground = Brushes.White,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = mainFont,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        if (showUtc && state.W >= 165)
+        {
+            sp.Children.Add(new TextBlock
+            {
+                Text = $"  {utc:HH:mm} UTC",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = subFont,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        return sp;
+    }
+
+    private UIElement BuildCurrenciesWidget(OverlayWidgetStateDto state, bool isEn)
+    {
+        double font = ReadableFont(state, 10.5, 10.5, 15.5);
+
+        // 100% REAL LIVE VALUES ONLY — ZERO FAKE HARDCODED NUMBERS!
+        long sessionAp = _latestPvp.ActiveAbyssSession?.EffectiveApGained ?? 0;
+        if (sessionAp <= 0 && (_latestTelemetry.PvpSummary?.ApGained ?? 0) > 0)
+        {
+            sessionAp = _latestTelemetry.PvpSummary!.ApGained;
+        }
+
+        long sessionLootKinah = _recentLoot.Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity));
+        int cp = GetActiveCharacterCp();
+        int gs = GetActiveCharacterGs();
+
+        var wp = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+
+        wp.Children.Add(MakeCurrencyChip(
+            "coin",
+            isEn ? "Loot" : "Kinah",
+            sessionLootKinah > 0 ? FormatNumber(sessionLootKinah) : "0",
+            Color.FromRgb(0xFB, 0xBF, 0x24),
+            font));
+
+        wp.Children.Add(MakeCurrencyChip(
+            "ap",
+            "AP",
+            sessionAp > 0 ? $"+{FormatNumber(sessionAp)}" : "0",
+            Color.FromRgb(0xC0, 0x84, 0xFC),
+            font));
+
+        if (state.W >= 230)
+        {
+            string cpLabel = cp > 0 ? "CP" : (gs > 0 ? "iLvl" : "CP");
+            string cpValue = cp > 0
+                ? FormatNumber(cp)
+                : (gs > 0 ? gs.ToString("N0", CultureInfo.InvariantCulture) : "--");
+            wp.Children.Add(MakeCurrencyChip(
+                "crystal",
+                cpLabel,
+                cpValue,
+                Color.FromRgb(0x38, 0xBD, 0xF8),
+                font));
+        }
+
+        return wp;
+    }
+
+    private UIElement BuildPartyCheckWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        double bodyFont = ReadableFont(state, 10.5, 10.5, 16.0);
+        var root = new StackPanel();
+        if (state.ShowHeader)
+        {
+            root.Children.Add(MakeWidgetHeader(isEn ? "PARTY CHECK" : "GRUPPEN-CHECK", state.W < 230 ? "" : "CP / GS", Color.FromRgb(0x4A, 0xDE, 0x80), bodyFont));
+        }
+
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(22, bodyFont + 11), maxConfigured: 6);
+        var members = (_latestTelemetry.PartyFrames ?? []).Take(visibleRows).ToList();
+        if (members.Count == 0 && editPreview)
+        {
+            members =
+            [
+                new TelemetryPartyMemberDto { Name = GetActiveCharacterName(editPreview), ClassName = GetActiveCharacterClass(editPreview), CombatPower = GetActiveCharacterCp(), GearScore = GetActiveCharacterGs(), IsReady = true },
+                new TelemetryPartyMemberDto { Name = "Kratos", ClassName = "Templar", CombatPower = 3_410_000, GearScore = 1590, IsReady = true },
+                new TelemetryPartyMemberDto { Name = "Seraphine", ClassName = "Cleric", CombatPower = 3_180_000, GearScore = 1545, IsReady = true }
+            ];
+        }
+
+        if (members.Count == 0)
+        {
+            root.Children.Add(MakeEmptyNote(isEn ? "No party members detected." : "Keine Gruppenmitglieder erkannt.", bodyFont));
+            return root;
+        }
+
+        int minCpWarn = state.GetOptionInt("minCpWarn", 0);
+        bool showGs = state.GetOptionBool("showGearScore", true);
+        foreach (var m in members.Take(visibleRows))
+        {
+            var dp = new DockPanel { Margin = new Thickness(0, 1.5, 0, 1.5) };
+            var icon = MakeClassIconElement(m.ClassName, m.ClassIconUrl, 16, ResolveClassColor(m.ClassName));
+            DockPanel.SetDock(icon, Dock.Left);
+            dp.Children.Add(icon);
+
+            bool lowCp = minCpWarn > 0 && m.CombatPower > 0 && m.CombatPower < minCpWarn;
+            string statText = state.W < 220
+                ? $"{FormatNumber(m.CombatPower)} {(m.IsReady ? "✓" : "…")}"
+                : (showGs && m.GearScore > 0 && state.W >= 260
+                    ? $"CP {FormatNumber(m.CombatPower)} · GS {m.GearScore:N0} {(m.IsReady ? "✓" : "…")}"
+                    : $"CP {FormatNumber(m.CombatPower)} · {(m.IsReady ? "✓" : "…")}");
+            var stat = new TextBlock
+            {
+                Text = statText,
+                Foreground = new SolidColorBrush(lowCp ? Color.FromRgb(0xF5, 0x9E, 0x0B) : (m.IsReady ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xFA, 0xCC, 0x15))),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = bodyFont,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(stat, Dock.Right);
+            dp.Children.Add(stat);
+
+            dp.Children.Add(new TextBlock { Text = m.Name, Foreground = Brushes.White, FontSize = bodyFont, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            root.Children.Add(dp);
+        }
+
+        return root;
+    }
+
+    private UIElement BuildPingWidget(OverlayWidgetStateDto state)
+    {
+        double mainFont = ReadableFont(state, 13.0, 10.5, 18.0);
+        double subFont = ReadableFont(state, 10.5, 10.5, 14.0);
+        int pingMs = (_latestPing?.PingMs ?? 0) > 0
+            ? _latestPing!.PingMs
+            : (_latestTelemetry.LiveGamePingMs ?? 0);
+        int warnMs = state.GetOptionInt("warnMs", 90);
+        int critMs = Math.Max(warnMs + 10, state.GetOptionInt("critMs", 150));
+        bool showBars = state.GetOptionBool("showBars", true);
+        bool showRegion = state.GetOptionBool("showRegion", true);
+        Color pingColor = pingMs switch
+        {
+            <= 0 => Color.FromRgb(0x94, 0xA3, 0xB8),
+            <= 55 => Color.FromRgb(0x4A, 0xDE, 0x80),
+            var p when p <= warnMs => Color.FromRgb(0xFA, 0xCC, 0x15),
+            var p when p <= critMs => Color.FromRgb(0xFB, 0x92, 0x3C),
+            _ => Color.FromRgb(0xF4, 0x3F, 0x5E)
+        };
+        int activeBars = pingMs switch
+        {
+            <= 0 => 1,
+            <= 45 => 4,
+            <= 85 => 3,
+            <= 130 => 2,
+            _ => 1
+        };
+
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        if (showBars)
+        {
+            var bars = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 6, 1) };
+            double[] heights = [5, 8, 11, 14];
+            for (int i = 0; i < 4; i++)
+            {
+                bars.Children.Add(new Border
+                {
+                    Width = 3.5,
+                    Height = heights[i],
+                    CornerRadius = new CornerRadius(1),
+                    Margin = new Thickness(0, 0, 2, 0),
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Background = new SolidColorBrush(i < activeBars ? pingColor : Color.FromArgb(0x35, 0x94, 0xA3, 0xB8))
+                });
+            }
+            sp.Children.Add(bars);
+        }
+
+        sp.Children.Add(new TextBlock
+        {
+            Text = pingMs > 0 ? $"{pingMs} ms" : "-- ms",
+            Foreground = new SolidColorBrush(pingColor),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = mainFont,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        if (showRegion && state.W >= 132)
+        {
+            string region = (_latestPing?.Region ?? _settings.DefaultRegion ?? "EU").ToUpperInvariant();
+            sp.Children.Add(new TextBlock
+            {
+                Text = $" {region}",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = subFont,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 1, 0, 0)
+            });
+        }
+        return sp;
+    }
+
+    private UIElement BuildCharacterCardWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        bool isNarrow = state.W < 280;
+        double nameFont = ReadableFont(state, 12.0, 10.5, 17.5);
+        double subFont = ReadableFont(state, 10.5, 10.5, 15.0);
+
+        string name = GetActiveCharacterName(editPreview);
+        string cls = GetActiveCharacterClass(editPreview);
+        string rawServer = _detectedCharacter?.ServerName ?? _detectedCharacter?.Profile?.Server ?? _latestSnapshot.DetectedSelfServer;
+        if (string.IsNullOrWhiteSpace(rawServer)) rawServer = _settings.DefaultServer ?? "";
+        string serverCode = OverlayWidgetCatalog.AbbreviateCode(rawServer, "SRV");
+
+        string abyssOpponent = ResolveDetectedAbyssOpponentServer(editPreview: false);
+        string oppCode = !string.IsNullOrWhiteSpace(abyssOpponent)
+            ? OverlayWidgetCatalog.AbbreviateCode(abyssOpponent, "")
+            : "";
+
+        int level = _detectedCharacter?.Profile?.Level > 0 ? _detectedCharacter.Profile.Level : 0;
+        int cp = GetActiveCharacterCp();
+        int gs = GetActiveCharacterGs();
+        int pingMs = (_latestPing?.PingMs ?? 0) > 0
+            ? _latestPing!.PingMs
+            : (_latestTelemetry.LiveGamePingMs ?? 0);
+
+        var clsColor = ResolveClassColor(cls);
+        var root = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        // Left: Real PlayNC Character Portrait with mini Class PNG overlay in bottom-right corner!
+        double avatarSize = isNarrow ? 34 : Math.Clamp(state.H - 18, 38, 48);
+        var portraitBmp = TryGetCachedIcon(_detectedCharacter?.Profile?.ProfileImageUrl, decodeWidth: 96);
+        UIElement avatarEl;
+        if (portraitBmp is not null)
+        {
+            var avatarHost = new Grid
+            {
+                Width = avatarSize,
+                Height = avatarSize,
+                Margin = new Thickness(0, 0, isNarrow ? 6 : 9, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var portraitFrame = new Border
+            {
+                Width = avatarSize,
+                Height = avatarSize,
+                CornerRadius = new CornerRadius(Math.Max(6, avatarSize * 0.22)),
+                BorderBrush = new LinearGradientBrush(LightenColor(clsColor, 0.35), clsColor, 45),
+                BorderThickness = new Thickness(1.5),
+                Background = new SolidColorBrush(Color.FromRgb(0x0D, 0x13, 0x22)),
+                ClipToBounds = true
+            };
+            var portraitImg = new Image { Source = portraitBmp, Stretch = Stretch.UniformToFill };
+            RenderOptions.SetBitmapScalingMode(portraitImg, BitmapScalingMode.HighQuality);
+            portraitFrame.Child = portraitImg;
+            avatarHost.Children.Add(portraitFrame);
+
+            // Mini Class PNG overlay badge in bottom-right corner
+            double miniSize = Math.Clamp(avatarSize * 0.44, 15, 20);
+            var classMini = MakeClassIconElement(cls, null, miniSize, clsColor);
+            classMini.Margin = new Thickness(0, 0, -2, -2);
+            classMini.HorizontalAlignment = HorizontalAlignment.Right;
+            classMini.VerticalAlignment = VerticalAlignment.Bottom;
+            avatarHost.Children.Add(classMini);
+
+            avatarEl = avatarHost;
+        }
+        else
+        {
+            var icon = MakeClassIconElement(cls, null, avatarSize, clsColor);
+            icon.Margin = new Thickness(0, 0, isNarrow ? 6 : 9, 0);
+            avatarEl = icon;
+        }
+        DockPanel.SetDock(avatarEl, Dock.Left);
+        root.Children.Add(avatarEl);
+
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        // Row 1: Character Name · Lv.XX · SRV · vs OPP · Ping
+        var top = new DockPanel();
+        Color pingColor = pingMs <= 0
+            ? Color.FromRgb(0x94, 0xA3, 0xB8)
+            : pingMs <= 55
+                ? Color.FromRgb(0x4A, 0xDE, 0x80)
+                : pingMs <= 105
+                    ? Color.FromRgb(0xFA, 0xCC, 0x15)
+                    : Color.FromRgb(0xF4, 0x3F, 0x5E);
+        var pingTb = new TextBlock
+        {
+            Text = pingMs > 0 ? $"{pingMs} ms" : "-- ms",
+            Foreground = new SolidColorBrush(pingColor),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = subFont,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        DockPanel.SetDock(pingTb, Dock.Right);
+        top.Children.Add(pingTb);
+
+        var identity = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var rightTags = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (level > 0)
+        {
+            rightTags.Children.Add(new TextBlock
+            {
+                Text = $" · Lv.{level}",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = subFont,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 0, 5, 0)
+            });
+        }
+        else
+        {
+            rightTags.Children.Add(new Border { Width = 5 });
+        }
+
+        if (!isNarrow)
+        {
+            if (!string.IsNullOrWhiteSpace(rawServer))
+            {
+                rightTags.Children.Add(MakeMiniBadge(serverCode, clsColor, Math.Min(11.5, subFont)));
+            }
+            if (!string.IsNullOrWhiteSpace(oppCode))
+            {
+                rightTags.Children.Add(MakeMiniBadge($"vs {oppCode}", Color.FromRgb(0xF4, 0x3F, 0x5E), Math.Min(11.5, subFont)));
+            }
+        }
+        DockPanel.SetDock(rightTags, Dock.Right);
+        identity.Children.Add(rightTags);
+
+        identity.Children.Add(new TextBlock
+        {
+            Text = name,
+            Foreground = Brushes.White,
+            FontSize = nameFont,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        top.Children.Add(identity);
+        info.Children.Add(top);
+
+        // Row 2: Class · Real live CP · Real live GS (NO fake hardcoded 297.8K / 3,763!)
+        var subRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 0) };
+        if (!isNarrow && !string.IsNullOrWhiteSpace(cls))
+        {
+            subRow.Children.Add(MakeMiniBadge(cls, clsColor, Math.Min(12.0, subFont)));
+        }
+        subRow.Children.Add(MakeMiniBadge($"CP {(cp > 0 ? FormatNumber(cp) : "--")}", Color.FromRgb(0xA7, 0x8B, 0xFA), Math.Min(12.0, subFont)));
+        if (state.W >= 230)
+        {
+            subRow.Children.Add(MakeMiniBadge($"GS {(gs > 0 ? gs.ToString("N0", CultureInfo.InvariantCulture) : "--")}", Color.FromRgb(0x38, 0xBD, 0xF8), Math.Min(12.0, subFont)));
+        }
+        info.Children.Add(subRow);
+
+        root.Children.Add(info);
+        return root;
+    }
+
+    // ==================== SHARED UI ELEMENT HELPERS ====================
+
+    private UIElement MakeWidgetHeader(string title, string rightBadge, Color accent, double fontSize = 10.5, string? iconKind = null)
+    {
+        var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        if (!string.IsNullOrWhiteSpace(rightBadge))
+        {
+            var badge = new TextBlock
+            {
+                Text = rightBadge,
+                Foreground = new SolidColorBrush(LightenColor(accent, 0.25)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = Math.Clamp(fontSize, 10.5, 14.5),
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(badge, Dock.Right);
+            dp.Children.Add(badge);
+        }
+
+        var left = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        if (!string.IsNullOrWhiteSpace(iconKind))
+        {
+            var vec = OverlayVisuals.BuildVectorBadgeIcon(iconKind, Math.Clamp(fontSize + 3, 12, 16), accent);
+            vec.Margin = new Thickness(0, 0, 5, 0);
+            DockPanel.SetDock(vec, Dock.Left);
+            left.Children.Add(vec);
+        }
+        else
+        {
+            var dot = new Ellipse { Width = 6, Height = 6, Fill = new SolidColorBrush(accent), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(dot, Dock.Left);
+            left.Children.Add(dot);
+        }
+        left.Children.Add(new TextBlock
+        {
+            Text = title,
+            Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+            FontSize = Math.Clamp(fontSize, 10.5, 15.0),
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        dp.Children.Add(left);
+
+        return dp;
+    }
+
+    private static UIElement MakeProgressBar(double ratio, double height, Color start, Color end)
+    {
+        double clamped = Math.Clamp(ratio, 0.0, 1.0);
+        var bg = new Border
+        {
+            Height = height,
+            CornerRadius = new CornerRadius(height / 2.0),
+            Background = new SolidColorBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)),
+            ClipToBounds = true
+        };
+        if (clamped > 0.005)
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(clamped, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - clamped), GridUnitType.Star) });
+            var fill = new Border
+            {
+                CornerRadius = new CornerRadius(height / 2.0),
+                Background = new LinearGradientBrush(start, end, 0)
+            };
+            Grid.SetColumn(fill, 0);
+            g.Children.Add(fill);
+            bg.Child = g;
+        }
+        return bg;
+    }
+
+    private static Border MakeMiniBadge(string text, Color color, double fontSize = 10.5) => new()
+    {
+        Background = new SolidColorBrush(Color.FromArgb(0x28, color.R, color.G, color.B)),
+        BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, color.R, color.G, color.B)),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(5, 1, 5, 1),
+        Margin = new Thickness(0, 0, 4, 0),
+        Child = new TextBlock
+        {
+            Text = text,
+            Foreground = new SolidColorBrush(LightenColor(color, 0.35)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = Math.Clamp(fontSize, 10.0, 14.0),
+            FontWeight = FontWeights.Bold
+        }
+    };
+
+    private static Border MakeCurrencyChip(string iconKind, string label, string val, Color color, double fontSize = 10.5)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var icon = OverlayVisuals.BuildVectorBadgeIcon(iconKind, Math.Clamp(fontSize + 2.5, 12, 16), color);
+        icon.Margin = new Thickness(0, 0, 4, 0);
+        sp.Children.Add(icon);
+        sp.Children.Add(new TextBlock
+        {
+            Text = label + " ",
+            Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontSize = Math.Clamp(fontSize - 0.5, 10.0, 14.0),
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = val,
+            Foreground = new SolidColorBrush(LightenColor(color, 0.2)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = Math.Clamp(fontSize, 10.5, 16.0),
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x22, color.R, color.G, color.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, color.R, color.G, color.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2.5, 6, 2.5),
+            Margin = new Thickness(2.5, 1, 2.5, 1),
+            Child = sp
+        };
+    }
+
+    private static Border MakeKpiTile(string label, string value, Color color, double valueFontSize = 11.5) => new()
+    {
+        Background = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)),
+        CornerRadius = new CornerRadius(5),
+        Padding = new Thickness(4, 2.5, 4, 2.5),
+        Margin = new Thickness(2, 0, 2, 0),
+        Child = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = label, Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontSize = 8.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center },
+                new TextBlock { Text = value, Foreground = new SolidColorBrush(color), FontFamily = new FontFamily("Consolas"), FontSize = Math.Clamp(valueFontSize, 10.5, 17.0), FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center }
+            }
+        }
+    };
+
+    private static TextBlock MakeEmptyNote(string text, double fontSize = 10.5) => new()
+    {
+        Text = text,
+        Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
+        FontSize = Math.Clamp(fontSize, 10.5, 15.0),
+        TextWrapping = TextWrapping.Wrap,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(4)
+    };
+
+    private static void AddColHeader(Grid grid, int col, string text, HorizontalAlignment align)
+    {
+        var tb = new TextBlock { Text = text, Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, HorizontalAlignment = align };
+        Grid.SetColumn(tb, col);
+        grid.Children.Add(tb);
+    }
+
+    private static void AddRightValue(Grid grid, int col, string text, Color color, double size, FontWeight weight)
+    {
+        var tb = new TextBlock { Text = text, Foreground = new SolidColorBrush(color), FontFamily = new FontFamily("Consolas"), FontSize = size, FontWeight = weight, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(tb, col);
+        grid.Children.Add(tb);
+    }
+
+    private Border MakeClassIconElement(string? className, string? explicitUrl, double size, Color classColor)
+    {
+        var bmp = TryGetClassIcon(className, explicitUrl);
+        var box = new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(Math.Max(3, size * 0.2)),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, classColor.R, classColor.G, classColor.B)),
+            Background = new SolidColorBrush(Color.FromRgb(0x0D, 0x13, 0x22)),
+            Margin = new Thickness(0, 0, 5, 0),
+            ClipToBounds = true,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (bmp is not null)
+        {
+            var img = new Image { Source = bmp, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            box.Child = img;
+        }
+        else
+        {
+            box.Child = new TextBlock
+            {
+                Text = GetClassAbbreviation(string.IsNullOrWhiteSpace(className) ? "A2" : className),
+                Foreground = new SolidColorBrush(LightenColor(classColor, 0.35)),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = Math.Max(8.0, size * 0.42),
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+        return box;
+    }
+
+    private string GetActiveCharacterName(bool editPreview = false)
+    {
+        if (!string.IsNullOrWhiteSpace(_detectedCharacter?.Name)) return _detectedCharacter.Name;
+        if (!string.IsNullOrWhiteSpace(_detectedCharacter?.Profile?.Name)) return _detectedCharacter.Profile.Name;
+        if (!string.IsNullOrWhiteSpace(_latestSnapshot.DetectedSelfName)) return _latestSnapshot.DetectedSelfName;
+        return editPreview ? "AetherHero" : "AetherLog";
+    }
+
+    private string GetActiveCharacterClass(bool editPreview = false)
+    {
+        if (!string.IsNullOrWhiteSpace(_detectedCharacter?.ClassName)) return _detectedCharacter.ClassName;
+        if (!string.IsNullOrWhiteSpace(_detectedCharacter?.Profile?.ClassName)) return _detectedCharacter.Profile.ClassName;
+        if (!string.IsNullOrWhiteSpace(_latestSnapshot.DetectedSelfClass)) return _latestSnapshot.DetectedSelfClass;
+        return editPreview ? "Gladiator" : "";
+    }
+
+    private int GetActiveCharacterCp() =>
+        _detectedCharacter?.Profile?.CombatPower is > 0 ? _detectedCharacter.Profile.CombatPower
+        : _detectedCharacter?.CombatPower is > 0 ? _detectedCharacter.CombatPower
+        : _latestSnapshot.DetectedSelfCombatPower;
+
+    private int GetActiveCharacterGs() => _detectedCharacter?.Profile?.ItemLevel ?? 0;
+
+    // ==================== ICON, COLOR & FORMATTING HELPERS (OVERLAY ICON ENGINE v7.3) ====================
+
+    private BitmapImage? TryGetClassIcon(string? className, string? explicitUrl) =>
+        _iconLoader.TryGetClassIcon(className, explicitUrl);
+
+    private BitmapImage? TryGetCachedIcon(string? rawUrl, int decodeWidth = 64) =>
+        _iconLoader.TryGetIcon(rawUrl, decodeWidth);
+
+    private static Color ResolveRarityColor(string? rarity) => OverlayVisuals.ResolveRarityColor(rarity);
+
+    private Color ResolveClassColor(string? className)
+    {
+        if (!string.IsNullOrWhiteSpace(className))
+        {
+            if (_settings.ClassColors is not null)
+            {
+                foreach (var kvp in _settings.ClassColors)
+                {
+                    if (string.Equals(kvp.Key, className, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return ParseHexColor(kvp.Value, _accentColor);
+                    }
+                }
+            }
+
+            var defaults = UserSettingsDto.CreateDefaultClassColors();
+            if (defaults.TryGetValue(className, out var hex))
+            {
+                return ParseHexColor(hex, _accentColor);
+            }
+        }
+
+        return _accentColor;
+    }
+
+    private static string GetClassAbbreviation(string className)
+    {
+        return className.Trim().ToLowerInvariant() switch
+        {
+            "templar" => "TMP",
+            "gladiator" => "GLD",
+            "assassin" => "ASN",
+            "ranger" => "RNG",
+            "sorcerer" => "SOR",
+            "spiritmaster" or "elementalist" => "SPM",
+            "cleric" => "CLR",
+            "chanter" => "CHN",
+            "brawler" => "BRW",
+            var other when other.Length >= 3 => other[..3].ToUpperInvariant(),
+            var other => other.ToUpperInvariant()
+        };
+    }
+
+    private static Color ParseHexColor(string? hex, Color fallback)
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return fallback;
+        }
+
+        try
+        {
+            var cleaned = hex.Trim();
+            if (!cleaned.StartsWith('#'))
+            {
+                cleaned = "#" + cleaned;
+            }
+
+            if (ColorConverter.ConvertFromString(cleaned) is Color parsed)
+            {
+                return parsed;
+            }
+        }
+        catch
+        {
+            // Fallback on invalid hex
+        }
+
+        return fallback;
+    }
+
+    private static Color LightenColor(Color c, double factor)
+    {
+        byte r = (byte)Math.Clamp(c.R + (255 - c.R) * factor, 0, 255);
+        byte g = (byte)Math.Clamp(c.G + (255 - c.G) * factor, 0, 255);
+        byte b = (byte)Math.Clamp(c.B + (255 - c.B) * factor, 0, 255);
+        return Color.FromRgb(r, g, b);
+    }
+
+    private static string FormatNumber(double value)
+    {
+        double abs = Math.Abs(value);
+        if (abs >= 1_000_000_000)
+        {
+            return (value / 1_000_000_000d).ToString("0.00", CultureInfo.InvariantCulture) + "B";
+        }
+
+        if (abs >= 1_000_000)
+        {
+            return (value / 1_000_000d).ToString("0.00", CultureInfo.InvariantCulture) + "M";
+        }
+
+        if (abs >= 1_000)
+        {
+            return (value / 1_000d).ToString("0.0", CultureInfo.InvariantCulture) + "K";
+        }
+
+        return Math.Round(value).ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatDuration(double totalSeconds)
+    {
+        if (totalSeconds < 0)
+        {
+            totalSeconds = 0;
+        }
+
+        var ts = TimeSpan.FromSeconds(totalSeconds);
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
+            : $"{ts.Minutes:D2}:{ts.Seconds:D2}";
+    }
+}

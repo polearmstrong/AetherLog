@@ -1,0 +1,1720 @@
+using Aion2Companion.Server.Models;
+
+namespace Aion2Companion.Server.Models
+{
+    public sealed class ChecklistCategorySummaryDto
+    {
+        public string Id { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string LabelEn { get; set; } = "";
+        public string LabelDe { get; set; } = "";
+        public int DailyCount { get; set; }
+        public int WeeklyCount { get; set; }
+    }
+
+    public sealed class ChecklistResponseDto : ChecklistState
+    {
+        public string Language { get; set; } = "de";
+        public string NextDailyResetUtc { get; set; } = "";
+        public string NextWeeklyResetUtc { get; set; } = "";
+        public int DailyCompleted { get; set; }
+        public int DailyTotal { get; set; }
+        public int WeeklyCompleted { get; set; }
+        public int WeeklyTotal { get; set; }
+        public int DailyTicksCompleted { get; set; }
+        public int DailyTicksTotal { get; set; }
+        public int WeeklyTicksCompleted { get; set; }
+        public int WeeklyTicksTotal { get; set; }
+        public List<ChecklistCategorySummaryDto> Categories { get; set; } = new();
+    }
+}
+
+namespace Aion2Companion.Server.Services
+{
+    public class TimerChecklistService
+    {
+        private const string ChecklistsFileName = "checklists.json";
+
+        private static readonly HashSet<string> LegacyDemoIds = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "char-vaeloria", "char-kaelen", "char-drakon", "demo-vaeloria", "demo-kaelen", "demo-drakon"
+        };
+
+        private static readonly HashSet<string> LegacyDemoNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Vaeloria", "Kaelen", "Drakon"
+        };
+
+        // Old v1/v2/v6 sparse or retired task IDs that auto-migrate into the authentic Aion 2 Endgame Checklist
+        private static readonly Dictionary<string, string?> LegacyTaskMigrationMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["tsk-duty"] = "tsk-daily-duty",
+            ["tsk-daily-crafting"] = "tsk-daily-duty",
+            ["tsk-daily-blackmarket"] = "tsk-daily-odyle",
+            ["tsk-supply"] = "tsk-daily-supply",
+            ["tsk-conquest"] = "tsk-daily-expedition",
+            ["tsk-shugo"] = "tsk-daily-shugo",
+            ["tsk-daeva-pass"] = "tsk-daily-daevapass",
+            ["tsk-transcend"] = "tsk-daily-transcendence",
+            ["tsk-nightmare"] = "tsk-daily-nightmare",
+            ["tsk-ludra"] = "tsk-weekly-ludra",
+            ["tsk-siege"] = "tsk-weekly-siege",
+            ["tsk-abyss-cap"] = "tsk-weekly-siege"
+        };
+
+        private sealed record TimerLocalizationEntry(
+            string NameEn,
+            string NameDe,
+            string ZoneEn,
+            string ZoneDe,
+            string NotesEn,
+            string NotesDe);
+
+        private static readonly Dictionary<string, TimerLocalizationEntry> TimerLocalizationById =
+            new(StringComparer.OrdinalIgnoreCase)
+            {
+                // ==================== EVENTS ====================
+                ["tmr-shugo"] = new(
+                    "Shugo Festival",
+                    "Shugo Festival",
+                    "Sanctum / Pandaemonium Plaza",
+                    "Sanctum / Pandaemonium Plaza",
+                    "Hourly (:00, 15m) — Shugo Coins, Kinah & Daevanion materials.",
+                    "Stündlich (:00, 15 Min.) — Shugo-Münzen, Kinah & Daevanion-Materialien."),
+                ["tmr-spacetime"] = new(
+                    "Spacetime Rift",
+                    "Spacetime Rift",
+                    "Cross-Faction Rift Border",
+                    "Cross-Faction Rift-Grenze",
+                    "Every 3h (30m) — Cross-Faction Rift Border PvPvE portals, Rift Bosses & bonus rewards.",
+                    "Alle 3 Std. (30 Min.) — Fraktionsübergreifende PvPvE-Portale, Riss-Bosse & Bonus-Belohnungen."),
+                ["tmr-abyss-supply"] = new(
+                    "Abyss Supply Requests (Regular & Emergency)",
+                    "Abyss-Versorgungsaufträge (Regulär & Notfall)",
+                    "Reshanta / The Abyss",
+                    "Reshanta / Abyss",
+                    "Every 4h — Regular & Emergency Abyss Supply deliveries for Amplify Stones & Abyss Points.",
+                    "Alle 4 Std. — Reguläre & Notfall-Versorgungsaufträge im Abyss für Amplify Stones & AP."),
+                ["tmr-siege"] = new(
+                    "Artifact Siege",
+                    "Artifact Siege (Artefakt-Belagerung)",
+                    "Reshanta Artifacts (Lower / Middle / Upper)",
+                    "Reshanta-Artefakte (Unterer / Mittlerer / Oberer Abyss)",
+                    "Thu & Sat 21:30 Server Time (UTC) — Capture Reshanta Artifacts & Fortress Buffs.",
+                    "Do & Sa 21:30 Serverzeit (UTC) — Eroberung der Reshanta-Artefakte & Festungs-Buffs."),
+                ["tmr-dim-inv"] = new(
+                    "Dimensional Invasion",
+                    "Dimensional Invasion",
+                    "Chaotic Lower Reshanta / Rift Zones",
+                    "Chaotic Lower Reshanta / Rift-Zonen",
+                    "Hourly (:30, 20m) — Dimensional Core invasion waves for Abyss Points, Manastones & Empyrean Traces.",
+                    "Stündlich (:30, 20 Min.) — Dimensionskern-Invasionswellen für Abyss-Punkte, Manastones & Empyrean Traces."),
+                ["tmr-arena"] = new(
+                    "Arena of Tactics (10v10)",
+                    "Arena of Tactics (10v10)",
+                    "Kaisinel / Marchutan Arena",
+                    "Kaisinel / Marchutan Arena",
+                    "Daily 18:00 UTC (2h) — Ranked 10v10 Arena of Tactics window for PvP Potential & Medals.",
+                    "Täglich 18:00 UTC (2 Std.) — Gewertetes 10v10 Arena-Fenster für PvP-Potential & Medaillen."),
+                ["tmr-daily-reset"] = new(
+                    "Daily Reset",
+                    "Täglicher Reset (Daily Reset)",
+                    "Global (EU / NA)",
+                    "Global (EU / NA)",
+                    "Daily 07:00 UTC (08:00 CET / 09:00 CEST) — Resets Expedition Entries, Supply Requests, Transcendence & Daeva Pass.",
+                    "Täglich 07:00 UTC (08:00 MEZ / 09:00 MESZ) — Reset für Expeditionen, Versorgungsaufträge, Transcendence & Daeva Pass."),
+                ["tmr-weekly-reset"] = new(
+                    "Weekly Reset",
+                    "Wöchentlicher Reset (Weekly Reset)",
+                    "Global (EU / NA)",
+                    "Global (EU / NA)",
+                    "Wednesday 07:00 UTC (08:00 CET / 09:00 CEST) — Resets Abyssal Forge: Ludra lockout, Arena, Hidden Cubes & Exchanges.",
+                    "Mittwoch 07:00 UTC (08:00 MEZ / 09:00 MESZ) — Reset für Abyssal Forge: Ludra, Arena, Hidden Cubes & Tausch-Kontingente."),
+
+                // ==================== WORLD & ABYSS BOSSES (8) ====================
+                ["tmr-kaira"] = new(
+                    "Watcher Kaira",
+                    "Watcher Kaira",
+                    "The Abyss (Reshanta)",
+                    "Der Abyss (Reshanta)",
+                    "Every 3h (6 rotating spawns in Lower Reshanta) — Drops Heroic Weapons, Amplify Stones & Soulstones.",
+                    "Alle 3 Std. (6 rotierende Spawns in Lower Reshanta) — Droppt Heroic-Waffen, Amplify Stones & Soulstones."),
+                ["tmr-nahma"] = new(
+                    "Guardian Lord Nahma",
+                    "Guardian Lord Nahma",
+                    "The Abyss (Reshanta)",
+                    "Der Abyss (Reshanta)",
+                    "Fri & Sun 21:00 UTC — Premier PvPvE Abyss World Boss at Middle Reshanta. Drops Heroic Gear & Stigma Shards.",
+                    "Fr & So 21:00 UTC — Haupt-PvPvE-Worldboss im Mittleren Reshanta. Droppt Heroic-Gear & Stigma Shards."),
+                ["tmr-wb-enraged-nahma"] = new(
+                    "Enraged Guardian Lord Nahma",
+                    "Enraged Guardian Lord Nahma",
+                    "The Abyss (Reshanta)",
+                    "Der Abyss (Reshanta)",
+                    "Weekend Surge (Sat & Sun 22:00 UTC) — Awakened Nahma World Boss with top-tier Heroic loot & Amplify Stones.",
+                    "Wochenend-Surge (Sa & So 22:00 UTC) — Erwachter Nahma-Worldboss mit Top-Heroic-Loot & Amplify Stones."),
+                ["tmr-wb-prasada"] = new(
+                    "Guardian Lord Prasada",
+                    "Guardian Lord Prasada",
+                    "The Abyss (Reshanta)",
+                    "Der Abyss (Reshanta)",
+                    "Tue / Thu / Sat 20:00 UTC — Upper Abyss World Boss. Drops Heroic Armor, Abyssal Soulstones & Empyrean Traces.",
+                    "Di / Do / Sa 20:00 UTC — Worldboss im Oberen Abyss. Droppt Heroic-Rüstung, Abyssal Soulstones & Empyrean Traces."),
+                ["tmr-wb-argo"] = new(
+                    "Argo, the Spirit King",
+                    "Argo, the Spirit King",
+                    "The Abyss (Reshanta)",
+                    "Der Abyss (Reshanta)",
+                    "Every 6h (35m) — Elemental Abyss World Boss. Drops Heroic Spellbooks/Orbs, Soulstones & Spirit Essences.",
+                    "Alle 6 Std. (35 Min.) — Elementar-Worldboss im Abyss. Droppt Heroic-Waffen, Soulstones & Geisteressenzen."),
+                ["tmr-wb-executor-tamasa"] = new(
+                    "Executor Tamasa",
+                    "Executor Tamasa",
+                    "The Abyss (Reshanta)",
+                    "Der Abyss (Reshanta)",
+                    "Thu & Sat 21:30 UTC — Abyss Artifact Siege Executor Boss (Tamasa). Drops Siege Medals, Heroic Gear & AP.",
+                    "Do & Sa 21:30 UTC — Abyss-Artefakt-Siege-Boss (Executor Tamasa). Droppt Medaillen, Heroic-Gear & AP."),
+                ["tmr-wb-executor-argo"] = new(
+                    "Executor Argo",
+                    "Executor Argo",
+                    "The Abyss (Reshanta)",
+                    "Der Abyss (Reshanta)",
+                    "Thu & Sat 21:30 UTC — Abyss Artifact Siege Executor Boss (Argo). Drops Siege Medals, Soulstones & AP.",
+                    "Do & Sa 21:30 UTC — Abyss-Artefakt-Siege-Boss (Executor Argo). Droppt Medaillen, Soulstones & AP."),
+                ["tmr-wb-executor-kaira"] = new(
+                    "Executor Kaira",
+                    "Executor Kaira",
+                    "The Abyss (Reshanta)",
+                    "Der Abyss (Reshanta)",
+                    "Thu & Sat 21:30 UTC — Abyss Artifact Siege Executor Boss (Kaira). Drops Siege Medals, Amplify Stones & AP.",
+                    "Do & Sa 21:30 UTC — Abyss-Artefakt-Siege-Boss (Executor Kaira). Droppt Medaillen, Amplify Stones & AP.")
+            };
+
+        private sealed record EndgameTaskTemplate(
+            string Id,
+            string Cadence,
+            string CategoryId,
+            int MaxCount,
+            string TitleEn,
+            string TitleDe,
+            string NotesEn,
+            string NotesDe,
+            string RewardEn,
+            string RewardDe);
+
+        private static readonly (string Id, string LabelEn, string LabelDe)[] CanonicalCategories =
+        {
+            ("Dungeons & Raids", "Dungeons & Raids", "Dungeons & Raids"),
+            ("Abyss & PvP", "Abyss & PvP", "Abyss & PvP"),
+            ("Events & Bosses", "Events & Bosses", "Events & Bosse"),
+            ("Daeva Pass", "Daeva Pass", "Daeva Pass"),
+            ("Crafting & Economy", "Crafting & Economy", "Handwerk & Wirtschaft")
+        };
+
+        private static readonly EndgameTaskTemplate[] DefaultEndgameTemplates =
+        {
+            // ==================== DAILY TASKS (Reset 07:00 UTC Global / 08:00 CET / 09:00 CEST) ====================
+            new(
+                Id: "tsk-daily-odyle",
+                Cadence: "daily",
+                CategoryId: "Dungeons & Raids",
+                MaxCount: 1,
+                TitleEn: "Odyle Energy Cap Check (560 / 840)",
+                TitleDe: "Odyle-Energie Cap-Check (560 / 840)",
+                NotesEn: "Regenerates 15 Energy every 3h (cap 560 Free / 840 Quai). Spend on Expedition Conquest & Transcendence reward cubes before overflowing.",
+                NotesDe: "Regeneriert 15 Energie alle 3 Std. (Cap 560 Free / 840 Quai). Vor dem Cap in Expeditions-Conquest & Transcendence-Würfeln ausgeben.",
+                RewardEn: "Dungeon Reward Cubes · Heroic/Unique Gear",
+                RewardDe: "Dungeon-Belohnungswürfel · Heroic/Unique-Gear"),
+            new(
+                Id: "tsk-daily-expedition",
+                Cadence: "daily",
+                CategoryId: "Dungeons & Raids",
+                MaxCount: 3,
+                TitleEn: "Expedition Dungeons (Conquest)",
+                TitleDe: "Expeditions-Dungeons (Conquest)",
+                NotesEn: "Clear Expedition Conquest tiers (Submerged Life Temple / Krao Cave) and spend Odyle Energy on end cubes.",
+                NotesDe: "Expeditions-Conquest-Stufen (Submerged Life Temple / Krao Cave) laufen und Odyle-Energie für Endwürfel nutzen.",
+                RewardEn: "Heroic/Unique Gear · Kinah · Soul Codex",
+                RewardDe: "Heroic-/Unique-Gear · Kinah · Soul Codex"),
+            new(
+                Id: "tsk-daily-transcendence",
+                Cadence: "daily",
+                CategoryId: "Dungeons & Raids",
+                MaxCount: 2,
+                TitleEn: "Transcendence Dungeons (Arcana)",
+                TitleDe: "Transcendence-Dungeons (Arcana)",
+                NotesEn: "Clear Transcendence dungeon tiers (Deus Research Base / Sunken Temple of Life) for Arcana, Amplify Fragments & Theostones.",
+                NotesDe: "Transcendence-Stufen (Deus Research Base / Sunken Temple of Life) für Arcanas, Amplify-Fragmente & Theostones abschließen.",
+                RewardEn: "Arcana Cards · Amplify Fragments · Theostones",
+                RewardDe: "Arcana-Karten · Amplify-Fragmente · Theostones"),
+            new(
+                Id: "tsk-daily-nightmare",
+                Cadence: "daily",
+                CategoryId: "Dungeons & Raids",
+                MaxCount: 2,
+                TitleEn: "Nightmare Solo Bosses (2/day)",
+                TitleDe: "Nightmare Solo-Bosse (2/Tag)",
+                NotesEn: "Complete 2 daily Nightmare solo boss attempts (bankable up to 14) for Phantasmal Fragments, Soul Codex & Daevanion mats.",
+                NotesDe: "2 tägliche Solo-Nightmare-Bosse (bis 14 ansparbar) für Phantasmal-Fragmente, Soul Codex & Daevanion-Material abschließen.",
+                RewardEn: "Phantasmal Fragments · Soul Codex · Daevanion",
+                RewardDe: "Phantasmal-Fragmente · Soul Codex · Daevanion"),
+            new(
+                Id: "tsk-daily-duty",
+                Cadence: "daily",
+                CategoryId: "Crafting & Economy",
+                MaxCount: 5,
+                TitleEn: "Daily Duty Missions & Root Commands",
+                TitleDe: "Tägliche Duty-Missionen & Root Commands",
+                NotesEn: "Finish 5 daily Duty Missions (refresh for Hidden Cube Keys, Ascension Trial & Nightmare tickets) and Reshanta Root Commands.",
+                NotesDe: "5 tägliche Duty-Missionen (auf Hidden-Cube-Schlüssel, Ascension- & Nightmare-Tickets rollen) sowie Root Commands im Abyss erledigen.",
+                RewardEn: "Cube Keys · Trial Tickets · Kinah",
+                RewardDe: "Würfelschlüssel · Trial-Tickets · Kinah"),
+            new(
+                Id: "tsk-daily-shugo",
+                Cadence: "daily",
+                CategoryId: "Events & Bosses",
+                MaxCount: 3,
+                TitleEn: "Shugo Festival Reward Keys (3/day)",
+                TitleDe: "Shugo-Festival Schlüssel (3/Tag)",
+                NotesEn: "Hourly Shugo Festival (:00) — spend 3 daily Reward Keys (cap 12 / 21 Membership) for Centuryroot Tokens & Daevanion Crystals.",
+                NotesDe: "Stündliches Shugo-Festival (:00) — 3 tägliche Belohnungsschlüssel (Cap 12 / 21 Abo) für Tokens & Daevanion-Kristalle nutzen.",
+                RewardEn: "Centuryroot Tokens · Daevanion Crystals · Kinah",
+                RewardDe: "Shugo-Tokens · Daevanion-Kristalle · Kinah"),
+            new(
+                Id: "tsk-daily-supply",
+                Cadence: "daily",
+                CategoryId: "Abyss & PvP",
+                MaxCount: 4,
+                TitleEn: "Abyss Supply Requests (Regular & Emergency)",
+                TitleDe: "Abyss-Versorgungsaufträge (Regulär & Notfall)",
+                NotesEn: "Complete Regular & Emergency Abyss Supply deliveries in Reshanta for Amplify Stones, Potential & Abyss Points.",
+                NotesDe: "Reguläre & Notfall-Versorgungsaufträge in Reshanta für Amplify Stones, Potential & Abyss-Punkte abschließen.",
+                RewardEn: "Amplify Stones · Abyss Points · Potential",
+                RewardDe: "Amplify Stones · Abyss-Punkte · Potential"),
+            new(
+                Id: "tsk-daily-fieldboss",
+                Cadence: "daily",
+                CategoryId: "Events & Bosses",
+                MaxCount: 2,
+                TitleEn: "Field Boss Bounty Hunt",
+                TitleDe: "Fieldboss-Kopfgeldjagd",
+                NotesEn: "Defeat Verteron / Altgard / Reshanta Field Bosses for Heroic Gear, Manastones & Arcana Cards.",
+                NotesDe: "Fieldbosse in Verteron / Altgard / Reshanta für Heroic-Gear, Manastones & Arcana-Karten besiegen.",
+                RewardEn: "Heroic Gear · Manastones · Arcana",
+                RewardDe: "Heroic-Gear · Manastones · Arcana"),
+            new(
+                Id: "tsk-daily-daevapass",
+                Cadence: "daily",
+                CategoryId: "Daeva Pass",
+                MaxCount: 5,
+                TitleEn: "Daeva Pass & Daily Attendance",
+                TitleDe: "Daeva-Pass & Tägliche Anmeldung",
+                NotesEn: "Claim daily Attendance & complete daily Daeva Pass objectives for Stigma Shards, Enhancement Stones & Kinah.",
+                NotesDe: "Tägliche Anmeldung abholen & Daeva-Pass-Ziele für Stigma Shards, Verstärkungssteine & Kinah abschließen.",
+                RewardEn: "Pass XP · Stigma Shards · Enhance Stones",
+                RewardDe: "Pass-EP · Stigma Shards · Verstärkungssteine"),
+
+            // ==================== WEEKLY TASKS (Reset Wednesday 07:00 UTC Global / 08:00 CET / 09:00 CEST) ====================
+            new(
+                Id: "tsk-weekly-ludra",
+                Cadence: "weekly",
+                CategoryId: "Dungeons & Raids",
+                MaxCount: 1,
+                TitleEn: "Sanctuary Raid — Abyssal Forge: Ludra",
+                TitleDe: "Sanctuary-Raid — Abyssal Forge: Ludra",
+                NotesEn: "Weekly 10-player Sanctuary Raid lockout (Rahu → Ketu → Ludra; 4 attempts / 1 final clear per week).",
+                NotesDe: "Wöchentlicher 10-Spieler Sanctuary-Raid-Lockout (Rahu → Ketu → Ludra; 4 Versuche / 1 Endboss-Kill pro Woche).",
+                RewardEn: "Heroic Weapons/Armor · Amplify Stones",
+                RewardDe: "Heroic-Waffen/Rüstung · Amplify Stones"),
+            new(
+                Id: "tsk-weekly-ascension",
+                Cadence: "weekly",
+                CategoryId: "Dungeons & Raids",
+                MaxCount: 3,
+                TitleEn: "Ascension Trials (3/week)",
+                TitleDe: "Ascension Trials (3/Woche)",
+                NotesEn: "Clear 3 weekly solo Ascension Trial entries (Nightmare Altar / Sanctum of Loathing) for Enhance & Amplify Stone Fragments.",
+                NotesDe: "3 wöchentliche Solo-Ascension-Trials (Nightmare Altar / Sanctum of Loathing) für Verstärkungs- & Amplify-Fragmente abschließen.",
+                RewardEn: "Enhance Stones · Amplify Fragments · Titles",
+                RewardDe: "Verstärkungssteine · Amplify-Fragmente · Titel"),
+            new(
+                Id: "tsk-weekly-siege",
+                Cadence: "weekly",
+                CategoryId: "Abyss & PvP",
+                MaxCount: 2,
+                TitleEn: "Abyss Time (7h), Artifact Siege & Weekly AP",
+                TitleDe: "Abyss-Zeit (7 Std.), Artefakt-Siege & Wochen-AP",
+                NotesEn: "Participate in Thu/Sat Artifact Sieges, spend weekly 7h Abyss time / Corridors & finish weekly AP quests.",
+                NotesDe: "An Do/Sa Artefakt-Belagerungen teilnehmen, 7 Std. wöchentliche Abyss-Zeit / Korridore nutzen & AP-Quests abschließen.",
+                RewardEn: "Abyss Points · Siege Medals · Empyrean Traces",
+                RewardDe: "Abyss-Punkte · Belagerungsmedaillen · Traces"),
+            new(
+                Id: "tsk-weekly-arena",
+                Cadence: "weekly",
+                CategoryId: "Abyss & PvP",
+                MaxCount: 5,
+                TitleEn: "Arena of Solitude Weekly Matches",
+                TitleDe: "Arena of Solitude Wochenmatches",
+                NotesEn: "Complete weekly ranked Arena of Solitude duels for PvP Potential, Arena Medals & Season Rating.",
+                NotesDe: "Wöchentliche gewertete Arena-of-Solitude-Duelle für PvP-Potential, Arena-Medaillen & Saisonwertung spielen.",
+                RewardEn: "PvP Potential · Arena Medals · Rating",
+                RewardDe: "PvP-Potential · Arena-Medaillen · Wertung"),
+            new(
+                Id: "tsk-weekly-cube",
+                Cadence: "weekly",
+                CategoryId: "Events & Bosses",
+                MaxCount: 3,
+                TitleEn: "Hidden Cube Keys (Open World)",
+                TitleDe: "Versteckte Würfel (Hidden Cubes)",
+                NotesEn: "Open Hidden Cubes across Verteron, Altgard & Reshanta with Hidden Cube Keys for Soul Crystals, Pet mats & rare wings.",
+                NotesDe: "Hidden Cubes in Verteron, Altgard & Reshanta mit Schlüsseln für Seelenkristalle, Pet-Material & seltene Flügel öffnen.",
+                RewardEn: "Soul Crystals · Pet Growth · Rare Wings",
+                RewardDe: "Seelenkristalle · Pet-Material · Seltene Flügel"),
+            new(
+                Id: "tsk-weekly-daevapass",
+                Cadence: "weekly",
+                CategoryId: "Daeva Pass",
+                MaxCount: 3,
+                TitleEn: "Weekly Daeva Pass Milestones",
+                TitleDe: "Wöchentliche Daeva-Pass-Meilensteine",
+                NotesEn: "Complete weekly Daeva Pass track goals for Heroic Selection Chests & Stigma Shards.",
+                NotesDe: "Wöchentliche Daeva-Pass-Meilensteine für Heroic-Auswahltruhen & Stigma Shards abschließen.",
+                RewardEn: "Heroic Chests · Stigma Shards · Pass XP",
+                RewardDe: "Heroic-Truhen · Stigma Shards · Pass-EP"),
+            new(
+                Id: "tsk-weekly-exchange",
+                Cadence: "weekly",
+                CategoryId: "Crafting & Economy",
+                MaxCount: 2,
+                TitleEn: "Weekly Shop Quotas & Substance Morph",
+                TitleDe: "Wöchentliche Shop-Limits & Stoffumwandlung",
+                NotesEn: "Buy weekly Abyss / Nightmare / Command Shop limits (Amplify Stones, Manastones, Soul Codex) & complete weekly Substance Morph crafts.",
+                NotesDe: "Wöchentliche Abyss-/Nightmare-/Command-Shop-Limits (Amplify Stones, Manastones, Soul Codex) & Stoffumwandlung abschließen.",
+                RewardEn: "Amplify Stones · Soul Codex · Manastones",
+                RewardDe: "Amplify Stones · Soul Codex · Manastones"),
+            new(
+                Id: "tsk-weekly-legion",
+                Cadence: "weekly",
+                CategoryId: "Crafting & Economy",
+                MaxCount: 3,
+                TitleEn: "Legion Weekly Contribution",
+                TitleDe: "Legions-Wochenbeitrag",
+                NotesEn: "Complete weekly Legion donations, Legion missions & Legion Coin vendor exchanges.",
+                NotesDe: "Wöchentliche Legionsspenden, Legionsmissionen & Legionsmünzen-Tausch abschließen.",
+                RewardEn: "Legion Coins · Buff Scrolls · Kinah",
+                RewardDe: "Legionsmünzen · Buff-Rollen · Kinah")
+        };
+
+        private static readonly Dictionary<string, EndgameTaskTemplate> TemplateById =
+            DefaultEndgameTemplates.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
+
+        private readonly ConfigStore _store;
+        private readonly object _activeServerLock = new();
+        private string _activeRegion = "";
+        private int _activeServerId;
+        private string _activeServerName = "";
+
+        public LiveBossTimerService? LiveTimerSync { get; set; }
+
+        public event Action<TimerEventItem>? BossKillSynced;
+
+        public TimerChecklistService(ConfigStore store, LiveBossTimerService? liveTimerSync = null)
+        {
+            _store = store;
+            LiveTimerSync = liveTimerSync;
+        }
+
+        public void SetActiveServerContext(string? region, int serverId, string? serverName)
+        {
+            var normRegion = !string.IsNullOrWhiteSpace(region)
+                ? LiveBossTimerService.NormalizeRegion(region)
+                : (serverId > 0 ? Aion2CatalogService.ResolveServerRegion(serverId) : "");
+            var normName = PlayNcArmoryService.NormalizeServerName(serverName);
+
+            if (serverId <= 0 && !string.IsNullOrWhiteSpace(normName))
+                serverId = ResolveServerIdStatic(normName, normRegion);
+
+            if (serverId > 0 && string.IsNullOrWhiteSpace(normName))
+                normName = PlayNcArmoryService.NormalizeServerName(Aion2CatalogService.ResolveServerName(serverId));
+
+            if (serverId > 0 && string.IsNullOrWhiteSpace(normRegion))
+                normRegion = Aion2CatalogService.ResolveServerRegion(serverId);
+
+            lock (_activeServerLock)
+            {
+                if (!string.IsNullOrWhiteSpace(normRegion))
+                    _activeRegion = LiveBossTimerService.NormalizeRegion(normRegion);
+                if (serverId > 0)
+                    _activeServerId = serverId;
+                if (!string.IsNullOrWhiteSpace(normName))
+                    _activeServerName = normName;
+            }
+        }
+
+        private (string Region, int ServerId, string ServerName) ResolveEffectiveServerContext(
+            string? regionOverride,
+            int serverIdOverride,
+            string? serverNameOverride)
+        {
+            string storedRegion;
+            int storedServerId;
+            string storedServerName;
+            lock (_activeServerLock)
+            {
+                storedRegion = _activeRegion;
+                storedServerId = _activeServerId;
+                storedServerName = _activeServerName;
+            }
+
+            var settings = _store.GetSettings();
+            var region = !string.IsNullOrWhiteSpace(regionOverride)
+                ? LiveBossTimerService.NormalizeRegion(regionOverride)
+                : (serverIdOverride > 0 && !string.IsNullOrWhiteSpace(Aion2CatalogService.ResolveServerRegion(serverIdOverride))
+                    ? LiveBossTimerService.NormalizeRegion(Aion2CatalogService.ResolveServerRegion(serverIdOverride))
+                    : (!string.IsNullOrWhiteSpace(storedRegion)
+                        ? storedRegion
+                        : LiveBossTimerService.NormalizeRegion(settings.DefaultRegion)));
+
+            var serverId = serverIdOverride > 0 ? serverIdOverride : storedServerId;
+            var serverName = !string.IsNullOrWhiteSpace(serverNameOverride)
+                ? PlayNcArmoryService.NormalizeServerName(serverNameOverride)
+                : storedServerName;
+
+            if (serverIdOverride > 0 && string.IsNullOrWhiteSpace(serverNameOverride))
+            {
+                var resolved = PlayNcArmoryService.NormalizeServerName(Aion2CatalogService.ResolveServerName(serverIdOverride));
+                if (!string.IsNullOrWhiteSpace(resolved))
+                    serverName = resolved;
+            }
+
+            if (serverId <= 0 && !string.IsNullOrWhiteSpace(serverName))
+                serverId = ResolveServerIdStatic(serverName, region);
+
+            if (serverId <= 0 && string.IsNullOrWhiteSpace(serverName))
+            {
+                serverName = PlayNcArmoryService.NormalizeServerName(settings.DefaultServer);
+                if (!string.IsNullOrWhiteSpace(serverName))
+                    serverId = ResolveServerIdStatic(serverName, region);
+            }
+
+            if (serverId > 0 && string.IsNullOrWhiteSpace(serverName))
+                serverName = PlayNcArmoryService.NormalizeServerName(Aion2CatalogService.ResolveServerName(serverId));
+
+            return (region, serverId, serverName ?? "");
+        }
+
+        private static int ResolveServerIdStatic(string? serverName, string? region)
+        {
+            if (string.IsNullOrWhiteSpace(serverName))
+                return 0;
+
+            var needle = PlayNcArmoryService.NormalizeServerName(serverName);
+            var normRegion = string.IsNullOrWhiteSpace(region) ? "" : LiveBossTimerService.NormalizeRegion(region);
+
+            int[] regionDigits = normRegion switch
+            {
+                "kr" or "tw" => new[] { 0, 3, 1, 2, 4, 5 },
+                "nae" => new[] { 1, 3, 2, 4, 5, 0 },
+                "naw" => new[] { 2, 1, 3, 4, 5, 0 },
+                "eu" => new[] { 3, 1, 2, 4, 5, 0 },
+                "la" => new[] { 4, 3, 1, 2, 5, 0 },
+                "as" => new[] { 5, 3, 1, 2, 4, 0 },
+                _ => new[] { 3, 1, 2, 4, 5, 0 }
+            };
+
+            foreach (var regDigit in regionDigits)
+            {
+                for (int faction = 1; faction <= 2; faction++)
+                {
+                    int baseId = faction * 1000 + regDigit * 100;
+                    for (int idx = 1; idx <= 25; idx++)
+                    {
+                        var candidate = Aion2CatalogService.ResolveServerName(baseId + idx);
+                        if (!string.IsNullOrWhiteSpace(candidate) &&
+                            string.Equals(candidate, needle, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return baseId + idx;
+                        }
+                    }
+                }
+            }
+
+            return 0;
+        }
+
+        private string ResolveActiveRegion()
+        {
+            lock (_activeServerLock)
+            {
+                if (!string.IsNullOrWhiteSpace(_activeRegion))
+                    return _activeRegion;
+            }
+            return LiveBossTimerService.NormalizeRegion(_store.GetSettings().DefaultRegion);
+        }
+
+        private bool ResolveIsDe(string? langOverride)
+        {
+            var effective = !string.IsNullOrWhiteSpace(langOverride)
+                ? langOverride
+                : (_store.GetSettings().Language ?? "de");
+            return effective.Trim().StartsWith("de", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // ==================== TIMERS ====================
+
+        public async Task<List<TimerEventItem>> GetTimersForServerAsync(
+            string? lang,
+            string? region,
+            int serverId,
+            string? serverName,
+            CancellationToken ct = default)
+        {
+            var (effRegion, effServerId, effServerName) = ResolveEffectiveServerContext(region, serverId, serverName);
+            if (effServerId > 0)
+                SetActiveServerContext(effRegion, effServerId, effServerName);
+
+            var nowUtc = DateTime.UtcNow;
+            LiveServerBossSnapshot? liveSnapshot = null;
+            Dictionary<string, DateTime>? regionalEvents = null;
+
+            if (LiveTimerSync is not null)
+            {
+                var eventTask = LiveTimerSync.GetRegionalEventNextSpawnsAsync(effRegion, nowUtc, ct);
+                if (effServerId > 0)
+                {
+                    var bossTask = LiveTimerSync.GetServerBossSpawnsAsync(effRegion, effServerId, ct);
+                    liveSnapshot = await bossTask;
+                }
+                regionalEvents = await eventTask;
+            }
+
+            return BuildLocalizedTimers(lang, effRegion, effServerId, effServerName, liveSnapshot, regionalEvents, nowUtc);
+        }
+
+        public List<TimerEventItem> GetTimers(string? lang = null)
+        {
+            var (effRegion, effServerId, effServerName) = ResolveEffectiveServerContext(null, 0, null);
+            var nowUtc = DateTime.UtcNow;
+            var liveSnapshot = LiveTimerSync is not null && effServerId > 0
+                ? LiveTimerSync.TryGetCachedServerBossSpawns(effRegion, effServerId)
+                : null;
+            var regionalEvents = LiveTimerSync?.TryGetCachedRegionalEventNextSpawns(effRegion, nowUtc);
+
+            return BuildLocalizedTimers(lang, effRegion, effServerId, effServerName, liveSnapshot, regionalEvents, nowUtc);
+        }
+
+        private List<TimerEventItem> BuildLocalizedTimers(
+            string? lang,
+            string effectiveRegion,
+            int effectiveServerId,
+            string effectiveServerName,
+            LiveServerBossSnapshot? liveSnapshot,
+            Dictionary<string, DateTime>? regionalEvents,
+            DateTime nowUtc)
+        {
+            var isDe = ResolveIsDe(lang);
+            var raw = _store.GetTimers();
+            var result = new List<TimerEventItem>(raw.Count);
+
+            const System.Globalization.DateTimeStyles utcParseStyles =
+                System.Globalization.DateTimeStyles.AssumeUniversal |
+                System.Globalization.DateTimeStyles.AdjustToUniversal;
+
+            var minValidLiveUtc = nowUtc.AddMinutes(-20);
+            var maxValidLiveUtc = nowUtc.AddHours(12);
+
+            foreach (var t in raw)
+            {
+                var copy = new TimerEventItem
+                {
+                    Id = t.Id,
+                    Name = LocalizeTimerNameFallback(t.Name, isDe),
+                    Category = NormalizeTimerCategory(t.Category),
+                    Zone = LocalizeZone(t.Zone, isDe),
+                    ScheduleType = t.ScheduleType,
+                    MinuteOfHour = Math.Clamp(t.MinuteOfHour, 0, 59),
+                    IntervalHours = Math.Clamp(t.IntervalHours, 1, 48),
+                    AnchorHourUtc = ((t.AnchorHourUtc % 24) + 24) % 24,
+                    DaysOfWeek = t.DaysOfWeek is not null ? new List<int>(t.DaysOfWeek) : new List<int>(),
+                    DurationMinutes = Math.Max(1, t.DurationMinutes),
+                    AlertEnabled = t.AlertEnabled,
+                    Favorite = t.Favorite,
+                    Color = t.Color,
+                    Notes = t.Notes,
+                    MobCode = t.MobCode,
+                    LastKilledUtc = t.LastKilledUtc,
+                    NextSpawnUtc = null,
+                    SpawnSource = "schedule",
+                    ServerId = effectiveServerId,
+                    ServerName = effectiveServerName
+                };
+
+                if (TimerLocalizationById.TryGetValue(t.Id, out var loc))
+                {
+                    var nameIsBuiltIn = string.IsNullOrWhiteSpace(t.Name)
+                        || string.Equals(t.Name, loc.NameEn, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(t.Name, loc.NameDe, StringComparison.OrdinalIgnoreCase)
+                        || (!isDe && ContainsGermanTokens(t.Name));
+                    if (nameIsBuiltIn)
+                        copy.Name = isDe ? loc.NameDe : loc.NameEn;
+
+                    var zoneIsBuiltIn = string.IsNullOrWhiteSpace(t.Zone)
+                        || string.Equals(t.Zone, loc.ZoneEn, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(t.Zone, loc.ZoneDe, StringComparison.OrdinalIgnoreCase)
+                        || (!isDe && ContainsGermanTokens(t.Zone));
+                    if (zoneIsBuiltIn)
+                        copy.Zone = isDe ? loc.ZoneDe : loc.ZoneEn;
+
+                    var notesAreBuiltIn = string.IsNullOrWhiteSpace(t.Notes)
+                        || string.Equals(t.Notes, loc.NotesEn, StringComparison.Ordinal)
+                        || string.Equals(t.Notes, loc.NotesDe, StringComparison.Ordinal)
+                        || t.Notes.Contains("—")
+                        || (!isDe && ContainsGermanTokens(t.Notes));
+                    if (notesAreBuiltIn)
+                        copy.Notes = isDe ? loc.NotesDe : loc.NotesEn;
+                }
+                else if (copy.MobCode > 0 && string.Equals(copy.Category, "FieldBoss", StringComparison.OrdinalIgnoreCase))
+                {
+                    var notesAreBuiltIn = string.IsNullOrWhiteSpace(t.Notes)
+                        || t.Notes.Contains("respawn on death", StringComparison.OrdinalIgnoreCase)
+                        || t.Notes.Contains("Respawn ab Tod", StringComparison.OrdinalIgnoreCase);
+                    if (notesAreBuiltIn)
+                        copy.Notes = BuildFieldBossLocalizedNotes(copy, isDe);
+                }
+
+                // Live per-server spawn resolution:
+                // 1. Field/Abyss Boss with MobCode > 0 -> Live NotMeter targetAt (unless local Npcap LastKilledUtc is strictly newer!)
+                // 2. Otherwise local Npcap LastKilledUtc if within valid respawn window
+                // 3. Otherwise regional shugo.gg schedule (EU/NA/SA/AS/KR/TW)
+                if (copy.MobCode > 0)
+                {
+                    DateTime localKillUtc = default;
+                    bool hasLocalKill = !string.IsNullOrWhiteSpace(copy.LastKilledUtc) &&
+                        DateTime.TryParse(copy.LastKilledUtc, System.Globalization.CultureInfo.InvariantCulture, utcParseStyles, out localKillUtc);
+                    var localNextUtc = hasLocalKill ? localKillUtc.AddHours(copy.IntervalHours) : DateTime.MinValue;
+                    bool localNextValid = hasLocalKill && localNextUtc > minValidLiveUtc && localNextUtc < maxValidLiveUtc;
+
+                    if (liveSnapshot is not null &&
+                        liveSnapshot.Spawns.TryGetValue(copy.MobCode, out var liveTargetUtc) &&
+                        liveTargetUtc > minValidLiveUtc &&
+                        liveTargetUtc < maxValidLiveUtc)
+                    {
+                        DateTime? liveObservedUtc = liveSnapshot.ObservedByBoss.TryGetValue(copy.MobCode, out var bossObs)
+                            ? bossObs
+                            : liveSnapshot.ObservedAtUtc;
+
+                        bool localKillStrictlyNewer = hasLocalKill && localNextValid &&
+                            (!liveObservedUtc.HasValue || localKillUtc > liveObservedUtc.Value);
+
+                        if (localKillStrictlyNewer)
+                        {
+                            copy.NextSpawnUtc = localNextUtc.ToString("O");
+                            copy.SpawnSource = "npcap-kill";
+                        }
+                        else
+                        {
+                            copy.NextSpawnUtc = liveTargetUtc.ToString("O");
+                            copy.SpawnSource = "live-server";
+                        }
+                    }
+                    else if (localNextValid)
+                    {
+                        copy.NextSpawnUtc = localNextUtc.ToString("O");
+                        copy.SpawnSource = "npcap-kill";
+                    }
+                    else if (regionalEvents is not null && regionalEvents.TryGetValue(copy.Id, out var regBossNextUtc))
+                    {
+                        copy.NextSpawnUtc = regBossNextUtc.ToString("O");
+                        copy.SpawnSource = "schedule";
+                    }
+                }
+                else if (regionalEvents is not null && regionalEvents.TryGetValue(copy.Id, out var regEventNextUtc))
+                {
+                    copy.NextSpawnUtc = regEventNextUtc.ToString("O");
+                    copy.SpawnSource = "schedule";
+                }
+                else if (string.Equals(copy.Id, "tmr-daily-reset", StringComparison.OrdinalIgnoreCase))
+                {
+                    copy.NextSpawnUtc = ComputeNextDailyResetUtc(nowUtc, effectiveRegion).ToString("O");
+                    copy.SpawnSource = "schedule";
+                }
+                else if (string.Equals(copy.Id, "tmr-weekly-reset", StringComparison.OrdinalIgnoreCase))
+                {
+                    copy.NextSpawnUtc = ComputeNextWeeklyResetUtc(nowUtc, effectiveRegion).ToString("O");
+                    copy.SpawnSource = "schedule";
+                }
+
+                result.Add(copy);
+            }
+
+            return result;
+        }
+
+        private static string BuildFieldBossLocalizedNotes(TimerEventItem item, bool isDe)
+        {
+            var h = Math.Clamp(item.IntervalHours, 1, 48);
+            var zone = string.IsNullOrWhiteSpace(item.Zone) ? "Field" : item.Zone;
+            if (isDe)
+            {
+                if (h >= 11)
+                    return $"{h} Std. Respawn ab Tod — Endgame-Fieldboss in {zone} (ID {item.MobCode}). Droppt Heroic-Gear, Amplify Stones & Theostones. Auto-Sync per Npcap.";
+                if (h >= 8)
+                    return $"{h} Std. Respawn ab Tod — Großer Fieldboss in {zone} (ID {item.MobCode}). Droppt Heroic-Waffen/Schmuck, Soulstones & Soul Codex. Auto-Sync per Npcap.";
+                return $"~{h} Std. Respawn ab Tod — Offizieller Fieldboss in {zone} (ID {item.MobCode}). Droppt Unique/Heroic-Gear, Manastones & Arcana-Karten. Auto-Sync per Npcap.";
+            }
+
+            if (h >= 11)
+                return $"{h}h respawn on death — Endgame {zone} Field Boss (ID {item.MobCode}). Drops Heroic Gear, Amplify Stones & Theostones. Auto-syncs live via Npcap.";
+            if (h >= 8)
+                return $"{h}h respawn on death — Major {zone} Field Boss (ID {item.MobCode}). Drops Heroic Weapons/Jewelry, Soulstones & Soul Codex. Auto-syncs live via Npcap.";
+            return $"~{h}h respawn on death — Official {zone} Field Boss (ID {item.MobCode}). Drops Unique/Heroic Gear, Manastones & Arcana Cards. Auto-syncs live via Npcap.";
+        }
+
+        private static bool ContainsGermanTokens(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            return value.Contains('ä') || value.Contains('ö') || value.Contains('ü') || value.Contains('ß')
+                || value.Contains('Ä') || value.Contains('Ö') || value.Contains('Ü')
+                || value.Contains("Alle ", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Jede ", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Std.", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Fieldboss", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Regulär", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Notfall", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string NormalizeTimerCategory(string? category)
+        {
+            var raw = (category ?? string.Empty).Trim();
+            if (string.Equals(raw, "WorldBoss", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(raw, "World Boss", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(raw, "Boss", StringComparison.OrdinalIgnoreCase))
+                return "WorldBoss";
+
+            if (string.Equals(raw, "FieldBoss", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(raw, "Field Boss", StringComparison.OrdinalIgnoreCase))
+                return "FieldBoss";
+
+            if (string.Equals(raw, "Events", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(raw, "Event", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(raw, "Siege", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(raw, "Reset", StringComparison.OrdinalIgnoreCase))
+                return "Events";
+
+            return string.IsNullOrWhiteSpace(raw) ? "Events" : raw;
+        }
+
+        private static string LocalizeTimerNameFallback(string name, bool isDe)
+        {
+            if (string.IsNullOrWhiteSpace(name) || isDe)
+                return name;
+
+            return name
+                .Replace("Regulär & Notfall", "Regular & Emergency", StringComparison.OrdinalIgnoreCase)
+                .Replace("Abyss-Versorgungsaufträge", "Abyss Supply Requests", StringComparison.OrdinalIgnoreCase)
+                .Replace("Täglicher Reset (Daily Reset)", "Daily Reset", StringComparison.OrdinalIgnoreCase)
+                .Replace("Wöchentlicher Reset (Weekly Reset)", "Weekly Reset", StringComparison.OrdinalIgnoreCase)
+                .Replace("Täglicher Reset", "Daily Reset", StringComparison.OrdinalIgnoreCase)
+                .Replace("Wöchentlicher Reset", "Weekly Reset", StringComparison.OrdinalIgnoreCase)
+                .Replace("Artifact Siege (Artefakt-Belagerung)", "Artifact Siege", StringComparison.OrdinalIgnoreCase)
+                .Replace("Artefakt-Belagerung", "Artifact Siege", StringComparison.OrdinalIgnoreCase)
+                .Replace("Rift-Zonen", "Rift Zones", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string LocalizeZone(string zone, bool isDe)
+        {
+            if (string.IsNullOrWhiteSpace(zone) || isDe)
+                return zone;
+
+            return zone
+                .Replace("Rift-Zonen", "Rift Zones", StringComparison.OrdinalIgnoreCase)
+                .Replace("Cross-Faction Rift-Grenze", "Cross-Faction Rift Border", StringComparison.OrdinalIgnoreCase)
+                .Replace("Reshanta-Artefakte", "Reshanta Artifacts", StringComparison.OrdinalIgnoreCase)
+                .Replace("Unterer / Mittlerer / Oberer Abyss", "Lower / Middle / Upper", StringComparison.OrdinalIgnoreCase)
+                .Replace("Der Abyss (Reshanta)", "The Abyss (Reshanta)", StringComparison.OrdinalIgnoreCase)
+                .Replace("Der Abyss", "The Abyss", StringComparison.OrdinalIgnoreCase)
+                .Replace("Fraktionsinsel", "Faction Island", StringComparison.OrdinalIgnoreCase)
+                .Replace("Oberer Abyss", "Upper Abyss", StringComparison.OrdinalIgnoreCase)
+                .Replace("Unterer Abyss", "Lower Abyss", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public TimerEventItem CreateTimer(TimerEventItem item)
+        {
+            if (string.IsNullOrWhiteSpace(item.Id))
+                item.Id = "tmr-" + Guid.NewGuid().ToString("N")[..8];
+            item.Category = NormalizeTimerCategory(item.Category);
+            item.ScheduleType = string.IsNullOrWhiteSpace(item.ScheduleType) ? "hourly" : item.ScheduleType.Trim();
+            item.DaysOfWeek = (item.DaysOfWeek ?? new List<int>())
+                .Where(d => d is >= 0 and <= 6)
+                .Distinct()
+                .OrderBy(d => d)
+                .ToList();
+            item.MinuteOfHour = Math.Clamp(item.MinuteOfHour, 0, 59);
+            item.AnchorHourUtc = ((item.AnchorHourUtc % 24) + 24) % 24;
+            item.IntervalHours = Math.Clamp(item.IntervalHours, 1, 48);
+            if (item.DurationMinutes < 1) item.DurationMinutes = 10;
+
+            _store.Update("timers.json", ConfigStore.CreateDefaultTimers, list =>
+            {
+                list.Add(item);
+                return list;
+            });
+            return item;
+        }
+
+        public TimerEventItem? UpdateTimer(string id, TimerEventItem updated)
+        {
+            TimerEventItem? saved = null;
+            _store.Update("timers.json", ConfigStore.CreateDefaultTimers, list =>
+            {
+                var idx = list.FindIndex(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                {
+                    var existing = list[idx];
+                    updated.Id = existing.Id;
+                    if (updated.MobCode <= 0 && existing.MobCode > 0)
+                        updated.MobCode = existing.MobCode;
+                    // Preserve live Npcap boss kill timestamp when edit payload omits lastKilledUtc (null),
+                    // while still allowing an explicit empty string "" to clear it.
+                    if (updated.LastKilledUtc is null && !string.IsNullOrWhiteSpace(existing.LastKilledUtc))
+                        updated.LastKilledUtc = existing.LastKilledUtc;
+                    updated.ScheduleType = string.IsNullOrWhiteSpace(updated.ScheduleType)
+                        ? existing.ScheduleType
+                        : updated.ScheduleType.Trim();
+                    updated.Category = NormalizeTimerCategory(updated.Category);
+                    updated.DaysOfWeek = (updated.DaysOfWeek ?? new List<int>())
+                        .Where(d => d is >= 0 and <= 6)
+                        .Distinct()
+                        .OrderBy(d => d)
+                        .ToList();
+                    updated.MinuteOfHour = Math.Clamp(updated.MinuteOfHour, 0, 59);
+                    updated.AnchorHourUtc = ((updated.AnchorHourUtc % 24) + 24) % 24;
+                    updated.IntervalHours = Math.Clamp(updated.IntervalHours, 1, 48);
+                    if (updated.DurationMinutes < 1) updated.DurationMinutes = 10;
+                    list[idx] = updated;
+                    saved = updated;
+                }
+                return list;
+            });
+            return saved;
+        }
+
+        /// <summary>
+        /// Auto-syncs an individual Field or Abyss Boss respawn timer when a live Npcap kill (0x8D04 / RemainHp == 0) is observed.
+        /// Records LastKilledUtc and aligns interval_hours AnchorHourUtc/MinuteOfHour to the next respawn timestamp.
+        /// </summary>
+        public TimerEventItem? MarkBossKilledByCode(int mobCode, string? bossName = null)
+        {
+            if (mobCode <= 0 && string.IsNullOrWhiteSpace(bossName))
+                return null;
+
+            // Ensure v6 migration has run before updating timers.json
+            _ = _store.GetTimers();
+
+            TimerEventItem? synced = null;
+            var nowUtc = DateTime.UtcNow;
+            var cleanBossName = (bossName ?? string.Empty).Trim();
+
+            _store.Update("timers.json", ConfigStore.CreateDefaultTimers, list =>
+            {
+                TimerEventItem? target = null;
+                if (mobCode > 0)
+                    target = list.FirstOrDefault(t => t.MobCode == mobCode);
+
+                if (target is null && !string.IsNullOrWhiteSpace(cleanBossName))
+                {
+                    target = list.FirstOrDefault(t =>
+                        string.Equals(t.Name, cleanBossName, StringComparison.OrdinalIgnoreCase))
+                        ?? list.FirstOrDefault(t =>
+                            t.Name.StartsWith(cleanBossName, StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (target is null)
+                    return list;
+
+                target.LastKilledUtc = nowUtc.ToString("O");
+                if (string.Equals(target.ScheduleType, "interval_hours", StringComparison.OrdinalIgnoreCase))
+                {
+                    var intervalH = Math.Clamp(target.IntervalHours, 1, 48);
+                    var nextRespawnUtc = nowUtc.AddHours(intervalH);
+                    target.AnchorHourUtc = nextRespawnUtc.Hour;
+                    target.MinuteOfHour = nextRespawnUtc.Minute;
+                }
+
+                synced = target;
+                return list;
+            });
+
+            if (synced is not null)
+                BossKillSynced?.Invoke(synced);
+
+            return synced;
+        }
+
+        public bool DeleteTimer(string id)
+        {
+            var deleted = false;
+            _store.Update("timers.json", ConfigStore.CreateDefaultTimers, list =>
+            {
+                var removed = list.RemoveAll(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+                deleted = removed > 0;
+                return list;
+            });
+            return deleted;
+        }
+
+        // ==================== CHECKLISTS (ENDGAME DAILY/WEEKLY + AUTO-RESET + CHARACTER SYNC) ====================
+
+        public ChecklistResponseDto GetChecklistsResponse(string? lang = null) => GetChecklists(lang);
+
+        public ChecklistResponseDto GetChecklists(string? lang = null)
+        {
+            var isDe = ResolveIsDe(lang);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            var state = _store.Read(ChecklistsFileName, CreateDefaultEndgameChecklists);
+
+            if (NeedsMigrationOrReset(state, nowUtc, region))
+            {
+                state = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, cur =>
+                {
+                    SanitizeMigrateAndAutoResetLocked(cur, nowUtc, region);
+                    return cur;
+                });
+            }
+
+            return BuildChecklistResponse(state, isDe, nowUtc, region);
+        }
+
+        /// <summary>
+        /// Ensures the active synced PlayNC character and any account alts
+        /// automatically exists in the checklist profiles, switches ActiveCharacterId to it,
+        /// migrates old tasks/resets cleanly, and purges any demo characters (Vaeloria, Kaelen, Drakon).
+        /// </summary>
+        public ChecklistResponseDto SyncForActiveCharacter(
+            string? charId,
+            string charName,
+            string? className,
+            string? server)
+        {
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var cleanName = (charName ?? string.Empty).Trim();
+            var cleanClass = string.IsNullOrWhiteSpace(className) ? "Gladiator" : className.Trim();
+            var cleanServer = PlayNcArmoryService.NormalizeServerName(
+                string.IsNullOrWhiteSpace(server) ? "Lumiel" : server);
+
+            if (!string.IsNullOrWhiteSpace(server))
+            {
+                var inferredId = ResolveServerIdStatic(cleanServer, ResolveActiveRegion());
+                SetActiveServerContext(null, inferredId, cleanServer);
+            }
+
+            var region = ResolveActiveRegion();
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+
+                if (string.IsNullOrWhiteSpace(cleanName) || LegacyDemoNames.Contains(cleanName))
+                    return state;
+
+                var existing = (!string.IsNullOrWhiteSpace(charId)
+                        ? state.Characters.FirstOrDefault(c => string.Equals(c.Id, charId, StringComparison.OrdinalIgnoreCase))
+                        : null)
+                    ?? state.Characters.FirstOrDefault(c =>
+                        string.Equals(c.Name, cleanName, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(c.Server, cleanServer, StringComparison.OrdinalIgnoreCase))
+                    ?? state.Characters.FirstOrDefault(c =>
+                        string.Equals(c.Name, cleanName, StringComparison.OrdinalIgnoreCase));
+
+                if (existing is not null)
+                {
+                    existing.Name = cleanName;
+                    if (!string.IsNullOrWhiteSpace(className))
+                        existing.ClassName = cleanClass;
+                    if (!string.IsNullOrWhiteSpace(server))
+                        existing.Server = cleanServer;
+                    state.ActiveCharacterId = existing.Id;
+                    return state;
+                }
+
+                var resolvedId = !string.IsNullOrWhiteSpace(charId) && !charId.StartsWith("demo-", StringComparison.OrdinalIgnoreCase)
+                    ? charId.Trim()
+                    : BuildCharacterSlugId(cleanName, cleanServer);
+
+                var created = new ChecklistCharacter
+                {
+                    Id = resolvedId,
+                    Name = cleanName,
+                    ClassName = cleanClass,
+                    Server = cleanServer
+                };
+
+                state.Characters.Insert(0, created);
+                state.ActiveCharacterId = created.Id;
+                return state;
+            });
+
+            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+        }
+
+        public ChecklistResponseDto SetActiveCharacter(string charId)
+        {
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                var target = state.Characters.FirstOrDefault(c =>
+                    string.Equals(c.Id, charId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(c.Name, charId, StringComparison.OrdinalIgnoreCase));
+                if (target is not null)
+                    state.ActiveCharacterId = target.Id;
+                return state;
+            });
+            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+        }
+
+        public ChecklistResponseDto AddCharacter(ChecklistCharacter? character)
+        {
+            character ??= new ChecklistCharacter();
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            if (string.IsNullOrWhiteSpace(character.Id))
+                character.Id = "char-" + Guid.NewGuid().ToString("N")[..8];
+            if (string.IsNullOrWhiteSpace(character.Name))
+                character.Name = isDe ? "Neuer Charakter" : "New Character";
+            if (string.IsNullOrWhiteSpace(character.ClassName))
+                character.ClassName = "Gladiator";
+            character.Server = PlayNcArmoryService.NormalizeServerName(
+                string.IsNullOrWhiteSpace(character.Server) ? "Lumiel" : character.Server);
+
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                if (LegacyDemoIds.Contains(character.Id) || LegacyDemoNames.Contains(character.Name) ||
+                    character.Id.StartsWith("demo-", StringComparison.OrdinalIgnoreCase))
+                {
+                    return state;
+                }
+                var existing = state.Characters.FirstOrDefault(c =>
+                    string.Equals(c.Name, character.Name, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(c.Server, character.Server, StringComparison.OrdinalIgnoreCase));
+                if (existing is not null)
+                {
+                    existing.ClassName = character.ClassName;
+                    if (string.IsNullOrWhiteSpace(state.ActiveCharacterId))
+                        state.ActiveCharacterId = existing.Id;
+                    return state;
+                }
+
+                state.Characters.Add(character);
+                if (string.IsNullOrWhiteSpace(state.ActiveCharacterId))
+                    state.ActiveCharacterId = character.Id;
+                return state;
+            });
+
+            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+        }
+
+        public ChecklistResponseDto EnsureCharacter(string name, string className, string server)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return GetChecklists();
+
+            return SyncForActiveCharacter(null, name, className, server);
+        }
+
+        public ChecklistResponseDto DeleteCharacter(string charId)
+        {
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                state.Characters.RemoveAll(c => string.Equals(c.Id, charId, StringComparison.OrdinalIgnoreCase));
+                var prefix = charId + ":";
+                var keysToRemove = state.Progress.Keys
+                    .Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                foreach (var k in keysToRemove)
+                    state.Progress.Remove(k);
+
+                if (string.Equals(state.ActiveCharacterId, charId, StringComparison.OrdinalIgnoreCase))
+                    state.ActiveCharacterId = state.Characters.FirstOrDefault()?.Id ?? "";
+
+                return state;
+            });
+
+            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+        }
+
+        public ChecklistResponseDto AddTask(ChecklistTask? task)
+        {
+            task ??= new ChecklistTask();
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            if (string.IsNullOrWhiteSpace(task.Id))
+                task.Id = "tsk-" + Guid.NewGuid().ToString("N")[..8];
+            if (string.IsNullOrWhiteSpace(task.Title))
+                task.Title = isDe ? "Neue Aufgabe" : "New Task";
+            if (task.MaxCount < 1)
+                task.MaxCount = 1;
+            task.Cadence = string.Equals(task.Cadence, "weekly", StringComparison.OrdinalIgnoreCase)
+                ? "weekly"
+                : "daily";
+            task.Category = NormalizeCategoryId(task.Category);
+
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                state.Tasks.Add(task);
+                return state;
+            });
+
+            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+        }
+
+        public ChecklistResponseDto? UpdateTask(string taskId, ChecklistTask? updated)
+        {
+            if (updated is null) return null;
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            var found = false;
+            var result = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                var idx = state.Tasks.FindIndex(t => string.Equals(t.Id, taskId, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                {
+                    updated.Id = state.Tasks[idx].Id;
+                    if (updated.MaxCount < 1) updated.MaxCount = 1;
+                    updated.Cadence = string.Equals(updated.Cadence, "weekly", StringComparison.OrdinalIgnoreCase)
+                        ? "weekly"
+                        : "daily";
+                    updated.Category = NormalizeCategoryId(updated.Category);
+                    state.Tasks[idx] = updated;
+                    found = true;
+                }
+                return state;
+            });
+            return found ? BuildChecklistResponse(result, isDe, nowUtc, region) : null;
+        }
+
+        public ChecklistResponseDto DeleteTask(string taskId)
+        {
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                state.Tasks.RemoveAll(t => string.Equals(t.Id, taskId, StringComparison.OrdinalIgnoreCase));
+                var suffix = ":" + taskId;
+                var keysToRemove = state.Progress.Keys
+                    .Where(k => k.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                foreach (var k in keysToRemove)
+                    state.Progress.Remove(k);
+                return state;
+            });
+
+            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+        }
+
+        public ChecklistResponseDto ToggleProgress(ToggleChecklistRequest? req)
+        {
+            req ??= new ToggleChecklistRequest();
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                if (string.IsNullOrWhiteSpace(req.TaskId))
+                    return state;
+
+                var task = state.Tasks.FirstOrDefault(t =>
+                    string.Equals(t.Id, req.TaskId, StringComparison.OrdinalIgnoreCase));
+                var maxCount = Math.Max(1, task?.MaxCount ?? 1);
+                var charId = string.IsNullOrWhiteSpace(req.CharacterId) ? state.ActiveCharacterId : req.CharacterId;
+                if (string.IsNullOrWhiteSpace(charId))
+                    charId = state.Characters.FirstOrDefault()?.Id ?? "";
+                if (string.IsNullOrWhiteSpace(charId))
+                    return state;
+
+                var key = $"{charId}:{req.TaskId}";
+                state.Progress.TryGetValue(key, out var current);
+
+                int next;
+                if (req.SetCount.HasValue)
+                {
+                    next = Math.Clamp(req.SetCount.Value, 0, maxCount);
+                }
+                else
+                {
+                    next = current >= maxCount ? 0 : current + 1;
+                }
+
+                if (next <= 0)
+                    state.Progress.Remove(key);
+                else
+                    state.Progress[key] = next;
+
+                return state;
+            });
+
+            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+        }
+
+        public ChecklistResponseDto ResetProgress(string? cadence)
+        {
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            var filter = (cadence ?? "all").Trim().ToLowerInvariant();
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                if (filter is "daily" or "weekly")
+                {
+                    ClearCadenceProgressLocked(state, filter);
+                    if (filter == "daily")
+                        state.LastDailyResetUtc = ComputeLastDailyBoundaryUtc(nowUtc, region).ToString("O");
+                    else
+                        state.LastWeeklyResetUtc = ComputeLastWeeklyBoundaryUtc(nowUtc, region).ToString("O");
+                }
+                else
+                {
+                    state.Progress.Clear();
+                    state.LastDailyResetUtc = ComputeLastDailyBoundaryUtc(nowUtc, region).ToString("O");
+                    state.LastWeeklyResetUtc = ComputeLastWeeklyBoundaryUtc(nowUtc, region).ToString("O");
+                }
+                return state;
+            });
+
+            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+        }
+
+        // ==================== RESET BOUNDARIES (Global: Daily 07:00 UTC, Weekly Wed 07:00 UTC) ====================
+
+        public static DateTime ComputeLastDailyBoundaryUtc(DateTime nowUtc, string? region = null)
+        {
+            var reg = LiveBossTimerService.NormalizeRegion(region);
+            if (reg is "kr" or "tw")
+            {
+                var tz = LiveBossTimerService.ResolveTimeZone(reg == "kr" ? "Asia/Seoul" : "Asia/Taipei");
+                var nowLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc), tz);
+                var todayResetLocal = new DateTime(nowLocal.Year, nowLocal.Month, nowLocal.Day, 5, 0, 0, DateTimeKind.Unspecified);
+                var boundaryLocal = nowLocal >= todayResetLocal ? todayResetLocal : todayResetLocal.AddDays(-1);
+                return TimeZoneInfo.ConvertTimeToUtc(boundaryLocal, tz);
+            }
+
+            // All Global regions (EU, NAE, NAW, SA, AS) reset simultaneously at 16:00 KST = 07:00 UTC
+            var todayReset = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, 7, 0, 0, DateTimeKind.Utc);
+            return nowUtc >= todayReset ? todayReset : todayReset.AddDays(-1);
+        }
+
+        public static DateTime ComputeNextDailyResetUtc(DateTime nowUtc, string? region = null) =>
+            ComputeLastDailyBoundaryUtc(nowUtc, region).AddDays(1);
+
+        public static DateTime ComputeLastWeeklyBoundaryUtc(DateTime nowUtc, string? region = null)
+        {
+            var reg = LiveBossTimerService.NormalizeRegion(region);
+            if (reg is "kr" or "tw")
+            {
+                var tz = LiveBossTimerService.ResolveTimeZone(reg == "kr" ? "Asia/Seoul" : "Asia/Taipei");
+                var nowLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc), tz);
+                int daysSinceWedLocal = ((int)nowLocal.DayOfWeek - (int)DayOfWeek.Wednesday + 7) % 7;
+                var candidateLocal = new DateTime(nowLocal.Year, nowLocal.Month, nowLocal.Day, 5, 0, 0, DateTimeKind.Unspecified)
+                    .AddDays(-daysSinceWedLocal);
+                var boundaryLocal = nowLocal >= candidateLocal ? candidateLocal : candidateLocal.AddDays(-7);
+                return TimeZoneInfo.ConvertTimeToUtc(boundaryLocal, tz);
+            }
+
+            // Wednesday = DayOfWeek.Wednesday (3), 07:00 UTC (16:00 KST) for all Global regions
+            int daysSinceWed = ((int)nowUtc.DayOfWeek - (int)DayOfWeek.Wednesday + 7) % 7;
+            var candidate = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, 7, 0, 0, DateTimeKind.Utc)
+                .AddDays(-daysSinceWed);
+            return nowUtc >= candidate ? candidate : candidate.AddDays(-7);
+        }
+
+        public static DateTime ComputeNextWeeklyResetUtc(DateTime nowUtc, string? region = null) =>
+            ComputeLastWeeklyBoundaryUtc(nowUtc, region).AddDays(7);
+
+        // ==================== MIGRATION, SANITIZATION & AUTO-RESET ====================
+
+        public static ChecklistState CreateDefaultEndgameChecklists()
+        {
+            var nowUtc = DateTime.UtcNow;
+            return new ChecklistState
+            {
+                ActiveCharacterId = "",
+                Characters = new List<ChecklistCharacter>(),
+                Tasks = DefaultEndgameTemplates.Select(t => new ChecklistTask
+                {
+                    Id = t.Id,
+                    Title = t.TitleEn,
+                    Cadence = t.Cadence,
+                    Category = t.CategoryId,
+                    MaxCount = t.MaxCount,
+                    Notes = t.NotesEn,
+                    RewardHint = t.RewardEn
+                }).ToList(),
+                Progress = new Dictionary<string, int>(),
+                LastDailyResetUtc = ComputeLastDailyBoundaryUtc(nowUtc).ToString("O"),
+                LastWeeklyResetUtc = ComputeLastWeeklyBoundaryUtc(nowUtc).ToString("O")
+            };
+        }
+
+        private static bool NeedsMigrationOrReset(ChecklistState state, DateTime nowUtc, string? region = null)
+        {
+            if (state.Characters is null || state.Tasks is null || state.Progress is null)
+                return true;
+
+            if (HasLegacyDemoCharacters(state) || NeedsActiveCharacterRepair(state))
+                return true;
+
+            // Legacy outdated tasks present or missing any of the 15 authentic endgame tasks
+            if (state.Tasks.Any(t => LegacyTaskMigrationMap.ContainsKey(t.Id)))
+                return true;
+
+            var existingTaskIds = state.Tasks.Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (DefaultEndgameTemplates.Any(def => !existingTaskIds.Contains(def.Id)))
+                return true;
+
+            // Check if daily or weekly auto-reset boundary has elapsed
+            var lastDailyBoundary = ComputeLastDailyBoundaryUtc(nowUtc, region);
+            var lastWeeklyBoundary = ComputeLastWeeklyBoundaryUtc(nowUtc, region);
+
+            const System.Globalization.DateTimeStyles utcParseStyles =
+                System.Globalization.DateTimeStyles.AssumeUniversal |
+                System.Globalization.DateTimeStyles.AdjustToUniversal;
+
+            if (string.IsNullOrWhiteSpace(state.LastDailyResetUtc) ||
+                !DateTime.TryParse(state.LastDailyResetUtc, System.Globalization.CultureInfo.InvariantCulture, utcParseStyles, out var lastDaily) ||
+                lastDaily < lastDailyBoundary)
+            {
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(state.LastWeeklyResetUtc) ||
+                !DateTime.TryParse(state.LastWeeklyResetUtc, System.Globalization.CultureInfo.InvariantCulture, utcParseStyles, out var lastWeekly) ||
+                lastWeekly < lastWeeklyBoundary)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool HasLegacyDemoCharacters(ChecklistState state) =>
+            state.Characters.Any(c =>
+                LegacyDemoIds.Contains(c.Id) ||
+                LegacyDemoNames.Contains(c.Name) ||
+                c.Id.StartsWith("demo-", StringComparison.OrdinalIgnoreCase));
+
+        private static bool NeedsActiveCharacterRepair(ChecklistState state) =>
+            state.Characters.Count > 0 &&
+            (string.IsNullOrWhiteSpace(state.ActiveCharacterId) ||
+             !state.Characters.Any(c => string.Equals(c.Id, state.ActiveCharacterId, StringComparison.OrdinalIgnoreCase)));
+
+        private static void SanitizeMigrateAndAutoResetLocked(ChecklistState state, DateTime nowUtc, string? region = null)
+        {
+            state.Characters ??= new();
+            state.Tasks ??= new();
+            state.Progress ??= new();
+
+            // 1. Purge demo characters (Vaeloria, Kaelen, Drakon) and their progress keys
+            var removedCharIds = state.Characters
+                .Where(c =>
+                    LegacyDemoIds.Contains(c.Id) ||
+                    LegacyDemoNames.Contains(c.Name) ||
+                    c.Id.StartsWith("demo-", StringComparison.OrdinalIgnoreCase))
+                .Select(c => c.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (removedCharIds.Count > 0)
+            {
+                state.Characters.RemoveAll(c => removedCharIds.Contains(c.Id));
+                var staleCharKeys = state.Progress.Keys
+                    .Where(k =>
+                    {
+                        var sep = k.IndexOf(':');
+                        return sep > 0 && removedCharIds.Contains(k[..sep]);
+                    })
+                    .ToList();
+                foreach (var k in staleCharKeys)
+                    state.Progress.Remove(k);
+            }
+
+            // 2. Migrate outdated legacy tasks -> complete Aion 2 Endgame Daily & Weekly Checklist
+            bool hasLegacyTasks = state.Tasks.Any(t => LegacyTaskMigrationMap.ContainsKey(t.Id));
+            var existingIds = state.Tasks.Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            bool missingDefaults = DefaultEndgameTemplates.Any(def => !existingIds.Contains(def.Id));
+
+            if (hasLegacyTasks || missingDefaults)
+            {
+                // Carry over any existing progress from legacy task IDs to their mapped new task IDs
+                if (hasLegacyTasks)
+                {
+                    var progressSnapshot = state.Progress.ToList();
+                    foreach (var (key, count) in progressSnapshot)
+                    {
+                        var sep = key.IndexOf(':');
+                        if (sep <= 0) continue;
+                        var charPart = key[..sep];
+                        var taskPart = key[(sep + 1)..];
+                        if (!LegacyTaskMigrationMap.TryGetValue(taskPart, out var newTaskId))
+                            continue;
+
+                        state.Progress.Remove(key);
+                        if (!string.IsNullOrWhiteSpace(newTaskId) && count > 0)
+                        {
+                            var newKey = $"{charPart}:{newTaskId}";
+                            int maxCap = TemplateById.TryGetValue(newTaskId, out var tmpl) ? tmpl.MaxCount : count;
+                            state.Progress[newKey] = Math.Min(maxCap, Math.Max(state.Progress.GetValueOrDefault(newKey), count));
+                        }
+                    }
+
+                    state.Tasks.RemoveAll(t => LegacyTaskMigrationMap.ContainsKey(t.Id));
+                }
+
+                // Preserve any custom user-created tasks
+                var customTasks = state.Tasks
+                    .Where(t => !TemplateById.ContainsKey(t.Id))
+                    .ToList();
+
+                var rebuiltTasks = new List<ChecklistTask>(DefaultEndgameTemplates.Length + customTasks.Count);
+                foreach (var tmpl in DefaultEndgameTemplates)
+                {
+                    var existing = state.Tasks.FirstOrDefault(t => string.Equals(t.Id, tmpl.Id, StringComparison.OrdinalIgnoreCase));
+                    rebuiltTasks.Add(new ChecklistTask
+                    {
+                        Id = tmpl.Id,
+                        Title = tmpl.TitleEn,
+                        Cadence = tmpl.Cadence,
+                        Category = tmpl.CategoryId,
+                        MaxCount = existing is not null && existing.MaxCount > 0 ? existing.MaxCount : tmpl.MaxCount,
+                        Notes = tmpl.NotesEn,
+                        RewardHint = tmpl.RewardEn
+                    });
+                }
+
+                foreach (var custom in customTasks)
+                {
+                    custom.Category = NormalizeCategoryId(custom.Category);
+                    rebuiltTasks.Add(custom);
+                }
+
+                state.Tasks = rebuiltTasks;
+            }
+
+            // 3. Auto-reset daily (07:00 UTC Global) and weekly (Wednesday 07:00 UTC Global) progress on load
+            var lastDailyBoundary = ComputeLastDailyBoundaryUtc(nowUtc, region);
+            var lastWeeklyBoundary = ComputeLastWeeklyBoundaryUtc(nowUtc, region);
+
+            const System.Globalization.DateTimeStyles utcParseStyles =
+                System.Globalization.DateTimeStyles.AssumeUniversal |
+                System.Globalization.DateTimeStyles.AdjustToUniversal;
+
+            if (string.IsNullOrWhiteSpace(state.LastDailyResetUtc))
+            {
+                state.LastDailyResetUtc = lastDailyBoundary.ToString("O");
+            }
+            else if (!DateTime.TryParse(state.LastDailyResetUtc, System.Globalization.CultureInfo.InvariantCulture, utcParseStyles, out var lastDaily) ||
+                     lastDaily < lastDailyBoundary)
+            {
+                ClearCadenceProgressLocked(state, "daily");
+                state.LastDailyResetUtc = lastDailyBoundary.ToString("O");
+            }
+
+            if (string.IsNullOrWhiteSpace(state.LastWeeklyResetUtc))
+            {
+                state.LastWeeklyResetUtc = lastWeeklyBoundary.ToString("O");
+            }
+            else if (!DateTime.TryParse(state.LastWeeklyResetUtc, System.Globalization.CultureInfo.InvariantCulture, utcParseStyles, out var lastWeekly) ||
+                     lastWeekly < lastWeeklyBoundary)
+            {
+                ClearCadenceProgressLocked(state, "weekly");
+                state.LastWeeklyResetUtc = lastWeeklyBoundary.ToString("O");
+            }
+
+            // 4. Keep ActiveCharacterId valid
+            if (state.Characters.Count == 0)
+            {
+                state.ActiveCharacterId = "";
+            }
+            else if (string.IsNullOrWhiteSpace(state.ActiveCharacterId) ||
+                     !state.Characters.Any(c => string.Equals(c.Id, state.ActiveCharacterId, StringComparison.OrdinalIgnoreCase)))
+            {
+                state.ActiveCharacterId = state.Characters[0].Id;
+            }
+        }
+
+        private static void ClearCadenceProgressLocked(ChecklistState state, string cadence)
+        {
+            var taskIds = state.Tasks
+                .Where(t => string.Equals(t.Cadence, cadence, StringComparison.OrdinalIgnoreCase))
+                .Select(t => t.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var keysToRemove = state.Progress.Keys
+                .Where(k =>
+                {
+                    var sep = k.IndexOf(':');
+                    return sep >= 0 && taskIds.Contains(k[(sep + 1)..]);
+                })
+                .ToList();
+
+            foreach (var k in keysToRemove)
+                state.Progress.Remove(k);
+        }
+
+        private static ChecklistResponseDto BuildChecklistResponse(ChecklistState state, bool isDe, DateTime nowUtc, string? region = null)
+        {
+            var localizedTasks = new List<ChecklistTask>(state.Tasks.Count);
+            foreach (var t in state.Tasks)
+            {
+                var normCat = NormalizeCategoryId(t.Category);
+                var copy = new ChecklistTask
+                {
+                    Id = t.Id,
+                    Title = t.Title,
+                    Cadence = string.Equals(t.Cadence, "weekly", StringComparison.OrdinalIgnoreCase) ? "weekly" : "daily",
+                    Category = LocalizeCategory(normCat, isDe),
+                    MaxCount = Math.Max(1, t.MaxCount),
+                    Notes = t.Notes,
+                    RewardHint = t.RewardHint
+                };
+
+                if (TemplateById.TryGetValue(t.Id, out var tmpl))
+                {
+                    copy.Title = isDe ? tmpl.TitleDe : tmpl.TitleEn;
+                    copy.Notes = isDe ? tmpl.NotesDe : tmpl.NotesEn;
+                    copy.RewardHint = isDe ? tmpl.RewardDe : tmpl.RewardEn;
+                    copy.Category = LocalizeCategory(tmpl.CategoryId, isDe);
+                }
+
+                localizedTasks.Add(copy);
+            }
+
+            var activeCharId = state.ActiveCharacterId;
+            if (string.IsNullOrWhiteSpace(activeCharId) && state.Characters.Count > 0)
+                activeCharId = state.Characters[0].Id;
+
+            int dailyCompleted = 0, dailyTotal = 0, dailyTicksDone = 0, dailyTicksTotal = 0;
+            int weeklyCompleted = 0, weeklyTotal = 0, weeklyTicksDone = 0, weeklyTicksTotal = 0;
+
+            foreach (var t in localizedTasks)
+            {
+                int count = 0;
+                if (!string.IsNullOrWhiteSpace(activeCharId))
+                {
+                    state.Progress.TryGetValue($"{activeCharId}:{t.Id}", out count);
+                }
+                count = Math.Clamp(count, 0, t.MaxCount);
+                bool isDone = count >= t.MaxCount;
+
+                if (t.Cadence == "weekly")
+                {
+                    weeklyTotal++;
+                    if (isDone) weeklyCompleted++;
+                    weeklyTicksDone += count;
+                    weeklyTicksTotal += t.MaxCount;
+                }
+                else
+                {
+                    dailyTotal++;
+                    if (isDone) dailyCompleted++;
+                    dailyTicksDone += count;
+                    dailyTicksTotal += t.MaxCount;
+                }
+            }
+
+            var categories = CanonicalCategories.Select(c =>
+            {
+                var localizedLabel = isDe ? c.LabelDe : c.LabelEn;
+                int dCount = localizedTasks.Count(t => t.Cadence == "daily" && string.Equals(t.Category, localizedLabel, StringComparison.OrdinalIgnoreCase));
+                int wCount = localizedTasks.Count(t => t.Cadence == "weekly" && string.Equals(t.Category, localizedLabel, StringComparison.OrdinalIgnoreCase));
+                return new ChecklistCategorySummaryDto
+                {
+                    Id = c.Id,
+                    Label = localizedLabel,
+                    LabelEn = c.LabelEn,
+                    LabelDe = c.LabelDe,
+                    DailyCount = dCount,
+                    WeeklyCount = wCount
+                };
+            }).ToList();
+
+            return new ChecklistResponseDto
+            {
+                Language = isDe ? "de" : "en",
+                ActiveCharacterId = activeCharId,
+                Characters = state.Characters.Select(c => new ChecklistCharacter
+                {
+                    Id = c.Id,
+                    Name = c.Name,
+                    ClassName = c.ClassName,
+                    Server = PlayNcArmoryService.NormalizeServerName(c.Server)
+                }).ToList(),
+                Tasks = localizedTasks,
+                Progress = new Dictionary<string, int>(state.Progress),
+                LastDailyResetUtc = state.LastDailyResetUtc,
+                LastWeeklyResetUtc = state.LastWeeklyResetUtc,
+                NextDailyResetUtc = ComputeNextDailyResetUtc(nowUtc, region).ToString("O"),
+                NextWeeklyResetUtc = ComputeNextWeeklyResetUtc(nowUtc, region).ToString("O"),
+                DailyCompleted = dailyCompleted,
+                DailyTotal = dailyTotal,
+                WeeklyCompleted = weeklyCompleted,
+                WeeklyTotal = weeklyTotal,
+                DailyTicksCompleted = dailyTicksDone,
+                DailyTicksTotal = dailyTicksTotal,
+                WeeklyTicksCompleted = weeklyTicksDone,
+                WeeklyTicksTotal = weeklyTicksTotal,
+                Categories = categories
+            };
+        }
+
+        private static string NormalizeCategoryId(string? raw)
+        {
+            var c = (raw ?? "").Trim().ToLowerInvariant();
+            if (c.Contains("dungeon") || c.Contains("raid") || c == "pve")
+                return "Dungeons & Raids";
+            if (c.Contains("abyss") || c.Contains("pvp") || c.Contains("arena") || c.Contains("siege"))
+                return "Abyss & PvP";
+            if (c.Contains("event") || c.Contains("boss") || c.Contains("cube"))
+                return "Events & Bosses";
+            if (c.Contains("daeva") || c.Contains("pass"))
+                return "Daeva Pass";
+            if (c.Contains("craft") || c.Contains("handwerk") || c.Contains("econ") || c.Contains("wirtschaft") || c.Contains("legion") || c.Contains("market"))
+                return "Crafting & Economy";
+            return "Dungeons & Raids";
+        }
+
+        private static string LocalizeCategory(string categoryId, bool isDe)
+        {
+            foreach (var c in CanonicalCategories)
+            {
+                if (string.Equals(c.Id, categoryId, StringComparison.OrdinalIgnoreCase))
+                    return isDe ? c.LabelDe : c.LabelEn;
+            }
+            return categoryId;
+        }
+
+        private static string BuildCharacterSlugId(string name, string server)
+        {
+            var safeName = new string(name.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+            var safeServer = new string(server.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+            if (string.IsNullOrWhiteSpace(safeName))
+                return "char-" + Guid.NewGuid().ToString("N")[..8];
+            return string.IsNullOrWhiteSpace(safeServer) ? $"char-{safeName}" : $"char-{safeName}-{safeServer}";
+        }
+    }
+}

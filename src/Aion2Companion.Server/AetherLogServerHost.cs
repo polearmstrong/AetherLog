@@ -1,0 +1,2787 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Threading.Channels;
+using Aion2Companion.Server.Models;
+using Aion2Companion.Server.Services;
+using Microsoft.Extensions.FileProviders;
+
+namespace Aion2Companion.Server;
+
+public record AetherLogHostHandle(
+    WebApplication App,
+    string BaseUrl,
+    ConfigStore Store,
+    CombatEngineService Combat,
+    TimerChecklistService Timers);
+
+public sealed class SetOverlayLockRequest
+{
+    public bool ClickThrough { get; set; }
+    public bool? Locked { get; set; }
+}
+
+public sealed class OverlayCommandRequest
+{
+    public string? Command { get; set; }
+    public bool? ClickThrough { get; set; }
+    public bool? Locked { get; set; }
+}
+
+public sealed class SwitchMyCharacterRequest
+{
+    public string? Id { get; set; }
+    public string? Name { get; set; }
+    public int? ServerId { get; set; }
+    public string? Region { get; set; }
+}
+
+public static class AetherLogServerHost
+{
+    public const string AppVersion = "7.9.0";
+
+    /// <summary>
+    /// Optional in-process hook wired by Aion2Companion.Desktop to control the single WPF Overlay HUD directly.
+    /// Commands: "launch", "toggle-edit", "edit-mode", "toggle-lock", "set-lock:true", "set-lock:false", "toggle-visibility", "reset-position".
+    /// </summary>
+    public static Action<string>? DesktopOverlayCommandHandler { get; set; }
+
+    public static AetherLogHostHandle CreateApp(
+        string[] args,
+        string? contentRoot = null,
+        int? preferredPort = null)
+    {
+        var port = ResolveAvailablePort(preferredPort);
+        var baseUrl = $"http://127.0.0.1:{port}";
+
+        var resolvedContentRoot = !string.IsNullOrWhiteSpace(contentRoot)
+            ? contentRoot
+            : Directory.GetCurrentDirectory();
+
+        var webRootPath = !string.IsNullOrWhiteSpace(contentRoot)
+            ? Path.Combine(contentRoot, "wwwroot")
+            : ResolveWebRootPath();
+
+        var options = !string.IsNullOrWhiteSpace(contentRoot)
+            ? new WebApplicationOptions
+            {
+                Args = args,
+                ContentRootPath = resolvedContentRoot,
+                WebRootPath = webRootPath
+            }
+            : new WebApplicationOptions
+            {
+                Args = args,
+                WebRootPath = webRootPath
+            };
+
+        var builder = WebApplication.CreateBuilder(options);
+        builder.WebHost.UseUrls(baseUrl);
+
+        builder.Services.ConfigureHttpJsonOptions(jsonOptions =>
+        {
+            jsonOptions.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+            jsonOptions.SerializerOptions.PropertyNameCaseInsensitive = true;
+            jsonOptions.SerializerOptions.WriteIndented = false;
+        });
+
+        builder.Services.AddCors(corsOptions =>
+        {
+            corsOptions.AddDefaultPolicy(policy =>
+                policy.AllowAnyOrigin()
+                      .AllowAnyMethod()
+                      .AllowAnyHeader());
+        });
+
+        builder.Services.AddSingleton(_ => new ConfigStore(contentRoot));
+        builder.Services.AddSingleton(_ => new Aion2CatalogService(contentRoot));
+        builder.Services.AddSingleton<SoulResonanceService>();
+        builder.Services.AddSingleton<PlayNcArmoryService>();
+        builder.Services.AddSingleton<CombatEngineService>();
+        builder.Services.AddSingleton<LiveBossTimerService>();
+        builder.Services.AddSingleton<TimerChecklistService>();
+        builder.Services.AddSingleton<AccountRosterService>();
+        builder.Services.AddSingleton<CharacterSyncService>();
+        builder.Services.AddSingleton<LegionService>();
+        builder.Services.AddSingleton<PvpTrackerService>();
+        builder.Services.AddSingleton<InventoryShopService>();
+        builder.Services.AddSingleton<ShopTrackerService>();
+        builder.Services.AddSingleton<DatabaseCatalogService>();
+        builder.Services.AddSingleton<CommunityStatsService>();
+        builder.Services.AddSingleton<OverlayLayoutService>();
+        builder.Services.AddSingleton<GameDataService>();
+        builder.Services.AddSingleton<VoiceTtsService>();
+
+        var app = builder.Build();
+        app.UseCors();
+
+        var effectiveWebRoot = Directory.Exists(webRootPath) ? webRootPath : ResolveWebRootPath();
+        if (Directory.Exists(effectiveWebRoot))
+        {
+            var fileProvider = new PhysicalFileProvider(effectiveWebRoot);
+            app.Lifetime.ApplicationStopping.Register(() =>
+            {
+                try { fileProvider.Dispose(); } catch { }
+            });
+            app.UseDefaultFiles(new DefaultFilesOptions
+            {
+                FileProvider = fileProvider,
+                DefaultFileNames = new List<string> { "index.html" }
+            });
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                FileProvider = fileProvider,
+                OnPrepareResponse = ctx =>
+                {
+                    ctx.Context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+                    ctx.Context.Response.Headers.Pragma = "no-cache";
+                    ctx.Context.Response.Headers.Expires = "0";
+                }
+            });
+        }
+
+        MapEndpoints(app);
+
+        var store = app.Services.GetRequiredService<ConfigStore>();
+        var catalog = app.Services.GetRequiredService<Aion2CatalogService>();
+        var armory = app.Services.GetRequiredService<PlayNcArmoryService>();
+        var combat = app.Services.GetRequiredService<CombatEngineService>();
+        var liveBossTimers = app.Services.GetRequiredService<LiveBossTimerService>();
+        var timers = app.Services.GetRequiredService<TimerChecklistService>();
+        var me = app.Services.GetRequiredService<CharacterSyncService>();
+        var legion = app.Services.GetRequiredService<LegionService>();
+        _ = app.Services.GetRequiredService<CommunityStatsService>();
+        var pvp = app.Services.GetRequiredService<PvpTrackerService>();
+
+        // Wire LiveBossTimerService (NotMeter-Cache + shugo.gg) into TimerChecklistService
+        timers.LiveTimerSync = liveBossTimers;
+        var initialChar = me.GetCurrent();
+        if (initialChar.ServerId > 0)
+        {
+            timers.SetActiveServerContext(initialChar.Region, initialChar.ServerId, initialChar.ServerName);
+        }
+        if (!string.IsNullOrWhiteSpace(initialChar.Name) || !string.IsNullOrWhiteSpace(initialChar.Profile?.Legion))
+        {
+            try { combat.UpdateSelfLegionContext(initialChar.Name, initialChar.Profile?.Legion); } catch { }
+        }
+
+        me.CharacterUpdated += updated =>
+        {
+            if (updated is null)
+                return;
+
+            if (updated.ServerId > 0)
+            {
+                timers.SetActiveServerContext(updated.Region, updated.ServerId, updated.ServerName);
+            }
+
+            try { combat.UpdateSelfLegionContext(updated.Name, updated.Profile?.Legion); } catch { }
+
+            if (updated.Profile is not null)
+            {
+                try { legion.RecordCharacterProfile(updated.Profile, "Armory", overwriteSource: false); } catch { }
+            }
+        };
+
+        // Feed the active synced character's REAL PlayNC equipped skills & CDN icons into the Action Bars overlay
+        combat.RegisterEquippedSkillsProvider(() =>
+        {
+            var profile = me.GetCurrent().Profile;
+            if (profile is null)
+                return new List<EquippedSkillHintDto>();
+
+            var seenCodes = new HashSet<int>();
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = new List<EquippedSkillHintDto>(8);
+
+            void AddCandidate(CharacterSkillDto sk, double defaultCd)
+            {
+                if (sk is null || string.IsNullOrWhiteSpace(sk.Name))
+                    return;
+
+                var cleanName = sk.Name.Trim();
+                var code = sk.Id > 0 ? sk.Id : catalog.GetSkillCodeByName(cleanName);
+                if (code > 0 && !seenCodes.Add(code))
+                    return;
+                if (code <= 0 && !seenNames.Add(cleanName))
+                    return;
+
+                var icon = !string.IsNullOrWhiteSpace(sk.IconUrl)
+                    ? sk.IconUrl
+                    : (code > 0 ? catalog.GetSkillIconUrl(code) : catalog.GetSkillIconUrlByName(cleanName));
+
+                result.Add(new EquippedSkillHintDto(code, cleanName, icon ?? "", defaultCd));
+            }
+
+            if (profile.Skills is { Count: > 0 })
+            {
+                foreach (var sk in profile.Skills
+                    .Where(s => !string.Equals(s.Category, "Passive", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(s => s.Equipped)
+                    .ThenByDescending(s => s.SkillLevel)
+                    .ThenBy(s => s.Id))
+                {
+                    AddCandidate(sk, 8.0);
+                    if (result.Count >= 8) break;
+                }
+            }
+
+            if (result.Count < 8 && profile.StigmaSkills is { Count: > 0 })
+            {
+                foreach (var st in profile.StigmaSkills
+                    .Where(s => s.Equipped && s.SkillLevel > 0)
+                    .OrderByDescending(s => s.SkillLevel))
+                {
+                    AddCandidate(st, 18.0);
+                    if (result.Count >= 8) break;
+                }
+            }
+
+            if (result.Count < 8 && profile.Skills is { Count: > 0 })
+            {
+                foreach (var sk in profile.Skills
+                    .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.IconUrl))
+                    .ThenByDescending(s => s.SkillLevel))
+                {
+                    AddCandidate(sk, 10.0);
+                    if (result.Count >= 8) break;
+                }
+            }
+
+            return result;
+        });
+
+        // Auto-harvest spotted players from S2C 0x3645 into persistent Legion DB (rate-limited background queue)
+        combat.PlayerSpotted += ev =>
+        {
+            if (ev is null || string.IsNullOrWhiteSpace(ev.PlayerName))
+                return;
+
+            try
+            {
+                var activeChar = me.GetCurrent();
+                var effectiveServerId = ev.ServerId > 0 ? ev.ServerId : activeChar.ServerId;
+                if (effectiveServerId <= 0)
+                    return;
+
+                var defaultReg = store.GetSettings().DefaultRegion;
+                var inferred = Aion2CatalogService.ResolveServerRegion(effectiveServerId);
+                var effectiveRegion = string.IsNullOrWhiteSpace(inferred)
+                    ? (!string.IsNullOrWhiteSpace(activeChar.Region) ? activeChar.Region : defaultReg)
+                    : (string.Equals(inferred, "kr", StringComparison.OrdinalIgnoreCase) &&
+                       string.Equals(defaultReg, "tw", StringComparison.OrdinalIgnoreCase)
+                        ? "tw"
+                        : inferred);
+
+                legion.EnqueueSpottedPlayer(ev.PlayerName, effectiveServerId, effectiveRegion);
+            }
+            catch
+            {
+                // Non-fatal background Legion auto-harvest
+            }
+        };
+
+        // Auto-verify S2C in-game social/Legion (G-window) roster candidates with priority via PlayNC Armory
+        combat.SocialRosterNamesSpotted += names =>
+        {
+            if (names is null || names.Count == 0)
+                return;
+
+            try
+            {
+                var activeChar = me.GetCurrent();
+                var effectiveServerId = activeChar.ServerId;
+                if (effectiveServerId <= 0)
+                    return;
+
+                var defaultReg = store.GetSettings().DefaultRegion;
+                var inferred = Aion2CatalogService.ResolveServerRegion(effectiveServerId);
+                var effectiveRegion = string.IsNullOrWhiteSpace(inferred)
+                    ? (!string.IsNullOrWhiteSpace(activeChar.Region) ? activeChar.Region : defaultReg)
+                    : (string.Equals(inferred, "kr", StringComparison.OrdinalIgnoreCase) &&
+                       string.Equals(defaultReg, "tw", StringComparison.OrdinalIgnoreCase)
+                        ? "tw"
+                        : inferred);
+
+                legion.EnqueueSocialRosterCandidates(names, effectiveServerId, effectiveRegion);
+            }
+            catch
+            {
+                // Non-fatal background Legion social roster auto-harvest
+            }
+        };
+
+        // Auto-record every Armory profile inspection into the persistent Legion DB
+        armory.CharacterProfileFetched += detail =>
+        {
+            try
+            {
+                legion.RecordCharacterProfile(detail);
+            }
+            catch
+            {
+                // Non-fatal Legion DB auto-record
+            }
+        };
+
+        // Provide real in-game ping RTT from live AION2.exe packets to /api/servers/ping
+        armory.LiveInGamePingProvider = () => combat.GetLiveInGamePingMs();
+
+        // Auto-update live Server vs Server matchup immediately when Aion 2 sends 0x400A Abyss Pairing packet
+        combat.AbyssMatchupObserved += ev =>
+        {
+            if (ev?.Servers is null || ev.Servers.Count < 2)
+                return;
+
+            try
+            {
+                var defaultRegion = store.GetSettings().DefaultRegion;
+                string? ResolveRegionFor(int serverId)
+                {
+                    var inferred = Aion2CatalogService.ResolveServerRegion(serverId);
+                    if (string.Equals(inferred, "kr", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(defaultRegion, "tw", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return "tw";
+                    }
+                    return string.IsNullOrWhiteSpace(inferred) ? defaultRegion : inferred;
+                }
+
+                var myServerId = me.GetCurrent().ServerId;
+                var myEntry = myServerId > 0
+                    ? ev.Servers.FirstOrDefault(s => s.ServerId == myServerId)
+                    : null;
+
+                if (myEntry is not null)
+                {
+                    var opponent = ev.Servers.FirstOrDefault(s => s.Side != myEntry.Side && s.ServerId != myEntry.ServerId)
+                        ?? ev.Servers.FirstOrDefault(s => s.ServerId != myEntry.ServerId);
+                    if (opponent is not null)
+                    {
+                        armory.RecordLiveMatchupPacket(ResolveRegionFor(myEntry.ServerId), myEntry.ServerId, opponent.ServerId);
+                        return;
+                    }
+                }
+
+                var side1 = ev.Servers.FirstOrDefault(s => s.Side == 1);
+                var side2 = ev.Servers.FirstOrDefault(s => s.Side == 2 && (side1 is null || s.ServerId != side1.ServerId));
+                if (side1 is not null && side2 is not null)
+                {
+                    armory.RecordLiveMatchupPacket(ResolveRegionFor(side1.ServerId), side1.ServerId, side2.ServerId);
+                }
+                else
+                {
+                    var distinct = ev.Servers.Select(s => s.ServerId).Where(id => id > 0).Distinct().ToList();
+                    if (distinct.Count >= 2)
+                    {
+                        armory.RecordLiveMatchupPacket(ResolveRegionFor(distinct[0]), distinct[0], distinct[1]);
+                    }
+                }
+            }
+            catch
+            {
+                // Non-fatal live matchup sync
+            }
+        };
+
+        // Auto-sync respawn timers whenever any of the 56 Field/Abyss Bosses dies live via Npcap (0x8D04 / RemainHp == 0)
+        combat.FieldBossKilled += (mobCode, bossName) =>
+        {
+            try
+            {
+                timers.MarkBossKilledByCode(mobCode, bossName);
+            }
+            catch
+            {
+                // Non-fatal live boss timer sync
+            }
+        };
+
+        // Auto-update Abyss server pairings whenever live Npcap 0x3645 spots an opponent server
+        pvp.AbyssOpponentServerDetected += (region, mySrv, enemySrv) =>
+            armory.RecordDetectedAbyssOpponent(region, mySrv, enemySrv);
+
+        // Auto-sync checklists AND shop/Odyle limits when live Npcap loot/dungeons/bosses/Arena occur
+        var shopTracker = app.Services.GetRequiredService<ShopTrackerService>();
+        var catalogSvc = app.Services.GetRequiredService<Aion2CatalogService>();
+        WireChecklistAutomationHooks(combat, pvp, timers, me, shopTracker, catalogSvc);
+
+        // QuestLog-style auto-start passive Npcap auto-detect on launch
+        combat.StartAutoCaptureIfEnabled();
+
+        return new AetherLogHostHandle(app, baseUrl, store, combat, timers);
+    }
+
+    private static void MapEndpoints(WebApplication app)
+    {
+        var sseJsonOptions = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            PropertyNameCaseInsensitive = true,
+            WriteIndented = false
+        };
+
+        // ==================== FAVICON ====================
+
+        app.MapGet("/favicon.ico", () => Results.NoContent());
+
+        // ==================== HEALTH & SYSTEM ====================
+
+        app.MapGet("/api/health", (CombatEngineService combat, Aion2CatalogService catalog) => Results.Ok(new
+        {
+            status = "ok",
+            version = AppVersion,
+            npcapAvailable = combat.IsNpcapAvailable,
+            npcapPath = combat.NpcapPath,
+            isAdmin = IsRunningAsAdministrator(),
+            overlayRunning = DesktopOverlayCommandHandler is not null || IsOverlayRunning(),
+            inProcessDesktop = DesktopOverlayCommandHandler is not null,
+            catalogSkills = catalog.SkillsCount,
+            catalogMobs = catalog.MobsCount,
+            serverTimeUtc = DateTime.UtcNow.ToString("O")
+        }));
+
+        app.MapPost("/api/system/elevate", (ConfigStore store) =>
+        {
+            var isEn = (store.GetSettings().Language ?? "de").Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+            if (IsRunningAsAdministrator())
+            {
+                return Results.Ok(new
+                {
+                    ok = true,
+                    alreadyAdmin = true,
+                    message = isEn
+                        ? "AetherLog is already running with Administrator privileges."
+                        : "AetherLog läuft bereits mit Administratorrechten."
+                });
+            }
+
+            var handler = DesktopOverlayCommandHandler;
+            if (handler is not null)
+            {
+                handler.Invoke("elevate");
+                return Results.Ok(new
+                {
+                    ok = true,
+                    alreadyAdmin = false,
+                    inProcessDesktop = true,
+                    message = isEn
+                        ? "Restart with Administrator privileges requested."
+                        : "Neustart mit Administratorrechten angefordert."
+                });
+            }
+
+            return Results.Ok(new
+            {
+                ok = false,
+                alreadyAdmin = false,
+                inProcessDesktop = false,
+                message = isEn
+                    ? "Please start the server manually from an Administrator console."
+                    : "Bitte den Server manuell in einer Administrator-Konsole starten."
+            });
+        });
+
+        app.MapPost("/api/system/shutdown", () =>
+        {
+            var handler = DesktopOverlayCommandHandler;
+            if (handler is not null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(150);
+                    handler.Invoke("shutdown");
+                });
+                return Results.Ok(new { ok = true });
+            }
+            return Results.Ok(new { ok = false });
+        });
+
+        // ==================== MY CHARACTER & ACCOUNT ROSTER ====================
+
+        app.MapGet("/api/me", (string? lang, CharacterSyncService me) =>
+            Results.Ok(me.GetCurrent()));
+
+        app.MapGet("/api/character/me", (string? lang, CharacterSyncService me) =>
+            Results.Ok(me.GetCurrent()));
+
+        app.MapGet("/api/me/roster", (AccountRosterService roster) =>
+            Results.Ok(roster.GetRoster()));
+
+        app.MapPost("/api/me/switch", async (string? lang, SwitchMyCharacterRequest req, AccountRosterService roster, CharacterSyncService me, CancellationToken ct) =>
+        {
+            var reqId = (req.Id ?? "").Trim();
+            var reqName = (req.Name ?? "").Trim();
+            var key = !string.IsNullOrWhiteSpace(reqId) ? reqId : reqName;
+            if (string.IsNullOrWhiteSpace(key))
+                return Results.BadRequest(new { error = "Character id or name is required." });
+
+            // Check whether the target already exists in the local roster before deciding between Switch vs Bind
+            var existing = roster.GetRoster().FirstOrDefault(c =>
+                (!string.IsNullOrWhiteSpace(reqId) && string.Equals(c.Id, reqId, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(reqName) && string.Equals(c.Name, reqName, StringComparison.OrdinalIgnoreCase) &&
+                 (req.ServerId is null or <= 0 || c.ServerId == req.ServerId.Value)));
+
+            if (existing is not null)
+            {
+                return Results.Ok(await me.SwitchActiveAsync(existing.Id, ct, lang));
+            }
+
+            if (!string.IsNullOrWhiteSpace(reqName) || !string.IsNullOrWhiteSpace(reqId))
+            {
+                return Results.Ok(await me.BindManuallyAsync(new BindMyCharacterRequest
+                {
+                    Id = reqId,
+                    Name = reqName,
+                    Region = req.Region ?? "eu",
+                    ServerId = req.ServerId ?? 0
+                }, ct, lang));
+            }
+
+            return Results.Ok(await me.SwitchActiveAsync(key, ct, lang));
+        });
+
+        app.MapDelete("/api/me/roster/{id}", (string id, AccountRosterService roster) =>
+        {
+            var removed = roster.RemoveCharacter(id);
+            return Results.Ok(new { ok = removed, id, roster = roster.GetRoster() });
+        });
+
+        app.MapPost("/api/me/bind", async (string? lang, BindMyCharacterRequest req, CharacterSyncService me, CancellationToken ct) =>
+            Results.Ok(await me.BindManuallyAsync(req, ct, lang)));
+
+        app.MapPost("/api/me/refresh", async (string? lang, CharacterSyncService me, CancellationToken ct) =>
+            Results.Ok(await me.RefreshAsync(ct, lang)));
+
+        app.MapPost("/api/character/refresh", async (string? lang, CharacterSyncService me, CancellationToken ct) =>
+            Results.Ok(await me.RefreshAsync(ct, lang)));
+
+        // ==================== SETTINGS & PROFILE ====================
+
+        app.MapGet("/api/settings", (ConfigStore store) => Results.Ok(store.GetSettings()));
+
+        app.MapPut("/api/settings", async (
+            UserSettings settings,
+            ConfigStore store,
+            PlayNcArmoryService armory,
+            CharacterSyncService me,
+            TimerChecklistService timers,
+            CancellationToken ct) =>
+        {
+            var prev = store.GetSettings();
+            var prevLang = (prev.Language ?? "de").Trim();
+            if (settings.Overlay is not null)
+            {
+                settings.Overlay.AutoHideMode = NormalizeAutoHideMode(settings.Overlay.AutoHideMode);
+            }
+
+            // Skip redundant disk write & SSE 'settings' broadcast when payload is identical to stored settings
+            var prevJson = JsonSerializer.Serialize(prev, sseJsonOptions);
+            var nextJson = JsonSerializer.Serialize(settings, sseJsonOptions);
+            if (string.Equals(prevJson, nextJson, StringComparison.Ordinal))
+            {
+                return Results.Ok(prev);
+            }
+
+            var saved = store.SaveSettings(settings);
+            var nextLang = (saved.Language ?? "de").Trim();
+
+            if (!string.Equals(prevLang, nextLang, StringComparison.OrdinalIgnoreCase))
+            {
+                armory.ClearLanguageCaches();
+                _ = timers.GetChecklists(nextLang);
+                try
+                {
+                    await me.RefreshForLanguageAsync(nextLang, ct);
+                }
+                catch
+                {
+                    // Non-fatal: active character will re-sync on next refresh if offline
+                }
+            }
+
+            return Results.Ok(saved);
+        });
+
+        app.MapPost("/api/settings/reset", (ConfigStore store) =>
+            Results.Ok(store.ResetSettings()));
+
+        app.MapGet("/api/settings/export", (ConfigStore store) => Results.Ok(new ProfileBundle
+        {
+            ExportedAtUtc = DateTime.UtcNow.ToString("O"),
+            AppVersion = AppVersion,
+            Settings = store.GetSettings(),
+            Timers = store.GetTimers(),
+            Checklists = store.GetChecklists(),
+            Builds = store.GetBuilds(),
+            Protocol = store.GetProtocol(),
+            CharacterSpecialties = store.GetAllCharacterSpecialties()
+        }));
+
+        app.MapPost("/api/settings/import", (ProfileBundle bundle, ConfigStore store) =>
+        {
+            if (bundle.Settings is not null)
+                store.SaveSettings(bundle.Settings);
+            if (bundle.Timers is { Count: > 0 })
+                store.SaveTimers(bundle.Timers);
+            if (bundle.Checklists is not null &&
+                ((bundle.Checklists.Characters?.Count ?? 0) > 0 || (bundle.Checklists.Tasks?.Count ?? 0) > 0))
+                store.SaveChecklists(bundle.Checklists);
+            if (bundle.Builds is not null)
+                store.SaveBuilds(bundle.Builds);
+            if (bundle.Protocol is not null)
+                store.SaveProtocol(bundle.Protocol);
+            if (bundle.CharacterSpecialties is not null)
+                store.SaveAllCharacterSpecialties(bundle.CharacterSpecialties);
+
+            return Results.Ok(new ProfileBundle
+            {
+                ExportedAtUtc = DateTime.UtcNow.ToString("O"),
+                AppVersion = AppVersion,
+                Settings = store.GetSettings(),
+                Timers = store.GetTimers(),
+                Checklists = store.GetChecklists(),
+                Builds = store.GetBuilds(),
+                Protocol = store.GetProtocol(),
+                CharacterSpecialties = store.GetAllCharacterSpecialties()
+            });
+        });
+
+        // ==================== ARMORY & SERVERS ====================
+
+        app.MapGet("/api/armory/servers", async (string? region, string? lang, PlayNcArmoryService armory, CancellationToken ct) =>
+            Results.Ok(await armory.GetServersAsync(region, ct, lang)));
+
+        app.MapGet("/api/servers", async (string? region, string? lang, PlayNcArmoryService armory, CancellationToken ct) =>
+            Results.Ok(await armory.GetServersAsync(region, ct, lang)));
+
+        app.MapGet("/api/servers/ping", async (string? region, PlayNcArmoryService armory, CancellationToken ct) =>
+            Results.Ok(await armory.GetLivePingSnapshotAsync(region, ct)));
+
+        app.MapGet("/api/servers/pairings", (string? region, PlayNcArmoryService armory) =>
+            Results.Ok(armory.GetPairingMetadata(region)));
+
+        app.MapPut("/api/servers/pairings", (AbyssServerPairingRequest req, PlayNcArmoryService armory) =>
+        {
+            var serverA = !string.IsNullOrWhiteSpace(req.ServerA) ? req.ServerA : (req.ElyosServer ?? "");
+            var serverB = !string.IsNullOrWhiteSpace(req.ServerB) ? req.ServerB : (req.AsmodianServer ?? "");
+            return Results.Ok(armory.UpdateAbyssPairing(req.Region, serverA, serverB));
+        });
+
+        app.MapDelete("/api/servers/pairings", (string? region, PlayNcArmoryService armory) =>
+            Results.Ok(armory.ResetAbyssPairings(region)));
+
+        app.MapGet("/api/armory/search", async (
+            string? keyword,
+            string? region,
+            string? serverId,
+            bool? live,
+            string? lang,
+            PlayNcArmoryService armory,
+            CancellationToken ct) =>
+        {
+            var res = await armory.SearchAsync(keyword, region, serverId, live, ct, lang);
+            return Results.Ok(res);
+        });
+
+        app.MapGet("/api/armory/character", async (
+            string id,
+            string? region,
+            int? serverId,
+            bool? live,
+            bool? deep,
+            string? lang,
+            PlayNcArmoryService armory,
+            CancellationToken ct) =>
+        {
+            var res = await armory.GetCharacterAsync(id, region, serverId, live, ct, deep ?? true, lang);
+            return Results.Ok(res);
+        });
+
+        app.MapGet("/api/armory/character/deep", async (
+            string id,
+            string? region,
+            int? serverId,
+            bool? live,
+            string? lang,
+            PlayNcArmoryService armory,
+            CancellationToken ct) =>
+        {
+            var res = await armory.GetCharacterAsync(id, region, serverId, live, ct, deep: true, lang);
+            return Results.Ok(res);
+        });
+
+        app.MapGet("/api/armory/character/{*id}", async (
+            string id,
+            string? region,
+            int? serverId,
+            bool? live,
+            bool? deep,
+            string? lang,
+            PlayNcArmoryService armory,
+            CancellationToken ct) =>
+        {
+            var res = await armory.GetCharacterAsync(id, region, serverId, live, ct, deep ?? true, lang);
+            return Results.Ok(res);
+        });
+
+        app.MapGet("/api/armory/specialties", (
+            string? id,
+            string? characterId,
+            string? region,
+            int? serverId,
+            ConfigStore store) =>
+        {
+            var cid = !string.IsNullOrWhiteSpace(characterId) ? characterId : (id ?? "");
+            if (string.IsNullOrWhiteSpace(cid))
+                return Results.BadRequest(new { error = "characterId is required" });
+            var rec = store.GetCharacterSpecialties(region, serverId ?? 0, cid);
+            return Results.Ok(rec);
+        });
+
+        app.MapPut("/api/armory/specialties", (
+            UpdateCharacterSpecialtiesRequest req,
+            ConfigStore store,
+            PlayNcArmoryService armory) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.CharacterId))
+                return Results.BadRequest(new { error = "characterId is required" });
+            var saved = store.UpsertCharacterSpecialties(req);
+            armory.RefreshCachedCharacterSpecialties(req.Region, req.ServerId, req.CharacterId);
+            return Results.Ok(new { ok = true, record = saved });
+        });
+
+        app.MapDelete("/api/armory/specialties", (
+            string? id,
+            string? characterId,
+            string? region,
+            int? serverId,
+            ConfigStore store,
+            PlayNcArmoryService armory) =>
+        {
+            var cid = !string.IsNullOrWhiteSpace(characterId) ? characterId : (id ?? "");
+            if (string.IsNullOrWhiteSpace(cid))
+                return Results.BadRequest(new { error = "characterId is required" });
+            var removed = store.DeleteCharacterSpecialties(region, serverId ?? 0, cid);
+            armory.RefreshCachedCharacterSpecialties(region, serverId ?? 0, cid);
+            return Results.Ok(new { ok = true, removed });
+        });
+
+        app.MapGet("/api/armory/daevanion", async (
+            string id,
+            string? region,
+            int? serverId,
+            int? boardId,
+            string? lang,
+            PlayNcArmoryService armory,
+            CancellationToken ct) =>
+        {
+            var board = await armory.GetDaevanionBoardAsync(id, region, serverId, boardId ?? 11, ct, lang);
+            return Results.Ok(board);
+        });
+
+        async Task<IResult> EvaluateSoulResonanceAsync(
+            string? id,
+            string? region,
+            int? serverId,
+            string? mode,
+            string? lang,
+            PlayNcArmoryService armory,
+            CharacterSyncService me,
+            SoulResonanceService resonance,
+            CancellationToken ct)
+        {
+            CharacterDetailDto? profile = null;
+            if (!string.IsNullOrWhiteSpace(id))
+            {
+                var res = await armory.GetCharacterAsync(id, region, serverId, true, ct, deep: true, lang: lang);
+                profile = res.Character;
+            }
+            else
+            {
+                profile = me.GetCurrent().Profile;
+            }
+
+            if (profile is null)
+                return Results.NotFound(new { error = "Character not found" });
+
+            var report = resonance.Evaluate(profile, string.IsNullOrWhiteSpace(mode) ? "pve" : mode, lang);
+            return Results.Ok(report);
+        }
+
+        app.MapGet("/api/armory/resonance", EvaluateSoulResonanceAsync);
+        app.MapGet("/api/soul-resonance", EvaluateSoulResonanceAsync);
+
+        app.MapGet("/api/armory/pinned", (PlayNcArmoryService armory) =>
+            Results.Ok(armory.GetPinned()));
+
+        app.MapPost("/api/armory/pinned", (CharacterSummaryDto character, PlayNcArmoryService armory) =>
+            Results.Ok(armory.PinCharacter(character)));
+
+        app.MapDelete("/api/armory/pinned/{id}", (string id, PlayNcArmoryService armory) =>
+            Results.Ok(armory.UnpinCharacter(id)));
+
+        // ==================== LEGION DATABASE & ROSTER ====================
+
+        app.MapGet("/api/armory/legion", async (
+            string? name,
+            string? legionName,
+            int? serverId,
+            string? region,
+            LegionService legion,
+            CancellationToken ct) =>
+        {
+            var effectiveName = !string.IsNullOrWhiteSpace(name) ? name : (legionName ?? "");
+            if (string.IsNullOrWhiteSpace(effectiveName))
+                return Results.BadRequest(new { error = "Legion name is required." });
+
+            var roster = await legion.GetLegionAsync(effectiveName, serverId ?? 0, region, ct);
+            return Results.Ok(roster);
+        });
+
+        app.MapPost("/api/armory/legion/member", async (
+            AddLegionMemberRequest req,
+            LegionService legion,
+            CancellationToken ct) =>
+        {
+            var result = await legion.AddMemberAsync(req, ct);
+            return Results.Ok(result);
+        });
+
+        app.MapPost("/api/armory/legion/batch", async (
+            BatchImportLegionRequest req,
+            LegionService legion,
+            CancellationToken ct) =>
+        {
+            var result = await legion.BatchImportMembersAsync(req, ct);
+            return Results.Ok(result);
+        });
+
+        app.MapPost("/api/armory/legion/discover", async (
+            string? name,
+            string? legionName,
+            int? serverId,
+            string? region,
+            string? faction,
+            bool? deepScan,
+            HttpRequest req,
+            LegionService legion,
+            CancellationToken ct) =>
+        {
+            var effName = !string.IsNullOrWhiteSpace(name) ? name : (legionName ?? "");
+            var effServerId = serverId ?? 0;
+            var effRegion = region ?? "";
+            var effFaction = faction;
+            var effDeepScan = deepScan ?? true;
+
+            if (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding"))
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        if (string.IsNullOrWhiteSpace(effName))
+                        {
+                            if (TryGetString(doc.RootElement, "legionName", out var bLeg) && !string.IsNullOrWhiteSpace(bLeg))
+                                effName = bLeg;
+                            else if (TryGetString(doc.RootElement, "name", out var bName) && !string.IsNullOrWhiteSpace(bName))
+                                effName = bName;
+                        }
+                        if (effServerId <= 0 && TryGetInt(doc.RootElement, "serverId", out var bSrv) && bSrv > 0)
+                            effServerId = bSrv;
+                        if (string.IsNullOrWhiteSpace(effRegion) && TryGetString(doc.RootElement, "region", out var bReg) && !string.IsNullOrWhiteSpace(bReg))
+                            effRegion = bReg;
+                        if (string.IsNullOrWhiteSpace(effFaction) && TryGetString(doc.RootElement, "faction", out var bFac) && !string.IsNullOrWhiteSpace(bFac))
+                            effFaction = bFac;
+                        if (deepScan is null && TryGetBool(doc.RootElement, "deepScan", out var bDeep))
+                            effDeepScan = bDeep;
+                    }
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrWhiteSpace(effName))
+                return Results.BadRequest(new { error = "Legion name is required." });
+
+            var status = legion.StartDiscovery(new DiscoverLegionRequest
+            {
+                LegionName = effName.Trim(),
+                ServerId = effServerId,
+                Region = effRegion,
+                Faction = effFaction,
+                DeepScan = effDeepScan
+            });
+            return Results.Ok(status);
+        });
+
+        app.MapGet("/api/armory/legion/discover/status", (
+            string? name,
+            string? legionName,
+            int? serverId,
+            string? region,
+            LegionService legion) =>
+        {
+            var effectiveName = !string.IsNullOrWhiteSpace(name) ? name : (legionName ?? "");
+            if (string.IsNullOrWhiteSpace(effectiveName))
+                return Results.BadRequest(new { error = "Legion name is required." });
+
+            var status = legion.GetDiscoveryStatus(effectiveName, serverId ?? 0, region);
+            return Results.Ok(status);
+        });
+
+        app.MapPost("/api/armory/legion/discover/stop", async (
+            string? name,
+            string? legionName,
+            int? serverId,
+            string? region,
+            HttpRequest req,
+            LegionService legion,
+            CancellationToken ct) =>
+        {
+            var effName = !string.IsNullOrWhiteSpace(name) ? name : (legionName ?? "");
+            var effServerId = serverId ?? 0;
+            var effRegion = region;
+
+            if (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding"))
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        if (string.IsNullOrWhiteSpace(effName))
+                        {
+                            if (TryGetString(doc.RootElement, "legionName", out var bLeg) && !string.IsNullOrWhiteSpace(bLeg))
+                                effName = bLeg;
+                            else if (TryGetString(doc.RootElement, "name", out var bName) && !string.IsNullOrWhiteSpace(bName))
+                                effName = bName;
+                        }
+                        if (effServerId <= 0 && TryGetInt(doc.RootElement, "serverId", out var bSrv) && bSrv > 0)
+                            effServerId = bSrv;
+                        if (string.IsNullOrWhiteSpace(effRegion) && TryGetString(doc.RootElement, "region", out var bReg) && !string.IsNullOrWhiteSpace(bReg))
+                            effRegion = bReg;
+                    }
+                }
+                catch { }
+            }
+
+            var status = legion.StopDiscovery(effName, effServerId, effRegion);
+            return Results.Ok(status);
+        });
+
+        app.MapPost("/api/armory/legion/refresh", async (
+            string? name,
+            string? legionName,
+            int? serverId,
+            string? region,
+            string? faction,
+            bool? deepScan,
+            bool? asyncMode,
+            HttpRequest req,
+            LegionService legion,
+            CancellationToken ct) =>
+        {
+            var effName = !string.IsNullOrWhiteSpace(name) ? name : (legionName ?? "");
+            var effServerId = serverId ?? 0;
+            var effRegion = region;
+            var effFaction = faction;
+            var effDeepScan = deepScan ?? true;
+            var effAsync = asyncMode ?? string.Equals(req.Query["async"].ToString(), "true", StringComparison.OrdinalIgnoreCase);
+
+            if (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding"))
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        if (string.IsNullOrWhiteSpace(effName))
+                        {
+                            if (TryGetString(doc.RootElement, "legionName", out var bLeg) && !string.IsNullOrWhiteSpace(bLeg))
+                                effName = bLeg;
+                            else if (TryGetString(doc.RootElement, "name", out var bName) && !string.IsNullOrWhiteSpace(bName))
+                                effName = bName;
+                        }
+                        if (effServerId <= 0 && TryGetInt(doc.RootElement, "serverId", out var bSrv) && bSrv > 0)
+                            effServerId = bSrv;
+                        if (string.IsNullOrWhiteSpace(effRegion) && TryGetString(doc.RootElement, "region", out var bReg) && !string.IsNullOrWhiteSpace(bReg))
+                            effRegion = bReg;
+                        if (string.IsNullOrWhiteSpace(effFaction) && TryGetString(doc.RootElement, "faction", out var bFac) && !string.IsNullOrWhiteSpace(bFac))
+                            effFaction = bFac;
+                        if (deepScan is null && TryGetBool(doc.RootElement, "deepScan", out var bDeep))
+                            effDeepScan = bDeep;
+                        if (!effAsync && TryGetBool(doc.RootElement, "async", out var bAsync) && bAsync)
+                            effAsync = true;
+                    }
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrWhiteSpace(effName))
+                return Results.BadRequest(new { error = "Legion name is required." });
+
+            if (effAsync)
+            {
+                var status = legion.StartDiscovery(new DiscoverLegionRequest
+                {
+                    LegionName = effName.Trim(),
+                    ServerId = effServerId,
+                    Region = effRegion ?? "",
+                    Faction = effFaction,
+                    DeepScan = effDeepScan
+                });
+                return Results.Ok(status);
+            }
+
+            var refreshed = await legion.RefreshLegionAsync(effName, effServerId, effRegion, ct);
+            return Results.Ok(refreshed);
+        });
+
+        // ==================== NEURAL VOICE TTS ====================
+
+        app.MapGet("/api/voice/voices", (VoiceTtsService tts) =>
+            Results.Ok(tts.GetAvailableVoices()));
+
+        app.MapGet("/api/voice/speak", async (
+            string? text,
+            string? lang,
+            string? voice,
+            VoiceTtsService tts,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return Results.NoContent();
+
+            var audioBytes = await tts.SynthesizeAsync(text, lang, voice, ct);
+            if (audioBytes is null || audioBytes.Length == 0)
+                return Results.NoContent();
+
+            return Results.File(audioBytes, "audio/mpeg");
+        });
+
+        // ==================== PRE-BUILDER & META GUIDES ====================
+
+        app.MapGet("/api/prebuilder/meta", (string? className, string? mode, int? level, string? lang, SoulResonanceService resonance) =>
+            Results.Ok(resonance.GetClassMetaGuide(
+                string.IsNullOrWhiteSpace(className) ? "Gladiator" : className,
+                string.IsNullOrWhiteSpace(mode) ? "pve" : mode,
+                level ?? 45,
+                lang)));
+
+        app.MapGet("/api/prebuilder/drafts", (ConfigStore store) =>
+            Results.Ok(store.GetPreBuilderDrafts()));
+
+        app.MapPost("/api/prebuilder/drafts", (PreBuilderDraftDto draft, ConfigStore store) =>
+        {
+            draft.Id = string.IsNullOrWhiteSpace(draft.Id)
+                ? "drf-" + Guid.NewGuid().ToString("N")[..8]
+                : draft.Id.Trim();
+            draft.Name = string.IsNullOrWhiteSpace(draft.Name) ? $"{draft.ClassName} Pre-Build" : draft.Name.Trim();
+            draft.SkillLevels ??= new();
+            draft.DaevanionSelectedNodes ??= new();
+            draft.ArcanaSlots ??= new();
+            draft.UpdatedAtUtc = DateTime.UtcNow.ToString("O");
+
+            store.Update("prebuilder-drafts.json", () => new List<PreBuilderDraftDto>(), list =>
+            {
+                var idx = list.FindIndex(d => string.Equals(d.Id, draft.Id, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0) list[idx] = draft;
+                else list.Insert(0, draft);
+                return list;
+            });
+
+            return Results.Ok(draft);
+        });
+
+        app.MapDelete("/api/prebuilder/drafts/{id}", (string id, ConfigStore store) =>
+        {
+            bool deleted = false;
+            store.Update("prebuilder-drafts.json", () => new List<PreBuilderDraftDto>(), list =>
+            {
+                deleted = list.RemoveAll(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase)) > 0;
+                return list;
+            });
+            return Results.Ok(new { ok = deleted, id });
+        });
+
+        // ==================== COMBAT / DPS / NPCAP / SSE ====================
+
+        app.MapGet("/api/combat/devices", (CombatEngineService combat) =>
+            Results.Ok(combat.GetDevices()));
+
+        app.MapGet("/api/combat/state", (CombatEngineService combat) =>
+            Results.Ok(EnrichCombatSnapshot(combat.GetSnapshot(), combat)));
+
+        app.MapGet("/api/combat/snapshot", (CombatEngineService combat) =>
+            Results.Ok(EnrichCombatSnapshot(combat.GetSnapshot(), combat)));
+
+        app.MapGet("/api/combat/telemetry", (CombatEngineService combat) =>
+            Results.Ok(combat.GetLiveTelemetrySnapshot()));
+
+        app.MapGet("/api/combat/stream", async (
+            HttpContext ctx,
+            CombatEngineService combat,
+            ConfigStore store,
+            CharacterSyncService me,
+            PvpTrackerService pvp,
+            TimerChecklistService timers,
+            CancellationToken ct) =>
+        {
+            ctx.Response.Headers.ContentType = "text/event-stream; charset=utf-8";
+            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers.Connection = "keep-alive";
+            ctx.Response.Headers["X-Accel-Buffering"] = "no";
+
+            var outChannel = Channel.CreateBounded<(string EventName, string Json)>(new BoundedChannelOptions(64)
+            {
+                FullMode = BoundedChannelFullMode.DropOldest,
+                SingleReader = true,
+                SingleWriter = false
+            });
+
+            void TryPushPvpState()
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(pvp.GetStateResponse(), sseJsonOptions);
+                    outChannel.Writer.TryWrite(("pvp", json));
+                }
+                catch { }
+            }
+
+            void TryPushTelemetry()
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(combat.GetLiveTelemetrySnapshot(), sseJsonOptions);
+                    outChannel.Writer.TryWrite(("telemetry", json));
+                }
+                catch { }
+            }
+
+            string? lastPushedSettingsJson = null;
+            void OnSettingsChanged(UserSettings updated)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(updated, sseJsonOptions);
+                    var prevJson = Interlocked.Exchange(ref lastPushedSettingsJson, json);
+                    if (string.Equals(prevJson, json, StringComparison.Ordinal))
+                        return;
+                    outChannel.Writer.TryWrite(("settings", json));
+                }
+                catch { }
+            }
+
+            void OnCharacterUpdated(DetectedCharacterDto updated)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(updated, sseJsonOptions);
+                    outChannel.Writer.TryWrite(("my-character", json));
+                }
+                catch { }
+            }
+
+            void OnAbyssLootRecorded(AbyssLootItemDto loot)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(loot, sseJsonOptions);
+                    outChannel.Writer.TryWrite(("abyss-loot", json));
+                }
+                catch { }
+                TryPushPvpState();
+                TryPushTelemetry();
+            }
+
+            void OnAbyssSessionChanged(AbyssSessionDetailDto _, string __) => TryPushPvpState();
+            void OnArenaMatchRecorded(ArenaSolitudeMatchDto _) => TryPushPvpState();
+            void OnActiveArenaMatchChanged(ActiveArenaMatchDto? _) => TryPushPvpState();
+            void OnAbyssMatchupObserved(Aion2AbyssMatchupEvent _) => TryPushPvpState();
+            void OnAbyssArtifactsUpdated(Aion2AbyssZoneEvent _) => TryPushPvpState();
+            void OnBossKillSynced(TimerEventItem synced)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(synced, sseJsonOptions);
+                    outChannel.Writer.TryWrite(("boss-killed", json));
+                }
+                catch { }
+            }
+
+            var shopSvc = ctx.RequestServices.GetRequiredService<ShopTrackerService>();
+            void OnShopTrackerUpdated(ShopTrackerResponseDto updatedShop)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(updatedShop, sseJsonOptions);
+                    outChannel.Writer.TryWrite(("shop-tracker", json));
+                }
+                catch { }
+            }
+
+            store.SettingsChanged += OnSettingsChanged;
+            me.CharacterUpdated += OnCharacterUpdated;
+            pvp.AbyssLootRecorded += OnAbyssLootRecorded;
+            pvp.AbyssSessionChanged += OnAbyssSessionChanged;
+            pvp.ArenaMatchRecorded += OnArenaMatchRecorded;
+            pvp.ActiveArenaMatchChanged += OnActiveArenaMatchChanged;
+            combat.AbyssMatchupObserved += OnAbyssMatchupObserved;
+            combat.AbyssArtifactsUpdated += OnAbyssArtifactsUpdated;
+            timers.BossKillSynced += OnBossKillSynced;
+            shopSvc.ShopTrackerUpdated += OnShopTrackerUpdated;
+
+            // Emit initial telemetry & PvP state immediately on connect
+            TryPushTelemetry();
+            TryPushPvpState();
+
+            using var pumpCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            long lastTelemetryPushMs = 0;
+
+            var snapshotPump = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var snap in combat.SubscribeAsync(pumpCts.Token))
+                    {
+                        var json = JsonSerializer.Serialize(EnrichCombatSnapshot(snap, combat), sseJsonOptions);
+                        outChannel.Writer.TryWrite(("snapshot", json));
+
+                        long nowMs = Environment.TickCount64;
+                        if (nowMs - Interlocked.Read(ref lastTelemetryPushMs) >= 250)
+                        {
+                            Interlocked.Exchange(ref lastTelemetryPushMs, nowMs);
+                            TryPushTelemetry();
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Normal disconnect
+                }
+                finally
+                {
+                    outChannel.Writer.TryComplete();
+                }
+            }, CancellationToken.None);
+
+            // Periodic background telemetry & PvP refresh ticker for idle/buff/cooldown countdowns
+            var periodicPump = Task.Run(async () =>
+            {
+                int tick = 0;
+                try
+                {
+                    while (!pumpCts.Token.IsCancellationRequested)
+                    {
+                        await Task.Delay(1200, pumpCts.Token);
+                        tick++;
+
+                        long nowMs = Environment.TickCount64;
+                        if (nowMs - Interlocked.Read(ref lastTelemetryPushMs) >= 1000)
+                        {
+                            Interlocked.Exchange(ref lastTelemetryPushMs, nowMs);
+                            TryPushTelemetry();
+                        }
+
+                        if (tick % 4 == 0)
+                        {
+                            TryPushPvpState();
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Normal disconnect
+                }
+            }, CancellationToken.None);
+
+            Task<bool>? waitReadTask = null;
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    waitReadTask ??= outChannel.Reader.WaitToReadAsync(ct).AsTask();
+                    using var keepaliveCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var keepaliveTask = Task.Delay(TimeSpan.FromSeconds(15), keepaliveCts.Token);
+                    var completed = await Task.WhenAny(waitReadTask, keepaliveTask);
+
+                    if (completed == waitReadTask)
+                    {
+                        keepaliveCts.Cancel();
+                        var canRead = await waitReadTask;
+                        waitReadTask = null;
+                        if (!canRead)
+                            break;
+
+                        while (outChannel.Reader.TryRead(out var msg))
+                        {
+                            await ctx.Response.WriteAsync($"event: {msg.EventName}\ndata: {msg.Json}\n\n", ct);
+                        }
+                        await ctx.Response.Body.FlushAsync(ct);
+                    }
+                    else
+                    {
+                        await ctx.Response.WriteAsync(": keepalive\n\n", ct);
+                        await ctx.Response.Body.FlushAsync(ct);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Client disconnected cleanly
+            }
+            catch (IOException)
+            {
+                // Abrupt socket reset by SSE client
+            }
+            catch (ObjectDisposedException)
+            {
+                // Response stream already disposed on disconnect
+            }
+            finally
+            {
+                store.SettingsChanged -= OnSettingsChanged;
+                me.CharacterUpdated -= OnCharacterUpdated;
+                pvp.AbyssLootRecorded -= OnAbyssLootRecorded;
+                pvp.AbyssSessionChanged -= OnAbyssSessionChanged;
+                pvp.ArenaMatchRecorded -= OnArenaMatchRecorded;
+                pvp.ActiveArenaMatchChanged -= OnActiveArenaMatchChanged;
+                combat.AbyssMatchupObserved -= OnAbyssMatchupObserved;
+                combat.AbyssArtifactsUpdated -= OnAbyssArtifactsUpdated;
+                timers.BossKillSynced -= OnBossKillSynced;
+                shopSvc.ShopTrackerUpdated -= OnShopTrackerUpdated;
+                try { pumpCts.Cancel(); } catch { }
+                outChannel.Writer.TryComplete();
+                try { await snapshotPump; } catch { }
+                try { await periodicPump; } catch { }
+            }
+        });
+
+        app.MapPost("/api/combat/simulator/start", async (HttpRequest req, CombatEngineService combat) =>
+        {
+            StartSimRequest? body = null;
+            if (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding"))
+            {
+                try
+                {
+                    body = await JsonSerializer.DeserializeAsync<StartSimRequest>(req.Body, ConfigStore.JsonOptions);
+                }
+                catch
+                {
+                    // Ignore malformed/empty body and start default encounter
+                }
+            }
+            return Results.Ok(combat.StartSimulator(body?.Encounter));
+        });
+
+        app.MapPost("/api/combat/simulator/stop", (CombatEngineService combat) =>
+            Results.Ok(combat.StopSimulator()));
+
+        app.MapPost("/api/combat/capture/start", (StartCaptureRequest req, CombatEngineService combat) =>
+        {
+            var (started, error, snapshot) = combat.StartCapture(req.DeviceName, req.Filter);
+            return started
+                ? Results.Ok(snapshot)
+                : Results.BadRequest(new { error, snapshot });
+        });
+
+        app.MapPost("/api/combat/capture/stop", (CombatEngineService combat) =>
+            Results.Ok(combat.StopCapture()));
+
+        app.MapPost("/api/combat/reset", (CombatEngineService combat) =>
+            Results.Ok(combat.Reset()));
+
+        app.MapGet("/api/combat/history", (CombatEngineService combat) =>
+            Results.Ok(combat.GetHistory()));
+
+        app.MapDelete("/api/combat/history/{id}", (string id, CombatEngineService combat) =>
+        {
+            var deleted = combat.DeleteHistory(id);
+            return Results.Ok(new { ok = deleted, id });
+        });
+
+        app.MapGet("/api/combat/protocol", (ConfigStore store) =>
+            Results.Ok(store.GetProtocol()));
+
+        app.MapPut("/api/combat/protocol", (ProtocolConfig protocol, ConfigStore store) =>
+            Results.Ok(store.SaveProtocol(protocol)));
+
+        // ==================== COMMUNITY META & LOG IMPORT ====================
+
+        app.MapGet("/api/community/meta", (string? boss, CommunityStatsService community) =>
+            Results.Ok(community.GetMetaReport(boss)));
+
+        app.MapPost("/api/community/logs/import", async (HttpRequest req, CommunityStatsService community, ConfigStore store) =>
+        {
+            var isEn = (store.GetSettings().Language ?? "de").Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+            List<EncounterSummaryDto>? logs = null;
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(req.Body);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    logs = doc.RootElement.Deserialize<List<EncounterSummaryDto>>(ConfigStore.JsonOptions);
+                }
+                else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    if (doc.RootElement.TryGetProperty("logs", out var logsEl) && logsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        logs = logsEl.Deserialize<List<EncounterSummaryDto>>(ConfigStore.JsonOptions);
+                    }
+                    else
+                    {
+                        var single = doc.RootElement.Deserialize<EncounterSummaryDto>(ConfigStore.JsonOptions);
+                        if (single is not null)
+                            logs = new List<EncounterSummaryDto> { single };
+                    }
+                }
+            }
+            catch
+            {
+                return Results.BadRequest(new
+                {
+                    ok = false,
+                    error = isEn
+                        ? "Invalid JSON format for combat log import."
+                        : "Ungültiges JSON-Format für Combat-Log-Import."
+                });
+            }
+
+            return Results.Ok(community.ImportLogs(logs));
+        });
+
+        // ==================== PVP (ABYSS SESSIONS & ARENA OF SOLITUDE) ====================
+
+        app.MapGet("/api/pvp", (PvpTrackerService pvp) =>
+            Results.Ok(pvp.GetStateResponse()));
+
+        app.MapGet("/api/pvp/state", (PvpTrackerService pvp) =>
+            Results.Ok(pvp.GetStateResponse()));
+
+        app.MapPost("/api/pvp/abyss/start", async (HttpRequest req, PvpTrackerService pvp) =>
+        {
+            StartAbyssSessionRequest? body = null;
+            if (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding"))
+            {
+                try
+                {
+                    body = await JsonSerializer.DeserializeAsync<StartAbyssSessionRequest>(req.Body, ConfigStore.JsonOptions);
+                }
+                catch { }
+            }
+            return Results.Ok(pvp.StartAbyssSession(body?.Zone, body?.CharacterName));
+        });
+
+        app.MapPost("/api/pvp/abyss/stop", (PvpTrackerService pvp) =>
+            Results.Ok(pvp.StopAbyssSession()));
+
+        app.MapPost("/api/pvp/abyss/event", (AbyssEventRequest req, PvpTrackerService pvp) =>
+            Results.Ok(pvp.RecordAbyssEvent(req)));
+
+        app.MapPost("/api/pvp/arena", (ArenaSolitudeMatchDto match, PvpTrackerService pvp) =>
+            Results.Ok(pvp.AddArenaMatch(match)));
+
+        app.MapDelete("/api/pvp/arena/{id}", (string id, PvpTrackerService pvp) =>
+            Results.Ok(pvp.DeleteArenaMatch(id)));
+
+        app.MapGet("/api/pvp/abyss-loot", (string? sessionId, PvpTrackerService pvp) =>
+            Results.Ok(pvp.GetAbyssLootSummary(sessionId)));
+
+        app.MapPost("/api/pvp/abyss-loot", (AddAbyssLootRequest req, PvpTrackerService pvp) =>
+            Results.Ok(pvp.AddAbyssLoot(req)));
+
+        app.MapDelete("/api/pvp/abyss-loot/{id}", (string id, PvpTrackerService pvp) =>
+            Results.Ok(pvp.DeleteAbyssLoot(id)));
+
+        // ==================== DATABASE (18+ CATEGORIES), LIVE ITEM DICT & LIVE WIKI ====================
+
+        app.MapGet("/api/database/categories", (DatabaseCatalogService db) =>
+            Results.Ok(db.GetCategories()));
+
+        app.MapGet("/api/database/live-items", async (string? q, int? page, int? size, DatabaseCatalogService db, CancellationToken ct) =>
+            Results.Ok(await db.SearchLiveItemsAsync(q, page ?? 1, size ?? 30, ct)));
+
+        app.MapGet("/api/database/{category}", (string category, string? q, int? limit, string? lang, DatabaseCatalogService db) =>
+            Results.Ok(db.GetEntries(category, q, limit ?? 80, lang)));
+
+        app.MapGet("/api/wiki", (string? q, string? lang, DatabaseCatalogService db) =>
+            Results.Ok(db.GetWikiArticles(q, lang)));
+
+        app.MapGet("/api/wiki/search", async (string? q, int? limit, DatabaseCatalogService db, CancellationToken ct) =>
+            Results.Ok(await db.SearchWikiAsync(q, limit ?? 25, ct)));
+
+        app.MapGet("/api/wiki/page", async (string? title, DatabaseCatalogService db, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(title))
+                return Results.BadRequest(new { error = "Wiki page title is required." });
+
+            var page = await db.GetWikiPageAsync(title, ct);
+            return page is null
+                ? Results.NotFound(new { error = "Wiki page not found", title })
+                : Results.Ok(page);
+        });
+
+        // ==================== INVENTORY & SHOP / BLACK MARKET ADVISOR ====================
+
+        app.MapGet("/api/inventory", (string? lang, InventoryShopService inv) =>
+            Results.Ok(inv.GetStateResponse(lang)));
+
+        app.MapGet("/api/inventory/items", (string? lang, InventoryShopService inv) =>
+            Results.Ok(inv.GetInventoryOnlyResponse(lang)));
+
+        app.MapGet("/api/blackmarket", (string? lang, InventoryShopService inv) =>
+            Results.Ok(inv.GetBlackMarketOnlyResponse(lang)));
+
+        app.MapPost("/api/inventory/item", (string? lang, InventoryItemDto item, InventoryShopService inv) =>
+            Results.Ok(inv.AddOrUpdateItem(item, lang)));
+
+        app.MapDelete("/api/inventory/item/{id}", (string id, string? lang, InventoryShopService inv) =>
+            Results.Ok(inv.DeleteItem(id, lang)));
+
+        app.MapPost("/api/inventory/toggle-owned", (string? lang, ToggleShopOwnedRequest req, InventoryShopService inv) =>
+            Results.Ok(inv.ToggleOwned(req.Kind, req.ItemId, lang)));
+
+        // ==================== IN-GAME SHOP, ODYLE ENERGY & LIMIT TRACKER ====================
+
+        app.MapGet("/api/shop-tracker", (string? characterId, string? lang, ShopTrackerService shop) =>
+            Results.Ok(shop.GetSnapshot(characterId, lang)));
+
+        app.MapPost("/api/shop-tracker/update", (string? lang, ShopTrackerUpdateRequest req, ShopTrackerService shop) =>
+            Results.Ok(shop.UpdateItem(req, !string.IsNullOrWhiteSpace(lang) ? lang : req?.Lang)));
+
+        app.MapPost("/api/shop-tracker/reset", async (string? characterId, string? cadence, string? lang, HttpRequest req, ShopTrackerService shop, CancellationToken ct) =>
+        {
+            var body = new ShopTrackerResetRequest
+            {
+                CharacterId = characterId,
+                Cadence = cadence,
+                Lang = lang
+            };
+
+            if (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding"))
+            {
+                try
+                {
+                    var parsed = await JsonSerializer.DeserializeAsync<ShopTrackerResetRequest>(req.Body, ConfigStore.JsonOptions, ct);
+                    if (parsed is not null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(parsed.CharacterId)) body.CharacterId = parsed.CharacterId;
+                        if (!string.IsNullOrWhiteSpace(parsed.Cadence)) body.Cadence = parsed.Cadence;
+                        if (string.IsNullOrWhiteSpace(body.Lang) && !string.IsNullOrWhiteSpace(parsed.Lang)) body.Lang = parsed.Lang;
+                    }
+                }
+                catch { }
+            }
+
+            return Results.Ok(shop.ResetProgress(body, body.Lang));
+        });
+
+        app.MapPost("/api/shop-tracker/custom", (string? lang, ShopTrackerCustomItemRequest req, ShopTrackerService shop) =>
+            Results.Ok(shop.UpsertOrDeleteCustomItem(req, !string.IsNullOrWhiteSpace(lang) ? lang : req?.Lang)));
+
+        // ==================== TIMERS ====================
+
+        app.MapGet("/api/timers", async (
+            string? lang,
+            string? region,
+            int? serverId,
+            TimerChecklistService svc,
+            CharacterSyncService me,
+            ConfigStore store,
+            CancellationToken ct) =>
+        {
+            var active = me.GetCurrent();
+            var effServerId = serverId is > 0 ? serverId.Value : active.ServerId;
+            var effRegion = !string.IsNullOrWhiteSpace(region)
+                ? region
+                : (!string.IsNullOrWhiteSpace(active.Region) ? active.Region : store.GetSettings().DefaultRegion);
+            var effServerName = effServerId > 0
+                ? (effServerId == active.ServerId && !string.IsNullOrWhiteSpace(active.ServerName)
+                    ? active.ServerName
+                    : PlayNcArmoryService.NormalizeServerName(Aion2CatalogService.ResolveServerName(effServerId)))
+                : active.ServerName;
+
+            return Results.Ok(await svc.GetTimersForServerAsync(lang, effRegion, effServerId, effServerName, ct));
+        });
+
+        app.MapPost("/api/timers/sync-live", async (
+            string? region,
+            HttpRequest req,
+            LiveBossTimerService liveTimers,
+            CharacterSyncService me,
+            ConfigStore store,
+            CancellationToken ct) =>
+        {
+            var effRegion = region;
+            if (string.IsNullOrWhiteSpace(effRegion) &&
+                (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding")))
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        TryGetString(doc.RootElement, "region", out var bodyRegion) &&
+                        !string.IsNullOrWhiteSpace(bodyRegion))
+                    {
+                        effRegion = bodyRegion;
+                    }
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrWhiteSpace(effRegion))
+            {
+                var active = me.GetCurrent();
+                effRegion = !string.IsNullOrWhiteSpace(active.Region)
+                    ? active.Region
+                    : store.GetSettings().DefaultRegion;
+            }
+
+            return Results.Ok(await liveTimers.ForceRefreshAsync(effRegion, ct));
+        });
+
+        app.MapPost("/api/timers", (TimerEventItem item, TimerChecklistService svc) =>
+            Results.Ok(svc.CreateTimer(item)));
+
+        app.MapPut("/api/timers/{id}", (string id, TimerEventItem item, TimerChecklistService svc) =>
+        {
+            var updated = svc.UpdateTimer(id, item);
+            return updated is null ? Results.NotFound(new { error = "Timer not found" }) : Results.Ok(updated);
+        });
+
+        app.MapDelete("/api/timers/{id}", (string id, TimerChecklistService svc) =>
+        {
+            var deleted = svc.DeleteTimer(id);
+            return Results.Ok(new { ok = deleted, id });
+        });
+
+        // ==================== CHECKLISTS ====================
+
+        app.MapGet("/api/checklists", (string? lang, TimerChecklistService svc) =>
+            Results.Ok(svc.GetChecklists(lang)));
+
+        app.MapPost("/api/checklists/characters", (ChecklistCharacter character, TimerChecklistService svc) =>
+            Results.Ok(svc.AddCharacter(character)));
+
+        app.MapDelete("/api/checklists/characters/{charId}", (string charId, TimerChecklistService svc) =>
+            Results.Ok(svc.DeleteCharacter(charId)));
+
+        app.MapPost("/api/checklists/tasks", (ChecklistTask task, TimerChecklistService svc) =>
+            Results.Ok(svc.AddTask(task)));
+
+        app.MapPut("/api/checklists/tasks/{taskId}", (string taskId, ChecklistTask task, TimerChecklistService svc) =>
+        {
+            var updated = svc.UpdateTask(taskId, task);
+            return updated is null ? Results.NotFound(new { error = "Task not found" }) : Results.Ok(updated);
+        });
+
+        app.MapDelete("/api/checklists/tasks/{taskId}", (string taskId, TimerChecklistService svc) =>
+            Results.Ok(svc.DeleteTask(taskId)));
+
+        app.MapPost("/api/checklists/toggle", (ToggleChecklistRequest req, TimerChecklistService svc) =>
+            Results.Ok(svc.ToggleProgress(req)));
+
+        app.MapPost("/api/checklists/reset", async (string? cadence, HttpRequest req, TimerChecklistService svc) =>
+        {
+            var effectiveCadence = cadence;
+            if (string.IsNullOrWhiteSpace(effectiveCadence) &&
+                (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding")))
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(req.Body);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        TryGetString(doc.RootElement, "cadence", out var bodyCadence))
+                    {
+                        effectiveCadence = bodyCadence;
+                    }
+                }
+                catch { }
+            }
+            return Results.Ok(svc.ResetProgress(effectiveCadence));
+        });
+
+        // ==================== BUILDS ====================
+
+        app.MapGet("/api/builds", (ConfigStore store) =>
+            Results.Ok(store.GetBuilds()));
+
+        app.MapPost("/api/builds", (BuildPlan plan, ConfigStore store) =>
+        {
+            if (string.IsNullOrWhiteSpace(plan.Id))
+                plan.Id = "bld-" + Guid.NewGuid().ToString("N")[..8];
+            plan.CoreSkills ??= new();
+            plan.Stigmas ??= new();
+            plan.GearWishlist ??= new();
+            plan.UpdatedAtUtc = DateTime.UtcNow.ToString("O");
+
+            store.Update("builds.json", ConfigStore.CreateDefaultBuilds, list =>
+            {
+                list.Insert(0, plan);
+                return list;
+            });
+            return Results.Ok(plan);
+        });
+
+        app.MapPut("/api/builds/{id}", (string id, BuildPlan plan, ConfigStore store) =>
+        {
+            BuildPlan? saved = null;
+            store.Update("builds.json", ConfigStore.CreateDefaultBuilds, list =>
+            {
+                var idx = list.FindIndex(b => string.Equals(b.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                {
+                    plan.Id = list[idx].Id;
+                    plan.CoreSkills ??= new();
+                    plan.Stigmas ??= new();
+                    plan.GearWishlist ??= new();
+                    plan.UpdatedAtUtc = DateTime.UtcNow.ToString("O");
+                    list[idx] = plan;
+                    saved = plan;
+                }
+                return list;
+            });
+
+            return saved is null ? Results.NotFound(new { error = "Build not found" }) : Results.Ok(saved);
+        });
+
+        app.MapDelete("/api/builds/{id}", (string id, ConfigStore store) =>
+        {
+            var deleted = false;
+            store.Update("builds.json", ConfigStore.CreateDefaultBuilds, list =>
+            {
+                deleted = list.RemoveAll(b => string.Equals(b.Id, id, StringComparison.OrdinalIgnoreCase)) > 0;
+                return list;
+            });
+            return Results.Ok(new { ok = deleted, id });
+        });
+
+        // ==================== GAME DATA & DATAMINE IMPORTER ====================
+
+        app.MapGet("/api/gamedata/stats", (GameDataService svc) =>
+            Results.Ok(svc.GetStats()));
+
+        app.MapGet("/api/gamedata", (string? q, string? category, GameDataService svc) =>
+            Results.Ok(svc.Query(q, category)));
+
+        app.MapPost("/api/gamedata/import", (GameDataImportRequest req, GameDataService svc) =>
+            Results.Ok(svc.Import(req)));
+
+        // ==================== NATIVE OVERLAY CONTROL (SINGLE IN-GAME HUD) ====================
+
+        app.MapPost("/api/overlay/launch", (ConfigStore store) =>
+        {
+            var isEn = (store.GetSettings().Language ?? "de").Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+            var handler = DesktopOverlayCommandHandler;
+            if (handler is not null)
+            {
+                handler.Invoke("launch");
+                return Results.Ok(new
+                {
+                    started = true,
+                    alreadyRunning = true,
+                    inProcess = true,
+                    pid = Environment.ProcessId,
+                    path = Environment.ProcessPath,
+                    message = isEn
+                        ? "In-Game HUD Overlay active (Alt+E for Edit Mode)."
+                        : "In-Game HUD Overlay aktiv (Alt+E für Edit-Modus)."
+                });
+            }
+
+            // Never spawn an extra external Aion2Companion.Overlay.exe popup process
+            var running = IsOverlayRunning();
+            return Results.Ok(new
+            {
+                started = running,
+                alreadyRunning = running,
+                inProcess = false,
+                pid = (int?)null,
+                path = (string?)null,
+                message = running
+                    ? (isEn ? "Native Windows overlay is already running." : "Native Windows-Overlay läuft bereits.")
+                    : (isEn
+                        ? "Please launch AetherLog.exe to use the integrated In-Game HUD Overlay."
+                        : "Bitte AetherLog.exe starten, um das integrierte In-Game HUD Overlay zu nutzen.")
+            });
+        });
+
+        app.MapPost("/api/overlay/command", (OverlayCommandRequest req, ConfigStore store) =>
+        {
+            var raw = (req.Command ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(raw))
+                return Results.BadRequest(new { ok = false, error = "Overlay command is required." });
+
+            var cmd = raw.ToLowerInvariant();
+            if (cmd is "edit-mode" or "toggle-edit")
+            {
+                DesktopOverlayCommandHandler?.Invoke("toggle-edit");
+                return Results.Ok(new
+                {
+                    ok = true,
+                    command = "toggle-edit",
+                    inProcess = DesktopOverlayCommandHandler is not null,
+                    clickThrough = store.GetSettings().Overlay.ClickThrough
+                });
+            }
+
+            if (cmd == "toggle-lock")
+            {
+                var settings = store.GetSettings();
+                settings.Overlay.ClickThrough = !settings.Overlay.ClickThrough;
+                store.SaveSettings(settings);
+                DesktopOverlayCommandHandler?.Invoke(settings.Overlay.ClickThrough ? "set-lock:true" : "set-lock:false");
+                return Results.Ok(new
+                {
+                    ok = true,
+                    command = "toggle-lock",
+                    inProcess = DesktopOverlayCommandHandler is not null,
+                    clickThrough = settings.Overlay.ClickThrough
+                });
+            }
+
+            if (cmd is "show" or "hide" or "launch" or "set-enabled:true" or "set-enabled:false")
+            {
+                bool targetEnabled = cmd is "show" or "launch" or "set-enabled:true";
+                var settings = store.GetSettings();
+                if (settings.Overlay.Enabled != targetEnabled)
+                {
+                    settings.Overlay.Enabled = targetEnabled;
+                    store.SaveSettings(settings);
+                }
+                DesktopOverlayCommandHandler?.Invoke(targetEnabled ? "set-enabled:true" : "set-enabled:false");
+                return Results.Ok(new
+                {
+                    ok = true,
+                    command = targetEnabled ? "set-enabled:true" : "set-enabled:false",
+                    enabled = settings.Overlay.Enabled,
+                    inProcess = DesktopOverlayCommandHandler is not null,
+                    clickThrough = settings.Overlay.ClickThrough
+                });
+            }
+
+            if (cmd is "lock" or "unlock" or "set-lock:true" or "set-lock:false" or "set-lock")
+            {
+                bool targetLocked = cmd switch
+                {
+                    "lock" or "set-lock:true" => true,
+                    "unlock" or "set-lock:false" => false,
+                    _ => req.ClickThrough ?? req.Locked ?? true
+                };
+                var settings = store.GetSettings();
+                if (settings.Overlay.ClickThrough != targetLocked)
+                {
+                    settings.Overlay.ClickThrough = targetLocked;
+                    store.SaveSettings(settings);
+                }
+                DesktopOverlayCommandHandler?.Invoke(targetLocked ? "set-lock:true" : "set-lock:false");
+                return Results.Ok(new
+                {
+                    ok = true,
+                    command = targetLocked ? "set-lock:true" : "set-lock:false",
+                    inProcess = DesktopOverlayCommandHandler is not null,
+                    clickThrough = settings.Overlay.ClickThrough
+                });
+            }
+
+            if (cmd == "reset-position")
+            {
+                var settings = store.GetSettings();
+                bool changed = settings.Overlay.PosX != 40
+                    || settings.Overlay.PosY != 120
+                    || settings.Overlay.ClickThrough
+                    || !settings.Overlay.Enabled;
+                if (changed)
+                {
+                    settings.Overlay.PosX = 40;
+                    settings.Overlay.PosY = 120;
+                    settings.Overlay.ClickThrough = false;
+                    settings.Overlay.Enabled = true;
+                    store.SaveSettings(settings);
+                }
+                DesktopOverlayCommandHandler?.Invoke("reset-position");
+                return Results.Ok(new
+                {
+                    ok = true,
+                    command = "reset-position",
+                    inProcess = DesktopOverlayCommandHandler is not null,
+                    clickThrough = false
+                });
+            }
+
+            DesktopOverlayCommandHandler?.Invoke(raw);
+            return Results.Ok(new
+            {
+                ok = true,
+                command = cmd,
+                inProcess = DesktopOverlayCommandHandler is not null,
+                clickThrough = store.GetSettings().Overlay.ClickThrough
+            });
+        });
+
+        app.MapPost("/api/overlay/toggle-edit", () =>
+        {
+            DesktopOverlayCommandHandler?.Invoke("toggle-edit");
+            return Results.Ok(new
+            {
+                ok = true,
+                command = "toggle-edit",
+                inProcess = DesktopOverlayCommandHandler is not null
+            });
+        });
+
+        app.MapPost("/api/overlay/lock", async (HttpRequest req, ConfigStore store) =>
+        {
+            bool? requestedLock = null;
+            if (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding"))
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(req.Body);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        if (TryGetBool(doc.RootElement, "clickThrough", out var ctVal))
+                            requestedLock = ctVal;
+                        else if (TryGetBool(doc.RootElement, "locked", out var lockVal))
+                            requestedLock = lockVal;
+                    }
+                }
+                catch { }
+            }
+
+            var settings = store.GetSettings();
+            bool targetLocked = requestedLock ?? !settings.Overlay.ClickThrough;
+            if (settings.Overlay.ClickThrough != targetLocked)
+            {
+                settings.Overlay.ClickThrough = targetLocked;
+                store.SaveSettings(settings);
+            }
+            DesktopOverlayCommandHandler?.Invoke(settings.Overlay.ClickThrough ? "set-lock:true" : "set-lock:false");
+            return Results.Ok(new { clickThrough = settings.Overlay.ClickThrough, inProcess = DesktopOverlayCommandHandler is not null });
+        });
+
+        app.MapPost("/api/overlay/toggle-lock", (ConfigStore store) =>
+        {
+            var settings = store.GetSettings();
+            settings.Overlay.ClickThrough = !settings.Overlay.ClickThrough;
+            store.SaveSettings(settings);
+            DesktopOverlayCommandHandler?.Invoke(settings.Overlay.ClickThrough ? "set-lock:true" : "set-lock:false");
+            return Results.Ok(new { clickThrough = settings.Overlay.ClickThrough });
+        });
+
+        app.MapPost("/api/overlay/set-lock", (SetOverlayLockRequest req, ConfigStore store) =>
+        {
+            var settings = store.GetSettings();
+            bool targetLocked = req.Locked ?? req.ClickThrough;
+            if (settings.Overlay.ClickThrough != targetLocked)
+            {
+                settings.Overlay.ClickThrough = targetLocked;
+                store.SaveSettings(settings);
+            }
+            DesktopOverlayCommandHandler?.Invoke(targetLocked ? "set-lock:true" : "set-lock:false");
+            return Results.Ok(new { clickThrough = settings.Overlay.ClickThrough });
+        });
+
+        app.MapPost("/api/overlay/toggle-visibility", () =>
+        {
+            DesktopOverlayCommandHandler?.Invoke("toggle-visibility");
+            return Results.Ok(new { ok = true, inProcess = DesktopOverlayCommandHandler is not null });
+        });
+
+        app.MapPost("/api/overlay/reset-position", (ConfigStore store) =>
+        {
+            var settings = store.GetSettings();
+            settings.Overlay.PosX = 40;
+            settings.Overlay.PosY = 120;
+            settings.Overlay.ClickThrough = false;
+            store.SaveSettings(settings);
+            DesktopOverlayCommandHandler?.Invoke("reset-position");
+            return Results.Ok(new { posX = 40, posY = 120, clickThrough = false });
+        });
+
+        // ==================== OVERLAY WIDGETS (4-CATEGORY CATALOG & LIVE SYNC) ====================
+
+        app.MapGet("/api/overlay/widgets", (OverlayLayoutService layouts) =>
+            Results.Ok(layouts.GetWidgetCatalog()));
+
+        app.MapPut("/api/overlay/widgets", async (HttpRequest req, OverlayLayoutService layouts, ConfigStore store) =>
+        {
+            var currentLayout = layouts.GetWidgetLayout();
+            OverlayWidgetLayoutStateDto parsed;
+            string? incomingAutoHideMode = null;
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(req.Body);
+                parsed = ParseOverlayWidgetsPayload(doc.RootElement, currentLayout);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    TryGetString(doc.RootElement, "autoHideMode", out var ahRaw) &&
+                    !string.IsNullOrWhiteSpace(ahRaw))
+                {
+                    incomingAutoHideMode = NormalizeAutoHideMode(ahRaw);
+                }
+            }
+            catch
+            {
+                return Results.BadRequest(new { ok = false, error = "Invalid overlay widget layout JSON payload." });
+            }
+
+            bool layoutChanged = !AreWidgetLayoutsEquivalent(currentLayout, parsed);
+            OverlayWidgetLayoutStateDto saved = layoutChanged
+                ? layouts.SaveWidgetLayout(parsed)
+                : currentLayout;
+
+            var currentSettings = store.GetSettings();
+            if (!string.IsNullOrWhiteSpace(incomingAutoHideMode) &&
+                !string.Equals(currentSettings.Overlay.AutoHideMode, incomingAutoHideMode, StringComparison.OrdinalIgnoreCase))
+            {
+                currentSettings.Overlay.AutoHideMode = incomingAutoHideMode;
+                currentSettings = store.SaveSettings(currentSettings);
+            }
+
+            return Results.Ok(new
+            {
+                ok = true,
+                unchanged = !layoutChanged && string.IsNullOrWhiteSpace(incomingAutoHideMode),
+                layout = saved,
+                settings = currentSettings
+            });
+        });
+
+        app.MapPost("/api/overlay/widgets/reset", (OverlayLayoutService layouts, ConfigStore store) =>
+        {
+            var reset = layouts.ResetWidgetLayout();
+            return Results.Ok(new
+            {
+                ok = true,
+                layout = reset,
+                settings = store.GetSettings()
+            });
+        });
+
+        app.MapPost("/api/overlay/widgets/import-code", (ImportShareCodeRequest req, OverlayLayoutService layouts, ConfigStore store) =>
+        {
+            var (ok, error, layout) = layouts.ImportWidgetShareCode(req.Code);
+            return ok
+                ? Results.Ok(new { ok = true, layout, settings = store.GetSettings() })
+                : Results.BadRequest(new { ok = false, error });
+        });
+
+        app.MapPut("/api/overlay/widgets/{id}", async (string id, HttpRequest req, OverlayLayoutService layouts, ConfigStore store) =>
+        {
+            var currentLayout = layouts.GetWidgetLayout();
+            var existing = currentLayout.Widgets.FirstOrDefault(w =>
+                string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));
+            OverlayWidgetStateDto mergedDto;
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(req.Body);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    return Results.BadRequest(new { ok = false, error = "Invalid widget JSON payload." });
+
+                mergedDto = new OverlayWidgetStateDto
+                {
+                    Id = id,
+                    Enabled = existing?.Enabled ?? true,
+                    X = existing?.X ?? 0,
+                    Y = existing?.Y ?? 0,
+                    W = existing?.W ?? 0,
+                    H = existing?.H ?? 0,
+                    BaseW = existing?.BaseW ?? 0,
+                    BaseH = existing?.BaseH ?? 0,
+                    Scale = existing?.Scale ?? 1.0,
+                    Opacity = existing?.Opacity ?? 1.0,
+                    ShowHeader = existing?.ShowHeader ?? true,
+                    ShowBackground = existing?.ShowBackground ?? true,
+                    CompactMode = existing?.CompactMode ?? false,
+                    FontScale = existing?.FontScale ?? 1.0,
+                    MaxItems = existing?.MaxItems ?? 6,
+                    Options = existing?.Options is not null
+                        ? new Dictionary<string, string>(existing.Options, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                };
+
+                var el = doc.RootElement;
+                if (TryGetBool(el, "enabled", out var enabled)) mergedDto.Enabled = enabled;
+                if (TryGetInt(el, "x", out var x)) mergedDto.X = x;
+                if (TryGetInt(el, "y", out var y)) mergedDto.Y = y;
+                if (TryGetInt(el, "w", out var w)) mergedDto.W = w;
+                if (TryGetInt(el, "h", out var h)) mergedDto.H = h;
+                if (TryGetInt(el, "baseW", out var baseW)) mergedDto.BaseW = baseW;
+                if (TryGetInt(el, "baseH", out var baseH)) mergedDto.BaseH = baseH;
+                if (TryGetDouble(el, "scale", out var scale)) mergedDto.Scale = scale;
+                if (TryGetDouble(el, "opacity", out var opacity)) mergedDto.Opacity = opacity;
+                if (TryGetBool(el, "showHeader", out var showHeader)) mergedDto.ShowHeader = showHeader;
+                if (TryGetBool(el, "showBackground", out var showBackground)) mergedDto.ShowBackground = showBackground;
+                if (TryGetBool(el, "compactMode", out var compactMode)) mergedDto.CompactMode = compactMode;
+                if (TryGetDouble(el, "fontScale", out var fontScale)) mergedDto.FontScale = fontScale;
+                if (TryGetInt(el, "maxItems", out var maxItems)) mergedDto.MaxItems = maxItems;
+                if (TryGetPropertyCaseInsensitive(el, "options", out var optsEl) && optsEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var p in optsEl.EnumerateObject())
+                    {
+                        mergedDto.Options[p.Name] = p.Value.ValueKind == JsonValueKind.String
+                            ? (p.Value.GetString() ?? "")
+                            : p.Value.ToString();
+                    }
+                }
+                else if (TryGetPropertyCaseInsensitive(el, "customOptions", out var custEl) && custEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var p in custEl.EnumerateObject())
+                    {
+                        mergedDto.Options[p.Name] = p.Value.ValueKind == JsonValueKind.String
+                            ? (p.Value.GetString() ?? "")
+                            : p.Value.ToString();
+                    }
+                }
+            }
+            catch
+            {
+                return Results.BadRequest(new { ok = false, error = "Invalid overlay widget JSON payload." });
+            }
+
+            if (existing is not null && IsWidgetStateUnchanged(existing, mergedDto))
+            {
+                return Results.Ok(new
+                {
+                    ok = true,
+                    unchanged = true,
+                    layout = currentLayout,
+                    settings = store.GetSettings()
+                });
+            }
+
+            var saved = layouts.UpdateSingleWidget(id, mergedDto);
+            return saved is null
+                ? Results.NotFound(new { ok = false, error = $"Overlay widget '{id}' not found." })
+                : Results.Ok(new
+                {
+                    ok = true,
+                    layout = saved,
+                    settings = store.GetSettings()
+                });
+        });
+
+        // ==================== OVERLAY LAYOUTS & SHARE CODES ====================
+
+        app.MapGet("/api/overlay/layouts", (OverlayLayoutService layouts) =>
+            Results.Ok(layouts.GetLayouts()));
+
+        app.MapPost("/api/overlay/layouts", (OverlayLayoutPreset preset, OverlayLayoutService layouts) =>
+            Results.Ok(layouts.CreateLayout(preset)));
+
+        app.MapPut("/api/overlay/layouts/{id}", (string id, OverlayLayoutPreset preset, OverlayLayoutService layouts) =>
+        {
+            var updated = layouts.UpdateLayout(id, preset);
+            return updated is null ? Results.NotFound(new { error = "Overlay layout not found" }) : Results.Ok(updated);
+        });
+
+        app.MapDelete("/api/overlay/layouts/{id}", (string id, OverlayLayoutService layouts) =>
+        {
+            var deleted = layouts.DeleteLayout(id);
+            return Results.Ok(new { ok = deleted, id });
+        });
+
+        app.MapPost("/api/overlay/layouts/{id}/activate", (string id, OverlayLayoutService layouts, ConfigStore store) =>
+        {
+            var active = layouts.ActivateLayout(id);
+            return active is null
+                ? Results.NotFound(new { error = "Overlay layout not found" })
+                : Results.Ok(new { ok = true, layout = active, settings = store.GetSettings() });
+        });
+
+        app.MapPost("/api/overlay/layouts/import-code", (ImportShareCodeRequest req, OverlayLayoutService layouts) =>
+        {
+            var (ok, error, layout) = layouts.ImportShareCode(req.Code);
+            return ok
+                ? Results.Ok(new { ok = true, layout })
+                : Results.BadRequest(new { ok = false, error });
+        });
+    }
+
+    // ==================== HELPER FUNCTIONS ====================
+
+    private sealed class EnrichedCombatSnapshotDto : CombatSnapshotDto
+    {
+        public long HeartbeatsSeen { get; set; }
+        public int? LiveGamePingMs { get; set; }
+    }
+
+    private static EnrichedCombatSnapshotDto EnrichCombatSnapshot(CombatSnapshotDto snap, CombatEngineService combat) => new()
+    {
+        Mode = snap.Mode,
+        Active = snap.Active,
+        EncounterName = snap.EncounterName,
+        ActiveDevice = snap.ActiveDevice,
+        LockedPort = snap.LockedPort,
+        StreamSynchronized = snap.StreamSynchronized,
+        InCombat = snap.InCombat,
+        DurationSeconds = snap.DurationSeconds,
+        PartyTotalDamage = snap.PartyTotalDamage,
+        PartyDps = snap.PartyDps,
+        BossHpPercent = snap.BossHpPercent,
+        BossCurrentHp = snap.BossCurrentHp,
+        BossMaxHp = snap.BossMaxHp,
+        PacketsCaptured = snap.PacketsCaptured,
+        CombatPacketsMatched = snap.CombatPacketsMatched,
+        HeartbeatsSeen = combat.GetHeartbeatsSeen(),
+        FramesDecoded = snap.FramesDecoded,
+        Lz4BundlesDecoded = snap.Lz4BundlesDecoded,
+        LiveGamePingMs = combat.GetLiveInGamePingMs(),
+        DetectedSelfName = snap.DetectedSelfName,
+        DetectedSelfServer = snap.DetectedSelfServer,
+        DetectedSelfClass = snap.DetectedSelfClass,
+        DetectedSelfCombatPower = snap.DetectedSelfCombatPower,
+        GameProcessDetected = snap.GameProcessDetected,
+        Combatants = snap.Combatants,
+        RecentEvents = snap.RecentEvents,
+        StatusMessage = snap.StatusMessage
+    };
+
+    private static OverlayWidgetLayoutStateDto ParseOverlayWidgetsPayload(
+        JsonElement root,
+        OverlayWidgetLayoutStateDto current)
+    {
+        var source = root;
+        if (source.ValueKind == JsonValueKind.Object &&
+            source.TryGetProperty("layout", out var layoutEl) &&
+            layoutEl.ValueKind == JsonValueKind.Object)
+        {
+            source = layoutEl;
+        }
+
+        var result = new OverlayWidgetLayoutStateDto
+        {
+            StylePreset = current.StylePreset,
+            UiScale = current.UiScale,
+            Opacity = current.Opacity,
+            UpdateRateMs = current.UpdateRateMs,
+            SnapToGrid = current.SnapToGrid,
+            GridSize = current.GridSize,
+            ShowGameButton = current.ShowGameButton,
+            GameButtonHotkey = current.GameButtonHotkey,
+            ActiveMonitor = current.ActiveMonitor,
+            Widgets = current.Widgets.Select(w => new OverlayWidgetInstanceDto
+            {
+                Id = w.Id,
+                Enabled = w.Enabled,
+                X = w.X,
+                Y = w.Y,
+                W = w.W,
+                H = w.H,
+                BaseW = w.BaseW,
+                BaseH = w.BaseH,
+                Scale = w.Scale,
+                Opacity = w.Opacity,
+                ShowHeader = w.ShowHeader,
+                ShowBackground = w.ShowBackground,
+                CompactMode = w.CompactMode,
+                FontScale = w.FontScale,
+                MaxItems = w.MaxItems,
+                MonitorIndex = w.MonitorIndex,
+                Locked = w.Locked,
+                ZIndex = w.ZIndex,
+                Options = w.Options is null ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) : new Dictionary<string, string>(w.Options, StringComparer.OrdinalIgnoreCase),
+                CustomOptions = w.CustomOptions is null ? null : new Dictionary<string, string>(w.CustomOptions, StringComparer.OrdinalIgnoreCase)
+            }).ToList()
+        };
+
+        if (source.ValueKind != JsonValueKind.Object)
+            return result;
+
+        if (TryGetString(source, "stylePreset", out var preset)) result.StylePreset = preset;
+        if (TryGetDouble(source, "uiScale", out var uiScale)) result.UiScale = uiScale;
+        else if (TryGetDouble(source, "scale", out var scale)) result.UiScale = scale;
+        if (TryGetDouble(source, "opacity", out var opacity)) result.Opacity = opacity;
+        if (TryGetInt(source, "updateRateMs", out var rateMs)) result.UpdateRateMs = rateMs;
+        if (TryGetBool(source, "snapToGrid", out var snap)) result.SnapToGrid = snap;
+        if (TryGetInt(source, "gridSize", out var gridSize)) result.GridSize = gridSize;
+        if (TryGetBool(source, "showGameButton", out var showBtn)) result.ShowGameButton = showBtn;
+        if (TryGetString(source, "gameButtonHotkey", out var hotkey)) result.GameButtonHotkey = hotkey;
+        else if (TryGetString(source, "hotkeyControls", out var hotkeyAlt)) result.GameButtonHotkey = hotkeyAlt;
+        if (TryGetInt(source, "activeMonitor", out var mon)) result.ActiveMonitor = mon;
+        else if (TryGetInt(source, "monitorIndex", out var monAlt)) result.ActiveMonitor = monAlt;
+
+        if (source.TryGetProperty("widgets", out var widgetsEl))
+        {
+            var existingById = result.Widgets.ToDictionary(w => w.Id, StringComparer.OrdinalIgnoreCase);
+            var incomingList = new List<OverlayWidgetInstanceDto>();
+            if (widgetsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in widgetsEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    var itemId = TryGetString(item, "id", out var parsedId) ? parsedId : "";
+                    existingById.TryGetValue(itemId, out var existingWidget);
+                    var parsedItem = ParseWidgetInstance(item, null, existingWidget);
+                    if (!string.IsNullOrWhiteSpace(parsedItem.Id))
+                        incomingList.Add(parsedItem);
+                }
+            }
+            else if (widgetsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in widgetsEl.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                    var itemId = TryGetString(prop.Value, "id", out var parsedId) && !string.IsNullOrWhiteSpace(parsedId)
+                        ? parsedId
+                        : prop.Name;
+                    existingById.TryGetValue(itemId, out var existingWidget);
+                    var parsedItem = ParseWidgetInstance(prop.Value, prop.Name, existingWidget);
+                    if (!string.IsNullOrWhiteSpace(parsedItem.Id))
+                        incomingList.Add(parsedItem);
+                }
+            }
+
+            if (incomingList.Count > 0)
+            {
+                foreach (var w in incomingList)
+                    existingById[w.Id] = w;
+                result.Widgets = existingById.Values.ToList();
+            }
+        }
+
+        return result;
+    }
+
+    private static OverlayWidgetInstanceDto ParseWidgetInstance(JsonElement el, string? fallbackId, OverlayWidgetInstanceDto? existing = null)
+    {
+        var dto = new OverlayWidgetInstanceDto
+        {
+            Id = TryGetString(el, "id", out var id) && !string.IsNullOrWhiteSpace(id) ? id : (fallbackId ?? existing?.Id ?? ""),
+            Enabled = existing?.Enabled ?? false,
+            X = existing?.X ?? 0,
+            Y = existing?.Y ?? 0,
+            W = existing?.W ?? 0,
+            H = existing?.H ?? 0,
+            BaseW = existing?.BaseW ?? 320,
+            BaseH = existing?.BaseH ?? 180,
+            Scale = existing?.Scale ?? 1.0,
+            Opacity = existing?.Opacity ?? 0.88,
+            ShowHeader = existing?.ShowHeader ?? true,
+            ShowBackground = existing?.ShowBackground ?? true,
+            CompactMode = existing?.CompactMode ?? false,
+            FontScale = existing?.FontScale ?? 1.0,
+            MaxItems = existing?.MaxItems ?? 6,
+            MonitorIndex = existing?.MonitorIndex ?? 1,
+            Locked = existing?.Locked ?? false,
+            ZIndex = existing?.ZIndex ?? 1,
+            Options = existing?.Options is not null
+                ? new Dictionary<string, string>(existing.Options, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            CustomOptions = existing?.CustomOptions is not null
+                ? new Dictionary<string, string>(existing.CustomOptions, StringComparer.OrdinalIgnoreCase)
+                : null
+        };
+        if (TryGetBool(el, "enabled", out var enabled)) dto.Enabled = enabled;
+        if (TryGetInt(el, "x", out var x)) dto.X = x;
+        if (TryGetInt(el, "y", out var y)) dto.Y = y;
+        if (TryGetInt(el, "w", out var w)) dto.W = w;
+        if (TryGetInt(el, "h", out var h)) dto.H = h;
+        if (TryGetInt(el, "baseW", out var baseW)) dto.BaseW = baseW;
+        if (TryGetInt(el, "baseH", out var baseH)) dto.BaseH = baseH;
+        if (TryGetDouble(el, "scale", out var scale)) dto.Scale = scale;
+        if (TryGetDouble(el, "opacity", out var opacity)) dto.Opacity = opacity;
+        if (TryGetBool(el, "showHeader", out var showHeader)) dto.ShowHeader = showHeader;
+        if (TryGetBool(el, "showBackground", out var showBackground)) dto.ShowBackground = showBackground;
+        if (TryGetBool(el, "compactMode", out var compactMode)) dto.CompactMode = compactMode;
+        if (TryGetDouble(el, "fontScale", out var fontScale)) dto.FontScale = fontScale;
+        if (TryGetInt(el, "maxItems", out var maxItems)) dto.MaxItems = maxItems;
+        if (TryGetInt(el, "monitorIndex", out var mon)) dto.MonitorIndex = mon;
+        if (TryGetBool(el, "locked", out var locked)) dto.Locked = locked;
+        if (TryGetInt(el, "zIndex", out var z)) dto.ZIndex = z;
+        if (TryGetPropertyCaseInsensitive(el, "options", out var optsEl) && optsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in optsEl.EnumerateObject())
+            {
+                dto.Options[p.Name] = p.Value.ValueKind == JsonValueKind.String
+                    ? (p.Value.GetString() ?? "")
+                    : p.Value.ToString();
+            }
+            dto.CustomOptions = new Dictionary<string, string>(dto.Options, StringComparer.OrdinalIgnoreCase);
+        }
+        else if (TryGetPropertyCaseInsensitive(el, "customOptions", out var custEl) && custEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in custEl.EnumerateObject())
+            {
+                dto.Options[p.Name] = p.Value.ValueKind == JsonValueKind.String
+                    ? (p.Value.GetString() ?? "")
+                    : p.Value.ToString();
+            }
+            dto.CustomOptions = new Dictionary<string, string>(dto.Options, StringComparer.OrdinalIgnoreCase);
+        }
+        return dto;
+    }
+
+        private static void WireChecklistAutomationHooks(
+        CombatEngineService combat,
+        PvpTrackerService pvp,
+        TimerChecklistService timers,
+        CharacterSyncService me,
+        ShopTrackerService shop,
+        Aion2CatalogService catalog)
+    {
+        void IncrementTaskIfNotMaxed(string taskId)
+        {
+            try
+            {
+                var currentChar = me.GetCurrent();
+                if (currentChar.Detected && !string.IsNullOrWhiteSpace(currentChar.Name))
+                {
+                    timers.SyncForActiveCharacter(
+                        currentChar.Profile?.Id,
+                        currentChar.Name,
+                        currentChar.ClassName,
+                        currentChar.ServerName);
+                }
+
+                var state = timers.GetChecklists();
+                var charId = state.ActiveCharacterId;
+                if (string.IsNullOrWhiteSpace(charId))
+                    return;
+
+                var task = state.Tasks.FirstOrDefault(t => string.Equals(t.Id, taskId, StringComparison.OrdinalIgnoreCase));
+                if (task is null)
+                    return;
+
+                var key = $"{charId}:{task.Id}";
+                state.Progress.TryGetValue(key, out var existingCount);
+                if (existingCount >= Math.Max(1, task.MaxCount))
+                    return;
+
+                timers.ToggleProgress(new ToggleChecklistRequest
+                {
+                    CharacterId = charId,
+                    TaskId = task.Id,
+                    SetCount = existingCount + 1
+                });
+            }
+            catch
+            {
+                // Non-fatal checklist automation
+            }
+        }
+
+        // Passive Npcap 0x561E / 0x561B item acquisitions auto-track Odyle Energy, Stigma Shards,
+        // Daevanion Crystals, Potential Stones, Abyssal Manastones/Soulstones, Soul Codex & Command Scrolls!
+        combat.LootDropped += ev =>
+        {
+            try
+            {
+                var info = catalog.GetItemInfo(ev.ItemId);
+                string name = info.Known && !string.IsNullOrWhiteSpace(info.Name) ? info.Name : "";
+                if (string.IsNullOrWhiteSpace(name))
+                    return;
+
+                bool inAbyss = pvp.GetState().ActiveAbyssSession is not null;
+                shop.RecordAutoItemAcquired((int)ev.ItemId, name, ev.Count, inAbyss);
+
+                var lower = name.ToLowerInvariant();
+                if (lower.Contains("odyle") || lower.Contains("odella"))
+                    IncrementTaskIfNotMaxed("tsk-weekly-shops");
+                else if (lower.Contains("hidden cube") || lower.Contains("versteckter würfel"))
+                    IncrementTaskIfNotMaxed("tsk-weekly-hiddencube");
+            }
+            catch
+            {
+                // Non-fatal live item auto-tracking
+            }
+        };
+
+        combat.EncounterArchived += summary =>
+        {
+            if (summary is null || summary.IsDummy || string.Equals(summary.Mode, "simulator", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var combined = $"{summary.EncounterName} {summary.InstanceName} {summary.BossName}".ToLowerInvariant();
+            if (combined.Contains("ludra") || combined.Contains("sanctuary") || combined.Contains("abyssal forge"))
+            {
+                IncrementTaskIfNotMaxed("tsk-weekly-ludra");
+            }
+            else if (combined.Contains("nightmare"))
+            {
+                IncrementTaskIfNotMaxed("tsk-daily-nightmare");
+                shop.RecordAutoActivity("nightmare", summary.BossName);
+            }
+            else if (combined.Contains("shugo"))
+            {
+                IncrementTaskIfNotMaxed("tsk-daily-shugo");
+                shop.RecordAutoActivity("shugo", summary.EncounterName);
+            }
+            else if (combined.Contains("dimensional"))
+            {
+                shop.RecordAutoActivity("dimensional", summary.EncounterName);
+            }
+            else if (combined.Contains("ascension"))
+            {
+                IncrementTaskIfNotMaxed("tsk-weekly-ascension");
+            }
+            else if (combined.Contains("transcendence") || combined.Contains("deus") || combined.Contains("sunken temple"))
+            {
+                IncrementTaskIfNotMaxed("tsk-daily-transcendence");
+                IncrementTaskIfNotMaxed("tsk-daily-odyle");
+                shop.RecordAutoActivity("transcendence", summary.InstanceName);
+            }
+            else if (combined.Contains("expedition") || combined.Contains("conquest") || combined.Contains("daeva") || combined.Contains("submerged") || combined.Contains("krao"))
+            {
+                IncrementTaskIfNotMaxed("tsk-daily-expedition");
+                IncrementTaskIfNotMaxed("tsk-daily-odyle");
+                shop.RecordAutoActivity("expedition", summary.InstanceName);
+            }
+            else if (combined.Contains("field boss") || combined.Contains("kaira") || combined.Contains("nahma"))
+            {
+                IncrementTaskIfNotMaxed("tsk-daily-fieldboss");
+            }
+        };
+
+        combat.FieldBossKilled += (_, _) => IncrementTaskIfNotMaxed("tsk-daily-fieldboss");
+        combat.AbyssZoneEntered += _ => IncrementTaskIfNotMaxed("tsk-weekly-abyss");
+        pvp.ArenaMatchRecorded += _ => IncrementTaskIfNotMaxed("tsk-weekly-arena");
+    }
+
+    private static string NormalizeAutoHideMode(string? mode)
+    {
+        var normalized = (mode ?? "").Trim().ToLowerInvariant();
+        return normalized is "off" or "fade" or "hide" or "minimized" ? normalized : "fade";
+    }
+
+    private static bool AreStringDictionariesEqual(Dictionary<string, string>? a, Dictionary<string, string>? b)
+    {
+        int countA = a?.Count ?? 0;
+        int countB = b?.Count ?? 0;
+        if (countA != countB) return false;
+        if (countA == 0) return true;
+        foreach (var kv in a!)
+        {
+            if (!b!.TryGetValue(kv.Key, out var otherVal) || !string.Equals(kv.Value, otherVal, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsWidgetStateUnchanged(OverlayWidgetInstanceDto existing, OverlayWidgetStateDto incoming)
+    {
+        int clampedX = Math.Clamp(incoming.X, 0, 3840);
+        int clampedY = Math.Clamp(incoming.Y, 0, 2160);
+        int effW = incoming.W > 0 ? Math.Clamp(incoming.W, 80, 1400) : existing.W;
+        int effH = incoming.H > 0 ? Math.Clamp(incoming.H, 24, 1000) : existing.H;
+        int effBaseW = incoming.BaseW > 0 ? Math.Clamp(incoming.BaseW, 80, 1400) : existing.BaseW;
+        int effBaseH = incoming.BaseH > 0 ? Math.Clamp(incoming.BaseH, 24, 1000) : existing.BaseH;
+        double effScale = incoming.Scale > 0 ? Math.Round(Math.Clamp(incoming.Scale, 0.5, 2.2), 2) : existing.Scale;
+        double effOpacity = incoming.Opacity > 0 ? Math.Round(Math.Clamp(incoming.Opacity, 0.2, 1.0), 2) : existing.Opacity;
+        double effFontScale = incoming.FontScale > 0 ? Math.Round(Math.Clamp(incoming.FontScale, 0.65, 1.8), 2) : existing.FontScale;
+        int effMaxItems = incoming.MaxItems > 0 ? Math.Clamp(incoming.MaxItems, 1, 24) : existing.MaxItems;
+
+        return existing.Enabled == incoming.Enabled
+            && existing.X == clampedX
+            && existing.Y == clampedY
+            && existing.W == effW
+            && existing.H == effH
+            && existing.BaseW == effBaseW
+            && existing.BaseH == effBaseH
+            && Math.Abs(existing.Scale - effScale) < 0.001
+            && Math.Abs(existing.Opacity - effOpacity) < 0.001
+            && existing.ShowHeader == incoming.ShowHeader
+            && existing.ShowBackground == incoming.ShowBackground
+            && existing.CompactMode == incoming.CompactMode
+            && Math.Abs(existing.FontScale - effFontScale) < 0.001
+            && existing.MaxItems == effMaxItems
+            && AreStringDictionariesEqual(existing.Options, incoming.Options);
+    }
+
+    private static bool AreWidgetLayoutsEquivalent(OverlayWidgetLayoutStateDto a, OverlayWidgetLayoutStateDto b)
+    {
+        if (!string.Equals(a.StylePreset, b.StylePreset, StringComparison.OrdinalIgnoreCase)) return false;
+        if (Math.Abs(a.UiScale - b.UiScale) >= 0.001) return false;
+        if (Math.Abs(a.Opacity - b.Opacity) >= 0.001) return false;
+        if (a.UpdateRateMs != b.UpdateRateMs) return false;
+        if (a.SnapToGrid != b.SnapToGrid) return false;
+        if (a.GridSize != b.GridSize) return false;
+        if (a.ShowGameButton != b.ShowGameButton) return false;
+        if (!string.Equals(a.GameButtonHotkey, b.GameButtonHotkey, StringComparison.OrdinalIgnoreCase)) return false;
+        if (a.ActiveMonitor != b.ActiveMonitor) return false;
+
+        var listA = a.Widgets ?? new();
+        var listB = b.Widgets ?? new();
+        if (listA.Count != listB.Count) return false;
+
+        var mapB = listB.ToDictionary(w => w.Id, StringComparer.OrdinalIgnoreCase);
+        foreach (var wa in listA)
+        {
+            if (!mapB.TryGetValue(wa.Id, out var wb)) return false;
+            if (wa.Enabled != wb.Enabled
+                || wa.X != wb.X
+                || wa.Y != wb.Y
+                || wa.W != wb.W
+                || wa.H != wb.H
+                || wa.BaseW != wb.BaseW
+                || wa.BaseH != wb.BaseH
+                || Math.Abs(wa.Scale - wb.Scale) >= 0.001
+                || Math.Abs(wa.Opacity - wb.Opacity) >= 0.001
+                || wa.ShowHeader != wb.ShowHeader
+                || wa.ShowBackground != wb.ShowBackground
+                || wa.CompactMode != wb.CompactMode
+                || Math.Abs(wa.FontScale - wb.FontScale) >= 0.001
+                || wa.MaxItems != wb.MaxItems
+                || wa.MonitorIndex != wb.MonitorIndex
+                || wa.Locked != wb.Locked
+                || wa.ZIndex != wb.ZIndex
+                || !AreStringDictionariesEqual(wa.Options, wb.Options))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryGetPropertyCaseInsensitive(JsonElement obj, string name, out JsonElement val)
+    {
+        if (obj.TryGetProperty(name, out val)) return true;
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                val = prop.Value;
+                return true;
+            }
+        }
+        val = default;
+        return false;
+    }
+
+    private static bool TryGetString(JsonElement obj, string name, out string value)
+    {
+        if (TryGetPropertyCaseInsensitive(obj, name, out var el) && el.ValueKind == JsonValueKind.String)
+        {
+            value = el.GetString() ?? "";
+            return true;
+        }
+        value = "";
+        return false;
+    }
+
+    private static bool TryGetBool(JsonElement obj, string name, out bool value)
+    {
+        if (TryGetPropertyCaseInsensitive(obj, name, out var el) &&
+            (el.ValueKind == JsonValueKind.True || el.ValueKind == JsonValueKind.False))
+        {
+            value = el.GetBoolean();
+            return true;
+        }
+        value = false;
+        return false;
+    }
+
+    private static bool TryGetInt(JsonElement obj, string name, out int value)
+    {
+        if (TryGetPropertyCaseInsensitive(obj, name, out var el) && el.ValueKind == JsonValueKind.Number)
+        {
+            if (el.TryGetInt32(out value)) return true;
+            if (el.TryGetDouble(out var d)) { value = (int)Math.Round(d); return true; }
+        }
+        value = 0;
+        return false;
+    }
+
+    private static bool TryGetDouble(JsonElement obj, string name, out double value)
+    {
+        if (TryGetPropertyCaseInsensitive(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out value))
+            return true;
+        value = 0;
+        return false;
+    }
+
+    private static int ResolveAvailablePort(int? preferredPort)
+    {
+        int candidate;
+        if (preferredPort is > 0 and <= 65535)
+        {
+            candidate = preferredPort.Value;
+        }
+        else
+        {
+            var portRaw = Environment.GetEnvironmentVariable("AION2_PORT");
+            candidate = int.TryParse(portRaw, out var envPort) && envPort is > 0 and <= 65535
+                ? envPort
+                : 5219;
+        }
+
+        if (IsPortAvailable(candidate))
+            return candidate;
+
+        // Auto-fallback to an OS-assigned ephemeral port when preferred port is busy
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var ephemeral = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return ephemeral;
+    }
+
+    private static bool IsPortAvailable(int port)
+    {
+        try
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, port);
+            listener.Start();
+            listener.Stop();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string ResolveWebRootPath()
+    {
+        var cwdWww = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+        if (Directory.Exists(cwdWww))
+            return cwdWww;
+
+        var baseWww = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        if (Directory.Exists(baseWww))
+            return baseWww;
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; i < 5 && dir is not null; i++, dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "wwwroot");
+            if (Directory.Exists(candidate))
+                return candidate;
+        }
+
+        return cwdWww;
+    }
+
+    private static bool IsRunningAsAdministrator()
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+                return false;
+            using var identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+            return principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsOverlayRunning()
+    {
+        try
+        {
+            return Process.GetProcessesByName("Aion2Companion.Overlay").Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}

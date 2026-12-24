@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Aion2Companion.Desktop/Aion2Companion.Desktop.csproj" />
+    <Project Path="src/Aion2Companion.Overlay/Aion2Companion.Overlay.csproj" />
+    <Project Path="src/Aion2Companion.Server/Aion2Companion.Server.csproj" />
+  </Folder>
+</Solution>

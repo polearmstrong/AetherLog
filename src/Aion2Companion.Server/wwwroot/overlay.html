@@ -1,0 +1,1239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AetherLog // Live 37-Widget Proportional Overlay</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <style>
+    :root {
+      --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+      --accent: #818cf8;
+      --ov-radius: 10px;
+      --ov-bg-rgb: 11, 15, 26;
+      --ov-border-rgb: 99, 102, 241;
+      --ov-opacity: 0.86;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      font-family: var(--font-sans);
+      color: #f1f5f9;
+      background: transparent;
+      overflow: hidden;
+    }
+
+    body.preview-backdrop {
+      background-color: #060911;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.055) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.055) 1px, transparent 1px),
+        radial-gradient(circle at 20% 20%, rgba(129, 140, 248, 0.16), transparent 48%),
+        radial-gradient(circle at 80% 75%, rgba(56, 189, 248, 0.14), transparent 50%);
+      background-size: 24px 24px, 24px 24px, 100% 100%, 100% 100%;
+    }
+
+    .mono { font-family: var(--font-mono); }
+
+    .hint-bar {
+      position: fixed;
+      top: 10px;
+      right: 12px;
+      z-index: 80;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(11, 13, 23, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      backdrop-filter: blur(10px);
+      font-size: 11px;
+      color: #cbd5e1;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+
+    .hint-bar button {
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(30, 41, 59, 0.72);
+      color: #f8fafc;
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .hint-bar button:hover,
+    .hint-bar button.active {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.2);
+      color: #fff;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+      display: inline-block;
+    }
+    .status-dot.reconnecting {
+      background: #f59e0b;
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+    }
+
+    .stage-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .virtual-stage {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: top left;
+    }
+
+    .ov-widget {
+      position: absolute;
+      box-sizing: border-box;
+      border-radius: var(--ov-radius);
+      overflow: hidden;
+      user-select: none;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56);
+    }
+
+    body.edit-mode .ov-widget {
+      cursor: grab;
+      outline: 1.5px dashed rgba(56, 189, 248, 0.65);
+    }
+    body.edit-mode .ov-widget:active { cursor: grabbing; }
+    body.edit-mode .ov-widget.is-selected {
+      outline: 2.5px solid #38bdf8;
+      z-index: 45 !important;
+    }
+
+    .ov-widget-scale-inner {
+      box-sizing: border-box;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      pointer-events: none;
+    }
+
+    .ov-resize-se, .ov-resize-e, .ov-resize-s {
+      display: none;
+      position: absolute;
+      z-index: 20;
+    }
+    body.edit-mode .ov-resize-se {
+      display: block;
+      right: 0;
+      bottom: 0;
+      width: 22px;
+      height: 22px;
+      cursor: nwse-resize;
+      background: linear-gradient(135deg, transparent 48%, rgba(56, 189, 248, 0.95) 52%);
+    }
+    body.edit-mode .ov-resize-e {
+      display: block;
+      right: 0;
+      top: 10px;
+      bottom: 22px;
+      width: 9px;
+      cursor: ew-resize;
+      background: rgba(56, 189, 248, 0.35);
+    }
+    body.edit-mode .ov-resize-s {
+      display: block;
+      left: 10px;
+      right: 22px;
+      bottom: 0;
+      height: 9px;
+      cursor: ns-resize;
+      background: rgba(56, 189, 248, 0.35);
+    }
+
+    .ov-edit-badge {
+      display: none;
+      position: absolute;
+      top: 3px;
+      right: 5px;
+      z-index: 22;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(2, 6, 23, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.6);
+      color: #7dd3fc;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+    body.edit-mode .ov-edit-badge { display: block; }
+
+    .ov-game-pill {
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      z-index: 85;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(11, 15, 26, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.6);
+      color: #7dd3fc;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    .ov-game-pill.active {
+      background: rgba(14, 116, 144, 0.92);
+      color: #fff;
+    }
+
+    .ov-drawer {
+      position: fixed;
+      top: 52px;
+      right: 14px;
+      bottom: 54px;
+      width: 310px;
+      z-index: 82;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(9, 13, 24, 0.95);
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72);
+      overflow-y: auto;
+    }
+    body.edit-mode .ov-drawer { display: flex; }
+
+    .drawer-cat-title {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      margin: 6px 0 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .drawer-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+    }
+    .drawer-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding: 5px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: rgba(15, 23, 42, 0.72);
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+    .drawer-chip.active {
+      border-color: rgba(56, 189, 248, 0.72);
+      background: rgba(56, 189, 248, 0.18);
+      color: #f8fafc;
+    }
+    .drawer-styles {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px;
+    }
+    .drawer-style-btn {
+      padding: 5px 4px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(15, 23, 42, 0.78);
+      color: #cbd5e1;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .drawer-style-btn.active {
+      border-color: #38bdf8;
+      background: rgba(56, 189, 248, 0.2);
+      color: #fff;
+    }
+
+    @keyframes bmPulseGold {
+      0%, 100% { box-shadow: 0 0 8px rgba(250, 204, 21, 0.55); }
+      50% { box-shadow: 0 0 18px rgba(250, 204, 21, 0.95); }
+    }
+    .ov-bm-glow-gold {
+      border: 1.5px solid #facc15 !important;
+      animation: bmPulseGold 2s infinite ease-in-out;
+    }
+    @keyframes ovCcPulse {
+      0%, 100% { box-shadow: inset 0 0 0 1px rgba(239,68,68,0.65); }
+      50% { box-shadow: inset 0 0 14px rgba(239,68,68,0.88); }
+    }
+    .ov-cc-flash { animation: ovCcPulse 1.1s infinite ease-in-out; }
+  </style>
+</head>
+<body class="preview-backdrop">
+  <div class="hint-bar">
+    <span id="conn-dot" class="status-dot"></span>
+    <span id="conn-label">Web Overlay · Live</span>
+    <span id="meta-label" class="mono" style="opacity:0.78;"></span>
+    <button id="btn-edit">⚙ Alt+E Edit</button>
+    <button id="btn-backdrop">Backdrop</button>
+    <button id="btn-back" onclick="window.location.href='/'">Dashboard</button>
+  </div>
+
+  <div class="stage-wrap">
+    <div id="virtual-stage" class="virtual-stage"></div>
+  </div>
+
+  <aside id="ov-drawer" class="ov-drawer"></aside>
+
+  <button id="ov-game-btn" class="ov-game-pill">⚙ Alt+E · Overlay Controls</button>
+
+  <script type="module">
+    import { api } from './js/api.js';
+    import {
+      createDefaultSettings,
+      DEFAULT_CLASS_COLORS,
+      formatNumber,
+      formatDuration,
+      computeNextOccurrence,
+      hexToRgbString,
+      escapeHtml
+    } from './js/state.js';
+
+    const VIRTUAL_W = 1920;
+    const VIRTUAL_H = 1080;
+
+    const STYLE_MAP = {
+      Default: { bg: '#0b0f1a', border: '#6366f1', accent: '#818cf8', radius: 10 },
+      Aion: { bg: '#0e1422', border: '#d97706', accent: '#f59e0b', radius: 8 },
+      FLOAT: { bg: '#090d16', border: '#38bdf8', accent: '#38bdf8', radius: 14 },
+      NEON: { bg: '#090714', border: '#e879f9', accent: '#22d3ee', radius: 10 },
+      CARBON: { bg: '#111317', border: '#52525b', accent: '#e4e4e7', radius: 6 },
+      Tide: { bg: '#07171c', border: '#14b8a6', accent: '#2dd4bf', radius: 12 },
+      Iris: { bg: '#110d1f', border: '#a78bfa', accent: '#c084fc', radius: 12 },
+      GILDED: { bg: '#14100a', border: '#eab308', accent: '#facc15', radius: 8 }
+    };
+
+    const WIDGET_GROUPS = [
+      {
+        id: 'combat', label: 'Combat', items: [
+          { id: 'action-bars', label: 'Action Bars', x: 660, y: 890, baseW: 600, baseH: 72, defaultOn: false },
+          { id: 'class-stacks', label: 'Class Stacks', x: 860, y: 740, baseW: 220, baseH: 52, defaultOn: false },
+          { id: 'damage-meter', label: 'Damage Meter', x: 24, y: 120, baseW: 360, baseH: 260, defaultOn: true },
+          { id: 'damage-numbers', label: 'Damage Numbers', x: 1040, y: 440, baseW: 240, baseH: 132, defaultOn: false },
+          { id: 'damage-taken', label: 'Damage Taken', x: 24, y: 400, baseW: 320, baseH: 150, defaultOn: false },
+          { id: 'death-recap', label: 'Death Recap', x: 760, y: 300, baseW: 380, baseH: 184, defaultOn: false },
+          { id: 'loss-of-control', label: 'Loss of Control', x: 780, y: 380, baseW: 340, baseH: 60, defaultOn: false },
+          { id: 'pvp-hud', label: 'PvP HUD', x: 24, y: 570, baseW: 320, baseH: 134, defaultOn: false },
+          { id: 'skill-popups', label: 'Skill Popups', x: 820, y: 660, baseW: 290, baseH: 60, defaultOn: false },
+          { id: 'training-dummy', label: 'Training Dummy', x: 410, y: 120, baseW: 260, baseH: 124, defaultOn: false }
+        ]
+      },
+      {
+        id: 'health-party', label: 'Health & Party', items: [
+          { id: 'boss-health', label: 'Boss Health', x: 680, y: 112, baseW: 540, baseH: 56, defaultOn: true },
+          { id: 'buffs', label: 'Buffs', x: 680, y: 780, baseW: 260, baseH: 56, defaultOn: false },
+          { id: 'debuffs', label: 'Debuffs', x: 980, y: 780, baseW: 260, baseH: 56, defaultOn: false },
+          { id: 'party-debuffs', label: 'Party Debuffs', x: 400, y: 320, baseW: 260, baseH: 148, defaultOn: false },
+          { id: 'party-frames', label: 'Party Frames', x: 400, y: 490, baseW: 260, baseH: 210, defaultOn: false },
+          { id: 'player-health', label: 'Player Health', x: 680, y: 836, baseW: 260, baseH: 40, defaultOn: false },
+          { id: 'player-stamina', label: 'Player Stamina', x: 980, y: 836, baseW: 260, baseH: 40, defaultOn: false },
+          { id: 'target-buffs', label: 'Target Buffs', x: 1040, y: 180, baseW: 250, baseH: 52, defaultOn: false },
+          { id: 'target-debuffs', label: 'Target Debuffs', x: 680, y: 180, baseW: 320, baseH: 52, defaultOn: false },
+          { id: 'target-health', label: 'Target Health', x: 680, y: 238, baseW: 410, baseH: 48, defaultOn: false },
+          { id: 'target-player', label: 'Target Player', x: 1110, y: 232, baseW: 280, baseH: 68, defaultOn: false }
+        ]
+      },
+      {
+        id: 'world-travel', label: 'World & Travel', items: [
+          { id: 'event-alerts', label: 'Event Alerts', x: 760, y: 36, baseW: 400, baseH: 66, defaultOn: true },
+          { id: 'flight-time', label: 'Flight Time', x: 900, y: 610, baseW: 170, baseH: 46, defaultOn: false },
+          { id: 'hidden-cubes', label: 'Hidden Cubes', x: 1540, y: 560, baseW: 340, baseH: 88, defaultOn: false },
+          { id: 'loot-popup', label: 'Loot Popup', x: 1540, y: 668, baseW: 340, baseH: 96, defaultOn: false },
+          { id: 'loot-tracker', label: 'Loot Tracker', x: 1540, y: 784, baseW: 340, baseH: 156, defaultOn: false },
+          { id: 'timers', label: 'Timers', x: 1540, y: 120, baseW: 340, baseH: 210, defaultOn: true },
+          { id: 'tracker', label: 'Tracker', x: 1540, y: 350, baseW: 340, baseH: 132, defaultOn: false },
+          { id: 'tracker-map', label: 'Tracker Map', x: 1240, y: 740, baseW: 260, baseH: 216, defaultOn: false }
+        ]
+      },
+      {
+        id: 'status', label: 'Status', items: [
+          { id: 'black-market', label: 'Black Market', x: 24, y: 720, baseW: 340, baseH: 86, defaultOn: false },
+          { id: 'black-market-cards', label: 'Black Market Cards', x: 1500, y: 350, baseW: 380, baseH: 240, defaultOn: false },
+          { id: 'checklist', label: 'Checklist', x: 24, y: 824, baseW: 340, baseH: 168, defaultOn: false },
+          { id: 'clock', label: 'Clock', x: 1560, y: 18, baseW: 164, baseH: 40, defaultOn: false },
+          { id: 'currencies', label: 'Currencies', x: 1190, y: 18, baseW: 354, baseH: 40, defaultOn: false },
+          { id: 'party-check', label: 'Party Check', x: 400, y: 720, baseW: 270, baseH: 146, defaultOn: false },
+          { id: 'ping', label: 'Ping', x: 1740, y: 18, baseW: 156, baseH: 40, defaultOn: true },
+          { id: 'character-card', label: 'Character Card', x: 24, y: 18, baseW: 450, baseH: 54, defaultOn: true }
+        ]
+      }
+    ];
+
+    const ALL_DEFS = WIDGET_GROUPS.flatMap((g) => g.items.map((it) => ({ ...it, category: g.id })));
+    const DEF_BY_ID = new Map(ALL_DEFS.map((d) => [d.id, d]));
+
+    let settings = createDefaultSettings();
+    let widgetLayout = null;
+    let widgetsMap = {};
+    let liveSnapshot = null;
+    let telemetry = {};
+    let timers = [];
+    let checklists = {};
+    let blackMarket = {};
+    let pvpState = {};
+    let meChar = {};
+    let livePingMs = 13;
+    let editMode = false;
+    let selectedId = 'damage-meter';
+    let stageScale = 1;
+    let dragging = false;
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(s) { return escapeHtml(s); }
+    function getClassSlug(cls) {
+      const r = String(cls || 'gladiator').toLowerCase();
+      if (r.includes('temp')) return 'templar';
+      if (r.includes('glad')) return 'gladiator';
+      if (r.includes('assa') || r.includes('sin')) return 'assassin';
+      if (r.includes('rang')) return 'ranger';
+      if (r.includes('sorc')) return 'sorcerer';
+      if (r.includes('spirit') || r.includes('elem')) return 'spiritmaster';
+      if (r.includes('cler')) return 'cleric';
+      if (r.includes('chan')) return 'chanter';
+      if (r.includes('braw')) return 'brawler';
+      return 'gladiator';
+    }
+    function classImg(cls, size = 16) {
+      return `<img src="/assets/classes/${getClassSlug(cls)}.png" alt="" width="${size}" height="${size}" style="width:${size}px;height:${size}px;border-radius:4px;object-fit:contain;flex-shrink:0;" onerror="this.style.display='none'" />`;
+    }
+    function getOpt(w, key, fallback) {
+      const raw = w?.customOptions?.[key];
+      if (raw === undefined || raw === null || raw === '') return fallback;
+      if (typeof fallback === 'boolean') return String(raw).toLowerCase() === 'true' || raw === true;
+      if (typeof fallback === 'number') return Number.isFinite(Number(raw)) ? Number(raw) : fallback;
+      return String(raw);
+    }
+    function computeProportionalBox(w, def) {
+      const baseW = Math.max(80, Number(def?.baseW) || 240);
+      const baseH = Math.max(32, Number(def?.baseH) || 80);
+      const boxW = Math.max(60, Number(w?.w) || baseW);
+      const boxH = Math.max(26, Number(w?.h) || baseH);
+      const scaleX = boxW / baseW;
+      const scaleY = boxH / baseH;
+      const uniformScale = Math.max(0.4, Math.min(2.6, Math.min(scaleX, scaleY)));
+      return {
+        baseW, baseH, boxW, boxH, uniformScale,
+        innerW: (boxW / uniformScale).toFixed(1),
+        innerH: (boxH / uniformScale).toFixed(1)
+      };
+    }
+
+    function updateStageScale() {
+      const sw = window.innerWidth / VIRTUAL_W;
+      const sh = window.innerHeight / VIRTUAL_H;
+      stageScale = Math.max(0.3, Math.min(sw, sh));
+      const st = $('virtual-stage');
+      if (st) {
+        st.style.transform = `scale(${stageScale.toFixed(5)})`;
+        const leftOffset = Math.max(0, Math.floor((window.innerWidth - VIRTUAL_W * stageScale) / 2));
+        st.style.left = `${leftOffset}px`;
+      }
+    }
+
+    function ensureWidgets() {
+      for (const def of ALL_DEFS) {
+        if (!widgetsMap[def.id]) {
+          widgetsMap[def.id] = {
+            id: def.id,
+            enabled: def.defaultOn,
+            x: def.x, y: def.y, w: def.baseW, h: def.baseH,
+            scale: 1.0, opacity: Number(settings?.overlay?.opacity) || 0.86,
+            customOptions: {}
+          };
+        }
+      }
+    }
+
+    function hydrateFromCatalog(res) {
+      const lay = res?.layout || res;
+      if (!lay) return;
+      widgetLayout = lay;
+      ensureWidgets();
+      const arr = Array.isArray(lay.widgets) ? lay.widgets : [];
+      for (const it of arr) {
+        if (!it?.id || !DEF_BY_ID.has(it.id)) continue;
+        const def = DEF_BY_ID.get(it.id);
+        widgetsMap[it.id] = {
+          ...widgetsMap[it.id],
+          ...it,
+          w: Math.max(60, Number(it.w) || def.baseW),
+          h: Math.max(26, Number(it.h) || def.baseH),
+          customOptions: it.options || it.customOptions || widgetsMap[it.id].customOptions || {}
+        };
+      }
+      if (lay.stylePreset && settings.overlay) settings.overlay.stylePreset = lay.stylePreset;
+      if (lay.opacity && settings.overlay) settings.overlay.opacity = lay.opacity;
+      if (lay.uiScale && settings.overlay) settings.overlay.scale = lay.uiScale;
+    }
+
+    async function persistLayout(singleId = null) {
+      ensureWidgets();
+      const ov = settings.overlay || {};
+      const list = Object.values(widgetsMap).map((w, idx) => {
+        const def = DEF_BY_ID.get(w.id);
+        const opts = w.customOptions || {};
+        return {
+          id: w.id,
+          enabled: Boolean(w.enabled),
+          x: Math.round(w.x),
+          y: Math.round(w.y),
+          w: Math.round(w.w),
+          h: Math.round(w.h),
+          baseW: def?.baseW || 220,
+          baseH: def?.baseH || 80,
+          scale: Number(Number(w.scale || 1).toFixed(2)),
+          opacity: Number(Number(w.opacity ?? ov.opacity ?? 0.86).toFixed(2)),
+          fontScale: Number(w.fontScale ?? opts.fontScale ?? 1.0),
+          showHeader: w.showHeader !== undefined ? Boolean(w.showHeader) : (String(opts.showHeader ?? 'true') !== 'false'),
+          showBackground: w.showBackground !== undefined ? Boolean(w.showBackground) : (String(opts.showBackground ?? 'true') !== 'false'),
+          compactMode: w.compactMode !== undefined ? Boolean(w.compactMode) : (String(opts.compactMode ?? 'false') === 'true'),
+          maxItems: Math.max(1, Number(w.maxItems ?? opts.maxItems ?? 5)),
+          monitorIndex: Number(ov.monitorIndex) || 1,
+          locked: false,
+          zIndex: idx + 1,
+          options: opts,
+          customOptions: opts
+        };
+      });
+      const payload = {
+        stylePreset: ov.stylePreset || 'Default',
+        uiScale: Number(ov.scale) || 1.0,
+        opacity: Number(ov.opacity) || 0.86,
+        updateRateMs: Number(ov.updateRateMs) || 100,
+        snapToGrid: ov.snapToGrid !== false,
+        gridSize: 10,
+        showGameButton: ov.showGameButton !== false,
+        gameButtonHotkey: 'Alt+E',
+        activeMonitor: Number(ov.monitorIndex) || 1,
+        widgets: list
+      };
+      try {
+        if (singleId && widgetsMap[singleId]) {
+          const single = list.find((x) => x.id === singleId);
+          await fetch(`/api/overlay/widgets/${encodeURIComponent(singleId)}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(single)
+          }).catch(() => {});
+        }
+        await fetch('/api/overlay/widgets', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+      } catch {}
+    }
+
+    function headerHtml(w, titleHtml, rightHtml, accent) {
+      if (getOpt(w, 'showHeader', true) === false) return '';
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.03);font-size:11.5px;gap:6px;flex-shrink:0;">
+          <div style="display:flex;align-items:center;gap:5px;min-width:0;font-weight:700;color:${accent};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${titleHtml}</div>
+          <div class="mono" style="font-size:10px;color:#cbd5e1;flex-shrink:0;">${rightHtml}</div>
+        </div>`;
+    }
+
+    function renderWidgetInner(w, def, preset) {
+      const ov = settings.overlay || {};
+      const accent = preset.accent || settings.accentColor || '#818cf8';
+      const p = meChar?.profile || {};
+      const meName = meChar?.name || telemetry.selfName || 'Player';
+      const meClass = meChar?.className || p.className || telemetry.selfClassName || 'Gladiator';
+      const meLvl = p.level || 45;
+      const meLegion = (p.legion || meChar?.legion || 'LEGION').slice(0, 8).toUpperCase();
+      const meSrv = (meChar?.serverName || p.server || 'EU').slice(0, 3).toUpperCase();
+      const meCp = p.combatPower || meChar?.combatPower || 0;
+      const meGs = p.itemLevel || 0;
+      const snap = liveSnapshot || {};
+      const maxItems = Math.max(1, Number(getOpt(w, 'maxItems', 5)));
+
+      switch (w.id) {
+        case 'action-bars': {
+          const liveCd = Array.isArray(telemetry.actionBarCooldowns) ? telemetry.actionBarCooldowns : [];
+          const casts = (telemetry.recentSkillCasts || []).filter((c) => c.isSelf);
+          const skills = (p.skills || []).filter((s) => s.equipped);
+          const keys = ['1', '2', '3', '4', '5', 'Q', 'E', 'R', 'F', 'T'];
+          return `<div style="padding:7px 10px;display:flex;align-items:center;justify-content:center;gap:7px;height:100%;">
+            ${keys.map((k, i) => {
+              const cdObj = liveCd[i];
+              const sk = casts[i] || skills[i];
+              const icon = cdObj?.iconUrl || sk?.skillIconUrl || sk?.iconUrl || '';
+              const label = cdObj?.skillName || sk?.skillName || sk?.name || k;
+              const rem = cdObj ? Number(cdObj.remainingSeconds || 0) : (i === 2 ? 4.2 : i === 6 ? 11 : 0);
+              const cd = rem > 0.1 ? `${rem >= 10 ? Math.round(rem) : rem.toFixed(1)}s` : '';
+              return `<div style="position:relative;width:48px;height:48px;border-radius:8px;border:1.5px solid ${(cdObj ? cdObj.isReady : i === 0) ? accent : 'rgba(255,255,255,0.18)'};background:rgba(15,23,42,0.88);display:grid;place-items:center;overflow:hidden;">
+                ${icon ? `<img src="${esc(icon)}" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none'" />` : `<span style="font-size:10px;font-weight:700;">${esc(label.slice(0, 5))}</span>`}
+                ${cd ? `<span class="mono" style="position:absolute;inset:0;display:grid;place-items:center;background:rgba(2,6,23,0.62);color:#fca5a5;font-size:12px;font-weight:900;">${cd}</span>` : ''}
+                <span class="mono" style="position:absolute;top:2px;left:4px;font-size:9px;color:#cbd5e1;">${k}</span>
+              </div>`;
+            }).join('')}
+          </div>`;
+        }
+        case 'class-stacks': {
+          const stk = (telemetry.classStacks || [])[0];
+          const b = (telemetry.activeBuffs || []).find((x) => x.isSelfTarget);
+          const stacks = stk?.stacks ?? b?.stacks ?? 4;
+          const maxS = Math.max(1, stk?.maxStacks ?? 5);
+          return `<div style="padding:7px 10px;display:flex;flex-direction:column;justify-content:center;gap:6px;height:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:11px;">
+              <span style="display:flex;align-items:center;gap:5px;font-weight:700;">${classImg(meClass, 15)} ${esc(stk?.name || b?.skillName || `${meClass} Stacks`)}</span>
+              <span class="mono" style="color:${accent};font-weight:800;">${stacks}/${maxS}</span>
+            </div>
+            <div style="display:flex;gap:5px;">${Array.from({ length: maxS }, (_, i) => `<div style="flex:1;height:11px;border-radius:4px;background:${i < stacks ? `linear-gradient(90deg,${accent},#38bdf8)` : 'rgba(255,255,255,0.09)'};"></div>`).join('')}</div>
+          </div>`;
+        }
+        case 'damage-meter': {
+          const extMap = new Map((telemetry.combatantsExtended || []).map((c) => [c.name, c]));
+          const liveRows = (snap.combatants && snap.combatants.length > 0) ? snap.combatants : [
+            { name: meName, className: meClass, isSelf: true, dps: 28420, hps: 310, totalDamage: 4035640, critPercent: 48.2 },
+            { name: 'Lyraen', className: 'Sorcerer', isSelf: false, dps: 25180, hps: 0, totalDamage: 3575560, critPercent: 44.5 },
+            { name: 'Vexx', className: 'Assassin', isSelf: false, dps: 22950, hps: 0, totalDamage: 3258900, critPercent: 54.1 },
+            { name: 'Kaelor', className: 'Templar', isSelf: false, dps: 12190, hps: 1850, totalDamage: 1730980, critPercent: 31.0 },
+            { name: 'Aurelia', className: 'Cleric', isSelf: false, dps: 6820, hps: 18420, totalDamage: 968440, critPercent: 22.1 }
+          ];
+          const rows = liveRows.slice(0, maxItems);
+          const top = Math.max(1, ...rows.map((r) => Number(r.dps) || 0));
+          const showCrit = getOpt(w, 'showCrit', ov.showCritColumn !== false);
+          const showMulti = getOpt(w, 'showMultiHit', true);
+          const showHps = getOpt(w, 'showHps', Boolean(ov.showHpsColumn));
+          const bossPct = Number.isFinite(Number(snap.bossHpPercent)) ? Number(snap.bossHpPercent) : 64.2;
+          return `
+            ${headerHtml(w, `${classImg(meClass, 16)} <span>${esc(snap.encounterName || 'Abyssal Forge: Ludra')}</span>`, `${formatDuration(snap.durationSeconds || 142)} · ${formatNumber(snap.partyDps || 95560)}`, '#fff')}
+            <div style="height:3px;background:rgba(255,255,255,0.08);"><div style="height:100%;width:${Math.max(0, Math.min(100, bossPct))}%;background:linear-gradient(90deg,#ef4444,#f59e0b);"></div></div>
+            <div style="padding:6px 7px;display:flex;flex-direction:column;gap:4px;flex:1;">
+              ${rows.map((c, idx) => {
+                const col = settings.classColors?.[c.className] || DEFAULT_CLASS_COLORS[c.className] || accent;
+                const pct = Math.max(8, Math.round(((Number(c.dps) || 0) / top) * 100));
+                const ext = extMap.get(c.name);
+                const mh = ext?.multihitPercent ?? Math.round((Number(c.critPercent) || 30) * 0.7);
+                return `<div style="position:relative;border-radius:5px;overflow:hidden;background:rgba(255,255,255,0.04);border:1px solid ${c.isSelf ? 'rgba(255,255,255,0.32)' : 'rgba(255,255,255,0.06)'};">
+                  <div style="position:absolute;inset:0 auto 0 0;width:${pct}%;background:linear-gradient(90deg,${col}78,${col}1c);"></div>
+                  <div style="position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;padding:4px 7px;font-size:11px;gap:6px;">
+                    <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                      <span class="mono" style="font-size:10px;color:#94a3b8;width:12px;">${idx + 1}</span>
+                      ${classImg(c.className, 16)}
+                      <span style="${c.isSelf ? 'font-weight:700;color:#fff;' : 'color:#e2e8f0;'}white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.name)}</span>
+                    </div>
+                    <div class="mono" style="display:flex;gap:5px;font-size:10px;flex-shrink:0;">
+                      <strong>${formatNumber(c.dps)}</strong>
+                      ${showCrit ? `<span style="color:#fbbf24;">${Math.round(Number(c.critPercent) || 0)}%</span>` : ''}
+                      ${showMulti ? `<span style="color:#38bdf8;">×${Math.round(mh)}%</span>` : ''}
+                      ${showHps && Number(c.hps) > 0 ? `<span style="color:#4ade80;">+${formatNumber(c.hps)}</span>` : ''}
+                    </div>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>`;
+        }
+        case 'damage-numbers': {
+          const nums = (telemetry.recentDamageNumbers || []).filter((n) => !n.isHeal).slice(0, 3);
+          const evts = (snap.recentEvents || []).filter((e) => e.type === 'damage').slice(0, 3);
+          const hits = nums.length > 0
+            ? nums.map((n) => ({ amt: formatNumber(n.amount), crit: n.isCrit, skill: n.skill || '', tag: n.isCrit && n.isDouble ? 'Crit Double Hit' : n.isCrit ? 'Crit' : 'Multi' }))
+            : evts.length > 0
+              ? evts.map((e) => ({ amt: formatNumber(e.amount), crit: e.isCrit, skill: e.skill || '', tag: e.isCrit ? 'Crit Double Hit' : 'Multi' }))
+              : [{ amt: '74.2K', crit: true, skill: 'Cleave of Zikel', tag: 'Crit Double Hit' }, { amt: '28.4K', crit: true, skill: '', tag: 'Crit Back' }, { amt: '14.9K', crit: false, skill: '', tag: 'Multi ×2' }];
+          return `<div style="padding:7px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:100%;">
+            ${hits.map((h, i) => `<div style="text-align:center;line-height:1.15;">
+              <span class="mono" style="font-size:${i === 0 ? '20px' : i === 1 ? '15px' : '12px'};font-weight:900;color:${h.crit ? '#fbbf24' : '#38bdf8'};">${esc(h.amt)}</span>
+              <span style="font-size:10px;font-weight:800;color:${h.crit ? '#fde68a' : '#7dd3fc'};margin-left:4px;">${esc(h.tag)}</span>
+              ${i === 0 && h.skill ? `<div style="font-size:9.5px;color:#cbd5e1;">${esc(h.skill)}</div>` : ''}
+            </div>`).join('')}
+          </div>`;
+        }
+        case 'damage-taken': {
+          const list = (telemetry.damageTakenRecap?.length ? telemetry.damageTakenRecap : [
+            { skillName: 'Abyssal Cleave', amount: 18420, isCrit: true },
+            { skillName: 'Molten Slam', amount: 11290, isCrit: false },
+            { skillName: 'Ambush', amount: 8940, isCrit: true }
+          ]).slice(0, maxItems);
+          const tot = list.reduce((a, b) => a + Number(b.amount || 0), 0) || 1;
+          return `${headerHtml(w, '🛡 Damage Taken', `-${formatNumber(tot)}`, '#f87171')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:5px;flex:1;">
+              ${list.map((r) => `<div style="display:flex;justify-content:space-between;padding:3px 7px;border-radius:4px;background:rgba(239,68,68,0.14);font-size:10.5px;">
+                <span>${esc(r.skillName || r.sourceName)}</span><strong class="mono" style="color:#fca5a5;">-${formatNumber(r.amount)}</strong>
+              </div>`).join('')}
+            </div>`;
+        }
+        case 'death-recap': {
+          const list = (telemetry.damageTakenRecap?.length ? telemetry.damageTakenRecap : [
+            { timestamp: '-0.2s', sourceName: 'Ludra', skillName: 'Execution Cleave', amount: 24820 },
+            { timestamp: '-1.4s', sourceName: 'Ludra', skillName: 'Abyssal Burn', amount: 6410 },
+            { timestamp: '-2.8s', sourceName: 'Ludra', skillName: 'Molten Wave', amount: 14190 }
+          ]).slice(0, maxItems);
+          return `${headerHtml(w, '💀 Death Recap', `${list.length} hits`, '#f87171')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:4px;font-size:10.5px;">
+              ${list.map((r, i) => `<div style="display:flex;justify-content:space-between;gap:6px;padding:3px 6px;border-radius:4px;background:${i === 0 ? 'rgba(239,68,68,0.22)' : 'rgba(255,255,255,0.03)'};">
+                <span class="mono" style="color:#94a3b8;">${esc(r.timestamp || `-${i + 1}s`)}</span>
+                <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${esc(r.skillName)}</strong></span>
+                <span class="mono" style="color:#fca5a5;font-weight:800;">-${formatNumber(r.amount)}</span>
+              </div>`).join('')}
+            </div>`;
+        }
+        case 'loss-of-control': {
+          const loc = (telemetry.lossOfControl || [])[0];
+          const cc = (telemetry.lossOfControlEffects || [])[0];
+          const sec = loc?.remainingSeconds !== undefined ? Number(loc.remainingSeconds).toFixed(1) : (cc?.durationMs ? (cc.durationMs / 1000).toFixed(1) : '0.4');
+          return `<div class="ov-cc-flash" style="padding:7px 10px;display:flex;flex-direction:column;justify-content:center;gap:5px;height:100%;background:rgba(127,29,29,0.28);">
+            <div style="display:flex;justify-content:space-between;font-size:12px;">
+              <strong style="color:#fca5a5;">⛓ ${esc((loc?.name || cc?.skillName || 'STUNNED').toUpperCase())}</strong>
+              <span class="mono" style="color:#fde68a;font-weight:900;">${sec}s</span>
+            </div>
+            <div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;"><div style="width:45%;height:100%;background:linear-gradient(90deg,#ef4444,#f59e0b);"></div></div>
+          </div>`;
+        }
+        case 'pvp-hud': {
+          const sess = pvpState.activeAbyssSession;
+          const arena = pvpState.activeArenaMatch;
+          const kills = sess?.kills ?? pvpState.stats?.totalAbyssKills ?? 0;
+          const deaths = sess?.deaths ?? pvpState.stats?.totalAbyssDeaths ?? 0;
+          const ap = sess?.abyssPointsGained ?? pvpState.stats?.totalAbyssPoints ?? 0;
+          const title = arena ? `Arena vs ${arena.opponentName || 'Enemy'}` : (sess?.zone || 'Reshanta (Abyss)');
+          return `${headerHtml(w, `⚔ ${esc(title)}`, sess || arena ? '● LIVE' : 'STANDBY', '#f87171')}
+            <div style="padding:7px 10px;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;align-items:center;flex:1;">
+              <div style="text-align:center;"><div style="font-size:9px;color:#94a3b8;">K / D</div><div class="mono" style="font-size:13px;font-weight:800;"><span style="color:#4ade80;">${kills}</span>/<span style="color:#f87171;">${deaths}</span></div></div>
+              <div style="text-align:center;"><div style="font-size:9px;color:#94a3b8;">AP</div><div class="mono" style="font-size:12.5px;font-weight:800;color:#f59e0b;">+${formatNumber(ap)}</div></div>
+              <div style="text-align:center;"><div style="font-size:9px;color:#94a3b8;">K/D</div><div class="mono" style="font-size:12px;font-weight:800;color:#38bdf8;">${deaths > 0 ? (kills / deaths).toFixed(2) : kills.toFixed(1)}</div></div>
+            </div>`;
+        }
+        case 'skill-popups': {
+          const cast = (telemetry.recentSkillCasts || []).find((c) => c.isSelf);
+          return `<div style="padding:7px 10px;display:flex;align-items:center;gap:10px;height:100%;">
+            <div style="width:36px;height:36px;border-radius:8px;border:1.5px solid #facc15;background:rgba(250,204,21,0.16);display:grid;place-items:center;font-size:17px;">✨</div>
+            <div style="flex:1;min-width:0;"><div style="font-size:9.5px;font-weight:800;color:#facc15;">PROC READY</div><div style="font-size:12px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(cast?.skillName || 'Theostone Proc · Aether Surge')}</div></div>
+          </div>`;
+        }
+        case 'training-dummy': {
+          const dm = (telemetry.targets || []).find((tg) => tg.isDummy);
+          const selfC = (snap.combatants || []).find((c) => c.isSelf);
+          const dps = dm?.dps || selfC?.dps || 31450;
+          return `${headerHtml(w, '🎯 Training Dummy', formatDuration(dm?.durationSeconds || snap.durationSeconds || 120), '#38bdf8')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;justify-content:center;gap:4px;flex:1;">
+              <div class="mono" style="font-size:20px;font-weight:900;color:#fff;">${formatNumber(dps)} <span style="font-size:10px;color:#94a3b8;">DPS</span></div>
+              <div class="mono" style="font-size:10px;color:#94a3b8;">Peak ${formatNumber(Math.round(dps * 1.32))} · Crit ${Math.round(Number(selfC?.critPercent) || 48)}%</div>
+            </div>`;
+        }
+        case 'boss-health': {
+          const pct = Number.isFinite(Number(snap.bossHpPercent)) && snap.active ? Number(snap.bossHpPercent) : 64.2;
+          return `<div style="padding:7px 10px;display:flex;flex-direction:column;justify-content:center;gap:5px;height:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;">
+              <strong>👹 ${esc(snap.encounterName || 'Abyssal Forge: Ludra')}</strong>
+              <span class="mono" style="color:#fca5a5;font-weight:800;">${pct.toFixed(1)}%</span>
+            </div>
+            <div style="position:relative;height:13px;border-radius:6px;background:rgba(255,255,255,0.1);overflow:hidden;">
+              <div style="width:${Math.max(0, Math.min(100, pct))}%;height:100%;background:linear-gradient(90deg,#b91c1c,#ef4444,#f59e0b);"></div>
+              <div style="position:absolute;inset:0 auto 0 25%;width:1.5px;background:rgba(255,255,255,0.4);"></div>
+              <div style="position:absolute;inset:0 auto 0 50%;width:1.5px;background:rgba(255,255,255,0.4);"></div>
+              <div style="position:absolute;inset:0 auto 0 75%;width:1.5px;background:rgba(255,255,255,0.4);"></div>
+            </div>
+          </div>`;
+        }
+        case 'buffs': {
+          const items = (telemetry.activeBuffs || []).filter((b) => b.isSelfTarget).slice(0, 4);
+          const list = items.length ? items.map((b) => ({ n: b.skillName.slice(0, 6), cd: `${Math.max(1, Math.round((b.durationMs || 10000) / 1000))}s`, c: '#4ade80' })) : [{ n: 'ATK+', cd: '18s', c: '#f59e0b' }, { n: 'SPD+', cd: '11s', c: '#38bdf8' }, { n: 'CRIT', cd: '24s', c: '#f43f5e' }, { n: 'SHLD', cd: '9s', c: '#4ade80' }];
+          return `<div style="padding:7px 10px;display:flex;align-items:center;gap:6px;height:100%;">${list.map((b) => `<div style="flex:1;padding:4px;border-radius:6px;background:${b.c}1f;border:1px solid ${b.c}77;text-align:center;"><div style="font-size:10px;font-weight:800;color:${b.c};">${esc(b.n)}</div><div class="mono" style="font-size:10px;">${b.cd}</div></div>`).join('')}</div>`;
+        }
+        case 'debuffs': {
+          const items = (telemetry.activeDebuffs || []).filter((b) => b.isSelfTarget).slice(0, 3);
+          const list = items.length ? items.map((b) => ({ n: b.skillName.slice(0, 7), cd: `${Math.max(1, Math.round((b.durationMs || 8000) / 1000))}s` })) : [{ n: 'Bleed', cd: '6.2s' }, { n: 'Weaken', cd: '12s' }];
+          return `<div style="padding:7px 10px;display:flex;align-items:center;gap:6px;height:100%;">${list.map((b) => `<div style="flex:1;padding:4px;border-radius:6px;background:rgba(239,68,68,0.22);border:1px solid rgba(239,68,68,0.65);text-align:center;"><div style="font-size:10px;font-weight:800;color:#fecaca;">${esc(b.n)}</div><div class="mono" style="font-size:10px;color:#fde68a;">${b.cd}</div></div>`).join('')}</div>`;
+        }
+        case 'party-debuffs': {
+          const list = (telemetry.activeDebuffs || []).filter((b) => !b.isSelfTarget).slice(0, maxItems);
+          const rows = list.length ? list.map((b) => ({ t: `${b.skillName} · ${b.targetName}`, cd: `${Math.max(1, Math.round((b.durationMs || 9000) / 1000))}s` })) : [{ t: 'Heal Block on 3 members', cd: '8.4s' }, { t: 'Eclipse Curse · Lyraen', cd: '11.2s' }];
+          return `${headerHtml(w, '🧪 Party Debuffs', `${rows.length}`, '#fca5a5')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:5px;">
+              ${rows.map((r) => `<div style="display:flex;justify-content:space-between;padding:4px 7px;border-radius:5px;background:rgba(239,68,68,0.2);font-size:10.5px;"><span style="color:#fee2e2;font-weight:700;">${esc(r.t)}</span><span class="mono" style="color:#fde68a;">${r.cd}</span></div>`).join('')}
+            </div>`;
+        }
+        case 'party-frames': {
+          const members = telemetry.partyMembers?.length ? telemetry.partyMembers : [{ name: meName, className: meClass }, { name: 'Kaelor', className: 'Templar' }, { name: 'Lyraen', className: 'Sorcerer' }, { name: 'Aurelia', className: 'Cleric' }];
+          return `${headerHtml(w, '👥 Party Frames', `${members.length}/6`, accent)}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:5px;">
+              ${members.slice(0, maxItems).map((m, i) => {
+                const hp = [96, 88, 74, 100, 66][i % 5];
+                const col = DEFAULT_CLASS_COLORS[m.className] || '#4ade80';
+                return `<div style="display:flex;align-items:center;gap:6px;">${classImg(m.className, 17)}<div style="flex:1;"><div style="display:flex;justify-content:space-between;font-size:10.5px;"><strong>${esc(m.name)}</strong><span class="mono" style="color:#4ade80;">${hp}%</span></div><div style="height:5px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;"><div style="width:${hp}%;height:100%;background:${col};"></div></div></div></div>`;
+              }).join('')}
+            </div>`;
+        }
+        case 'player-health': {
+          const maxHp = p.maxHp || 68400;
+          return `<div style="padding:6px 10px;display:flex;flex-direction:column;justify-content:center;gap:4px;height:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:11px;"><strong style="color:#bbf7d0;">❤ HP</strong><span class="mono">${formatNumber(Math.round(maxHp * 0.92))} / ${formatNumber(maxHp)}</span></div>
+            <div style="height:8px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;"><div style="width:92%;height:100%;background:linear-gradient(90deg,#16a34a,#4ade80);"></div></div>
+          </div>`;
+        }
+        case 'player-stamina':
+          return `<div style="padding:6px 10px;display:flex;flex-direction:column;justify-content:center;gap:4px;height:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:11px;"><strong style="color:#fde68a;">⚡ Stamina</strong><span class="mono">840 / 1,000</span></div>
+            <div style="height:8px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;"><div style="width:84%;height:100%;background:linear-gradient(90deg,#eab308,#38bdf8);"></div></div>
+          </div>`;
+        case 'target-buffs':
+          return `<div style="padding:7px 10px;display:flex;align-items:center;gap:6px;height:100%;"><span>🔷</span><span class="mono" style="padding:3px 7px;border-radius:5px;background:rgba(56,189,248,0.2);font-size:10px;">Iron Skin 14s</span><span class="mono" style="padding:3px 7px;border-radius:5px;background:rgba(56,189,248,0.2);font-size:10px;">Enrage 22s</span></div>`;
+        case 'target-debuffs':
+          return `<div style="padding:7px 10px;display:flex;align-items:center;gap:6px;height:100%;"><span>🔥</span><span class="mono" style="padding:3px 7px;border-radius:5px;background:rgba(249,115,22,0.22);font-size:10px;">Armor Break 9s</span><span class="mono" style="padding:3px 7px;border-radius:5px;background:rgba(249,115,22,0.22);font-size:10px;">Bleed ×3</span></div>`;
+        case 'target-health': {
+          const tg = (telemetry.targets || [])[0];
+          const pct = snap.active && Number.isFinite(Number(snap.bossHpPercent)) ? Number(snap.bossHpPercent) : 58.6;
+          return `<div style="padding:6px 10px;display:flex;flex-direction:column;justify-content:center;gap:4px;height:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;"><strong style="color:#fda4af;">🎯 ${esc(tg?.targetName || snap.encounterName || 'Target')}</strong><span class="mono">${pct.toFixed(1)}%</span></div>
+            <div style="height:9px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;"><div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#ef4444,#fb7185);"></div></div>
+          </div>`;
+        }
+        case 'target-player': {
+          const tp = telemetry.targetPlayer;
+          const opp = pvpState.activeArenaMatch;
+          const cls = tp?.className || opp?.opponentClass || 'Templar';
+          return `<div style="padding:7px 10px;display:flex;align-items:center;gap:9px;height:100%;">
+            ${classImg(cls, 30)}
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:12px;font-weight:800;color:#fff;">${esc(tp?.name || opp?.opponentName || 'AegisVanguard')}</div>
+              <div class="mono" style="font-size:10.5px;color:#cbd5e1;">${esc(cls)} · CP <strong style="color:#facc15;">${tp?.combatPower > 0 ? formatNumber(tp.combatPower) : '3.4M'}</strong> · GS <strong style="color:#38bdf8;">1,605</strong></div>
+            </div>
+          </div>`;
+        }
+        case 'event-alerts': {
+          const now = new Date();
+          const sorted = (timers || []).map((tm) => ({ tm, occ: computeNextOccurrence(tm, now) }))
+            .sort((a, b) => (a.occ.isActive !== b.occ.isActive ? (a.occ.isActive ? -1 : 1) : a.occ.secondsRemaining - b.occ.secondsRemaining));
+          const ev = sorted.find((x) => x.tm.category === 'Event') || sorted[0];
+          return `<div style="padding:7px 10px;display:flex;flex-direction:column;justify-content:center;gap:4px;height:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:10.5px;">
+              <span style="color:#facc15;font-weight:800;">🔔 EVENT ALERT</span>
+              <span class="mono" style="color:${ev?.occ?.isActive ? '#4ade80' : '#fff'};font-weight:800;">${ev ? (ev.occ.isActive ? `LIVE · ${ev.occ.formattedCountdown}` : ev.occ.formattedCountdown) : '04:55'}</span>
+            </div>
+            <div style="font-size:13px;font-weight:700;">${esc(ev?.tm?.name || 'Shugo Festival')}</div>
+          </div>`;
+        }
+        case 'timers': {
+          const now = new Date();
+          const favOnly = getOpt(w, 'favoritesOnly', Boolean(ov.showFavoriteTimersOnly));
+          const list = (timers || []).filter((tm) => (favOnly ? tm.favorite : true))
+            .map((tm) => ({ tm, occ: computeNextOccurrence(tm, now) }))
+            .sort((a, b) => (a.occ.isActive !== b.occ.isActive ? (a.occ.isActive ? -1 : 1) : a.occ.secondsRemaining - b.occ.secondsRemaining))
+            .slice(0, maxItems);
+          return `${headerHtml(w, '⏱ Boss Timers', 'Independent', accent)}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:5px;font-size:11px;">
+              ${(list.length ? list : [{ tm: { name: 'Watcher Kaira', color: '#ef4444', favorite: true }, occ: { isActive: false, formattedCountdown: '18:15' } }]).map(({ tm, occ }) => `
+                <div style="display:flex;justify-content:space-between;gap:8px;">
+                  <span style="display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                    <span style="width:7px;height:7px;border-radius:50%;background:${esc(tm.color || '#f59e0b')};flex-shrink:0;"></span>
+                    <span>${tm.favorite ? '★ ' : ''}${esc(tm.name)}</span>
+                  </span>
+                  <span class="mono" style="font-weight:800;color:${occ.isActive ? '#4ade80' : '#f8fafc'};">${occ.isActive ? `LIVE · ${occ.formattedCountdown}` : occ.formattedCountdown}</span>
+                </div>`).join('')}
+            </div>`;
+        }
+        case 'flight-time':
+          return `<div style="padding:6px 10px;display:flex;flex-direction:column;justify-content:center;gap:4px;height:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:11px;"><strong style="color:#7dd3fc;">🪽 Flight</strong><span class="mono" style="color:#38bdf8;font-weight:800;">01:42</span></div>
+            <div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;"><div style="width:85%;height:100%;background:linear-gradient(90deg,#0284c7,#38bdf8);"></div></div>
+          </div>`;
+        case 'hidden-cubes':
+          return `<div style="padding:7px 10px;display:flex;align-items:center;gap:10px;height:100%;">
+            <div style="width:36px;height:36px;border-radius:8px;border:1.5px solid #38bdf8;background:rgba(56,189,248,0.18);display:grid;place-items:center;font-size:18px;">🧊</div>
+            <div><div style="font-size:10px;font-weight:900;color:#38bdf8;">HIDDEN CUBE</div><div style="font-size:12px;font-weight:700;">Just appeared nearby</div><div class="mono" style="font-size:10px;color:#cbd5e1;">🔑 25 keys · 38m NE</div></div>
+          </div>`;
+        case 'loot-popup': {
+          const latest = (pvpState.lootItems || [])[0];
+          return `<div style="padding:7px 10px;display:flex;align-items:center;gap:10px;height:100%;">
+            <div style="width:38px;height:38px;border-radius:8px;background:rgba(239,68,68,0.2);border:1.5px solid #ef4444;display:grid;place-items:center;font-size:18px;">🎁</div>
+            <div><div style="font-size:9.5px;color:#f87171;font-weight:900;">${esc((latest?.rarity || 'Heroic').toUpperCase())} LOOT</div><div style="font-size:12px;font-weight:800;">${esc(latest?.itemName || 'Loot Popup +3')}</div><div class="mono" style="font-size:10.5px;color:#facc15;">~${latest ? formatNumber(Number(latest.estimatedKinah || 0) * Math.max(1, Number(latest.quantity || 1))) : '7.5K'} Kinah</div></div>
+          </div>`;
+        }
+        case 'loot-tracker': {
+          const items = (pvpState.lootItems?.length ? pvpState.lootItems : [{ itemName: 'Abyssal Manastone Box', quantity: 1, estimatedKinah: 420000 }, { itemName: 'Ancient Relic Crown', quantity: 2, estimatedKinah: 180000 }]).slice(0, maxItems);
+          const tot = items.reduce((a, b) => a + Number(b.estimatedKinah || 0) * Math.max(1, Number(b.quantity || 1)), 0);
+          return `${headerHtml(w, '💰 Loot Tracker', `${formatNumber(tot)} K`, '#facc15')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:4px;font-size:10.5px;">
+              ${items.map((it) => `<div style="display:flex;justify-content:space-between;"><span>${esc(it.itemName)} ×${it.quantity || 1}</span><span class="mono" style="color:#f59e0b;">${formatNumber(Number(it.estimatedKinah || 0) * Math.max(1, Number(it.quantity || 1)))}</span></div>`).join('')}
+            </div>`;
+        }
+        case 'tracker': {
+          const tasks = (checklists.tasks || []).slice(0, maxItems);
+          const cid = checklists.activeCharacterId || checklists.characters?.[0]?.id || '';
+          const prog = checklists.progress || {};
+          return `${headerHtml(w, '📌 Tracker', `${tasks.length || 3}`, '#38bdf8')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:5px;font-size:10.5px;">
+              ${(tasks.length ? tasks : [{ id: '1', title: 'Abyss Weekly Kills', maxCount: 20 }, { id: '2', title: 'Sanctuary Raid: Ludra', maxCount: 1 }]).map((tk) => {
+                const c = Number(prog[`${cid}:${tk.id}`] || 0);
+                return `<div style="display:flex;justify-content:space-between;"><span>${esc(tk.title)}</span><span class="mono" style="color:${c >= tk.maxCount ? '#4ade80' : '#94a3b8'};">${c}/${tk.maxCount}</span></div>`;
+              }).join('')}
+            </div>`;
+        }
+        case 'tracker-map':
+          return `${headerHtml(w, '🗺 Tracker Map', 'Reshanta', '#38bdf8')}
+            <div style="flex:1;display:grid;place-items:center;padding:6px;">
+              <svg viewBox="0 0 180 140" style="width:100%;height:100%;">
+                <circle cx="90" cy="70" r="56" fill="rgba(15,23,42,0.7)" stroke="rgba(56,189,248,0.35)" stroke-width="1.2" />
+                <circle cx="118" cy="44" r="5" fill="#38bdf8" />
+                <circle cx="60" cy="52" r="5.5" fill="#ef4444" />
+                <polygon points="90,62 96,76 90,73 84,76" fill="#4ade80" />
+              </svg>
+            </div>`;
+        case 'black-market': {
+          const mustBuy = blackMarket.summary?.mustBuyCount ?? 2;
+          const secRem = Number(blackMarket.secondsUntilRefresh);
+          const cd = blackMarket.refreshCountdown || blackMarket.nextRefreshCountdown || (Number.isFinite(secRem) && secRem > 0 ? formatDuration(secRem) : '42:18');
+          return `<div style="padding:7px 10px;display:flex;justify-content:space-between;align-items:center;height:100%;">
+            <div><div style="font-size:11.5px;font-weight:800;color:#facc15;">🛒 Black Market</div><div style="font-size:10.5px;color:#4ade80;font-weight:700;">${mustBuy} Must-Buy</div></div>
+            <div class="mono" style="font-size:13px;font-weight:800;color:#38bdf8;">${esc(cd)}</div>
+          </div>`;
+        }
+        case 'black-market-cards': {
+          const cat = blackMarket.shopCatalog || blackMarket.catalog || [
+            { name: 'Pet: Venomous Arachna', owned: false, petFamily: 'Fera', petLevel: 2, collectionCurrent: 50, collectionMax: 75, discountPct: 50, dropChancePct: 1.5 },
+            { name: 'Abyssal Waves Wings', owned: true }
+          ];
+          return `${headerHtml(w, '🛒 Black Market Cards', 'Unowned Glow', '#facc15')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:6px;">
+              ${cat.slice(0, 3).map((it) => `<div class="${!it.owned ? 'ov-bm-glow-gold' : ''}" style="border-radius:7px;padding:6px 8px;background:${!it.owned ? 'rgba(24,18,6,0.9)' : 'rgba(15,23,42,0.72)'};border:1px solid ${!it.owned ? '#facc15' : 'rgba(45,212,191,0.35)'};">
+                <div style="display:flex;justify-content:space-between;font-size:11px;"><strong style="color:${!it.owned ? '#fde68a' : '#e2e8f0'};">${esc(it.name)}</strong><span style="color:${!it.owned ? '#facc15' : '#2dd4bf'};font-weight:800;font-size:9.5px;">${!it.owned ? '★ REC' : '✓ Owned'}</span></div>
+              </div>`).join('')}
+            </div>`;
+        }
+        case 'checklist': {
+          const allT = checklists.tasks || [];
+          const cid = checklists.activeCharacterId || checklists.characters?.[0]?.id || '';
+          const prog = checklists.progress || {};
+          const daily = allT.filter((x) => (x.cadence || 'daily').toLowerCase() === 'daily');
+          const weekly = allT.filter((x) => (x.cadence || '').toLowerCase() === 'weekly');
+          const done = (arr) => arr.filter((x) => Number(prog[`${cid}:${x.id}`] || 0) >= Number(x.maxCount || 1)).length;
+          const dD = daily.length ? done(daily) : 4, dT = daily.length || 6;
+          const wD = weekly.length ? done(weekly) : 3, wT = weekly.length || 5;
+          return `${headerHtml(w, '☑ Checklist', `${dD + wD}/${dT + wT}`, '#4ade80')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:8px;justify-content:center;flex:1;font-size:11px;">
+              <div><div style="display:flex;justify-content:space-between;"><span>Daily</span><span class="mono" style="color:#4ade80;">${dD}/${dT}</span></div><div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin-top:3px;"><div style="width:${Math.round((dD / dT) * 100)}%;height:100%;background:#4ade80;"></div></div></div>
+              <div><div style="display:flex;justify-content:space-between;"><span>Weekly</span><span class="mono" style="color:#38bdf8;">${wD}/${wT}</span></div><div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin-top:3px;"><div style="width:${Math.round((wD / wT) * 100)}%;height:100%;background:#38bdf8;"></div></div></div>
+            </div>`;
+        }
+        case 'clock': {
+          const now = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          return `<div class="mono" style="padding:5px 10px;display:flex;align-items:center;justify-content:center;gap:8px;height:100%;font-size:12px;"><strong>🕒 ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}</strong><span style="color:#94a3b8;font-size:10px;">UTC ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}</span></div>`;
+        }
+        case 'currencies':
+          return `<div class="mono" style="padding:5px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;height:100%;font-size:11px;"><span>🪙 <strong style="color:#facc15;">${formatNumber(blackMarket.summary?.totalInventoryKinah || 14820000)}</strong></span><span>💎 <strong style="color:#38bdf8;">1,450</strong></span><span>⚔ <strong style="color:#f87171;">${formatNumber(p.abyssRankPoints || pvpState.stats?.totalAbyssPoints || 245600)}</strong></span></div>`;
+        case 'party-check': {
+          const members = telemetry.partyMembers?.length ? telemetry.partyMembers : [{ name: meName, className: meClass }, { name: 'Kaelor', className: 'Templar' }, { name: 'Lyraen', className: 'Sorcerer' }];
+          return `${headerHtml(w, '✅ Party Check', `${members.length}/${members.length} RDY`, '#4ade80')}
+            <div style="padding:7px 10px;display:flex;flex-direction:column;gap:5px;font-size:10.5px;">
+              ${members.slice(0, maxItems).map((m) => `<div style="display:flex;justify-content:space-between;align-items:center;"><span style="display:flex;align-items:center;gap:5px;">${classImg(m.className, 15)} ${esc(m.name)}</span><span style="color:#4ade80;font-weight:800;">✓</span></div>`).join('')}
+            </div>`;
+        }
+        case 'ping': {
+          const warnMs = getOpt(w, 'warnThresholdMs', 70);
+          const critMs = getOpt(w, 'critThresholdMs', 130);
+          const col = livePingMs <= warnMs ? '#4ade80' : livePingMs <= critMs ? '#fbbf24' : '#f87171';
+          const bars = livePingMs <= warnMs ? 4 : livePingMs <= critMs ? 3 : 2;
+          return `<div style="padding:5px 10px;display:flex;align-items:center;justify-content:center;gap:8px;height:100%;">
+            <span style="display:inline-flex;align-items:flex-end;gap:2px;height:14px;">
+              <span style="width:3px;height:4px;background:${bars >= 1 ? col : 'rgba(255,255,255,0.18)'};border-radius:1px;"></span>
+              <span style="width:3px;height:7px;background:${bars >= 2 ? col : 'rgba(255,255,255,0.18)'};border-radius:1px;"></span>
+              <span style="width:3px;height:10px;background:${bars >= 3 ? col : 'rgba(255,255,255,0.18)'};border-radius:1px;"></span>
+              <span style="width:3px;height:14px;background:${bars >= 4 ? col : 'rgba(255,255,255,0.18)'};border-radius:1px;"></span>
+            </span>
+            <strong class="mono" style="font-size:13.5px;color:${col};">${livePingMs} ms</strong>
+          </div>`;
+        }
+        case 'character-card':
+          return `<div style="padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;height:100%;font-size:12px;">
+            <div style="display:flex;align-items:center;gap:7px;">${classImg(meClass, 24)}<strong>${esc(meName)}</strong><span class="mono" style="color:#94a3b8;">Lv.${meLvl}</span><span style="color:#38bdf8;font-weight:800;">${esc(meLegion)}</span><span style="color:#c084fc;font-weight:800;">${esc(meSrv)}</span></div>
+            <div class="mono" style="display:flex;gap:8px;font-size:11px;"><span>CP <strong style="color:#facc15;">${(meCp / 1000).toFixed(2)}K</strong></span><span>GS <strong style="color:#38bdf8;">${Number(meGs).toLocaleString('en-US')}</strong></span><span style="color:#4ade80;">${livePingMs} ms</span></div>
+          </div>`;
+        default:
+          return `<div style="padding:8px 10px;font-size:12px;font-weight:700;color:${accent};">${esc(def?.label || w.id)}</div>`;
+      }
+    }
+
+    function renderStage() {
+      if (dragging) return;
+      ensureWidgets();
+      const ov = settings.overlay || {};
+      const preset = STYLE_MAP[ov.stylePreset] || STYLE_MAP.Default;
+      const root = document.documentElement;
+      const bgRgb = hexToRgbString(preset.bg || '#0b0f1a');
+      const borderRgb = hexToRgbString(preset.border || '#6366f1');
+
+      root.style.setProperty('--accent', preset.accent);
+      root.style.setProperty('--ov-bg-rgb', bgRgb);
+      root.style.setProperty('--ov-border-rgb', borderRgb);
+      root.style.setProperty('--ov-radius', `${preset.radius}px`);
+
+      const enabled = Object.values(widgetsMap).filter((w) => w.enabled);
+      $('meta-label').textContent = `${ov.stylePreset || 'Default'} · ${enabled.length}/37 · ${livePingMs} ms`;
+      $('ov-game-btn').style.display = ov.showGameButton === false ? 'none' : '';
+      $('ov-game-btn').classList.toggle('active', editMode);
+      $('btn-edit').classList.toggle('active', editMode);
+
+      const stage = $('virtual-stage');
+      stage.innerHTML = enabled.map((w) => {
+        const def = DEF_BY_ID.get(w.id);
+        const { uniformScale, innerW, innerH, boxW, boxH } = computeProportionalBox(w, def);
+        const wOp = Math.min(1, Math.max(0.2, Number(w.opacity ?? ov.opacity ?? 0.86)));
+        const showBg = getOpt(w, 'showBackground', true) !== false;
+        const fontScale = Number(getOpt(w, 'fontScale', 1.0)) || 1.0;
+
+        return `
+          <div class="ov-widget ${selectedId === w.id ? 'is-selected' : ''}" data-wid="${esc(w.id)}" style="
+            left:${Math.round(w.x)}px; top:${Math.round(w.y)}px;
+            width:${Math.round(boxW)}px; height:${Math.round(boxH)}px;
+            background:${showBg ? `rgba(${bgRgb}, ${wOp})` : 'transparent'};
+            border:${showBg ? `1.5px solid rgba(${borderRgb}, 0.54)` : 'none'};
+            border-radius:${preset.radius}px;
+            z-index:${selectedId === w.id ? 30 : 10};
+          ">
+            <div class="ov-widget-scale-inner" data-scale-inner="${esc(w.id)}" style="
+              transform:scale(${uniformScale.toFixed(4)});
+              transform-origin:top left;
+              width:${innerW}px;
+              height:${innerH}px;
+              ${fontScale !== 1 ? `font-size:${(fontScale * 100).toFixed(0)}%;` : ''}
+            ">
+              ${renderWidgetInner(w, def, preset)}
+            </div>
+            <div class="ov-edit-badge" data-badge="${esc(w.id)}">${Math.round(boxW)}×${Math.round(boxH)} · ${Math.round(uniformScale * 100)}%</div>
+            <div class="ov-resize-e" data-rdir="e"></div>
+            <div class="ov-resize-s" data-rdir="s"></div>
+            <div class="ov-resize-se" data-rdir="se"></div>
+          </div>`;
+      }).join('');
+
+      wireStageInteractions();
+      if (editMode) renderDrawer();
+    }
+
+    function renderDrawer() {
+      const ov = settings.overlay || {};
+      const activeStyle = ov.stylePreset || 'Default';
+      const drawer = $('ov-drawer');
+      drawer.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:13px;color:#7dd3fc;">🎛 Overlay Controls (37)</strong>
+          <button id="drawer-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px;">✕</button>
+        </div>
+        <div class="drawer-styles">
+          ${Object.keys(STYLE_MAP).map((st) => `<button class="drawer-style-btn ${activeStyle.toLowerCase() === st.toLowerCase() ? 'active' : ''}" data-d-style="${st}">${st}</button>`).join('')}
+        </div>
+        <div style="flex:1;overflow-y:auto;">
+          ${WIDGET_GROUPS.map((g) => `
+            <div class="drawer-cat-title"><span>${g.label}</span><span>${g.items.filter((i) => widgetsMap[i.id]?.enabled).length}/${g.items.length}</span></div>
+            <div class="drawer-grid">
+              ${g.items.map((it) => {
+                const on = Boolean(widgetsMap[it.id]?.enabled);
+                return `<button class="drawer-chip ${on ? 'active' : ''}" data-d-toggle="${it.id}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${it.label}</span><span>${on ? '👁' : '○'}</span></button>`;
+              }).join('')}
+            </div>`).join('')}
+        </div>`;
+
+      drawer.querySelector('#drawer-close').onclick = toggleEditMode;
+      drawer.querySelectorAll('[data-d-toggle]').forEach((b) => {
+        b.onclick = async () => {
+          const id = b.getAttribute('data-d-toggle');
+          if (widgetsMap[id]) {
+            widgetsMap[id].enabled = !widgetsMap[id].enabled;
+            selectedId = id;
+          }
+          renderStage();
+          await persistLayout(id);
+        };
+      });
+      drawer.querySelectorAll('[data-d-style]').forEach((b) => {
+        b.onclick = async () => {
+          settings.overlay.stylePreset = b.getAttribute('data-d-style');
+          renderStage();
+          await persistLayout();
+        };
+      });
+    }
+
+    function wireStageInteractions() {
+      if (!editMode) return;
+      document.querySelectorAll('.ov-widget').forEach((el) => {
+        const wid = el.getAttribute('data-wid');
+        const def = DEF_BY_ID.get(wid);
+        const snap = settings?.overlay?.snapToGrid !== false;
+        const snapV = (v) => (snap ? Math.round(v / 10) * 10 : Math.round(v));
+
+        el.querySelectorAll('[data-rdir]').forEach((h) => {
+          h.onmousedown = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dragging = true;
+            selectedId = wid;
+            const dir = h.getAttribute('data-rdir');
+            const sx = e.clientX, sy = e.clientY;
+            const ow = parseFloat(el.style.width) || def.baseW;
+            const oh = parseFloat(el.style.height) || def.baseH;
+            const inner = el.querySelector('[data-scale-inner]');
+            const badge = el.querySelector('[data-badge]');
+
+            const onMove = (ev) => {
+              const nw = (dir === 'se' || dir === 'e') ? Math.max(64, Math.min(1400, snapV(ow + (ev.clientX - sx) / stageScale))) : ow;
+              const nh = (dir === 'se' || dir === 's') ? Math.max(26, Math.min(900, snapV(oh + (ev.clientY - sy) / stageScale))) : oh;
+              el.style.width = `${nw}px`;
+              el.style.height = `${nh}px`;
+              const { uniformScale, innerW, innerH } = computeProportionalBox({ w: nw, h: nh }, def);
+              if (inner) {
+                inner.style.transform = `scale(${uniformScale.toFixed(4)})`;
+                inner.style.width = `${innerW}px`;
+                inner.style.height = `${innerH}px`;
+              }
+              if (badge) badge.textContent = `${Math.round(nw)}×${Math.round(nh)} · ${Math.round(uniformScale * 100)}%`;
+            };
+            const onUp = async () => {
+              window.removeEventListener('mousemove', onMove);
+              window.removeEventListener('mouseup', onUp);
+              dragging = false;
+              if (widgetsMap[wid]) {
+                widgetsMap[wid].w = Math.round(parseFloat(el.style.width) || ow);
+                widgetsMap[wid].h = Math.round(parseFloat(el.style.height) || oh);
+              }
+              await persistLayout(wid);
+              renderStage();
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+          };
+        });
+
+        el.onmousedown = (e) => {
+          if (e.target.closest('[data-rdir]')) return;
+          e.preventDefault();
+          dragging = true;
+          selectedId = wid;
+          const sx = e.clientX, sy = e.clientY;
+          const ol = parseFloat(el.style.left) || 0;
+          const ot = parseFloat(el.style.top) || 0;
+          const bw = parseFloat(el.style.width) || def.baseW;
+          const bh = parseFloat(el.style.height) || def.baseH;
+
+          const onMove = (ev) => {
+            const nl = Math.max(4, Math.min(VIRTUAL_W - bw - 4, snapV(ol + (ev.clientX - sx) / stageScale)));
+            const nt = Math.max(4, Math.min(VIRTUAL_H - bh - 4, snapV(ot + (ev.clientY - sy) / stageScale)));
+            el.style.left = `${nl}px`;
+            el.style.top = `${nt}px`;
+          };
+          const onUp = async () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            dragging = false;
+            if (widgetsMap[wid]) {
+              widgetsMap[wid].x = Math.round(parseFloat(el.style.left) || ol);
+              widgetsMap[wid].y = Math.round(parseFloat(el.style.top) || ot);
+            }
+            await persistLayout(wid);
+            renderStage();
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        };
+      });
+    }
+
+    function toggleEditMode() {
+      editMode = !editMode;
+      document.body.classList.toggle('edit-mode', editMode);
+      renderStage();
+    }
+
+    $('btn-backdrop').onclick = () => document.body.classList.toggle('preview-backdrop');
+    $('btn-edit').onclick = toggleEditMode;
+    $('ov-game-btn').onclick = toggleEditMode;
+    window.addEventListener('resize', updateStageScale);
+    window.addEventListener('keydown', (e) => {
+      if (e.altKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        toggleEditMode();
+      }
+    });
+
+    async function pollAll() {
+      const safe = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const reg = meChar?.region || settings?.defaultRegion || 'eu';
+      const [s, wCat, tel, snap, tm, cl, bm, pvp, me, ping] = await Promise.all([
+        api.getSettings().catch(() => null),
+        safe('/api/overlay/widgets'),
+        safe('/api/combat/telemetry'),
+        safe('/api/combat/snapshot').then((d) => d || safe('/api/combat/state')),
+        api.getTimers().catch(() => null),
+        safe('/api/checklists'),
+        safe('/api/blackmarket').then((d) => d || safe('/api/inventory')),
+        safe('/api/pvp/state').then((d) => d || safe('/api/pvp')),
+        safe('/api/character/me').then((d) => d || api.getMe().catch(() => null)),
+        safe(`/api/servers/ping?region=${encodeURIComponent(reg)}`)
+      ]);
+      if (s) settings = s;
+      if (wCat) hydrateFromCatalog(wCat);
+      if (tel) telemetry = tel;
+      if (snap) liveSnapshot = snap;
+      if (Array.isArray(tm)) timers = tm;
+      if (cl) checklists = cl;
+      if (bm) blackMarket = bm;
+      if (pvp) pvpState = pvp;
+      if (me) meChar = me;
+      if (ping && Number(ping.pingMs) > 0) livePingMs = Math.round(Number(ping.pingMs));
+      renderStage();
+    }
+
+    function connectStream() {
+      const es = new EventSource('/api/combat/stream');
+      es.onopen = () => {
+        $('conn-dot').classList.remove('reconnecting');
+        $('conn-label').textContent = 'Web Overlay · Live';
+      };
+      es.onerror = () => {
+        $('conn-dot').classList.add('reconnecting');
+        $('conn-label').textContent = 'Web Overlay · Reconnecting…';
+      };
+      es.addEventListener('snapshot', (e) => { try { liveSnapshot = JSON.parse(e.data); renderStage(); } catch {} });
+      es.addEventListener('telemetry', (e) => { try { telemetry = JSON.parse(e.data); renderStage(); } catch {} });
+      es.addEventListener('pvp', (e) => { try { pvpState = JSON.parse(e.data); renderStage(); } catch {} });
+      es.addEventListener('my-character', (e) => { try { meChar = JSON.parse(e.data); renderStage(); } catch {} });
+      es.addEventListener('settings', () => { pollAll(); });
+    }
+
+    async function boot() {
+      updateStageScale();
+      await pollAll();
+      connectStream();
+      setInterval(() => { if (!dragging) renderStage(); }, 1000);
+      setInterval(pollAll, 3000);
+    }
+    boot();
+  </script>
+</body>
+</html>

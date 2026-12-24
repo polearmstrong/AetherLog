@@ -1,0 +1,1369 @@
+// Calm, Compact AetherLog v7.6 Overview Dashboard (Live Auto-Tracked Shop, Odyle Energy & Daily/Weekly Limits)
+
+import {
+  LAYOUT_PRESETS,
+  applyPresetToSettings,
+  soulBindingTierInfo,
+  renderClassIcon,
+  renderSignalBars,
+  formatCountdown,
+  getPlayNcLang,
+  escapeHtml
+} from '../state.js';
+
+let activeChecklistCharId = null;
+let activeShopFilter = 'all'; // 'all' | 'open' | 'energy' | 'nightmare' | 'abyss' | 'shugo' | 'supply'
+let showManualShopAdjust = false; // Pure Live Auto-Track by default (no +/- clutter!)
+let shopAutoFetchPending = false;
+let shopAutoRetryTimer = null;
+const pendingShopItemIds = new Set();
+
+const LEGACY_PLACEHOLDER_BUILD_NAMES = new Set([
+  'aether storm sanctuary burn',
+  'shatterburst reshanta roamer',
+  'celestial ward sanctuary heal'
+]);
+
+function isTransientShopError(err) {
+  const status = Number(err?.status || 0);
+  if (status === 404 || status === 502 || status === 503 || status === 504) return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('http 404') ||
+    msg.includes('http 502') ||
+    msg.includes('http 503') ||
+    msg.includes('http 504')
+  );
+}
+
+function resolveAuthoritativeClassName(charObj, ctx) {
+  const me = ctx?.state?.myCharacter;
+  const isMe = Boolean(
+    me?.name && charObj?.name &&
+    String(me.name).trim().toLowerCase() === String(charObj.name).trim().toLowerCase()
+  );
+  return (
+    charObj?.profile?.className ||
+    (isMe ? me?.profile?.className : '') ||
+    charObj?.className ||
+    (isMe ? me?.className : '') ||
+    ''
+  );
+}
+
+const SHOP_CATEGORIES = [
+  { id: 'energy', icon: '⚡', labelDe: 'Odyle / Odella-Energie & Crafting', labelEn: 'Odyle / Odella Energy & Crafting', shortDe: 'Odyle / Crafting', shortEn: 'Odyle / Crafting', color: '#38bdf8' },
+  { id: 'nightmare', icon: '🌙', labelDe: 'Nightmare Shop', labelEn: 'Nightmare Shop', shortDe: 'Nightmare', shortEn: 'Nightmare', color: '#a78bfa' },
+  { id: 'abyss', icon: '🔥', labelDe: 'Abyss Trade Shop', labelEn: 'Abyss Trade Shop', shortDe: 'Abyss', shortEn: 'Abyss', color: '#f97316' },
+  { id: 'shugo', icon: '🦝', labelDe: 'Shugo Festival & Schlüssel', labelEn: 'Shugo Festival & Keys', shortDe: 'Shugo', shortEn: 'Shugo', color: '#fbbf24' },
+  { id: 'supply', icon: '📦', labelDe: 'Befehle, Versorgung & Legion', labelEn: 'Commands, Supply & Legion', shortDe: 'Versorgung', shortEn: 'Supply', color: '#34d399' }
+];
+
+function computeNextDailyResetMs(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  let target = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 7, 0, 0, 0);
+  if (target <= nowMs) target += 86_400_000;
+  return target;
+}
+
+function computeNextWeeklyResetMs(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  const todayAt7 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 7, 0, 0, 0);
+  const dow = d.getUTCDay(); // 0=Sun .. 3=Wed .. 6=Sat
+  let deltaDays = (3 - dow + 7) % 7;
+  if (deltaDays === 0 && todayAt7 <= nowMs) deltaDays = 7;
+  return todayAt7 + deltaDays * 86_400_000;
+}
+
+function resolveResetSeconds(isoStr, fallbackMs, nowMs = Date.now()) {
+  if (isoStr) {
+    const parsed = Date.parse(isoStr);
+    if (Number.isFinite(parsed) && parsed > nowMs) {
+      return Math.max(0, Math.ceil((parsed - nowMs) / 1000));
+    }
+  }
+  return Math.max(0, Math.ceil((fallbackMs - nowMs) / 1000));
+}
+
+function normalizeShopCategory(rawCat) {
+  const c = String(rawCat || '').trim().toLowerCase();
+  if (c === 'energy' || c.includes('odyle') || c.includes('odella') || c.includes('craft')) return 'energy';
+  if (c === 'nightmare' || c.includes('night')) return 'nightmare';
+  if (c === 'abyss') return 'abyss';
+  if (c === 'shugo' || c.includes('key') || c.includes('schl')) return 'shugo';
+  return 'supply';
+}
+
+function normalizeShopTracker(raw, ctx) {
+  const rawList = Array.isArray(raw?.items)
+    ? raw.items
+    : Array.isArray(raw?.entries)
+      ? raw.entries
+      : Array.isArray(raw)
+        ? raw
+        : [];
+
+  const items = rawList.map((it) => {
+    const max = Math.max(1, Number(it?.maxCount ?? it?.limit ?? it?.max ?? 1) || 1);
+    const current = Math.max(0, Math.min(max, Number(it?.currentCount ?? it?.count ?? it?.purchased ?? it?.used ?? 0) || 0));
+    const remaining = it?.remaining !== undefined && Number.isFinite(Number(it.remaining))
+      ? Math.max(0, Number(it.remaining))
+      : Math.max(0, max - current);
+    const completed = Boolean(it?.completed ?? it?.isDone ?? (current >= max));
+    const scopeRaw = String(it?.scope || 'character').toLowerCase();
+    const scope = (scopeRaw.includes('server') || scopeRaw.includes('account') || scopeRaw.includes('shared'))
+      ? 'server'
+      : 'character';
+    const cadenceRaw = String(it?.cadence || 'weekly').toLowerCase();
+    const cadence = cadenceRaw.includes('daily') ? 'daily' : 'weekly';
+
+    return {
+      id: String(it?.id || it?.itemId || ''),
+      name: String(it?.name || it?.title || it?.id || ''),
+      category: normalizeShopCategory(it?.category),
+      shopName: String(it?.shopName || it?.shop || it?.source || ''),
+      currency: String(it?.currency || it?.cost || ''),
+      scope,
+      cadence,
+      current,
+      max,
+      remaining,
+      completed,
+      notes: String(it?.notes || it?.note || it?.description || ''),
+      isCustom: Boolean(it?.isCustom || it?.custom),
+      autoTracked: Boolean(it?.autoTracked),
+      lastAutoTrackedUtc: String(it?.lastAutoTrackedUtc || ''),
+      autoTrackSource: String(it?.autoTrackSource || '')
+    };
+  }).filter(it => it.id);
+
+  const me = ctx?.state?.myCharacter;
+  const totalCount = items.length;
+  const doneCount = items.filter(it => it.completed).length;
+  const openCount = Math.max(0, totalCount - doneCount);
+
+  return {
+    characterId: String(raw?.characterId || me?.profile?.id || me?.id || me?.name || '').trim(),
+    characterName: String(raw?.characterName || me?.name || ctx.t('Aktiver Charakter', 'Active Character')).trim(),
+    serverName: normalizeServerName(raw?.serverName || me?.serverName || me?.profile?.server || ctx?.state?.settings?.defaultServer || ''),
+    nextDailyResetUtc: raw?.nextDailyResetUtc || raw?.dailyResetUtc || null,
+    nextWeeklyResetUtc: raw?.nextWeeklyResetUtc || raw?.weeklyResetUtc || null,
+    items,
+    totalCount,
+    doneCount,
+    openCount
+  };
+}
+
+function normalizeServerName(name) {
+  return String(name || '').replace(/tahavatha/gi, 'Tahabata');
+}
+
+function getOrderedWidgets(settings) {
+  const list = Array.isArray(settings?.dashboardWidgets) ? settings.dashboardWidgets : [];
+  return [...list].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+
+function widgetTitle(w, ctx) {
+  const map = {
+    'shop-tracker': ctx.t('Shop-, Odyle-Energie & Limit-Übersicht', 'Shop, Odyle Energy & Limits Overview'),
+    'dps-live': ctx.t('Live DPS', 'Live DPS'),
+    'timers-next': ctx.t('Favoriten & Nächste Timer', 'Favorite & Next Timers'),
+    'armory-pinned': ctx.t('Account-Charaktere', 'Account Characters'),
+    'checklists-quick': ctx.t('Checkliste (Aktiver Char)', 'Checklist (Active Char)'),
+    'server-status': ctx.t('Server & Live-Ping', 'Servers & Live Ping'),
+    'builds-quick': ctx.t('Soul Binding & Pre-Builder', 'Soul Binding & Pre-Builder')
+  };
+  return map[w.id] || w.title || w.id;
+}
+
+function renderActiveCharacterCard(ctx) {
+  const me = ctx.state.myCharacter;
+  const p = me?.profile;
+  const detected = Boolean(me?.detected && me?.name);
+  // Always resolve PlayNC's authoritative profile.className before cached/packet me.className
+  const clsName = p?.className || me?.className || '';
+  const col = ctx.classColor(clsName || 'Gladiator');
+
+  if (!detected) {
+    return `
+      <section class="hero-profile-banner">
+        <div class="flex-between flex-wrap" style="gap:0.75rem;">
+          <div>
+            <div style="font-weight:700; font-size:0.92rem;">
+              ✨ ${ctx.t('Charakter verbinden', 'Connect Character')}
+            </div>
+            <div class="muted" style="font-size:0.76rem;">
+              ${ctx.t(
+                'Wird in Aion 2 automatisch erkannt — oder jetzt direkt per Charakternamen verknüpfen:',
+                'Auto-detected in Aion 2 — or link directly by character name:'
+              )}
+            </div>
+          </div>
+          <form data-action="quick-bind-me" class="flex gap-sm flex-wrap">
+            <input class="input" name="charName" placeholder="${ctx.t('Charaktername…', 'Character name…')}" style="width:180px; padding:0.32rem 0.6rem;" />
+            <button type="submit" class="btn btn-sm btn-primary">${ctx.t('Live verbinden', 'Link Live')}</button>
+          </form>
+        </div>
+      </section>
+    `;
+  }
+
+  const cp = me.combatPower || p?.combatPower || 0;
+  const ilvl = p?.itemLevel || 0;
+  const lvl = p?.level || 0;
+  const legion = p?.legion || '';
+  const srv = normalizeServerName(me.serverName || p?.server || '');
+  const reg = String(me.region || p?.region || 'eu').toUpperCase();
+  const sbPve = p?.resonancePve;
+  const sbTier = sbPve ? soulBindingTierInfo(Number.isFinite(Number(sbPve.overallScore)) ? Number(sbPve.overallScore) : sbPve.tier) : null;
+
+  const avatar = p?.profileImageUrl
+    ? `<img src="${escapeHtml(p.profileImageUrl)}" alt="" style="width:54px;height:54px;border-radius:10px;object-fit:cover;border:1.5px solid ${col};flex-shrink:0;" />`
+    : `<div style="width:54px;height:54px;border-radius:10px;background:${col}22;border:1.5px solid ${col};display:grid;place-items:center;flex-shrink:0;">${renderClassIcon(clsName || 'Gladiator', 36)}</div>`;
+
+  return `
+    <section class="hero-profile-banner">
+      <div class="flex-between flex-wrap" style="gap:0.85rem;">
+        <div class="flex gap-md" style="min-width:0;">
+          ${avatar}
+          <div style="min-width:0;">
+            <div class="flex gap-sm flex-wrap" style="margin-bottom:0.2rem;">
+              <strong style="font-size:1.08rem; letter-spacing:-0.01em;">${escapeHtml(me.name)}</strong>
+              ${clsName ? `<span class="badge" style="border-color:${col}; color:${col}; gap:5px;">${renderClassIcon(clsName, 16)} ${escapeHtml(clsName)}</span>` : ''}
+              ${lvl ? `<span class="pill">Lv.${lvl}</span>` : ''}
+              ${srv ? `<span class="pill">🌐 ${escapeHtml(reg)} · ${escapeHtml(srv)}</span>` : ''}
+              ${legion ? `<button type="button" class="legion-badge-btn is-compact" data-action="open-my-legion" title="${ctx.t('Legions-Roster öffnen', 'Open Legion Roster')}"><span class="legion-badge-sword">⚔</span><span>${escapeHtml(legion)}</span><span class="legion-badge-arrow">↗</span></button>` : ''}
+            </div>
+            <div class="flex gap-sm flex-wrap muted" style="font-size:0.75rem;">
+              <span>${me.armorySynced ? ctx.t('🟢 PlayNC Live Sync', '🟢 PlayNC Live Sync') : ctx.t('✨ In-Game erkannt', '✨ Detected In-Game')}</span>
+              ${sbPve && sbTier ? `
+                <span class="badge" style="color:${sbTier.textColor}; border-color:${sbTier.border}; background:${sbTier.bg};">
+                  ✦ Soul Binding Rate <strong class="mono">${sbPve.overallScore}%</strong> · ${escapeHtml(sbTier.label)}
+                </span>
+              ` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div class="flex gap-sm flex-wrap" style="align-items:stretch;">
+          <div class="stat-kpi">
+            <span class="stat-kpi-label">${ctx.t('Combat Power', 'Combat Power')}</span>
+            <span class="stat-kpi-value" style="color:var(--accent);">${ctx.formatNumber(cp)}</span>
+          </div>
+          ${ilvl > 0 ? `
+            <div class="stat-kpi">
+              <span class="stat-kpi-label">${ctx.t('Item Level', 'Item Level')}</span>
+              <span class="stat-kpi-value">${ctx.formatNumber(ilvl)}</span>
+            </div>
+          ` : ''}
+          <div class="flex gap-sm" style="align-items:center; margin-left:0.2rem;">
+            <button class="btn btn-sm" data-action="refresh-me" title="${ctx.t('Live von PlayNC aktualisieren', 'Refresh live from PlayNC')}">↻ ${ctx.t('Aktualisieren', 'Refresh')}</button>
+            <button class="btn btn-sm btn-primary" data-action="inspect-me">${ctx.t('Armory →', 'Armory →')}</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderDpsWidgetBody(snap, ctx) {
+  const active = Boolean(snap?.active);
+  const mode = snap?.mode || 'idle';
+  const combatants = Array.isArray(snap?.combatants) ? snap.combatants : [];
+  const top = combatants.slice(0, 4);
+  const topDps = Math.max(1, ...top.map(c => Number(c.dps) || 0));
+
+  const modeBadge = mode === 'npcap' && active
+    ? `<span class="badge badge-live"><span class="dot dot-online live-pulse"></span>LIVE</span>`
+    : mode === 'simulator' && active
+      ? `<span class="badge badge-sim"><span class="dot dot-busy live-pulse"></span>SIM</span>`
+      : `<span class="badge badge-idle">${ctx.t('Bereit', 'Idle')}</span>`;
+
+  const rawEnc = snap?.encounterName || '';
+  const displayEnc = !rawEnc || /^(bereit|ready)$/i.test(rawEnc.trim()) ? ctx.t('Bereit', 'Ready') : rawEnc;
+
+  const barsHtml = top.length > 0
+    ? top.map((c, i) => {
+        const col = ctx.classColor(c.className);
+        const pct = Math.min(100, Math.max(5, ((Number(c.dps) || 0) / topDps) * 100));
+        return `
+          <div class="dps-row ${c.isSelf ? 'is-self' : ''}" data-action="goto-dps">
+            <div class="dps-bar-fill" style="width:${pct}%; background: linear-gradient(90deg, ${col}, transparent);"></div>
+            <div class="dps-row-content">
+              <div class="flex gap-sm" style="min-width:0;">
+                <span class="mono muted" style="font-size:0.72rem; width:16px;">#${i + 1}</span>
+                ${renderClassIcon(c.className, 18)}
+                <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.name)}</strong>
+              </div>
+              <div class="flex gap-sm mono" style="font-size:0.76rem;">
+                <strong>${ctx.formatNumber(c.dps)}</strong>
+                <span class="muted" style="font-size:0.7rem;">${(Number(c.damageSharePercent) || 0).toFixed(1)}%</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('')
+    : `<div class="empty-state" style="padding:1rem;">
+        ${ctx.t('Kein aktiver Kampf. Startet automatisch in Aion 2 oder per Sim.', 'No active fight. Starts automatically in Aion 2 or via Sim.')}
+      </div>`;
+
+  return `
+    <div class="flex-between flex-wrap" style="margin-bottom:0.45rem;">
+      <div class="flex gap-sm" style="min-width:0;">
+        ${modeBadge}
+        <strong style="font-size:0.82rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(displayEnc)}</strong>
+      </div>
+      <div class="flex gap-sm mono muted" style="font-size:0.74rem;">
+        <span>${ctx.formatDuration(snap?.durationSeconds || 0)}</span>
+        <span>·</span>
+        <strong style="color:var(--text-primary);">${ctx.formatNumber(snap?.partyDps || 0)} DPS</strong>
+      </div>
+    </div>
+    ${active ? `
+      <div class="progress-bar" style="height:4px; margin-bottom:0.55rem;">
+        <div class="progress-fill" style="width:${Math.max(0, Math.min(100, Number(snap?.bossHpPercent ?? 100)))}%; background:linear-gradient(90deg,#ef4444,#f59e0b);"></div>
+      </div>
+    ` : ''}
+    <div class="stack" style="gap:0.32rem;">
+      ${barsHtml}
+    </div>
+  `;
+}
+
+function renderTimersWidgetBody(ctx) {
+  const timers = Array.isArray(ctx.state.timers) ? ctx.state.timers : [];
+  if (timers.length === 0) {
+    return `<div class="empty-state" style="padding:1rem;">${ctx.t('Keine Timer vorhanden.', 'No timers configured.')}</div>`;
+  }
+
+  const now = new Date();
+  const favs = timers.filter(tm => tm.favorite);
+  const pool = favs.length > 0 ? favs : timers;
+
+  const top4 = pool
+    .map(tm => ({ tm, occ: ctx.computeNextOccurrence(tm, now) }))
+    .sort((a, b) => {
+      if (a.occ.isActive !== b.occ.isActive) return a.occ.isActive ? -1 : 1;
+      return a.occ.secondsRemaining - b.occ.secondsRemaining;
+    })
+    .slice(0, 4);
+
+  return `
+    <div class="stack" style="gap:0.4rem;">
+      ${top4.map(({ tm, occ }) => `
+        <div class="panel" style="padding:0.46rem 0.65rem;" data-dash-timer-id="${escapeHtml(tm.id)}">
+          <div class="flex-between" style="margin-bottom:0.25rem;">
+            <div class="flex gap-sm" style="min-width:0;">
+              <span class="dot ${occ.isActive ? 'live-pulse' : ''}" style="background:${escapeHtml(tm.color || '#818cf8')};"></span>
+              <div style="min-width:0;">
+                <div style="font-weight:600; font-size:0.82rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                  ${tm.favorite ? '<span style="color:#fbbf24; margin-right:3px;">★</span>' : ''}${escapeHtml(tm.name)}
+                </div>
+                <div class="muted" style="font-size:0.69rem;">
+                  ${tm.spawnSource === 'live-server' ? `<span style="color:#4ade80;font-weight:700;">● Live${tm.serverName ? ` · ${escapeHtml(tm.serverName)}` : ''}</span> · ` : ''}${escapeHtml(tm.zone || tm.category)}
+                </div>
+              </div>
+            </div>
+            <div style="text-align:right; flex-shrink:0;">
+              <div class="mono" data-dash-timer-cd style="font-weight:700; font-size:0.82rem; color:${occ.isActive ? '#4ade80' : 'var(--text-primary)'};">
+                ${occ.isActive ? `LIVE · ${occ.formattedCountdown}` : occ.formattedCountdown}
+              </div>
+              <div class="muted mono" style="font-size:0.66rem;">${occ.nextAt.toLocaleTimeString(ctx.state.settings?.language === 'en' ? 'en-US' : 'de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
+            </div>
+          </div>
+          <div class="progress-bar" style="height:3px;">
+            <div class="progress-fill" data-dash-timer-bar style="width:${occ.progressPercent.toFixed(1)}%; background:${escapeHtml(tm.color || 'var(--accent)')};"></div>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderChecklistsWidgetBody(ctx) {
+  const cl = ctx.state.checklists || { characters: [], tasks: [], progress: {} };
+  const chars = Array.isArray(cl.characters) ? cl.characters : [];
+  const tasks = Array.isArray(cl.tasks) ? cl.tasks : [];
+  const progress = cl.progress || {};
+
+  if (chars.length === 0 || tasks.length === 0) {
+    return `<div class="empty-state" style="padding:1rem;">${ctx.t('Noch keine Checklisten-Aufgaben für deinen Charakter.', 'No checklist tasks for your character yet.')}</div>`;
+  }
+
+  const activeMeName = (ctx.state.myCharacter?.name || '').toLowerCase();
+  if (!activeChecklistCharId || !chars.some(c => c.id === activeChecklistCharId)) {
+    const matched = activeMeName ? chars.find(c => (c.name || '').toLowerCase() === activeMeName) : null;
+    activeChecklistCharId = matched ? matched.id : chars[0].id;
+  }
+
+  const dailyTasks = tasks.filter(tk => (tk.cadence || 'daily') === 'daily');
+  const weeklyTasks = tasks.filter(tk => tk.cadence === 'weekly');
+
+  const calcStats = (list) => {
+    let done = 0;
+    for (const tk of list) {
+      const cur = Number(progress[`${activeChecklistCharId}:${tk.id}`]) || 0;
+      if (cur >= (tk.maxCount || 1)) done++;
+    }
+    const pct = list.length === 0 ? 0 : Math.round((done / list.length) * 100);
+    return { done, total: list.length, pct };
+  };
+
+  const daily = calcStats(dailyTasks);
+  const weekly = calcStats(weeklyTasks);
+
+  return `
+    <div class="flex-between flex-wrap" style="margin-bottom:0.45rem;">
+      <select class="topbar-select" data-action="select-checklist-char" style="min-width:130px;">
+        ${chars.map(c => {
+          const cls = resolveAuthoritativeClassName(c, ctx);
+          return `<option value="${escapeHtml(c.id)}" ${c.id === activeChecklistCharId ? 'selected' : ''}>${escapeHtml(c.name)} (${escapeHtml(cls || c.className || '')})</option>`;
+        }).join('')}
+      </select>
+      <div class="flex gap-sm mono" style="font-size:0.73rem;">
+        <span class="muted">Daily <strong style="color:var(--text-primary);">${daily.done}/${daily.total}</strong></span>
+        <span class="muted">Weekly <strong style="color:var(--text-primary);">${weekly.done}/${weekly.total}</strong></span>
+      </div>
+    </div>
+
+    <div class="grid-2" style="gap:0.45rem; margin-bottom:0.55rem;">
+      <div class="progress-bar" style="height:5px;"><div class="progress-fill" style="width:${daily.pct}%;"></div></div>
+      <div class="progress-bar" style="height:5px;"><div class="progress-fill" style="width:${weekly.pct}%; background:linear-gradient(90deg,#22c55e,#38bdf8);"></div></div>
+    </div>
+
+    <div class="stack" style="gap:0.3rem;">
+      ${tasks.slice(0, 4).map(tk => {
+        const max = Math.max(1, Number(tk.maxCount) || 1);
+        const cur = Number(progress[`${activeChecklistCharId}:${tk.id}`]) || 0;
+        const done = cur >= max;
+        return `
+          <button
+            class="panel flex-between"
+            style="padding:0.38rem 0.6rem; cursor:pointer; text-align:left; border-color:${done ? 'rgba(34,197,94,0.38)' : 'var(--border-subtle)'};"
+            data-action="toggle-quick-task"
+            data-task-id="${escapeHtml(tk.id)}"
+            data-char-id="${escapeHtml(activeChecklistCharId)}"
+          >
+            <div class="flex gap-sm" style="min-width:0;">
+              <span style="font-size:0.88rem; color:${done ? 'var(--success)' : 'var(--text-muted)'};">${done ? '☑' : '☐'}</span>
+              <span style="font-size:0.79rem; ${done ? 'text-decoration:line-through; color:var(--text-muted);' : 'color:var(--text-primary);'} overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(tk.title)}</span>
+            </div>
+            <span class="mono" style="font-size:0.72rem; color:${done ? 'var(--success)' : 'var(--text-secondary)'}; flex-shrink:0;">${cur}/${max}</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderServerWidgetBody(ctx) {
+  const servers = Array.isArray(ctx.state.servers) ? ctx.state.servers : [];
+  if (servers.length === 0) {
+    return `<div class="empty-state" style="padding:1rem;">${ctx.t('Keine Serverdaten geladen.', 'No server data loaded.')}</div>`;
+  }
+
+  const mySrv = normalizeServerName(ctx.state.myCharacter?.serverName || ctx.state.settings?.defaultServer || '').toLowerCase();
+  const sorted = [...servers].sort((a, b) => {
+    const aMine = normalizeServerName(a.name).toLowerCase() === mySrv ? 0 : 1;
+    const bMine = normalizeServerName(b.name).toLowerCase() === mySrv ? 0 : 1;
+    return aMine - bMine;
+  });
+  const liveRegionPing = Number(ctx.state.livePing?.pingMs || 0);
+
+  return `
+    <div class="grid-2" style="gap:0.42rem;">
+      ${sorted.slice(0, 4).map(srv => {
+        const displayName = normalizeServerName(srv.name);
+        const st = (srv.status || 'Online').toLowerCase();
+        const dotClass = st === 'online' ? 'dot-online' : st === 'busy' ? 'dot-busy' : st === 'full' ? 'dot-full' : 'dot-maintenance';
+        const facClass = (srv.faction || '').toLowerCase() === 'asmodian' ? 'badge-asmodian' : 'badge-elyos';
+        const isMine = displayName.toLowerCase() === mySrv;
+        const ping = Number(srv.pingMs || liveRegionPing || 0);
+        return `
+          <div class="panel" style="padding:0.45rem 0.62rem; ${isMine ? 'border-color:rgba(var(--accent-rgb),0.5);' : ''}">
+            <div class="flex-between" style="margin-bottom:0.2rem;">
+              <div class="flex gap-sm">
+                <span class="dot ${dotClass}"></span>
+                <strong style="font-size:0.82rem;">${escapeHtml(displayName)}</strong>
+              </div>
+              ${srv.faction ? `<span class="badge ${facClass}" style="padding:0.06rem 0.36rem; font-size:0.64rem;">${escapeHtml(srv.faction)}</span>` : ''}
+            </div>
+            <div class="flex-between muted mono" style="font-size:0.7rem;">
+              <span>${escapeHtml(srv.status)} · ${srv.populationPercent || 0}%</span>
+              <span class="flex gap-sm" style="gap:4px;">${renderSignalBars(ping)} ${ping > 0 ? `${ping} ms` : '—'}</span>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderArmoryWidgetBody(ctx) {
+  const roster = Array.isArray(ctx.state.roster) ? ctx.state.roster : [];
+  const pinned = Array.isArray(ctx.state.pinned) ? ctx.state.pinned : [];
+  const list = roster.length > 0 ? roster : pinned;
+
+  if (list.length === 0) {
+    return `
+      <div class="empty-state" style="padding:1rem;">
+        <div style="margin-bottom:0.45rem;">${ctx.t('Noch keine Charaktere gespeichert.', 'No saved characters yet.')}</div>
+        <button class="btn btn-xs btn-primary" data-action="goto-armory">${ctx.t('Armory öffnen', 'Open Armory')}</button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="stack" style="gap:0.38rem;">
+      ${list.slice(0, 4).map(ch => {
+        const clsName = resolveAuthoritativeClassName(ch, ctx);
+        return `
+          <div class="panel flex-between" style="padding:0.45rem 0.65rem;">
+            <div class="flex gap-sm" style="min-width:0;">
+              ${renderClassIcon(clsName, 22)}
+              <div style="min-width:0;">
+                <strong style="font-size:0.82rem;">${escapeHtml(ch.name)}</strong>
+                <div class="muted" style="font-size:0.7rem;">${escapeHtml([clsName, normalizeServerName(ch.serverName || ch.server || ''), ch.level ? `Lv.${ch.level}` : ''].filter(Boolean).join(' · '))}</div>
+              </div>
+            </div>
+            <div class="flex gap-sm">
+              <span class="mono" style="font-weight:700; font-size:0.78rem; color:var(--accent);">${ctx.formatNumber(ch.combatPower || 0)}</span>
+              <button class="btn btn-xs" data-action="inspect-char" data-char-id="${escapeHtml(ch.id)}" data-server-id="${escapeHtml(ch.serverId || '')}" data-region="${escapeHtml(ch.region || '')}">${ctx.t('Prüfen', 'Inspect')}</button>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderBuildsWidgetBody(ctx) {
+  const rawBuilds = Array.isArray(ctx.state.builds) ? ctx.state.builds : [];
+  const realBuilds = rawBuilds.filter(b => {
+    const nm = String(b?.name || '').trim().toLowerCase();
+    return nm && !LEGACY_PLACEHOLDER_BUILD_NAMES.has(nm);
+  });
+  const drafts = Array.isArray(ctx.state.prebuilderDrafts)
+    ? ctx.state.prebuilderDrafts
+        .filter(d => {
+          const nm = String(d?.name || '').trim().toLowerCase();
+          return nm && !LEGACY_PLACEHOLDER_BUILD_NAMES.has(nm);
+        })
+        .map(d => ({
+          name: d.name,
+          className: d.className || 'Gladiator',
+          role: `${String(d.mode || 'pve').toUpperCase()}${d.level ? ` · Lv.${d.level}` : ''}`
+        }))
+    : [];
+
+  const list = [...drafts, ...realBuilds].slice(0, 3);
+  if (list.length === 0) {
+    return `
+      <div class="empty-state" style="padding:1rem;">
+        <div style="margin-bottom:0.45rem;">${ctx.t('Noch keine eigenen Pre-Builder-Entwürfe gespeichert. Plane Skills, Daevanion & Arkanas vorab im Pre-Builder.', 'No saved Pre-Builder drafts yet. Plan Skills, Daevanion & Arcanas ahead in Pre-Builder.')}</div>
+        <button class="btn btn-xs btn-primary" data-action="goto-prebuilder">✦ ${ctx.t('Pre-Builder öffnen', 'Open Pre-Builder')}</button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="stack" style="gap:0.4rem;">
+      ${list.map(b => {
+        const col = ctx.classColor(b.className);
+        return `
+          <div class="panel flex-between" style="padding:0.48rem 0.68rem; border-left:2px solid ${col};">
+            <div class="flex gap-sm">
+              ${renderClassIcon(b.className, 20)}
+              <div>
+                <strong style="font-size:0.82rem;">${escapeHtml(b.name)}</strong>
+                <div class="muted" style="font-size:0.7rem;">${escapeHtml([b.className, b.role].filter(Boolean).join(' · '))}</div>
+              </div>
+            </div>
+            <button class="btn btn-xs btn-ghost" data-action="goto-prebuilder">${ctx.t('Öffnen →', 'Open →')}</button>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderShopItemCard(item, catMeta, ctx) {
+  const pct = Math.min(100, Math.max(0, Math.round((item.current / Math.max(1, item.max)) * 100)));
+  const isBusy = pendingShopItemIds.has(item.id);
+  const barColor = item.completed ? '#22c55e' : (catMeta?.color || 'var(--accent)');
+  const cadenceBadge = item.cadence === 'daily'
+    ? `<span class="badge" style="font-size:0.65rem; padding:0.08rem 0.42rem; color:#7dd3fc; border-color:rgba(56,189,248,0.42); background:rgba(56,189,248,0.12);">${ctx.t('Daily', 'Daily')}</span>`
+    : `<span class="badge" style="font-size:0.65rem; padding:0.08rem 0.42rem; color:#c4b5fd; border-color:rgba(139,92,246,0.42); background:rgba(139,92,246,0.12);">${ctx.t('Weekly', 'Weekly')}</span>`;
+  const scopeBadge = item.scope === 'server'
+    ? `<span class="badge" style="font-size:0.65rem; padding:0.08rem 0.42rem; color:#fde68a; border-color:rgba(245,158,11,0.45); background:rgba(245,158,11,0.12);" title="${ctx.t('Serverweit geteiltes Limit', 'Server-wide shared limit')}">🌐 ${ctx.t('Server', 'Server')}</span>`
+    : `<span class="badge" style="font-size:0.65rem; padding:0.08rem 0.42rem; color:var(--text-secondary); border-color:var(--border-subtle); background:rgba(148,163,184,0.08);" title="${ctx.t('Charakterspezifisches Limit', 'Character-specific limit')}">👤 ${ctx.t('Char', 'Char')}</span>`;
+
+  const remainingText = item.completed
+    ? `<span style="color:#4ade80; font-weight:700;">✓ ${ctx.t('Erledigt', 'Done')}</span>`
+    : `<span style="color:${barColor}; font-weight:700;">${ctx.t(`${item.remaining} übrig`, `${item.remaining} left`)}</span>`;
+
+  return `
+    <article class="shop-item-card ${item.completed ? 'is-done' : ''} ${item.scope === 'server' ? 'is-server' : ''}" data-shop-item-id="${escapeHtml(item.id)}">
+      <div class="shop-item-head">
+        <div style="min-width:0;">
+          <div class="shop-item-name" style="font-weight:700; font-size:0.84rem; line-height:1.25; ${item.completed ? 'text-decoration:line-through; color:var(--text-muted);' : 'color:var(--text-primary);'}">
+            ${escapeHtml(item.name)}
+          </div>
+          <div class="shop-item-meta" style="margin-top:0.28rem;">
+            ${item.shopName ? `<span class="pill" style="padding:0.06rem 0.44rem; font-size:0.67rem;">🏪 ${escapeHtml(item.shopName)}</span>` : ''}
+            ${item.currency ? `<span class="pill" style="padding:0.06rem 0.44rem; font-size:0.67rem; color:#fcd34d; border-color:rgba(245,158,11,0.34);">🪙 ${escapeHtml(item.currency)}</span>` : ''}
+          </div>
+        </div>
+        <div class="flex gap-sm" style="gap:0.25rem; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
+          ${scopeBadge}
+          ${cadenceBadge}
+        </div>
+      </div>
+
+      ${item.notes ? `<div class="muted" style="font-size:0.71rem; line-height:1.32;">${escapeHtml(item.notes)}</div>` : ''}
+
+      <div>
+        <div class="flex-between" style="font-size:0.73rem; margin-bottom:0.26rem;">
+          <span class="mono" style="font-weight:700; color:${item.completed ? '#4ade80' : 'var(--text-primary)'};">${item.current} / ${item.max}</span>
+          <span style="font-size:0.72rem;">${remainingText}</span>
+        </div>
+        <div class="shop-progress-bar">
+          <div class="progress-fill" style="width:${pct}%; background:${barColor};"></div>
+        </div>
+      </div>
+
+      <div class="shop-item-footer">
+        ${showManualShopAdjust ? `
+          <span class="muted" style="font-size:0.69rem;">
+            ${ctx.t('Manuelle Korrektur', 'Manual adjust')}
+          </span>
+          <div class="flex gap-sm" style="gap:0.35rem;">
+            <button type="button" class="shop-step-btn" data-shop-action="dec" data-item-id="${escapeHtml(item.id)}"
+              ${item.current <= 0 || isBusy ? 'disabled' : ''}
+              title="${ctx.t('Um 1 verringern', 'Decrease by 1')}">−</button>
+            <button type="button" class="shop-step-btn is-plus" data-shop-action="inc" data-item-id="${escapeHtml(item.id)}"
+              ${item.current >= item.max || isBusy ? 'disabled' : ''}
+              title="${ctx.t('Um 1 erhöhen', 'Increase by 1')}">+</button>
+            <button type="button" class="shop-step-btn is-max ${item.completed ? 'is-done' : ''}" data-shop-action="${item.completed ? 'zero' : 'max'}" data-item-id="${escapeHtml(item.id)}"
+              ${isBusy ? 'disabled' : ''}
+              title="${item.completed ? ctx.t('Auf 0 zurücksetzen', 'Reset item to 0') : ctx.t('Als komplett erledigt markieren (Max)', 'Mark fully completed (Max)')}">
+              ${item.completed ? ctx.t('↺ 0', '↺ 0') : ctx.t('✓ Max', '✓ Max')}
+            </button>
+          </div>
+        ` : `
+          <span class="badge" style="font-size:0.65rem; padding:0.12rem 0.48rem; ${item.autoTracked
+            ? 'color:#4ade80; border-color:rgba(34,197,94,0.42); background:rgba(34,197,94,0.12);'
+            : 'color:#7dd3fc; border-color:rgba(56,189,248,0.32); background:rgba(56,189,248,0.08);'}">
+            ${item.autoTracked
+              ? `🟢 ${ctx.t('Live aus Aion 2 erfasst', 'Auto-tracked from Aion 2')}${item.lastAutoTrackedUtc ? ` · ${new Date(item.lastAutoTrackedUtc).toLocaleTimeString(ctx.state.settings?.language === 'en' ? 'en-US' : 'de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}`
+              : `⚡ ${ctx.t('Auto-Tracking aktiv (Npcap Live)', 'Auto-tracking active (Npcap Live)')}`}
+          </span>
+          <span class="muted" style="font-size:0.68rem;">
+            ${item.completed ? ctx.t('Limit erreicht', 'Limit reached') : ctx.t('Erfasst Käufe & Clears automatisch', 'Tracks buys & clears automatically')}
+          </span>
+        `}
+      </div>
+    </article>
+  `;
+}
+
+function renderShopTrackerWidgetBody(ctx) {
+  const raw = ctx.state.shopTracker;
+  if (!raw) {
+    const status = ctx.state.shopTrackerStatus || 'idle';
+    const isRestarting = status === 'restarting';
+    const isLoading = status === 'loading' || shopAutoFetchPending;
+    return `
+      <div class="empty-state" style="padding:1.15rem;">
+        <div style="margin-bottom:0.5rem;">
+          ${isRestarting
+            ? ctx.t('AetherLog Backend startet gerade neu — Shop- & Odyle-Übersicht ist gleich bereit…', 'AetherLog backend is starting/restarting — Shop & Odyle overview will be ready shortly…')
+            : isLoading
+              ? ctx.t('Lade Shop-, Odyle-Energie & Limit-Übersicht…', 'Loading Shop, Odyle Energy & Limits overview…')
+              : ctx.t('Shop-, Odyle-Energie & Limit-Übersicht bereit zum Laden.', 'Shop, Odyle Energy & Limits overview ready to load.')}
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" data-action="shop-refresh" ${isLoading ? 'disabled' : ''}>
+          ${isLoading ? `⏳ ${ctx.t('Lädt…', 'Loading…')}` : `↻ ${ctx.t('Jetzt laden', 'Load Now')}`}
+        </button>
+      </div>
+    `;
+  }
+
+  const data = normalizeShopTracker(raw, ctx);
+  const nowMs = Date.now();
+  const dailySec = resolveResetSeconds(data.nextDailyResetUtc, computeNextDailyResetMs(nowMs), nowMs);
+  const weeklySec = resolveResetSeconds(data.nextWeeklyResetUtc, computeNextWeeklyResetMs(nowMs), nowMs);
+
+  const catCounts = {};
+  for (const cat of SHOP_CATEGORIES) {
+    const inCat = data.items.filter(it => it.category === cat.id);
+    catCounts[cat.id] = {
+      total: inCat.length,
+      open: inCat.filter(it => !it.completed).length,
+      done: inCat.filter(it => it.completed).length
+    };
+  }
+
+  const filterPills = [
+    { id: 'all', label: ctx.t('Alle', 'All'), count: data.totalCount },
+    { id: 'open', label: ctx.t('Nur Offen', 'Open Only'), count: data.openCount },
+    ...SHOP_CATEGORIES.map(c => ({
+      id: c.id,
+      label: `${c.icon} ${ctx.t(c.shortDe, c.shortEn)}`,
+      count: catCounts[c.id]?.open ?? 0,
+      total: catCounts[c.id]?.total ?? 0
+    }))
+  ];
+
+  const filteredItems = data.items.filter((it) => {
+    if (activeShopFilter === 'open') return !it.completed;
+    if (activeShopFilter !== 'all') return it.category === activeShopFilter;
+    return true;
+  });
+
+  const groupedSections = SHOP_CATEGORIES
+    .map(cat => ({
+      cat,
+      items: filteredItems.filter(it => it.category === cat.id)
+    }))
+    .filter(g => g.items.length > 0);
+
+  const summaryTone = data.openCount === 0
+    ? 'color:#4ade80; border-color:rgba(34,197,94,0.45); background:rgba(34,197,94,0.12);'
+    : 'color:#fde68a; border-color:rgba(245,158,11,0.42); background:rgba(245,158,11,0.12);';
+
+  return `
+    <div class="shop-tracker-header" style="padding:0.54rem 0.72rem; border-radius:var(--radius-sm); background:rgba(9,13,22,0.52); border:1px solid var(--border-subtle);">
+      <div class="flex gap-sm flex-wrap" style="align-items:center;">
+        <span class="pill" style="font-weight:700; color:var(--text-primary);">
+          👤 ${escapeHtml(data.characterName)}${data.serverName ? ` <span class="muted" style="font-weight:500;">· ${escapeHtml(data.serverName)}</span>` : ''}
+        </span>
+        <span class="badge" style="${summaryTone} font-weight:700;">
+          ${ctx.t(`${data.openCount} offen / ${data.doneCount} erledigt`, `${data.openCount} open / ${data.doneCount} done`)}
+        </span>
+      </div>
+      <div class="flex gap-sm flex-wrap" style="align-items:center; font-size:0.73rem;">
+        <span class="pill mono" title="${ctx.t('Täglicher Global-Reset um 07:00 UTC', 'Daily Global reset at 07:00 UTC')}">
+          ☀ Daily (07:00 UTC) · <strong data-shop-reset-daily style="color:#7dd3fc;">${formatCountdown(dailySec)}</strong>
+        </span>
+        <span class="pill mono" title="${ctx.t('Wöchentlicher Global-Reset jeden Mittwoch um 07:00 UTC', 'Weekly Global reset every Wednesday at 07:00 UTC')}">
+          📅 Weekly (${ctx.t('Mi', 'Wed')} 07:00 UTC) · <strong data-shop-reset-weekly style="color:#c4b5fd;">${formatCountdown(weeklySec)}</strong>
+        </span>
+      </div>
+    </div>
+
+    <div class="shop-tracker-filters">
+      ${filterPills.map(fp => {
+        const isActive = activeShopFilter === fp.id;
+        const badgeText = fp.total !== undefined
+          ? `${fp.count}/${fp.total}`
+          : String(fp.count);
+        return `
+          <button type="button" class="pill-btn ${isActive ? 'active' : ''}" data-shop-filter="${escapeHtml(fp.id)}">
+            <span>${escapeHtml(fp.label)}</span>
+            <span class="mono" style="opacity:0.82; font-size:0.7rem;">(${badgeText})</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+
+    ${groupedSections.length === 0 ? `
+      <div class="empty-state" style="padding:1.15rem;">
+        ${activeShopFilter === 'open'
+          ? `🎉 ${ctx.t('Alle Shop-, Odyle-Energie & Daily/Weekly Limits sind erledigt!', 'All Shop, Odyle Energy & Daily/Weekly limits are completed!')}`
+          : ctx.t('Keine Einträge in dieser Kategorie vorhanden.', 'No items in this category.')}
+      </div>
+    ` : `
+      <div class="stack" style="gap:0.2rem;">
+        ${groupedSections.map(({ cat, items }) => {
+          const stats = catCounts[cat.id] || { done: 0, total: items.length };
+          return `
+            <div class="shop-category-section">
+              <div class="flex-between" style="padding:0 0.15rem;">
+                <div class="flex gap-sm" style="align-items:center;">
+                  <span style="font-size:0.92rem;">${cat.icon}</span>
+                  <strong style="font-size:0.82rem; letter-spacing:0.01em; color:${cat.color};">${ctx.t(cat.labelDe, cat.labelEn)}</strong>
+                </div>
+                <span class="mono muted" style="font-size:0.72rem;">${stats.done}/${stats.total} ${ctx.t('erledigt', 'done')}</span>
+              </div>
+              <div class="shop-tracker-grid">
+                ${items.map(it => renderShopItemCard(it, cat, ctx)).join('')}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `}
+  `;
+}
+
+function renderWidgetContent(w, ctx) {
+  switch (w.id) {
+    case 'shop-tracker':
+      return `<div data-widget-live="shop-tracker">${renderShopTrackerWidgetBody(ctx)}</div>`;
+    case 'dps-live':
+      return `<div data-widget-live="dps">${renderDpsWidgetBody(ctx.state.combat, ctx)}</div>`;
+    case 'timers-next':
+      return `<div data-widget-live="timers">${renderTimersWidgetBody(ctx)}</div>`;
+    case 'armory-pinned':
+      return renderArmoryWidgetBody(ctx);
+    case 'checklists-quick':
+      return renderChecklistsWidgetBody(ctx);
+    case 'server-status':
+      return renderServerWidgetBody(ctx);
+    case 'builds-quick':
+      return renderBuildsWidgetBody(ctx);
+    default:
+      return `<div class="muted">${escapeHtml(w.id)}</div>`;
+  }
+}
+
+function renderWidgetHeaderAction(w, ctx) {
+  switch (w.id) {
+    case 'shop-tracker':
+      return `
+        <div class="flex gap-sm flex-wrap" style="align-items:center;">
+          <span class="badge badge-live" style="font-size:0.68rem; padding:0.16rem 0.5rem;" title="${ctx.t('Erkennt Käufe, Odyle-Crafting & Instanz-Abschlüsse live über Npcap', 'Auto-detects shop buys, Odyle crafting & clears live via Npcap')}">
+            🟢 ${ctx.t('Auto-Track Live', 'Auto-Track Live')}
+          </span>
+          <button type="button" class="btn btn-xs ${showManualShopAdjust ? 'btn-primary' : 'btn-ghost'}" data-action="shop-toggle-manual" title="${ctx.t('Optionale manuelle Korrektur ein-/ausblenden (falls vor App-Start gekauft)', 'Toggle optional manual adjustment (if bought before launching app)')}">
+            ⚙ ${showManualShopAdjust ? ctx.t('Fertig', 'Done') : ctx.t('Korrektur', 'Adjust')}
+          </button>
+          ${showManualShopAdjust ? `
+            <button type="button" class="btn btn-xs btn-ghost" data-action="shop-reset-daily" title="${ctx.t('Daily-Limits zurücksetzen', 'Reset daily limits')}">↺ Daily</button>
+            <button type="button" class="btn btn-xs btn-ghost" data-action="shop-reset-weekly" title="${ctx.t('Weekly-Limits zurücksetzen', 'Reset weekly limits')}">↺ Weekly</button>
+          ` : ''}
+          <button type="button" class="btn btn-xs btn-ghost" data-action="shop-refresh" title="${ctx.t('Shop-Übersicht aktualisieren', 'Refresh shop overview')}">↻</button>
+        </div>
+      `;
+    case 'dps-live': {
+      const simRunning = ctx.state.combat?.mode === 'simulator' && ctx.state.combat?.active;
+      return `
+        <div class="flex gap-sm">
+          <button class="btn btn-xs ${simRunning ? 'btn-danger' : 'btn-success'}" data-action="quick-sim">
+            ${simRunning ? '⏹ Stop' : '▶ Sim'}
+          </button>
+          <button class="btn btn-xs btn-ghost" data-action="goto-dps">${ctx.t('Details →', 'Details →')}</button>
+        </div>
+      `;
+    }
+    case 'timers-next':
+      return `<button class="btn btn-xs btn-ghost" data-action="goto-timers">${ctx.t('Alle Timer →', 'All Timers →')}</button>`;
+    case 'armory-pinned':
+      return `<button class="btn btn-xs btn-ghost" data-action="goto-armory">${ctx.t('Armory →', 'Armory →')}</button>`;
+    case 'checklists-quick':
+      return `<button class="btn btn-xs btn-ghost" data-action="goto-checklists">${ctx.t('Checklisten →', 'Checklists →')}</button>`;
+    case 'server-status':
+      return `<button class="btn btn-xs btn-ghost" data-action="goto-servers">${ctx.t('Alle Server →', 'All Servers →')}</button>`;
+    case 'builds-quick':
+      return `<button class="btn btn-xs btn-ghost" data-action="goto-prebuilder">${ctx.t('Pre-Builder →', 'Pre-Builder →')}</button>`;
+    default:
+      return '';
+  }
+}
+
+export function renderDashboard(container, ctx) {
+  const editMode = Boolean(ctx.state.dashboardEditMode);
+  const ordered = getOrderedWidgets(ctx.state.settings);
+  const visible = editMode ? ordered : ordered.filter(w => w.enabled);
+  const activePreset = ctx.state.settings?.activePreset || 'all-in-one';
+
+  container.innerHTML = `
+    <div class="view-header">
+      <div>
+        <h1 class="view-title">${ctx.t('Dashboard', 'Dashboard')}</h1>
+        <p class="view-subtitle">
+          ${ctx.t('Kompakte Aion 2 Übersicht — alle wichtigen Live-Daten auf einen Blick.', 'Compact Aion 2 overview — essential live telemetry at a glance.')}
+        </p>
+      </div>
+      <div class="flex-wrap">
+        <select class="topbar-select" data-action="select-preset" aria-label="Layout Preset">
+          ${Object.values(LAYOUT_PRESETS).map(p => `
+            <option value="${p.id}" ${activePreset === p.id ? 'selected' : ''}>
+              Preset: ${ctx.t(p.labelDe, p.labelEn)}
+            </option>
+          `).join('')}
+        </select>
+        <button class="btn btn-sm ${editMode ? 'btn-primary' : ''}" data-action="toggle-edit-layout">
+          ${editMode ? ctx.t('✓ Fertig', '✓ Done') : ctx.t('⊞ Layout anpassen', '⊞ Customize Layout')}
+        </button>
+      </div>
+    </div>
+
+    ${editMode ? `
+      <div class="alert-banner" style="margin-bottom:0.8rem; border-color:rgba(var(--accent-rgb),0.45); background:rgba(var(--accent-rgb),0.1); color:var(--text-primary);">
+        <span>⊞</span>
+        <span>${ctx.t(
+          'Widgets mit ◀/▶ sortieren, Breite umschalten oder ein-/ausblenden. Speichert automatisch.',
+          'Reorder widgets with ◀/▶, toggle column width, or show/hide modules. Auto-saves immediately.'
+        )}</span>
+      </div>
+    ` : ''}
+
+    ${renderActiveCharacterCard(ctx)}
+
+    <div class="widget-grid">
+      ${visible.length === 0 ? `
+        <div class="empty-state span-2">
+          <div style="margin-bottom:0.5rem;">${ctx.t('Alle Widgets sind ausgeblendet.', 'All widgets are hidden.')}</div>
+          <button class="btn btn-sm btn-primary" data-action="toggle-edit-layout">${ctx.t('Widgets einblenden', 'Show Widgets')}</button>
+        </div>
+      ` : visible.map((w, idx) => `
+        <section class="card widget-card ${w.span === 2 ? 'span-2' : 'span-1'} ${editMode ? 'edit-mode' : ''} ${!w.enabled ? 'widget-disabled' : ''}" data-widget-id="${escapeHtml(w.id)}">
+          ${editMode ? `
+            <div class="widget-edit-bar">
+              <div class="flex gap-sm">
+                <button class="btn btn-xs" data-action="move-widget" data-id="${escapeHtml(w.id)}" data-dir="-1" ${idx === 0 ? 'disabled' : ''}>◀</button>
+                <button class="btn btn-xs" data-action="move-widget" data-id="${escapeHtml(w.id)}" data-dir="1" ${idx === visible.length - 1 ? 'disabled' : ''}>▶</button>
+                <button class="btn btn-xs" data-action="toggle-span" data-id="${escapeHtml(w.id)}">${w.span === 2 ? '2→1' : '1→2'}</button>
+              </div>
+              <button class="btn btn-xs ${w.enabled ? 'btn-success' : 'btn-danger'}" data-action="toggle-enabled" data-id="${escapeHtml(w.id)}">
+                ${w.enabled ? ctx.t('An', 'On') : ctx.t('Aus', 'Off')}
+              </button>
+            </div>
+          ` : ''}
+
+          <div class="card-header" style="margin-bottom:0.15rem;">
+            <h2 class="card-title">${escapeHtml(widgetTitle(w, ctx))}</h2>
+            ${renderWidgetHeaderAction(w, ctx)}
+          </div>
+
+          ${renderWidgetContent(w, ctx)}
+        </section>
+      `).join('')}
+    </div>
+  `;
+
+  bindDashboardEvents(container, ctx);
+
+  // If shopTracker wasn't loaded yet (e.g. cold startup race or brief restart), fetch once smoothly in place
+  if (!ctx.state.shopTracker && !shopAutoFetchPending && typeof ctx.refreshShopTracker === 'function') {
+    shopAutoFetchPending = true;
+    ctx.refreshShopTracker({ retries: 2 })
+      .then((loaded) => {
+        if (ctx.state.activeView === 'dashboard') {
+          rerenderShopTrackerInPlace(container, ctx);
+        }
+        if (!loaded && ctx.state.shopTrackerStatus === 'restarting' && !shopAutoRetryTimer) {
+          shopAutoRetryTimer = setTimeout(() => {
+            shopAutoRetryTimer = null;
+            if (ctx.state.activeView === 'dashboard' && !ctx.state.shopTracker) {
+              ctx.refreshShopTracker({ retries: 1 }).then(() => {
+                if (ctx.state.activeView === 'dashboard') {
+                  rerenderShopTrackerInPlace(container, ctx);
+                }
+              });
+            }
+          }, 2500);
+        }
+      })
+      .finally(() => {
+        shopAutoFetchPending = false;
+      });
+  }
+}
+
+async function triggerManualShopRefresh(container, ctx, triggerBtn) {
+  if (typeof ctx.refreshShopTracker !== 'function') return;
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const loaded = await ctx.refreshShopTracker({ retries: 2 });
+    rerenderShopTrackerInPlace(container, ctx);
+    if (loaded) {
+      ctx.notify?.(ctx.t('Shop- & Odyle-Übersicht aktualisiert', 'Shop & Odyle overview refreshed'), 'info', 2000);
+    } else if (ctx.state.shopTrackerStatus === 'restarting') {
+      ctx.notify?.(
+        ctx.t('Backend startet gerade neu — bitte in einem Moment erneut versuchen.', 'Backend is restarting — please try again in a moment.'),
+        'warn',
+        3200
+      );
+    } else {
+      ctx.notify?.(
+        ctx.state.shopTrackerError || ctx.t('Shop-Übersicht konnte nicht geladen werden.', 'Could not load Shop overview.'),
+        'warn',
+        3200
+      );
+    }
+  } finally {
+    if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
+  }
+}
+
+function rerenderShopTrackerInPlace(container, ctx) {
+  const host = container?.querySelector('[data-widget-live="shop-tracker"]');
+  if (!host) return;
+  host.innerHTML = renderShopTrackerWidgetBody(ctx);
+  bindShopTrackerInnerEvents(container, host, ctx);
+}
+
+function bindShopTrackerInnerEvents(container, host, ctx) {
+  if (!host) return;
+
+  host.querySelectorAll('[data-shop-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextFilter = btn.dataset.shopFilter || 'all';
+      if (activeShopFilter === nextFilter) return;
+      activeShopFilter = nextFilter;
+      rerenderShopTrackerInPlace(container, ctx);
+    });
+  });
+
+  host.querySelector('[data-action="shop-refresh"]')?.addEventListener('click', (e) => {
+    triggerManualShopRefresh(container, ctx, e.currentTarget);
+  });
+
+  host.querySelectorAll('[data-shop-action]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const itemId = btn.dataset.itemId;
+      const action = btn.dataset.shopAction;
+      if (!itemId || pendingShopItemIds.has(itemId)) return;
+
+      const data = normalizeShopTracker(ctx.state.shopTracker, ctx);
+      const item = data.items.find(x => x.id === itemId);
+      if (!item) return;
+
+      const payload = {
+        characterId: data.characterId,
+        itemId,
+        lang: getPlayNcLang()
+      };
+      if (action === 'inc') payload.delta = 1;
+      else if (action === 'dec') payload.delta = -1;
+      else if (action === 'max') payload.setCount = item.max;
+      else if (action === 'zero') payload.setCount = 0;
+
+      pendingShopItemIds.add(itemId);
+      btn.disabled = true;
+      try {
+        let updated;
+        try {
+          updated = await ctx.api.updateShopTracker(payload);
+        } catch (firstErr) {
+          if (isTransientShopError(firstErr)) {
+            await new Promise(r => setTimeout(r, 700));
+            updated = await ctx.api.updateShopTracker(payload);
+          } else {
+            throw firstErr;
+          }
+        }
+        if (updated && (Array.isArray(updated.items) || Array.isArray(updated.entries))) {
+          ctx.state.shopTracker = updated;
+          ctx.state.shopTrackerStatus = 'ready';
+          ctx.state.shopTrackerError = '';
+        } else if (typeof ctx.refreshShopTracker === 'function') {
+          await ctx.refreshShopTracker({ retries: 1 });
+        }
+      } catch (err) {
+        if (isTransientShopError(err)) {
+          ctx.notify?.(
+            ctx.t('Backend startet gerade neu — Änderung bitte gleich erneut klicken.', 'Backend is restarting — please click again in a moment.'),
+            'warn',
+            3200
+          );
+        } else {
+          ctx.notify?.(err?.message || ctx.t('Shop-Update fehlgeschlagen', 'Shop update failed'), 'error');
+        }
+      } finally {
+        pendingShopItemIds.delete(itemId);
+        rerenderShopTrackerInPlace(container, ctx);
+      }
+    });
+  });
+}
+
+function bindDashboardEvents(container, ctx) {
+  container.querySelector('[data-action="inspect-me"]')?.addEventListener('click', () => {
+    const me = ctx.state.myCharacter;
+    if (me?.profile?.id) {
+      ctx.navigate('armory', {
+        characterId: me.profile.id,
+        serverId: me.serverId || me.profile.serverId || '',
+        region: me.region || me.profile.region || undefined
+      });
+    } else {
+      ctx.navigate('armory');
+    }
+  });
+
+  container.querySelector('[data-action="open-my-legion"]')?.addEventListener('click', () => {
+    const me = ctx.state.myCharacter;
+    const p = me?.profile;
+    const legionName = p?.legion || me?.legion || '';
+    if (!legionName) return;
+    ctx.state.openLegionModal = {
+      legionName,
+      serverId: me?.serverId || p?.serverId || 0,
+      serverName: me?.serverName || p?.server || '',
+      region: me?.region || p?.region || ctx.state.settings?.defaultRegion || 'eu',
+      faction: p?.faction || ''
+    };
+    ctx.navigate('armory', {
+      characterId: p?.id || undefined,
+      serverId: me?.serverId || p?.serverId || '',
+      region: me?.region || p?.region || undefined
+    });
+  });
+
+  container.querySelector('[data-action="refresh-me"]')?.addEventListener('click', () => {
+    ctx.refreshMyCharacter?.();
+  });
+
+  container.querySelector('form[data-action="quick-bind-me"]')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = e.currentTarget.querySelector('input[name="charName"]');
+    const name = (input?.value || '').trim();
+    if (!name) return;
+    try {
+      ctx.notify?.(ctx.t(`Suche ${name} live bei PlayNC…`, `Looking up ${name} live on PlayNC…`), 'info');
+      const updated = await ctx.api.bindMe({
+        name,
+        region: ctx.state.settings?.defaultRegion || 'eu'
+      });
+      ctx.state.myCharacter = updated;
+      await ctx.refreshAll();
+      ctx.notify?.(
+        updated?.armorySynced
+          ? ctx.t(`✨ ${updated.name} live synchronisiert!`, `✨ Synced ${updated.name} live!`)
+          : (updated?.statusMessage || ctx.t('Charakter verknüpft.', 'Character linked.')),
+        updated?.armorySynced ? 'success' : 'warn',
+        4000
+      );
+    } catch (err) {
+      ctx.notify?.(err?.message || ctx.t('Sync fehlgeschlagen', 'Sync failed'), 'error');
+    }
+  });
+
+  container.querySelectorAll('[data-action="toggle-edit-layout"]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      ctx.state.dashboardEditMode = !ctx.state.dashboardEditMode;
+      renderDashboard(container, ctx);
+    });
+  });
+
+  container.querySelector('[data-action="select-preset"]')?.addEventListener('change', async (e) => {
+    const next = applyPresetToSettings(ctx.state.settings, e.target.value);
+    await ctx.saveSettings(next, { silent: false, rerender: false });
+    renderDashboard(container, ctx);
+  });
+
+  container.querySelectorAll('[data-action="move-widget"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id;
+      const dir = Number(btn.dataset.dir);
+      const next = structuredClone(ctx.state.settings);
+      const ordered = getOrderedWidgets(next);
+      const idx = ordered.findIndex(w => w.id === id);
+      const swapIdx = idx + dir;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= ordered.length) return;
+      [ordered[idx], ordered[swapIdx]] = [ordered[swapIdx], ordered[idx]];
+      ordered.forEach((w, i) => { w.order = i; });
+      next.dashboardWidgets = ordered;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderDashboard(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-action="toggle-span"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id;
+      const next = structuredClone(ctx.state.settings);
+      const w = next.dashboardWidgets.find(x => x.id === id);
+      if (!w) return;
+      w.span = w.span === 2 ? 1 : 2;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderDashboard(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-action="toggle-enabled"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id;
+      const next = structuredClone(ctx.state.settings);
+      const w = next.dashboardWidgets.find(x => x.id === id);
+      if (!w) return;
+      w.enabled = !w.enabled;
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderDashboard(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-action="goto-dps"]').forEach(el => el.addEventListener('click', () => ctx.navigate('dps')));
+  container.querySelectorAll('[data-action="goto-timers"]').forEach(el => el.addEventListener('click', () => ctx.navigate('timers')));
+  container.querySelectorAll('[data-action="goto-checklists"]').forEach(el => el.addEventListener('click', () => ctx.navigate('checklists')));
+  container.querySelectorAll('[data-action="goto-servers"]').forEach(el => el.addEventListener('click', () => ctx.navigate('servers')));
+  container.querySelectorAll('[data-action="goto-armory"]').forEach(el => el.addEventListener('click', () => ctx.navigate('armory')));
+  container.querySelectorAll('[data-action="goto-prebuilder"]').forEach(el => el.addEventListener('click', () => ctx.navigate('prebuilder')));
+
+  container.querySelectorAll('[data-action="inspect-char"]').forEach(btn => {
+    btn.addEventListener('click', () => ctx.navigate('armory', {
+      characterId: btn.dataset.charId,
+      serverId: btn.dataset.serverId || undefined,
+      region: btn.dataset.region || undefined
+    }));
+  });
+
+  container.querySelectorAll('[data-action="quick-sim"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const running = ctx.state.combat?.mode === 'simulator' && ctx.state.combat?.active;
+      try {
+        if (running) {
+          await ctx.api.stopSim();
+          ctx.notify(ctx.t('Simulator gestoppt', 'Simulator stopped'), 'info');
+        } else {
+          await ctx.api.startSim();
+          ctx.notify(ctx.t('Simulator gestartet', 'Simulator started'), 'success');
+        }
+      } catch (err) {
+        ctx.notify(err.message, 'error');
+      }
+    });
+  });
+
+  container.querySelector('[data-action="select-checklist-char"]')?.addEventListener('change', (e) => {
+    activeChecklistCharId = e.target.value;
+    renderDashboard(container, ctx);
+  });
+
+  container.querySelectorAll('[data-action="toggle-quick-task"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      try {
+        const updated = await ctx.api.toggleChecklist({
+          characterId: btn.dataset.charId,
+          taskId: btn.dataset.taskId
+        });
+        if (updated) ctx.state.checklists = updated;
+        renderDashboard(container, ctx);
+      } catch (err) {
+        ctx.notify(err.message, 'error');
+      }
+    });
+  });
+
+  // Shop, Odyle Energy & Limits Widget Events (in-place updates without scroll jump)
+  const shopHost = container.querySelector('[data-widget-live="shop-tracker"]');
+  if (shopHost) {
+    bindShopTrackerInnerEvents(container, shopHost, ctx);
+  }
+
+  container.querySelector('[data-widget-id="shop-tracker"] .card-header [data-action="shop-toggle-manual"]')?.addEventListener('click', () => {
+    showManualShopAdjust = !showManualShopAdjust;
+    renderDashboard(container, ctx);
+  });
+
+  container.querySelector('[data-widget-id="shop-tracker"] .card-header [data-action="shop-refresh"]')?.addEventListener('click', (e) => {
+    triggerManualShopRefresh(container, ctx, e.currentTarget);
+  });
+
+  const handleShopReset = async (cadence, triggerBtn) => {
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+      const data = normalizeShopTracker(ctx.state.shopTracker, ctx);
+      const payload = {
+        characterId: data.characterId,
+        cadence,
+        lang: getPlayNcLang()
+      };
+      let updated;
+      try {
+        updated = await ctx.api.resetShopTracker(payload);
+      } catch (firstErr) {
+        if (isTransientShopError(firstErr)) {
+          await new Promise(r => setTimeout(r, 700));
+          updated = await ctx.api.resetShopTracker(payload);
+        } else {
+          throw firstErr;
+        }
+      }
+      if (updated && (Array.isArray(updated.items) || Array.isArray(updated.entries))) {
+        ctx.state.shopTracker = updated;
+        ctx.state.shopTrackerStatus = 'ready';
+        ctx.state.shopTrackerError = '';
+      } else if (typeof ctx.refreshShopTracker === 'function') {
+        await ctx.refreshShopTracker({ retries: 1 });
+      }
+      rerenderShopTrackerInPlace(container, ctx);
+      ctx.notify?.(
+        cadence === 'daily'
+          ? ctx.t('↺ Daily Shop- & Odyle-Limits zurückgesetzt.', '↺ Daily Shop & Odyle limits reset.')
+          : ctx.t('↺ Weekly Shop- & Odyle-Limits zurückgesetzt.', '↺ Weekly Shop & Odyle limits reset.'),
+        'success',
+        2600
+      );
+    } catch (err) {
+      if (isTransientShopError(err)) {
+        ctx.notify?.(
+          ctx.t('Backend startet gerade neu — Reset bitte in einem Moment erneut versuchen.', 'Backend is restarting — please retry reset in a moment.'),
+          'warn',
+          3200
+        );
+      } else {
+        ctx.notify?.(err?.message || ctx.t('Reset fehlgeschlagen', 'Reset failed'), 'error');
+      }
+    } finally {
+      if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
+    }
+  };
+
+  container.querySelector('[data-action="shop-reset-daily"]')?.addEventListener('click', (e) => handleShopReset('daily', e.currentTarget));
+  container.querySelector('[data-action="shop-reset-weekly"]')?.addEventListener('click', (e) => handleShopReset('weekly', e.currentTarget));
+}
+
+export function updateDashboardLive(container, snapshot, ctx) {
+  const dpsHost = container.querySelector('[data-widget-live="dps"]');
+  if (!dpsHost) return;
+  dpsHost.innerHTML = renderDpsWidgetBody(snapshot, ctx);
+  dpsHost.querySelectorAll('[data-action="goto-dps"]').forEach(el => {
+    el.addEventListener('click', () => ctx.navigate('dps'));
+  });
+
+  const simBtn = container.querySelector('[data-widget-id="dps-live"] [data-action="quick-sim"]');
+  if (simBtn) {
+    const simRunning = snapshot?.mode === 'simulator' && snapshot?.active;
+    simBtn.className = `btn btn-xs ${simRunning ? 'btn-danger' : 'btn-success'}`;
+    simBtn.textContent = simRunning ? '⏹ Stop' : '▶ Sim';
+  }
+}
+
+export function tickDashboardTimers(container, ctx) {
+  const now = new Date();
+  const nowMs = now.getTime();
+
+  const host = container.querySelector('[data-widget-live="timers"]');
+  if (host) {
+    const timers = ctx.state.timers || [];
+
+    host.querySelectorAll('[data-dash-timer-id]').forEach(el => {
+      const tm = timers.find(x => x.id === el.dataset.dashTimerId);
+      if (!tm) return;
+      const occ = ctx.computeNextOccurrence(tm, now);
+      const cdEl = el.querySelector('[data-dash-timer-cd]');
+      const barEl = el.querySelector('[data-dash-timer-bar]');
+      if (cdEl) {
+        cdEl.textContent = occ.isActive ? `LIVE · ${occ.formattedCountdown}` : occ.formattedCountdown;
+        cdEl.style.color = occ.isActive ? '#4ade80' : 'var(--text-primary)';
+      }
+      if (barEl) {
+        barEl.style.width = `${occ.progressPercent.toFixed(1)}%`;
+      }
+    });
+  }
+
+  // Tick Daily (07:00 UTC) & Weekly (Wed 07:00 UTC) Shop Reset countdowns live
+  const dailyEl = container.querySelector('[data-shop-reset-daily]');
+  const weeklyEl = container.querySelector('[data-shop-reset-weekly]');
+  if (dailyEl || weeklyEl) {
+    const raw = ctx.state.shopTracker;
+    if (dailyEl) {
+      const sec = resolveResetSeconds(raw?.nextDailyResetUtc || raw?.dailyResetUtc, computeNextDailyResetMs(nowMs), nowMs);
+      dailyEl.textContent = formatCountdown(sec);
+    }
+    if (weeklyEl) {
+      const sec = resolveResetSeconds(raw?.nextWeeklyResetUtc || raw?.weeklyResetUtc, computeNextWeeklyResetMs(nowMs), nowMs);
+      weeklyEl.textContent = formatCountdown(sec);
+    }
+  }
+}
