@@ -365,48 +365,144 @@ function renderWidgetsTab(s, ctx) {
 }
 
 function renderProfileTab(ctx) {
+  const s = ctx.state.settings || {};
+  const u = ctx.state.updateStatus || {};
+  const curVer = u.currentVersion || '7.10.0';
+  const latestVer = u.latestVersion || curVer;
+  const st = u.state || 'idle';
+  const isBusy = st === 'checking' || st === 'downloading' || st === 'installing';
+  const pct = Math.max(0, Math.min(100, Number(u.downloadProgress) || 0));
+  const autoCheck = s.autoCheckUpdates !== false;
+  const autoInstall = s.autoInstallUpdates !== false;
+  const lastChecked = u.lastCheckedUtc
+    ? new Date(u.lastCheckedUtc).toLocaleString()
+    : ctx.t('Noch nicht geprüft', 'Not checked yet');
+
+  const statusBadge = st === 'checking'
+    ? `<span class="badge" style="background:rgba(56,189,248,0.16);color:#7dd3fc;">🔄 ${ctx.t('Prüfe GitHub…', 'Checking GitHub…')}</span>`
+    : st === 'downloading'
+      ? `<span class="badge" style="background:rgba(56,189,248,0.2);color:#38bdf8;">⬇ ${ctx.t(`Lädt herunter (${pct}%)`, `Downloading (${pct}%)`)}</span>`
+      : st === 'installing'
+        ? `<span class="badge" style="background:rgba(245,158,11,0.22);color:#fde047;">⚡ ${ctx.t('Installiert & startet neu…', 'Installing & restarting…')}</span>`
+        : u.updateAvailable
+          ? `<span class="badge" style="background:rgba(34,197,94,0.2);color:#86efac;">⬆ ${ctx.t(`Update v${latestVer} verfügbar`, `Update v${latestVer} available`)}${u.sha256Verified ? ' · SHA-256 ✓' : ''}</span>`
+          : st === 'error'
+            ? `<span class="badge" style="background:rgba(239,68,68,0.2);color:#fca5a5;">⚠ ${escapeHtml(u.error || ctx.t('Fehler bei Prüfung', 'Check failed'))}</span>`
+            : `<span class="badge" style="background:rgba(34,197,94,0.14);color:#86efac;">✓ ${ctx.t('Aktuell', 'Up to date')}</span>`;
+
   return `
-    <div class="grid-2">
-      <section class="card stack">
-        <h2 class="card-title">⬇ ${ctx.t('Profil exportieren (Backup)', 'Export Full Profile (Backup)')}</h2>
-        <p class="muted" style="font-size:0.82rem;">
-          ${ctx.t('Exportiert Design, Klassenfarben, Overlay-Einstellungen, Timer, Checklisten, Builds und Opcodes als JSON.', 'Exports theme, class colors, overlay settings, timers, checklists, builds and opcodes as JSON.')}
-        </p>
-        <div>
-          <button class="btn btn-primary btn-cta" data-action="export-profile">⬇ ${ctx.t('Profil als JSON herunterladen', 'Download Profile JSON')}</button>
+    <div class="stack gap-md">
+      <section class="card stack" style="border-left:3px solid #38bdf8;">
+        <div class="card-header" style="align-items:center;">
+          <div>
+            <h2 class="card-title">🔄 ${ctx.t('GitHub Auto-Updater & Releases', 'GitHub Auto-Updater & Releases')}</h2>
+            <p class="card-subtitle">${ctx.t('Prüft automatisch das neueste GitHub Release, verifiziert SHA-256 und aktualisiert nahtlos im Hintergrund (deine lokalen data/-Daten bleiben erhalten).', 'Automatically checks the latest GitHub Release, verifies SHA-256, and updates seamlessly in-place (preserves your local data/ folder).')}</p>
+          </div>
+          ${statusBadge}
         </div>
 
-        <hr style="border:none;border-top:1px solid var(--border-subtle);width:100%;" />
+        <div class="grid-2" style="gap:12px;">
+          <div class="panel stack" style="padding:10px 12px;gap:6px;">
+            <div class="flex-between">
+              <span class="muted" style="font-size:0.78rem;">${ctx.t('Installierte Version', 'Installed Version')}</span>
+              <strong class="mono">v${escapeHtml(curVer)}</strong>
+            </div>
+            <div class="flex-between">
+              <span class="muted" style="font-size:0.78rem;">${ctx.t('Neuestes GitHub Release', 'Latest GitHub Release')}</span>
+              <strong class="mono" style="color:${u.updateAvailable ? '#4ade80' : 'var(--text-primary)'};">v${escapeHtml(latestVer)}</strong>
+            </div>
+            <div class="flex-between">
+              <span class="muted" style="font-size:0.78rem;">${ctx.t('Zuletzt geprüft', 'Last Checked')}</span>
+              <span class="mono" style="font-size:0.76rem;color:var(--text-secondary);">${escapeHtml(lastChecked)}</span>
+            </div>
+          </div>
 
-        <h3 style="font-size:0.92rem;color:#fda4af;">↺ ${ctx.t('Auf Standard zurücksetzen', 'Reset to Defaults')}</h3>
-        <p class="muted" style="font-size:0.8rem;">
-          ${ctx.t('Setzt Theme, Dashboard-Widgets, Alerts & API-URLs auf die Werkseinstellungen zurück.', 'Resets theme, dashboard widgets, alerts & API URLs to factory defaults.')}
-        </p>
-        <div>
-          <button class="btn btn-danger btn-cta" data-action="reset-settings">↺ ${ctx.t('Einstellungen zurücksetzen', 'Reset Settings')}</button>
+          <div class="panel stack" style="padding:10px 12px;gap:8px;justify-content:center;">
+            <label class="flex-between" style="cursor:pointer;gap:10px;">
+              <div>
+                <div style="font-weight:700;font-size:0.84rem;">${ctx.t('Automatisch nach Updates suchen', 'Auto-check for updates')}</div>
+                <div class="muted" style="font-size:0.72rem;">${ctx.t('Beim Start und alle 4 Stunden gegen GitHub prüfen', 'Checks GitHub on startup and every 4 hours')}</div>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="chk-auto-check-updates" ${autoCheck ? 'checked' : ''} />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <label class="flex-between" style="cursor:pointer;gap:10px;">
+              <div>
+                <div style="font-weight:700;font-size:0.84rem;">${ctx.t('Automatisch herunterladen & installieren', 'Auto-download & install updates')}</div>
+                <div class="muted" style="font-size:0.72rem;">${ctx.t('Startet das stille Update automatisch außerhalb des Kampfes', 'Applies silent in-place update automatically outside active combat')}</div>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="chk-auto-install-updates" ${autoInstall ? 'checked' : ''} />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        ${st === 'downloading' ? `
+          <div style="height:8px;border-radius:99px;background:rgba(15,23,42,0.75);overflow:hidden;border:1px solid rgba(56,189,248,0.35);">
+            <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#38bdf8,#818cf8);transition:width 0.2s;"></div>
+          </div>` : ''}
+
+        <div class="flex-wrap" style="gap:8px;">
+          <button class="btn btn-cta" data-action="check-updates" ${isBusy ? 'disabled' : ''}>
+            🔄 ${ctx.t('Jetzt nach Updates suchen', 'Check for Updates Now')}
+          </button>
+          ${u.updateAvailable ? `
+            <button class="btn btn-primary btn-cta" data-action="install-update" ${isBusy ? 'disabled' : ''}>
+              ⬇ ${st === 'ready' ? ctx.t('Jetzt installieren & neu starten', 'Install & Restart Now') : ctx.t(`Update v${latestVer} installieren`, `Download & Install v${latestVer}`)}
+            </button>` : ''}
+          <a class="btn btn-sm" href="${escapeHtml(u.releaseUrl || 'https://github.com/polearmstrong/AetherLog/releases')}" target="_blank" rel="noopener">
+            🌐 ${ctx.t('GitHub Releases öffnen', 'Open GitHub Releases')}
+          </a>
         </div>
       </section>
 
-      <section class="card stack">
-        <h2 class="card-title">⬆ ${ctx.t('Profil importieren', 'Import Profile')}</h2>
-        <p class="muted" style="font-size:0.82rem;">
-          ${ctx.t('Lade eine exportierte AetherLog JSON-Datei hoch oder füge das JSON direkt ein.', 'Upload an exported AetherLog JSON file or paste the JSON directly.')}
-        </p>
+      <div class="grid-2">
+        <section class="card stack">
+          <h2 class="card-title">⬇ ${ctx.t('Profil exportieren (Backup)', 'Export Full Profile (Backup)')}</h2>
+          <p class="muted" style="font-size:0.82rem;">
+            ${ctx.t('Exportiert Design, Klassenfarben, Overlay-Einstellungen, Timer, Checklisten, Builds, Specialties und Opcodes als JSON.', 'Exports theme, class colors, overlay settings, timers, checklists, builds, specialties and opcodes as JSON.')}
+          </p>
+          <div>
+            <button class="btn btn-primary btn-cta" data-action="export-profile">⬇ ${ctx.t('Profil als JSON herunterladen', 'Download Profile JSON')}</button>
+          </div>
 
-        <div class="form-group">
-          <label class="form-label"><span>${ctx.t('JSON-Datei auswählen', 'Choose JSON File')}</span></label>
-          <input type="file" id="inp-import-file" accept=".json,application/json" class="input" />
-        </div>
+          <hr style="border:none;border-top:1px solid var(--border-subtle);width:100%;" />
 
-        <div class="form-group">
-          <label class="form-label"><span>${ctx.t('Oder Profil-JSON einfügen', 'Or Paste Profile JSON')}</span></label>
-          <textarea id="inp-import-json" class="textarea mono" style="min-height:130px;font-size:0.76rem;" placeholder='{ "settings": { ... } }'></textarea>
-        </div>
+          <h3 style="font-size:0.92rem;color:#fda4af;">↺ ${ctx.t('Auf Standard zurücksetzen', 'Reset to Defaults')}</h3>
+          <p class="muted" style="font-size:0.8rem;">
+            ${ctx.t('Setzt Theme, Dashboard-Widgets, Alerts & API-URLs auf die Werkseinstellungen zurück.', 'Resets theme, dashboard widgets, alerts & API URLs to factory defaults.')}
+          </p>
+          <div>
+            <button class="btn btn-danger btn-cta" data-action="reset-settings">↺ ${ctx.t('Einstellungen zurücksetzen', 'Reset Settings')}</button>
+          </div>
+        </section>
 
-        <div>
-          <button class="btn btn-primary btn-cta" data-action="import-profile">⬆ ${ctx.t('Profil importieren', 'Import Profile')}</button>
-        </div>
-      </section>
+        <section class="card stack">
+          <h2 class="card-title">⬆ ${ctx.t('Profil importieren', 'Import Profile')}</h2>
+          <p class="muted" style="font-size:0.82rem;">
+            ${ctx.t('Lade eine exportierte AetherLog JSON-Datei hoch oder füge das JSON direkt ein.', 'Upload an exported AetherLog JSON file or paste the JSON directly.')}
+          </p>
+
+          <div class="form-group">
+            <label class="form-label"><span>${ctx.t('JSON-Datei auswählen', 'Choose JSON File')}</span></label>
+            <input type="file" id="inp-import-file" accept=".json,application/json" class="input" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label"><span>${ctx.t('Oder Profil-JSON einfügen', 'Or Paste Profile JSON')}</span></label>
+            <textarea id="inp-import-json" class="textarea mono" style="min-height:130px;font-size:0.76rem;" placeholder='{ "settings": { ... } }'></textarea>
+          </div>
+
+          <div>
+            <button class="btn btn-primary btn-cta" data-action="import-profile">⬆ ${ctx.t('Profil importieren', 'Import Profile')}</button>
+          </div>
+        </section>
+      </div>
     </div>
   `;
 }
@@ -761,6 +857,63 @@ function bindSettingsEvents(container, ctx) {
       await ctx.saveSettings(next, { silent: true, rerender: false });
       renderSettings(container, ctx);
     });
+  });
+
+  // GitHub Auto-Updater Controls
+  container.querySelector('#chk-auto-check-updates')?.addEventListener('change', async (e) => {
+    const next = structuredClone(ctx.state.settings);
+    next.autoCheckUpdates = Boolean(e.target.checked);
+    await ctx.saveSettings(next, { silent: true, rerender: false });
+    ctx.notify(
+      next.autoCheckUpdates
+        ? ctx.t('Automatische Update-Prüfung aktiviert', 'Automatic update checking enabled')
+        : ctx.t('Automatische Update-Prüfung deaktiviert', 'Automatic update checking disabled'),
+      'info'
+    );
+  });
+
+  container.querySelector('#chk-auto-install-updates')?.addEventListener('change', async (e) => {
+    const next = structuredClone(ctx.state.settings);
+    next.autoInstallUpdates = Boolean(e.target.checked);
+    await ctx.saveSettings(next, { silent: true, rerender: false });
+    ctx.notify(
+      next.autoInstallUpdates
+        ? ctx.t('Automatisches Update aktiviert', 'Auto-update enabled')
+        : ctx.t('Automatisches Update deaktiviert (manuelle Installation)', 'Auto-update disabled (manual install)'),
+      'info'
+    );
+  });
+
+  container.querySelector('[data-action="check-updates"]')?.addEventListener('click', async () => {
+    try {
+      const res = await ctx.api.checkUpdate(false);
+      ctx.state.updateStatus = res;
+      renderSettings(container, ctx);
+      if (res?.updateAvailable) {
+        ctx.notify(ctx.t(`Neue Version v${res.latestVersion} gefunden!`, `New version v${res.latestVersion} found!`), 'success');
+      } else if (res?.state === 'error') {
+        ctx.notify(res.error || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
+      } else {
+        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.10.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.10.0'} is up to date.`), 'success');
+      }
+    } catch (err) {
+      ctx.notify(err?.message || String(err), 'error');
+    }
+  });
+
+  container.querySelector('[data-action="install-update"]')?.addEventListener('click', async () => {
+    try {
+      const res = await ctx.api.installUpdate();
+      ctx.state.updateStatus = res;
+      renderSettings(container, ctx);
+      if (res?.state === 'error') {
+        ctx.notify(res.error || ctx.t('Update fehlgeschlagen', 'Update failed'), 'error');
+      } else {
+        ctx.notify(ctx.t('Update wird installiert — AetherLog startet gleich neu…', 'Installing update — AetherLog will restart shortly…'), 'success');
+      }
+    } catch (err) {
+      ctx.notify(err?.message || String(err), 'error');
+    }
   });
 
   // Profile Export / Import & Reset

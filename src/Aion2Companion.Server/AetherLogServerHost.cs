@@ -40,7 +40,7 @@ public sealed class SwitchMyCharacterRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.9.0";
+    public const string AppVersion = "7.10.0";
 
     /// <summary>
     /// Optional in-process hook wired by Aion2Companion.Desktop to control the single WPF Overlay HUD directly.
@@ -113,6 +113,7 @@ public static class AetherLogServerHost
         builder.Services.AddSingleton<OverlayLayoutService>();
         builder.Services.AddSingleton<GameDataService>();
         builder.Services.AddSingleton<VoiceTtsService>();
+        builder.Services.AddSingleton<AutoUpdateService>();
 
         var app = builder.Build();
         app.UseCors();
@@ -408,8 +409,10 @@ public static class AetherLogServerHost
         var catalogSvc = app.Services.GetRequiredService<Aion2CatalogService>();
         WireChecklistAutomationHooks(combat, pvp, timers, me, shopTracker, catalogSvc);
 
-        // QuestLog-style auto-start passive Npcap auto-detect on launch
+        // Auto-start passive Npcap auto-detect & GitHub Release Auto-Updater on launch
         combat.StartAutoCaptureIfEnabled();
+        var updater = app.Services.GetRequiredService<AutoUpdateService>();
+        updater.StartBackgroundChecker();
 
         return new AetherLogHostHandle(app, baseUrl, store, combat, timers);
     }
@@ -442,6 +445,27 @@ public static class AetherLogServerHost
             catalogMobs = catalog.MobsCount,
             serverTimeUtc = DateTime.UtcNow.ToString("O")
         }));
+
+        // ==================== GITHUB AUTO-UPDATER ====================
+
+        app.MapGet("/api/update/status", (AutoUpdateService updater) =>
+            Results.Ok(updater.GetStatus()));
+
+        app.MapPost("/api/update/check", async (bool? autoDownload, AutoUpdateService updater, CancellationToken ct) =>
+        {
+            var res = await updater.CheckForUpdatesAsync(ct);
+            if (autoDownload == true && res.UpdateAvailable)
+            {
+                res = await updater.DownloadUpdateAsync(ct);
+            }
+            return Results.Ok(res);
+        });
+
+        app.MapPost("/api/update/download", async (AutoUpdateService updater, CancellationToken ct) =>
+            Results.Ok(await updater.DownloadUpdateAsync(ct)));
+
+        app.MapPost("/api/update/install", async (AutoUpdateService updater, CancellationToken ct) =>
+            Results.Ok(await updater.InstallUpdateAsync(ct)));
 
         app.MapPost("/api/system/elevate", (ConfigStore store) =>
         {
@@ -1214,12 +1238,23 @@ public static class AetherLogServerHost
             }
 
             var shopSvc = ctx.RequestServices.GetRequiredService<ShopTrackerService>();
+            var updateSvc = ctx.RequestServices.GetRequiredService<AutoUpdateService>();
             void OnShopTrackerUpdated(ShopTrackerResponseDto updatedShop)
             {
                 try
                 {
                     var json = JsonSerializer.Serialize(updatedShop, sseJsonOptions);
                     outChannel.Writer.TryWrite(("shop-tracker", json));
+                }
+                catch { }
+            }
+
+            void OnUpdateStatusChanged(UpdateStatusDto updatedStatus)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(updatedStatus, sseJsonOptions);
+                    outChannel.Writer.TryWrite(("update-status", json));
                 }
                 catch { }
             }
@@ -1234,10 +1269,12 @@ public static class AetherLogServerHost
             combat.AbyssArtifactsUpdated += OnAbyssArtifactsUpdated;
             timers.BossKillSynced += OnBossKillSynced;
             shopSvc.ShopTrackerUpdated += OnShopTrackerUpdated;
+            updateSvc.StatusChanged += OnUpdateStatusChanged;
 
-            // Emit initial telemetry & PvP state immediately on connect
+            // Emit initial telemetry, PvP & update state immediately on connect
             TryPushTelemetry();
             TryPushPvpState();
+            OnUpdateStatusChanged(updateSvc.GetStatus());
 
             using var pumpCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             long lastTelemetryPushMs = 0;
@@ -1354,6 +1391,7 @@ public static class AetherLogServerHost
                 combat.AbyssArtifactsUpdated -= OnAbyssArtifactsUpdated;
                 timers.BossKillSynced -= OnBossKillSynced;
                 shopSvc.ShopTrackerUpdated -= OnShopTrackerUpdated;
+                updateSvc.StatusChanged -= OnUpdateStatusChanged;
                 try { pumpCts.Cancel(); } catch { }
                 outChannel.Writer.TryComplete();
                 try { await snapshotPump; } catch { }

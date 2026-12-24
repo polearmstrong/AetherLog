@@ -1359,6 +1359,61 @@ function bindShellEvents() {
   });
 }
 
+let updateBannerDismissedTag = '';
+
+function renderUpdateBanner() {
+  const root = document.getElementById('update-banner-root');
+  if (!root) return;
+  const u = state.updateStatus;
+  if (!u || !u.updateAvailable || (u.releaseTag && u.releaseTag === updateBannerDismissedTag && u.state !== 'downloading' && u.state !== 'installing')) {
+    root.innerHTML = '';
+    return;
+  }
+
+  const verLabel = escapeHtml(u.releaseTag || `v${u.latestVersion}`);
+  const isDownloading = u.state === 'downloading';
+  const isInstalling = u.state === 'installing';
+  const isReady = u.state === 'ready';
+  const pct = Math.max(0, Math.min(100, Number(u.downloadProgress) || 0));
+
+  const statusText = isInstalling
+    ? t(`Installiere ${verLabel} — AetherLog startet gleich neu…`, `Installing ${verLabel} — AetherLog will restart shortly…`)
+    : isDownloading
+      ? t(`Lade AetherLog ${verLabel} herunter (${pct}%)…`, `Downloading AetherLog ${verLabel} (${pct}%)…`)
+      : isReady
+        ? t(`AetherLog ${verLabel} bereit${u.sha256Verified ? ' (SHA-256 ✓)' : ''} — Jetzt installieren & neu starten`, `AetherLog ${verLabel} ready${u.sha256Verified ? ' (SHA-256 ✓)' : ''} — Install & restart now`)
+        : t(`Neue Version AetherLog ${verLabel} auf GitHub verfügbar!`, `New version AetherLog ${verLabel} is available on GitHub!`);
+
+  root.innerHTML = `
+    <div style="margin:8px 18px 0 18px;padding:8px 14px;border-radius:10px;background:linear-gradient(90deg,rgba(14,165,233,0.18),rgba(139,92,246,0.22));border:1px solid rgba(56,189,248,0.48);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:0.82rem;">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+        <span style="font-size:1.05rem;">⬆</span>
+        <span style="font-weight:700;color:#f8fafc;">${statusText}</span>
+        ${isDownloading ? `<div style="width:120px;height:6px;border-radius:99px;background:rgba(15,23,42,0.7);overflow:hidden;"><div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#38bdf8,#818cf8);transition:width 0.2s;"></div></div>` : ''}
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        ${u.releaseUrl ? `<a class="btn btn-xs" href="${escapeHtml(u.releaseUrl)}" target="_blank" rel="noopener">GitHub</a>` : ''}
+        <button type="button" class="btn btn-xs btn-primary" id="btn-banner-install-update" ${(isDownloading || isInstalling) ? 'disabled' : ''}>
+          ${isInstalling ? t('Installiert…', 'Installing…') : isDownloading ? `${pct}%` : (isReady ? t('⚡ Jetzt installieren', '⚡ Install & Restart') : t('⬇ Update installieren', '⬇ Download & Update'))}
+        </button>
+        ${(!isDownloading && !isInstalling) ? `<button type="button" class="btn btn-xs" id="btn-banner-dismiss-update" title="${t('Ausblenden', 'Dismiss')}">×</button>` : ''}
+      </div>
+    </div>
+  `;
+
+  root.querySelector('#btn-banner-install-update')?.addEventListener('click', async () => {
+    try {
+      await api.installUpdate();
+    } catch (err) {
+      notify(err?.message || String(err), 'error');
+    }
+  });
+  root.querySelector('#btn-banner-dismiss-update')?.addEventListener('click', () => {
+    updateBannerDismissedTag = u.releaseTag || `v${u.latestVersion}`;
+    renderUpdateBanner();
+  });
+}
+
 async function boot() {
   applyTheme(state.settings);
   bindShellEvents();
@@ -1489,9 +1544,25 @@ async function boot() {
           4200
         );
         if (state.activeView === 'timers') renderActiveView();
+      },
+      onUpdateStatus: (upd) => {
+        if (!upd) return;
+        state.updateStatus = upd;
+        renderUpdateBanner();
+        if (state.activeView === 'settings') {
+          try { renderActiveView(); } catch {}
+        }
       }
     }
   );
+
+  // Hydrate initial GitHub Auto-Updater status
+  api.getUpdateStatus().then((upd) => {
+    if (upd) {
+      state.updateStatus = upd;
+      renderUpdateBanner();
+    }
+  }).catch(() => {});
 
   // 1-second clock + timer alert loop
   updateClocksAndAlerts();

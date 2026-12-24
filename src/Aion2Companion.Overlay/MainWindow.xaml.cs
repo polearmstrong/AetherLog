@@ -1054,7 +1054,7 @@ public partial class MainWindow : Window
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayBadgeIcon,
-            Text = "AetherLog v7.9 HUD (Alt+E für Controls)",
+            Text = "AetherLog v7.10 HUD (Alt+E für Controls)",
             ContextMenuStrip = menu,
             Visible = true
         };

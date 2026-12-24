@@ -30,6 +30,8 @@ public class UserSettings
     public string OverlayToggleHotkey { get; set; } = "Ctrl+Shift+O";
     public string PreferredVoice { get; set; } = "";
     public bool LegionAutoScan { get; set; } = false;
+    public bool AutoCheckUpdates { get; set; } = true;
+    public bool AutoInstallUpdates { get; set; } = true;
 
     public static List<DashboardWidgetConfig> CreateDefaultWidgets() => new()
     {
@@ -144,13 +146,35 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.8.0";
+    public string AppVersion { get; set; } = "7.10.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();
     public List<BuildPlan> Builds { get; set; } = new();
     public ProtocolConfig Protocol { get; set; } = new();
     public Dictionary<string, CharacterSpecialtySelectionRecord>? CharacterSpecialties { get; set; }
+}
+
+public class UpdateStatusDto
+{
+    public string CurrentVersion { get; set; } = "";
+    public string LatestVersion { get; set; } = "";
+    public string ReleaseTag { get; set; } = "";
+    public string ReleaseUrl { get; set; } = "";
+    public string ReleaseNotes { get; set; } = "";
+    public string PublishedAtUtc { get; set; } = "";
+    public string AssetName { get; set; } = "";
+    public string DownloadUrl { get; set; } = "";
+    public long AssetSizeBytes { get; set; }
+    public bool IsInstallerAsset { get; set; }
+    public bool UpdateAvailable { get; set; }
+    public string State { get; set; } = "idle"; // idle | checking | up-to-date | available | downloading | ready | installing | error
+    public int DownloadProgress { get; set; }
+    public bool Sha256Verified { get; set; }
+    public bool AutoCheckUpdates { get; set; } = true;
+    public bool AutoInstallUpdates { get; set; } = true;
+    public string LastCheckedUtc { get; set; } = "";
+    public string Error { get; set; } = "";
 }
 
 // ==================== ARMORY & SERVERS ====================

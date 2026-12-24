@@ -317,7 +317,7 @@ public partial class App : WpfApplication
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayDrawingIcon,
-            Text = "AetherLog v7.9 — Aion 2 Companion",
+            Text = "AetherLog v7.10 — Aion 2 Companion",
             ContextMenuStrip = menu,
             Visible = true
         };

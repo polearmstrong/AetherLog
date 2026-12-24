@@ -379,8 +379,13 @@ export const api = {
   getGameDataStats: () => request('/api/gamedata/stats'),
   importGameData: (payload) => request('/api/gamedata/import', { method: 'POST', body: payload }),
 
-  // System / Admin Elevation
+  // System / Admin Elevation & GitHub Auto-Updater
   elevateAdmin: () => request('/api/system/elevate', { method: 'POST' }),
+  getUpdateStatus: () => request('/api/update/status'),
+  checkUpdate: (autoDownload = false) =>
+    request(`/api/update/check${buildQuery({ autoDownload: autoDownload ? 'true' : '' })}`, { method: 'POST' }),
+  downloadUpdate: () => request('/api/update/download', { method: 'POST' }),
+  installUpdate: () => request('/api/update/install', { method: 'POST' }),
 
   // Native Overlay Controls, 4-Category Widgets, Layouts & Share Codes
   sendOverlayCommand: (command, extra = {}) =>
@@ -448,6 +453,7 @@ export const api = {
         es.addEventListener('abyss-loot', parseAndCall(extraHandlers.onAbyssLoot));
         es.addEventListener('boss-killed', parseAndCall(extraHandlers.onBossKilled));
         es.addEventListener('shop-tracker', parseAndCall(extraHandlers.onShopTracker));
+        es.addEventListener('update-status', parseAndCall(extraHandlers.onUpdateStatus));
         es.onmessage = handleData;
 
         es.onerror = () => {
