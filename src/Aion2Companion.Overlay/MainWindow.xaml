@@ -1,7 +1,7 @@
 <Window x:Class="Aion2Companion.Overlay.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AetherLog v7.10 HUD"
+        Title="AetherLog v7.11 HUD"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -477,9 +477,9 @@
     </Window.Resources>
 
     <Grid x:Name="RootHostGrid">
-        <!-- EDIT MODE SUBTLE DARK GRID BACKDROP (100% hidden in Play Mode!) -->
-        <Grid x:Name="EditBackdropLayer" Visibility="Collapsed" MouseLeftButtonDown="EditBackdropLayer_MouseLeftButtonDown">
-            <Rectangle Fill="#32050812" />
+        <!-- EDIT MODE SUBTLE DARK GRID BACKDROP (Non-blocking so clicks outside widgets pass cleanly to Windows/Aion 2!) -->
+        <Grid x:Name="EditBackdropLayer" Visibility="Collapsed">
+            <Rectangle Fill="#1C050812" IsHitTestVisible="False" />
             <Rectangle x:Name="SnapGridVisual" IsHitTestVisible="False">
                 <Rectangle.Fill>
                     <DrawingBrush Viewport="0,0,16,16" ViewportUnits="Absolute" TileMode="Tile">

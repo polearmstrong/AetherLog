@@ -8,7 +8,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Aion2Companion.Desktop</RootNamespace>
     <AssemblyName>AetherLog</AssemblyName>
+    <Version>7.11.0</Version>
+    <ApplicationIcon>Assets\AetherLog.ico</ApplicationIcon>
     <StartupObject>Aion2Companion.Desktop.App</StartupObject>
+    <AetherLogEdition Condition="'$(AetherLogEdition)' == ''">User</AetherLogEdition>
+    <DefineConstants Condition="'$(AetherLogEdition)' == 'Admin'">$(DefineConstants);AETHERLOG_ADMIN</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

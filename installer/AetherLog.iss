@@ -2,7 +2,7 @@
 ; Inno Setup 6 Installer Script (Windows x64)
 
 #ifndef AppVersion
-  #define AppVersion "7.10.0"
+  #define AppVersion "7.11.0"
 #endif
 
 #ifndef PublishDir
@@ -46,6 +46,7 @@ WizardStyle=modern
 CloseApplications=yes
 CloseApplicationsFilter={#AppExeName}
 RestartApplications=no
+SetupIconFile=..\src\Aion2Companion.Desktop\Assets\AetherLog.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName} (Aion 2 Companion)
 
@@ -61,9 +62,9 @@ Name: "autostart"; Description: "Start {#AppName} automatically with Windows"; G
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExeName}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart

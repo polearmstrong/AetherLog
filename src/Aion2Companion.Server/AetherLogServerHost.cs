@@ -40,7 +40,15 @@ public sealed class SwitchMyCharacterRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.10.0";
+    public const string AppVersion = "7.11.0";
+
+#if AETHERLOG_ADMIN
+    public static readonly bool IsAdminEdition = true;
+    public const string AppEdition = "admin";
+#else
+    public static readonly bool IsAdminEdition = false;
+    public const string AppEdition = "user";
+#endif
 
     /// <summary>
     /// Optional in-process hook wired by Aion2Companion.Desktop to control the single WPF Overlay HUD directly.
@@ -327,8 +335,28 @@ public static class AetherLogServerHost
             }
         };
 
-        // Provide real in-game ping RTT from live AION2.exe packets to /api/servers/ping
+        // Provide real in-game ping RTT fallback + push direct warm TCP SYN-ACK RTT to CombatEngineService
         armory.LiveInGamePingProvider = () => combat.GetLiveInGamePingMs();
+        armory.OnNetworkPingMeasured = ms => combat.SetMeasuredTcpPingMs(ms);
+
+        // Background 10s warm TCP RTT loop so Overlay Ping, Topbar, Servers & DPS all share the exact real ~10ms latency
+        _ = Task.Run(async () =>
+        {
+            var stopToken = app.Lifetime.ApplicationStopping;
+            try { await Task.Delay(1500, stopToken); } catch { return; }
+            while (!stopToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await armory.GetLivePingSnapshotAsync(null, stopToken);
+                }
+                catch (OperationCanceledException) { break; }
+                catch { }
+
+                try { await Task.Delay(TimeSpan.FromSeconds(10), stopToken); }
+                catch (OperationCanceledException) { break; }
+            }
+        });
 
         // Auto-update live Server vs Server matchup immediately when Aion 2 sends 0x400A Abyss Pairing packet
         combat.AbyssMatchupObserved += ev =>
@@ -436,6 +464,8 @@ public static class AetherLogServerHost
         {
             status = "ok",
             version = AppVersion,
+            edition = AppEdition,
+            isAdminClient = IsAdminEdition,
             npcapAvailable = combat.IsNpcapAvailable,
             npcapPath = combat.NpcapPath,
             isAdmin = IsRunningAsAdministrator(),
@@ -599,6 +629,12 @@ public static class AetherLogServerHost
             if (settings.Overlay is not null)
             {
                 settings.Overlay.AutoHideMode = NormalizeAutoHideMode(settings.Overlay.AutoHideMode);
+            }
+
+            // User Edition protection: regular users cannot break PlayNC API endpoints
+            if (!IsAdminEdition)
+            {
+                settings.ArmoryEndpoints = prev.ArmoryEndpoints ?? new ArmoryEndpointsConfig();
             }
 
             // Skip redundant disk write & SSE 'settings' broadcast when payload is identical to stored settings
@@ -1259,6 +1295,16 @@ public static class AetherLogServerHost
                 catch { }
             }
 
+            void OnChecklistsChanged(ChecklistResponseDto updatedChecklists)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(updatedChecklists, sseJsonOptions);
+                    outChannel.Writer.TryWrite(("checklists", json));
+                }
+                catch { }
+            }
+
             store.SettingsChanged += OnSettingsChanged;
             me.CharacterUpdated += OnCharacterUpdated;
             pvp.AbyssLootRecorded += OnAbyssLootRecorded;
@@ -1268,6 +1314,7 @@ public static class AetherLogServerHost
             combat.AbyssMatchupObserved += OnAbyssMatchupObserved;
             combat.AbyssArtifactsUpdated += OnAbyssArtifactsUpdated;
             timers.BossKillSynced += OnBossKillSynced;
+            timers.ChecklistsChanged += OnChecklistsChanged;
             shopSvc.ShopTrackerUpdated += OnShopTrackerUpdated;
             updateSvc.StatusChanged += OnUpdateStatusChanged;
 
@@ -1390,6 +1437,7 @@ public static class AetherLogServerHost
                 combat.AbyssMatchupObserved -= OnAbyssMatchupObserved;
                 combat.AbyssArtifactsUpdated -= OnAbyssArtifactsUpdated;
                 timers.BossKillSynced -= OnBossKillSynced;
+                timers.ChecklistsChanged -= OnChecklistsChanged;
                 shopSvc.ShopTrackerUpdated -= OnShopTrackerUpdated;
                 updateSvc.StatusChanged -= OnUpdateStatusChanged;
                 try { pumpCts.Cancel(); } catch { }
@@ -1446,7 +1494,15 @@ public static class AetherLogServerHost
             Results.Ok(store.GetProtocol()));
 
         app.MapPut("/api/combat/protocol", (ProtocolConfig protocol, ConfigStore store) =>
-            Results.Ok(store.SaveProtocol(protocol)));
+        {
+            if (!IsAdminEdition)
+            {
+                return Results.Json(
+                    new { error = "Protocol & Opcode editing is restricted to the AetherLog Admin Client." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+            return Results.Ok(store.SaveProtocol(protocol));
+        });
 
         // ==================== COMMUNITY META & LOG IMPORT ====================
 
@@ -2518,10 +2574,41 @@ public static class AetherLogServerHost
                 shop.RecordAutoItemAcquired((int)ev.ItemId, name, ev.Count, inAbyss);
 
                 var lower = name.ToLowerInvariant();
-                if (lower.Contains("odyle") || lower.Contains("odella"))
-                    IncrementTaskIfNotMaxed("tsk-weekly-shops");
-                else if (lower.Contains("hidden cube") || lower.Contains("versteckter würfel"))
-                    IncrementTaskIfNotMaxed("tsk-weekly-hiddencube");
+                if (lower.Contains("odyle energy") || lower.Contains("odella energy") || lower.Contains("odyle-energie") || lower.Contains("substance morph"))
+                {
+                    IncrementTaskIfNotMaxed("tsk-daily-odyle");
+                    IncrementTaskIfNotMaxed("tsk-weekly-exchange");
+                }
+                else if (lower.Contains("hidden cube") || lower.Contains("versteckter würfel") || lower.Contains("cube key"))
+                {
+                    IncrementTaskIfNotMaxed("tsk-weekly-cube");
+                }
+                else if (lower.Contains("command scroll") || lower.Contains("duty") || lower.Contains("root command"))
+                {
+                    IncrementTaskIfNotMaxed("tsk-daily-duty");
+                }
+                else if (lower.Contains("abyss supply") || lower.Contains("supply request") || lower.Contains("amplify stone"))
+                {
+                    if (inAbyss)
+                        IncrementTaskIfNotMaxed("tsk-daily-supply");
+                }
+                else if (lower.Contains("legion coin") || lower.Contains("legionsmünze"))
+                {
+                    IncrementTaskIfNotMaxed("tsk-weekly-legion");
+                }
+                else if (lower.Contains("daeva pass") || lower.Contains("attendance"))
+                {
+                    IncrementTaskIfNotMaxed("tsk-daily-daevapass");
+                    IncrementTaskIfNotMaxed("tsk-weekly-daevapass");
+                }
+                else if (lower.Contains("centuryroot") || lower.Contains("shugo token") || lower.Contains("shugo festival"))
+                {
+                    IncrementTaskIfNotMaxed("tsk-daily-shugo");
+                }
+                else if (lower.Contains("phantasmal fragment"))
+                {
+                    IncrementTaskIfNotMaxed("tsk-daily-nightmare");
+                }
             }
             catch
             {
@@ -2535,7 +2622,7 @@ public static class AetherLogServerHost
                 return;
 
             var combined = $"{summary.EncounterName} {summary.InstanceName} {summary.BossName}".ToLowerInvariant();
-            if (combined.Contains("ludra") || combined.Contains("sanctuary") || combined.Contains("abyssal forge"))
+            if (combined.Contains("ludra") || combined.Contains("sanctuary") || combined.Contains("abyssal forge") || combined.Contains("rahu") || combined.Contains("ketu"))
             {
                 IncrementTaskIfNotMaxed("tsk-weekly-ludra");
             }
@@ -2553,7 +2640,7 @@ public static class AetherLogServerHost
             {
                 shop.RecordAutoActivity("dimensional", summary.EncounterName);
             }
-            else if (combined.Contains("ascension"))
+            else if (combined.Contains("ascension") || combined.Contains("loathing"))
             {
                 IncrementTaskIfNotMaxed("tsk-weekly-ascension");
             }
@@ -2569,21 +2656,21 @@ public static class AetherLogServerHost
                 IncrementTaskIfNotMaxed("tsk-daily-odyle");
                 shop.RecordAutoActivity("expedition", summary.InstanceName);
             }
-            else if (combined.Contains("field boss") || combined.Contains("kaira") || combined.Contains("nahma"))
+            else if (combined.Contains("field boss") || combined.Contains("kaira") || combined.Contains("nahma") || combined.Contains("danar"))
             {
                 IncrementTaskIfNotMaxed("tsk-daily-fieldboss");
             }
         };
 
         combat.FieldBossKilled += (_, _) => IncrementTaskIfNotMaxed("tsk-daily-fieldboss");
-        combat.AbyssZoneEntered += _ => IncrementTaskIfNotMaxed("tsk-weekly-abyss");
+        combat.AbyssZoneEntered += _ => IncrementTaskIfNotMaxed("tsk-weekly-siege");
         pvp.ArenaMatchRecorded += _ => IncrementTaskIfNotMaxed("tsk-weekly-arena");
     }
 
     private static string NormalizeAutoHideMode(string? mode)
     {
         var normalized = (mode ?? "").Trim().ToLowerInvariant();
-        return normalized is "off" or "fade" or "hide" or "minimized" ? normalized : "fade";
+        return normalized is "off" or "fade" or "hide" or "minimized" ? normalized : "minimized";
     }
 
     private static bool AreStringDictionariesEqual(Dictionary<string, string>? a, Dictionary<string, string>? b)

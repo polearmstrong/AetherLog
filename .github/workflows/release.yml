@@ -78,6 +78,7 @@ jobs:
             -r win-x64 `
             --self-contained true `
             -p:Version=${{ steps.meta.outputs.assembly_version }} `
+            -p:AetherLogEdition=User `
             -p:DebugType=none `
             -p:DebugSymbols=false `
             -o $outDir `
@@ -101,6 +102,7 @@ jobs:
             -r win-x64 `
             --self-contained false `
             -p:Version=${{ steps.meta.outputs.assembly_version }} `
+            -p:AetherLogEdition=User `
             -p:DebugType=none `
             -p:DebugSymbols=false `
             -o $outDir `

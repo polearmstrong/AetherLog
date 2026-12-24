@@ -109,6 +109,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     private long? _pingClockOffsetMs;
     private List<long> _prevPingCandidateOffsets = new();
     private int? _liveGamePingMs;
+    private int? _measuredTcpPingMs;
+    private DateTime _lastMeasuredTcpPingUtc = DateTime.MinValue;
     private DateTime _lastLiveGamePingUtc = DateTime.MinValue;
     private DateTime _lastDirectPingResponseUtc = DateTime.MinValue;
 
@@ -1107,7 +1109,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 {
                     NativeNpcap.pcap_set_snaplen(handle, 65536);
                     NativeNpcap.pcap_set_promisc(handle, 1);
-                    NativeNpcap.pcap_set_timeout(handle, 100);
+                    NativeNpcap.pcap_set_timeout(handle, 5);
                     NativeNpcap.pcap_set_buffer_size(handle, KernelBufferBytes);
                     int act = NativeNpcap.pcap_activate(handle);
                     if (act < 0)
@@ -1126,7 +1128,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             if (handle == IntPtr.Zero)
             {
                 errbuf.Clear();
-                handle = NativeNpcap.pcap_open_live(dev.Name, 65536, 1, 100, errbuf);
+                handle = NativeNpcap.pcap_open_live(dev.Name, 65536, 1, 5, errbuf);
             }
 
             if (handle == IntPtr.Zero)
@@ -2350,7 +2352,11 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                         SkillIconUrl = skillIconUrl,
                         Amount = effectiveEv.Amount,
                         Type = "damage",
-                        IsCrit = effectiveEv.IsCrit
+                        IsCrit = effectiveEv.IsCrit,
+                        IsBackAttack = effectiveEv.IsBackAttack,
+                        IsDoubleDamage = effectiveEv.IsDoubleDamage,
+                        MultihitCount = effectiveEv.MultihitCount,
+                        AttackAngle = effectiveEv.AttackAngle
                     });
 
                     // Emit PvP Combat Signal whenever a known Player deals damage to another known Player (regardless of ServerId!)
@@ -3185,8 +3191,32 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         return $"sync={eng.IsSynchronized} hb={eng.HeartbeatsSeen} frames={eng.FramesDecoded} lz4Ok={eng.Lz4BundlesDecoded} lz4Fail={eng.Lz4BundlesFailed} gaps={eng.StreamGapsDetected} ops=[{topOps}]";
     }
 
+    public void SetMeasuredTcpPingMs(int rttMs)
+    {
+        if (rttMs is < 1 or > 2000)
+            return;
+
+        lock (_pingLock)
+        {
+            _measuredTcpPingMs = rttMs;
+            _lastMeasuredTcpPingUtc = DateTime.UtcNow;
+        }
+    }
+
     public int? GetLiveInGamePingMs()
     {
+        // Prefer direct warm TCP SYN-ACK RTT to the active AION2.exe game server endpoint
+        // (accurate to ~1ms without UE5 server tick or pcap buffer inflation!)
+        lock (_pingLock)
+        {
+            if (_measuredTcpPingMs is >= 1 and <= 2000 &&
+                _lastMeasuredTcpPingUtc != DateTime.MinValue &&
+                (DateTime.UtcNow - _lastMeasuredTcpPingUtc).TotalSeconds <= 60.0)
+            {
+                return _measuredTcpPingMs.Value;
+            }
+        }
+
         bool captureRunning;
         lock (_stateLock)
         {
@@ -5304,8 +5334,12 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 if (string.IsNullOrWhiteSpace(sk.IconUrl) && !string.IsNullOrWhiteSpace(iconUrl)) sk.IconUrl = iconUrl;
             }
             sk.TotalDamage += amount;
+            sk.MultihitDamage += multihitDamage;
+            if (multihitCount > 0) sk.MultihitCount += multihitCount;
             sk.Hits++;
             if (isCrit) sk.Crits++;
+            if (isBackAttack) sk.BackAttacks++;
+            if (isDoubleDamage) sk.DoubleHits++;
             if (amount > sk.MaxHit) sk.MaxHit = amount;
         }
 
@@ -5317,6 +5351,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             Role = Role,
             IsSelf = IsSelf,
             TotalDamage = TotalDamage,
+            BaseDamage = BaseDamage,
+            MultihitDamage = MultihitDamage,
+            MultihitCount = MultihitCount,
+            MultihitPercent = Hits > 0 ? Math.Round(MultihitProcs * 100.0 / Hits, 1) : 0,
             TotalHealing = TotalHealing,
             Dps = Math.Round(TotalDamage / durationSec, 1),
             Hps = Math.Round(TotalHealing / durationSec, 1),
@@ -5324,6 +5362,13 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 ? Math.Round(TotalDamage * 100.0 / partyTotalDamage, 1)
                 : 0,
             CritPercent = Hits > 0 ? Math.Round(Crits * 100.0 / Hits, 1) : 0,
+            BackAttacks = BackAttacks,
+            BackAttackPercent = Hits > 0 ? Math.Round(BackAttacks * 100.0 / Hits, 1) : 0,
+            FrontAttacks = FrontAttacks,
+            DoubleHits = DoubleHits,
+            DoubleHitPercent = Hits > 0 ? Math.Round(DoubleHits * 100.0 / Hits, 1) : 0,
+            PerfectHits = PerfectHits,
+            Parries = Parries,
             MaxHit = MaxHit,
             Hits = Hits,
             Crits = Crits,
@@ -5336,8 +5381,12 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     SkillName = s.SkillName,
                     IconUrl = s.IconUrl,
                     TotalDamage = s.TotalDamage,
+                    MultihitDamage = s.MultihitDamage,
+                    MultihitCount = s.MultihitCount,
                     Hits = s.Hits,
                     Crits = s.Crits,
+                    BackAttacks = s.BackAttacks,
+                    DoubleHits = s.DoubleHits,
                     MaxHit = s.MaxHit,
                     SharePercent = TotalDamage > 0
                         ? Math.Round(s.TotalDamage * 100.0 / TotalDamage, 1)
@@ -5378,8 +5427,12 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         public string SkillName { get; }
         public string IconUrl { get; set; }
         public long TotalDamage { get; set; }
+        public long MultihitDamage { get; set; }
+        public int MultihitCount { get; set; }
         public int Hits { get; set; }
         public int Crits { get; set; }
+        public int BackAttacks { get; set; }
+        public int DoubleHits { get; set; }
         public long MaxHit { get; set; }
         public LiveSkill(int skillCode, string name, string iconUrl)
         {

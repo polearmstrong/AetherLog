@@ -32,6 +32,10 @@ public partial class DesktopWindow : Window
         _webMessageCommandHandler = webMessageCommandHandler;
 
         InitializeComponent();
+        var shortVer = string.Join(".", AetherLogServerHost.AppVersion.Split('.').Take(2));
+        var editionTag = AetherLogServerHost.IsAdminEdition ? " Admin" : "";
+        Title = $"AetherLog{editionTag} v{shortVer} — Aion 2 Companion";
+        LoadingTitleText.Text = $"AetherLog{editionTag} v{shortVer}";
         Icon = AppIconFactory.CreateWpfIcon();
 
         SourceInitialized += OnSourceInitialized;

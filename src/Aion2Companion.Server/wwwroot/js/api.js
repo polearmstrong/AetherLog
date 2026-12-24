@@ -1,4 +1,4 @@
-// Typed REST + SSE client wrapper for AetherLog v7.7 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.11 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
@@ -452,6 +452,7 @@ export const api = {
         es.addEventListener('pvp', parseAndCall(extraHandlers.onPvp));
         es.addEventListener('abyss-loot', parseAndCall(extraHandlers.onAbyssLoot));
         es.addEventListener('boss-killed', parseAndCall(extraHandlers.onBossKilled));
+        es.addEventListener('checklists', parseAndCall(extraHandlers.onChecklists));
         es.addEventListener('shop-tracker', parseAndCall(extraHandlers.onShopTracker));
         es.addEventListener('update-status', parseAndCall(extraHandlers.onUpdateStatus));
         es.onmessage = handleData;

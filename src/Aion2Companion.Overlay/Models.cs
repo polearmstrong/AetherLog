@@ -120,7 +120,7 @@ public sealed class OverlaySettingsDto
     public bool ShowClassBadge { get; set; } = true;
     public string BarStyle { get; set; } = "gradient";
     public string BackgroundHex { get; set; } = "#0b0f1a";
-    public string AutoHideMode { get; set; } = "fade"; // off | minimized | fade | hide
+    public string AutoHideMode { get; set; } = "minimized"; // off | minimized | fade | hide
     public double MenuFadeOpacity { get; set; } = 0.14;
     public bool ShowFavoriteTimersOnly { get; set; } = true;
     public bool ShowSkillIcons { get; set; } = true;
@@ -871,12 +871,12 @@ public static class OverlayWidgetCatalog
 
     public static string NormalizeAutoHideMode(string? mode)
     {
-        return (mode ?? "fade").Trim().ToLowerInvariant() switch
+        return (mode ?? "minimized").Trim().ToLowerInvariant() switch
         {
             "off" => "off",
-            "minimized" => "minimized",
+            "fade" => "fade",
             "hide" => "hide",
-            _ => "fade"
+            _ => "minimized"
         };
     }
 

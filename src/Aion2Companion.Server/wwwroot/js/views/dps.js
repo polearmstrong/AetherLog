@@ -497,6 +497,9 @@ function renderLogEventsHtml(snapshot, ctx) {
     const backBadge = ev.isBackAttack
       ? `<span class="badge" style="background:rgba(192,132,252,0.16);color:#d8b4fe;border:1px solid rgba(192,132,252,0.48);font-size:0.65rem;">BACK</span>`
       : '';
+    const doubleBadge = ev.isDoubleDamage
+      ? `<span class="badge" style="background:rgba(74,222,128,0.16);color:#4ade80;border:1px solid rgba(74,222,128,0.48);font-size:0.65rem;">DOUBLE</span>`
+      : '';
     const multiBadge = Number(ev.multihitCount || ev.multiHitCount || 0) > 0
       ? `<span class="badge" style="background:rgba(56,189,248,0.16);color:#7dd3fc;border:1px solid rgba(56,189,248,0.48);font-size:0.65rem;">×${ev.multihitCount || ev.multiHitCount} MULTI</span>`
       : '';
@@ -512,7 +515,7 @@ function renderLogEventsHtml(snapshot, ctx) {
             ${renderSkillIcon(ev.skillIconUrl, ev.skill, 20)}
             <span style="color:#e2e8f0;">${esc(ev.skill)}</span>
           </span>
-          ${critBadge}${backBadge}${multiBadge}
+          ${critBadge}${doubleBadge}${backBadge}${multiBadge}
         </div>
         <span class="dps-dmg-badge" style="color:${amountColor};border-color:${badgeBorder};">
           ${isHeal ? '+' : ''}${fmtNum(ctx, ev.amount)}
@@ -592,10 +595,11 @@ function renderNpcapPanelHtml(snapshot, ctx) {
             }).join('')}
           </select>
         </div>
+        ${ctx.state?.health?.isAdminClient ? `
         <div class="form-group">
           <label class="form-label">BPF Filter</label>
           <input class="input mono" data-dps-bpf type="text" value="${esc(ui.bpfFilter)}" placeholder="tcp" />
-        </div>
+        </div>` : ''}
         <button type="button" class="btn btn-cta ${isCap ? 'btn-danger' : 'btn-primary'}" data-dps-cap-btn>
           ${isCap ? `⏹ ${t('Capture stoppen', 'Stop Capture')}` : `⚡ ${t('Live Capture starten', 'Start Capture')}`}
         </button>
@@ -1447,6 +1451,9 @@ export function renderDps(container, ctx) {
   const isSim = (snap.mode || '').toLowerCase() === 'simulator' && Boolean(snap.active);
   const isCap = (snap.mode || '').toLowerCase() === 'npcap' && Boolean(snap.active);
 
+  const isAdminClient = Boolean(ctx.state?.health?.isAdminClient);
+  if (!isAdminClient && ui.subTab === 'protocol') ui.subTab = 'live';
+
   container.innerHTML = `
     <div data-dps-root>
       <div class="view-header">
@@ -1458,7 +1465,7 @@ export function renderDps(container, ctx) {
           <button type="button" class="tab-btn ${ui.subTab === 'live' ? 'active' : ''}" data-dps-subtab="live">⚡ ${t('Live Meter', 'Live Meter')}</button>
           <button type="button" class="tab-btn ${ui.subTab === 'history' ? 'active' : ''}" data-dps-subtab="history">🏆 ${t('Kampf-Historie', 'Combat History')}</button>
           <button type="button" class="tab-btn ${ui.subTab === 'meta' ? 'active' : ''}" data-dps-subtab="meta">📈 ${t('Community Meta', 'Community Meta')}</button>
-          <button type="button" class="tab-btn ${ui.subTab === 'protocol' ? 'active' : ''}" data-dps-subtab="protocol">🧩 ${t('Protokoll', 'Protocol')}</button>
+          ${isAdminClient ? `<button type="button" class="tab-btn ${ui.subTab === 'protocol' ? 'active' : ''}" data-dps-subtab="protocol">🧩 ${t('Protokoll', 'Protocol')}</button>` : ''}
         </div>
       </div>
 

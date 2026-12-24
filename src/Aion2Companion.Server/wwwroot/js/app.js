@@ -978,7 +978,8 @@ const ctx = {
   navigate,
   computeNextOccurrence,
   playAlertChime,
-  syncChrome: syncShellChrome
+  syncChrome: syncShellChrome,
+  startGuidedTour
 };
 
 function renderActiveView() {
@@ -1414,12 +1415,282 @@ function renderUpdateBanner() {
   });
 }
 
+// ==================== FIRST-RUN INTERACTIVE GUIDED TOUR ====================
+
+let tourActive = false;
+let tourStepIndex = -1; // -1 = welcome ask modal, 0..N-1 = guided steps
+
+function getTourSteps() {
+  return [
+    {
+      view: 'dashboard',
+      navKey: 'dashboard',
+      icon: '❖',
+      titleDe: '1. Home & Shop-/Odyle-Übersicht',
+      titleEn: '1. Home & Shop / Odyle Overview',
+      bodyDe: 'Dein zentrales Cockpit: Hier siehst du auf einen Blick Odyle-Energie, wöchentliche Shop-Limits, Live-DPS, nächste Boss-Timer und deine Checklisten.',
+      bodyEn: 'Your central cockpit: track Odyle Energy, weekly shop limits, live DPS, upcoming boss timers, and checklists at a glance.'
+    },
+    {
+      view: 'overlayEditor',
+      navKey: 'overlayEditor',
+      icon: '🪟',
+      titleDe: '2. In-Game HUD Overlay (Alt+E)',
+      titleEn: '2. In-Game HUD Overlay (Alt+E)',
+      bodyDe: 'Drücke im Spiel Alt+E für den Overlay-Edit-Modus (oder Strg+Shift+O zum Ein-/Ausblenden). Beim Klick zurück ins Spiel sperrt sich das Overlay automatisch, sodass deine Skill-Tasten (1, 2, 3…) immer funktionieren.',
+      bodyEn: 'Press Alt+E in-game to open Overlay Edit Mode (or Ctrl+Shift+O to toggle visibility). Clicking back into Aion 2 auto-locks the HUD so your skill keys (1, 2, 3…) always work.'
+    },
+    {
+      view: 'dps',
+      navKey: 'dps',
+      icon: '⚔',
+      titleDe: '3. Live DPS, Crit, Back% & Double%',
+      titleEn: '3. Live DPS, Crit, Back% & Double%',
+      bodyDe: 'Passives Npcap-Tracking erkennt AION2.exe automatisch und misst DPS, HPS, Base vs. Multi-Hit, Crit%, Back Attack%, Double Hit% und offizielle Skill-Icons inkl. Kampf-Historie.',
+      bodyEn: 'Passive Npcap capture auto-detects AION2.exe and tracks DPS, HPS, Base vs. Multi-Hit, Crit%, Back Attack%, Double Hit% and official skill icons with full combat history.'
+    },
+    {
+      view: 'pvp',
+      navKey: 'pvp',
+      icon: '🔥',
+      titleDe: '4. PvP, Abyss-Sessions & Arena',
+      titleEn: '4. PvP, Abyss Sessions & Arena',
+      bodyDe: 'Sobald du den Abyss betrittst, startet die Session automatisch und trackt Kills, AP, Kinah und Loot. Arena of Solitude-Matches werden ebenfalls automatisch mitprotokolliert.',
+      bodyEn: 'Entering the Abyss automatically starts a session tracking kills, AP, Kinah, and loot. Arena of Solitude matches are automatically recorded too.'
+    },
+    {
+      view: 'timers',
+      navKey: 'timers',
+      icon: '⏱',
+      titleDe: '5. Event- & Boss-Timer mit Sprach-Alerts',
+      titleEn: '5. Event & Boss Timers with Voice Alerts',
+      bodyDe: 'Server-genaue Timer für Shugo Festival, World- & Fieldbosse inkl. Fraktionsfilter (Asmodian/Elyos) und einer sequenziellen Neural-Sprachausgabe ohne Überlappung.',
+      bodyEn: 'Server-accurate timers for Shugo Festival, World & Field Bosses with faction filters (Asmodian/Elyos) and sequential neural voice alerts.'
+    },
+    {
+      view: 'checklists',
+      navKey: 'checklists',
+      icon: '☑',
+      titleDe: '6. Daily & Weekly Checklisten (Auto-Sync)',
+      titleEn: '6. Daily & Weekly Checklists (Auto-Sync)',
+      bodyDe: 'Pro Charakter getrennte Daily- & Weekly-Aufgaben. Dungeons, Abyss, Arena, Fieldbosse, Hidden Cubes und Odyle-Aktivität werden im Spiel automatisch abgehakt.',
+      bodyEn: 'Per-character Daily & Weekly tasks. Dungeons, Abyss, Arena, Field Bosses, Hidden Cubes, and Odyle activity auto-tick as you play.'
+    },
+    {
+      view: 'armory',
+      navKey: 'armory',
+      icon: '🛡',
+      titleDe: '7. Armory, Daevanion & Skill Specialties',
+      titleEn: '7. Armory, Daevanion & Skill Specialties',
+      bodyDe: 'Durchsuche Spieler direkt über PlayNC, prüfe Gear, Stigmas, lokale Skill-Specialties und das interaktive Daevanion-Board mit immer sichtbaren Node-Beschriftungen.',
+      bodyEn: 'Inspect any character live from PlayNC — gear, stigmas, local skill specialties, and the interactive Daevanion Board with always-visible node labels.'
+    },
+    {
+      view: 'prebuilder',
+      navKey: 'prebuilder',
+      icon: '✦',
+      titleDe: '8. Soul Binding & Daevanion Pre-Builder',
+      titleEn: '8. Soul Binding & Daevanion Pre-Builder',
+      bodyDe: 'Plane deine Daevanion-Pfade, Skillpunkte und Soul-Binding-Rolls im Voraus und vergleiche Builds komplett lokal.',
+      bodyEn: 'Plan your Daevanion paths, skill points, and Soul Binding rolls ahead of time and compare builds completely locally.'
+    },
+    {
+      view: 'settings',
+      navKey: 'settings',
+      icon: '⚙',
+      titleDe: '9. Themes, Stimme & Auto-Updater',
+      titleEn: '9. Themes, Voice & Auto-Updater',
+      bodyDe: 'Passe Themes, Klassenfarben, TTS-Lautstärke und automatische GitHub-Updates an. Hier kannst du diese Einführung jederzeit erneut starten!',
+      bodyEn: 'Customize themes, class colors, TTS volume, and automatic GitHub updates. You can also replay this guided tour here anytime!'
+    }
+  ];
+}
+
+function clearTourSpotlights() {
+  document.querySelectorAll('.tour-nav-spotlight').forEach((el) => el.classList.remove('tour-nav-spotlight'));
+}
+
+async function markOnboardingCompleted() {
+  try {
+    if (state.settings && !state.settings.onboardingCompleted) {
+      const next = structuredClone(state.settings);
+      next.onboardingCompleted = true;
+      await saveSettings(next, { silent: true, rerender: false });
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function closeGuidedTour({ complete = true } = {}) {
+  tourActive = false;
+  tourStepIndex = -1;
+  clearTourSpotlights();
+  const root = document.getElementById('tour-root');
+  if (root) {
+    root.innerHTML = '';
+    root.setAttribute('aria-hidden', 'true');
+  }
+  if (complete) {
+    void markOnboardingCompleted();
+  }
+}
+
+function renderGuidedTour() {
+  const root = document.getElementById('tour-root');
+  if (!root || !tourActive) return;
+  root.setAttribute('aria-hidden', 'false');
+  clearTourSpotlights();
+
+  if (tourStepIndex < 0) {
+    root.innerHTML = `
+      <div class="tour-backdrop" role="dialog" aria-modal="true">
+        <div class="tour-card">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+            <div class="brand-emblem" style="width:42px;height:42px;font-size:1rem;flex-shrink:0;">A2</div>
+            <div>
+              <h2 style="margin:0;font-size:1.15rem;color:#f8fafc;">${t('Willkommen bei AetherLog!', 'Welcome to AetherLog!')}</h2>
+              <div class="muted" style="font-size:0.8rem;">${t('Dein nativer Aion 2 Companion & In-Game HUD', 'Your native Aion 2 Companion & In-Game HUD')}</div>
+            </div>
+          </div>
+          <p style="font-size:0.88rem;line-height:1.55;color:#cbd5e1;margin:0 0 18px 0;">
+            ${t(
+              'Möchtest du eine kurze, interaktive Einführung durch alle Funktionen (Overlay, Live DPS, Abyss-Tracker, Boss-Timer, Checklisten, Armory & Daevanion)? Dauert ca. 45 Sekunden.',
+              'Would you like a quick interactive guided tour through all modules (Overlay, Live DPS, Abyss Tracker, Boss Timers, Checklists, Armory & Daevanion)? Takes ~45 seconds.'
+            )}
+          </p>
+          <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="btn" id="btn-tour-skip">${t('Überspringen', 'Skip')}</button>
+            <button type="button" class="btn btn-primary btn-cta" id="btn-tour-begin">▶ ${t('Einführung starten', 'Start Guided Tour')}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    root.querySelector('#btn-tour-skip')?.addEventListener('click', () => closeGuidedTour({ complete: true }));
+    root.querySelector('#btn-tour-begin')?.addEventListener('click', () => {
+      tourStepIndex = 0;
+      navigateToTourStep();
+    });
+    return;
+  }
+
+  const steps = getTourSteps();
+  const step = steps[tourStepIndex];
+  if (!step) {
+    closeGuidedTour({ complete: true });
+    return;
+  }
+
+  const navBtn = document.querySelector(`.nav-item[data-nav-key="${step.navKey}"]`);
+  if (navBtn) {
+    navBtn.classList.add('tour-nav-spotlight');
+    try { navBtn.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch {}
+  }
+
+  const isFirst = tourStepIndex === 0;
+  const isLast = tourStepIndex === steps.length - 1;
+  const pct = Math.round(((tourStepIndex + 1) / steps.length) * 100);
+
+  root.innerHTML = `
+    <div class="tour-backdrop is-step-mode" role="dialog" aria-modal="false">
+      <div class="tour-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
+          <span class="badge badge-accent" style="font-size:0.74rem;">🎓 ${t(`Schritt ${tourStepIndex + 1} von ${steps.length}`, `Step ${tourStepIndex + 1} of ${steps.length}`)}</span>
+          <button type="button" class="btn btn-xs" id="btn-tour-close" title="${t('Beenden', 'Close')}">✕</button>
+        </div>
+        <div style="height:4px;border-radius:99px;background:rgba(148,163,184,0.18);overflow:hidden;margin-bottom:14px;">
+          <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#38bdf8,#8b5cf6);transition:width 0.25s ease;"></div>
+        </div>
+        <h3 style="margin:0 0 8px 0;font-size:1.05rem;color:#f8fafc;display:flex;align-items:center;gap:8px;">
+          <span>${step.icon}</span>
+          <span>${t(step.titleDe, step.titleEn)}</span>
+        </h3>
+        <p style="margin:0 0 18px 0;font-size:0.86rem;line-height:1.55;color:#cbd5e1;">
+          ${t(step.bodyDe, step.bodyEn)}
+        </p>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <button type="button" class="btn btn-sm" id="btn-tour-prev" ${isFirst ? 'disabled' : ''}>← ${t('Zurück', 'Back')}</button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-sm" id="btn-tour-finish-skip">${t('Beenden', 'Skip')}</button>
+            <button type="button" class="btn btn-primary btn-sm btn-cta" id="btn-tour-next">
+              ${isLast ? `✓ ${t('Fertig', 'Finish')}` : `${t('Weiter', 'Next')} →`}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  root.querySelector('#btn-tour-close')?.addEventListener('click', () => closeGuidedTour({ complete: true }));
+  root.querySelector('#btn-tour-finish-skip')?.addEventListener('click', () => closeGuidedTour({ complete: true }));
+  root.querySelector('#btn-tour-prev')?.addEventListener('click', () => {
+    if (tourStepIndex > 0) {
+      tourStepIndex--;
+      navigateToTourStep();
+    }
+  });
+  root.querySelector('#btn-tour-next')?.addEventListener('click', () => {
+    if (isLast) {
+      closeGuidedTour({ complete: true });
+      notify(t('🎓 Einführung abgeschlossen — viel Spaß in Atreia!', '🎓 Guided tour finished — have fun in Atreia!'), 'success');
+      navigate('dashboard');
+    } else {
+      tourStepIndex++;
+      navigateToTourStep();
+    }
+  });
+}
+
+function navigateToTourStep() {
+  const steps = getTourSteps();
+  const step = steps[tourStepIndex];
+  if (step && state.activeView !== step.view) {
+    navigate(step.view);
+  }
+  renderGuidedTour();
+}
+
+function startGuidedTour({ skipAsk = false } = {}) {
+  tourActive = true;
+  tourStepIndex = skipAsk ? 0 : -1;
+  if (skipAsk) {
+    navigateToTourStep();
+  } else {
+    renderGuidedTour();
+  }
+}
+
+function syncEditionAndVersionChrome() {
+  const ver = state.health?.version || '7.11.0';
+  const shortVer = ver.split('.').slice(0, 2).join('.');
+  const isAdminClient = Boolean(state.health?.isAdminClient);
+  const sub = document.getElementById('sidebar-version-sub');
+  if (sub) {
+    sub.textContent = isAdminClient ? `Aion 2 · v${shortVer} Admin` : `Aion 2 · v${shortVer}`;
+  }
+  const badge = document.getElementById('sidebar-edition-badge');
+  if (badge) {
+    badge.style.display = isAdminClient ? 'inline-flex' : 'none';
+  }
+  document.title = isAdminClient
+    ? `AetherLog Admin v${shortVer} // Aion 2 Companion`
+    : `AetherLog v${shortVer} // Aion 2 Companion`;
+}
+
 async function boot() {
   applyTheme(state.settings);
   bindShellEvents();
   syncShellChrome();
 
   await refreshAll();
+  syncEditionAndVersionChrome();
+
+  // First-Run Onboarding Prompt (shown once until user starts or skips the tour)
+  if (state.settings && state.settings.onboardingCompleted === false) {
+    setTimeout(() => {
+      if (!tourActive) startGuidedTour({ skipAsk: false });
+    }, 650);
+  }
 
   // Connect live SSE combat, settings & active-character stream
   api.subscribeCombat(
@@ -1544,6 +1815,13 @@ async function boot() {
           4200
         );
         if (state.activeView === 'timers') renderActiveView();
+      },
+      onChecklists: (updatedChecklists) => {
+        if (!updatedChecklists) return;
+        state.checklists = updatedChecklists;
+        if (state.activeView === 'checklists' || state.activeView === 'dashboard') {
+          try { renderActiveView(); } catch {}
+        }
       },
       onUpdateStatus: (upd) => {
         if (!upd) return;

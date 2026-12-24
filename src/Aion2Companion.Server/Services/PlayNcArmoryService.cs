@@ -46,6 +46,7 @@ public class PlayNcArmoryService
     /// When set and returning a valid value for the active region, GetLivePingSnapshotAsync returns it with PingSource = "ingame-packet".
     /// </summary>
     public Func<int?>? LiveInGamePingProvider { get; set; }
+    public Action<int>? OnNetworkPingMeasured { get; set; }
 
     public IReadOnlyList<CharacterDetailDto> GetCachedCharacters() =>
         _characterCache.Values.Select(v => v.Data).ToList();
@@ -209,23 +210,66 @@ public class PlayNcArmoryService
         var settings = _store.GetSettings();
         var reg = NormalizeRegion(string.IsNullOrWhiteSpace(region) ? settings.DefaultRegion : region);
         var defaultReg = NormalizeRegion(settings.DefaultRegion);
+        bool isActiveRegion = string.IsNullOrWhiteSpace(region) || reg == defaultReg;
 
-        // 0. For the active region, prefer real in-game packet RTT from CombatEngineService whenever available
-        if (string.IsNullOrWhiteSpace(region) || reg == defaultReg)
+        if (_pingCache.TryGetValue(reg, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+        {
+            return cached.Data;
+        }
+
+        var candidates = new List<(string Host, int Port, bool IsLiveGame)>();
+
+        // 1. PRIMARY: Direct warm TCP SYN-ACK probe to the live established AION2.exe game server endpoint!
+        //    Unlike 0x3603 application heartbeats (which include 50-100ms UE5 server tick + pcap buffering),
+        //    direct warm TCP SYN-ACK measures the true network RTT (~9-15ms in EU).
+        if (isActiveRegion || reg == "eu")
+        {
+            var liveEndpoint = FindLiveAion2GameEndpoint();
+            if (liveEndpoint is not null)
+                candidates.Add((liveEndpoint.Value.Host, liveEndpoint.Value.Port, true));
+        }
+
+        // 2. Regional PlayNC / NC / AWS game-region hosts
+        foreach (var h in GetRegionalPingHosts(reg))
+            candidates.Add((h.Host, h.Port, false));
+
+        ServerPingSnapshotDto? measured = null;
+        var seenHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (host, port, isLiveGame) in candidates)
+        {
+            if (!seenHosts.Add($"{host}:{port}"))
+                continue;
+
+            var rtt = await ProbeTcpRttAsync(host, port, ct);
+            if (rtt is > 0)
+            {
+                var stabilizedMs = SmoothRegionalPing(reg, rtt.Value);
+                if (isActiveRegion)
+                {
+                    try { OnNetworkPingMeasured?.Invoke(stabilizedMs); } catch { }
+                }
+
+                measured = new ServerPingSnapshotDto
+                {
+                    Region = reg,
+                    PingMs = stabilizedMs,
+                    TargetHost = isLiveGame ? $"{host}:{port} (AION2.exe)" : $"{host}:{port}",
+                    MeasuredAtUtc = DateTime.UtcNow.ToString("O"),
+                    Status = "Online",
+                    PingSource = isLiveGame ? "game-tcp" : "tcp"
+                };
+                break;
+            }
+        }
+
+        // 3. Fallback to in-game packet RTT only if direct TCP probes were blocked (e.g. strict VPN/proxy)
+        if (measured is null && isActiveRegion)
         {
             int? inGameMs = null;
-            try
-            {
-                inGameMs = LiveInGamePingProvider?.Invoke();
-            }
-            catch
-            {
-                // Fall back to TCP socket RTT if provider throws
-            }
-
+            try { inGameMs = LiveInGamePingProvider?.Invoke(); } catch { }
             if (inGameMs is >= 1 and <= 999)
             {
-                var inGameSnapshot = new ServerPingSnapshotDto
+                measured = new ServerPingSnapshotDto
                 {
                     Region = reg,
                     PingMs = inGameMs.Value,
@@ -234,48 +278,6 @@ public class PlayNcArmoryService
                     Status = "Online",
                     PingSource = "ingame-packet"
                 };
-                _pingCache[reg] = (DateTime.UtcNow.AddSeconds(3), inGameSnapshot);
-                return inGameSnapshot;
-            }
-        }
-
-        if (_pingCache.TryGetValue(reg, out var cached) &&
-            cached.ExpiresUtc > DateTime.UtcNow &&
-            !string.Equals(cached.Data.PingSource, "ingame-packet", StringComparison.OrdinalIgnoreCase))
-        {
-            return cached.Data;
-        }
-
-        var candidates = new List<(string Host, int Port)>();
-
-        // 1. For EU (or active region), prefer a live established non-443 TCP game connection from AION2.exe
-        if (reg == "eu" || reg == defaultReg)
-        {
-            var liveEndpoint = FindLiveAion2GameEndpoint();
-            if (liveEndpoint is not null)
-                candidates.Add(liveEndpoint.Value);
-        }
-
-        // 2. Regional PlayNC / NC / AWS game-region hosts
-        candidates.AddRange(GetRegionalPingHosts(reg));
-
-        ServerPingSnapshotDto? measured = null;
-        foreach (var (host, port) in candidates.Distinct())
-        {
-            var rtt = await ProbeTcpRttAsync(host, port, ct);
-            if (rtt is > 0)
-            {
-                var stabilizedMs = SmoothRegionalPing(reg, rtt.Value);
-                measured = new ServerPingSnapshotDto
-                {
-                    Region = reg,
-                    PingMs = stabilizedMs,
-                    TargetHost = $"{host}:{port}",
-                    MeasuredAtUtc = DateTime.UtcNow.ToString("O"),
-                    Status = "Online",
-                    PingSource = "tcp"
-                };
-                break;
             }
         }
 
@@ -292,7 +294,7 @@ public class PlayNcArmoryService
         };
 
         var ttl = string.Equals(measured.Status, "Online", StringComparison.OrdinalIgnoreCase)
-            ? TimeSpan.FromSeconds(15)
+            ? (isActiveRegion ? TimeSpan.FromSeconds(8) : TimeSpan.FromSeconds(15))
             : TimeSpan.FromSeconds(4);
         if (!ct.IsCancellationRequested)
             _pingCache[reg] = (DateTime.UtcNow.Add(ttl), measured);
@@ -427,26 +429,27 @@ public class PlayNcArmoryService
         if (targetIp is null)
             return null;
 
-        // 3 sequential TCP connect probes -> discard highest outlier & compute median
-        var samples = new List<int>(3);
-        for (int attempt = 0; attempt < 3; attempt++)
+        // 4 sequential TCP connect probes: discard cold 1st probe (ARP/route warm-up), take median of warm probes 2-4!
+        var rawSamples = new List<int>(4);
+        for (int attempt = 0; attempt < 4; attempt++)
         {
             if (attempt > 0)
             {
-                try { await Task.Delay(20, ct); }
+                try { await Task.Delay(15, ct); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             }
 
             try
             {
                 using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                probeCts.CancelAfter(850);
+                probeCts.CancelAfter(750);
                 using var client = new TcpClient(targetIp.AddressFamily);
+                client.NoDelay = true;
                 var sw = Stopwatch.StartNew();
                 await client.ConnectAsync(targetIp, port, probeCts.Token);
                 sw.Stop();
                 int ms = Math.Max(1, (int)Math.Round(sw.Elapsed.TotalMilliseconds));
-                samples.Add(ms);
+                rawSamples.Add(ms);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -455,27 +458,28 @@ public class PlayNcArmoryService
             catch
             {
                 // Fail fast if host is unreachable on first probe
-                if (attempt == 0 && samples.Count == 0)
+                if (attempt == 0 && rawSamples.Count == 0)
                     return null;
             }
         }
 
-        if (samples.Count == 0)
+        if (rawSamples.Count == 0)
             return null;
 
+        // Discard cold 1st probe whenever we have at least 2 warm probes
+        var samples = rawSamples.Count >= 3 ? rawSamples.Skip(1).ToList() : rawSamples;
         samples.Sort();
 
-        if (samples.Count == 3)
+        if (samples.Count >= 3)
         {
-            // Discard highest outlier (samples[2]); use median (samples[1]), unless samples[1] is itself a 2.5x+ SYN spike
-            if (samples[1] > samples[0] * 2.5 && samples[1] - samples[0] > 40)
+            if (samples[1] > samples[0] * 2.2 && samples[1] - samples[0] > 25)
                 return samples[0];
             return samples[1];
         }
 
         if (samples.Count == 2)
         {
-            if (samples[1] > samples[0] * 2.5 && samples[1] - samples[0] > 40)
+            if (samples[1] > samples[0] * 2.2 && samples[1] - samples[0] > 25)
                 return samples[0];
             return (samples[0] + samples[1]) / 2;
         }

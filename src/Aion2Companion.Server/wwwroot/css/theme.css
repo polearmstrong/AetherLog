@@ -2588,18 +2588,71 @@ input[type="color"] {
   max-width: 92px;
 }
 
-/* Adaptive Zoom-Out Mode (zoom < 0.72): Crystal-clear gems, bold skill pills, zero overlapping micro-text */
+/* Always-Visible Readable Node Captions at Every Zoom Level (including zoomed all the way out!) */
+.daev-board-canvas .daev-node-caption {
+  display: inline-block;
+  transform: scale(var(--daev-caption-scale, 1));
+  transform-origin: top center;
+  margin-top: 2px;
+}
+
 .daev-zoom-out .daev-node-tile:not(.is-skill) .daev-node-caption {
-  display: none;
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  max-width: 104px;
+  padding: 1.5px 5px;
+  background: rgba(5, 8, 17, 0.94);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
 }
 
 .daev-zoom-out .daev-node-tile.is-skill .daev-node-caption {
   font-size: 12.5px;
   font-weight: 800;
-  max-width: 124px;
+  max-width: 128px;
   padding: 2px 7px;
   border-width: 1.5px;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.85);
+}
+
+/* First-Run Interactive Guided Tour Modal & Spotlight */
+.tour-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(5, 8, 17, 0.62);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.tour-backdrop.is-step-mode {
+  background: rgba(5, 8, 17, 0.34);
+  backdrop-filter: blur(1px);
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 26px;
+  pointer-events: none;
+}
+
+.tour-card {
+  width: min(500px, 94vw);
+  background: linear-gradient(155deg, rgba(16, 22, 42, 0.98), rgba(9, 13, 25, 0.98));
+  border: 1px solid rgba(139, 92, 246, 0.58);
+  border-radius: 16px;
+  padding: 22px 24px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75), 0 0 28px rgba(139, 92, 246, 0.22);
+  pointer-events: auto;
+}
+
+.tour-nav-spotlight {
+  position: relative;
+  z-index: 960;
+  box-shadow: 0 0 0 2px #38bdf8, 0 0 18px rgba(56, 189, 248, 0.72) !important;
+  background: rgba(56, 189, 248, 0.18) !important;
+  color: #ffffff !important;
 }
 
 .daev-zoom-out .daev-node-glyph {

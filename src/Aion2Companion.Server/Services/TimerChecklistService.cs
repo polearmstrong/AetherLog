@@ -417,6 +417,7 @@ namespace Aion2Companion.Server.Services
         public LiveBossTimerService? LiveTimerSync { get; set; }
 
         public event Action<TimerEventItem>? BossKillSynced;
+        public event Action<ChecklistResponseDto>? ChecklistsChanged;
 
         public TimerChecklistService(ConfigStore store, LiveBossTimerService? liveTimerSync = null)
         {
@@ -1055,7 +1056,9 @@ namespace Aion2Companion.Server.Services
                 return state;
             });
 
-            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
         }
 
         public ChecklistResponseDto SetActiveCharacter(string charId)
@@ -1073,7 +1076,9 @@ namespace Aion2Companion.Server.Services
                     state.ActiveCharacterId = target.Id;
                 return state;
             });
-            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
         }
 
         public ChecklistResponseDto AddCharacter(ChecklistCharacter? character)
@@ -1116,7 +1121,9 @@ namespace Aion2Companion.Server.Services
                 return state;
             });
 
-            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
         }
 
         public ChecklistResponseDto EnsureCharacter(string name, string className, string server)
@@ -1149,7 +1156,9 @@ namespace Aion2Companion.Server.Services
                 return state;
             });
 
-            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
         }
 
         public ChecklistResponseDto AddTask(ChecklistTask? task)
@@ -1176,7 +1185,9 @@ namespace Aion2Companion.Server.Services
                 return state;
             });
 
-            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
         }
 
         public ChecklistResponseDto? UpdateTask(string taskId, ChecklistTask? updated)
@@ -1224,7 +1235,9 @@ namespace Aion2Companion.Server.Services
                 return state;
             });
 
-            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
         }
 
         public ChecklistResponseDto ToggleProgress(ToggleChecklistRequest? req)
@@ -1269,7 +1282,9 @@ namespace Aion2Companion.Server.Services
                 return state;
             });
 
-            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
         }
 
         public ChecklistResponseDto ResetProgress(string? cadence)
@@ -1298,7 +1313,9 @@ namespace Aion2Companion.Server.Services
                 return state;
             });
 
-            return BuildChecklistResponse(updated, isDe, nowUtc, region);
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
         }
 
         // ==================== RESET BOUNDARIES (Global: Daily 07:00 UTC, Weekly Wed 07:00 UTC) ====================

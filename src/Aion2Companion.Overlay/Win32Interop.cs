@@ -29,6 +29,8 @@ public static class Win32Interop
     private const uint SWP_FRAMECHANGED = 0x0020;
 
     private const int WM_HOTKEY = 0x0312;
+    public const int WM_MOUSEACTIVATE = 0x0021;
+    public const int MA_NOACTIVATE = 3;
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     private const int MDT_EFFECTIVE_DPI = 0;
@@ -167,7 +169,7 @@ public static class Win32Interop
     /// Play Mode (clickThrough=true): adds WS_EX_TRANSPARENT | WS_EX_NOACTIVATE so 100% of clicks go to Aion 2.
     /// Edit Mode (clickThrough=false): removes WS_EX_TRANSPARENT | WS_EX_NOACTIVATE for crisp dragging & controls.
     /// </summary>
-    public static void SetClickThrough(IntPtr hwnd, bool enabled)
+    public static void SetClickThrough(IntPtr hwnd, bool enabled, bool force = false)
     {
         if (hwnd == IntPtr.Zero)
         {
@@ -186,7 +188,7 @@ public static class Win32Interop
             targetExStyle &= ~(long)(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
         }
 
-        if (targetExStyle == currentExStyle)
+        if (!force && targetExStyle == currentExStyle)
         {
             return;
         }

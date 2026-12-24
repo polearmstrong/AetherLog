@@ -161,6 +161,10 @@ public partial class MainWindow : Window
     private double _lastAppliedPillOpacity = double.NaN;
     private string _registeredEditHotkeySetting = "";
     private string _registeredToggleHotkeySetting = "";
+    private bool _isOverlayDisabledByUser;
+    private DateTime _lastVisibilityToggleUtc = DateTime.MinValue;
+    private DateTime _lastEditToggleUtc = DateTime.MinValue;
+    private DateTime _unlockedEditModeAtUtc = DateTime.MinValue;
 
     public bool IsClickThrough => _isClickThrough;
     public bool IsOverlayEnabled => _settings.Overlay?.Enabled ?? true;
@@ -259,6 +263,7 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         SizeChanged += OnWindowSizeChanged;
+        Deactivated += OnWindowDeactivated;
         Closed += OnWindowClosed;
     }
 
@@ -315,8 +320,16 @@ public partial class MainWindow : Window
             return;
         }
 
-        bool nextEnabled = Visibility != Visibility.Visible;
-        ApplyOverlayEnabledState(nextEnabled, persist: true);
+        // Anti-spam guard: rapid hotkey spamming never triggers DWM flash storms or focus lockups
+        var now = DateTime.UtcNow;
+        if ((now - _lastVisibilityToggleUtc).TotalMilliseconds < 260)
+        {
+            return;
+        }
+        _lastVisibilityToggleUtc = now;
+
+        bool currentlyEnabled = !_isOverlayDisabledByUser && (_settings.Overlay?.Enabled ?? true);
+        ApplyOverlayEnabledState(!currentlyEnabled, persist: true);
     }
 
     private void ApplyOverlayEnabledState(bool enabled, bool persist)
@@ -327,15 +340,16 @@ public partial class MainWindow : Window
         }
 
         var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
-        bool stateChanged = ov.Enabled != enabled || (Visibility == Visibility.Visible) != enabled;
+        bool stateChanged = ov.Enabled != enabled || _isOverlayDisabledByUser == enabled;
         ov.Enabled = enabled;
+        _isOverlayDisabledByUser = !enabled;
 
         if (!enabled)
         {
             if (!_isClickThrough)
             {
                 ov.ClickThrough = true;
-                ApplyClickThroughState(true, raiseEvent: true);
+                ApplyClickThroughState(true, raiseEvent: true, renderWidgets: false);
             }
 
             if (_isSettingsDrawerOpen)
@@ -343,15 +357,26 @@ public partial class MainWindow : Window
                 SetSettingsDrawerOpen(false);
             }
 
-            if (Visibility == Visibility.Visible)
+            // NEVER call Hide()/Show() on an AllowsTransparency layered HWND after startup —
+            // toggling Hide/Show strips WS_EX_TRANSPARENT/WS_EX_NOACTIVATE and causes DWM flicker/focus-steal!
+            RootHostGrid.IsHitTestVisible = false;
+            OverlayCanvas.Visibility = Visibility.Collapsed;
+            OverlayCanvas.Opacity = 0.0;
+            _lastAppliedCanvasVisibility = Visibility.Collapsed;
+            _lastAppliedCanvasOpacity = 0.0;
+            EditBackdropLayer.Visibility = Visibility.Collapsed;
+
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
             {
-                Hide();
+                Win32Interop.SetClickThrough(hwnd, true, force: true);
             }
 
             HideGamePill();
         }
         else
         {
+            RootHostGrid.IsHitTestVisible = true;
             if (Visibility != Visibility.Visible)
             {
                 Show();
@@ -363,7 +388,14 @@ public partial class MainWindow : Window
             {
                 Topmost = desiredTopmost;
             }
-            ApplyClickThroughState(_isClickThrough, raiseEvent: false);
+
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                Win32Interop.SetClickThrough(hwnd, _isClickThrough, force: true);
+            }
+
+            ApplyClickThroughState(_isClickThrough, raiseEvent: false, renderWidgets: true);
             UpdateGamePillVisibility();
             UpdateAutoHideVisualState(animate: false);
         }
@@ -719,6 +751,13 @@ public partial class MainWindow : Window
 
     private IntPtr ControlsHotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        // Hard Win32 guarantee: in Play Mode (click-through), NEVER activate MainWindow or steal keyboard focus (1,2,3 skills) from Aion 2!
+        if (msg == Win32Interop.WM_MOUSEACTIVATE && (_isClickThrough || _isOverlayDisabledByUser))
+        {
+            handled = true;
+            return new IntPtr(Win32Interop.MA_NOACTIVATE);
+        }
+
         if (msg == WM_HOTKEY)
         {
             int id = wParam.ToInt32();
@@ -730,6 +769,23 @@ public partial class MainWindow : Window
         }
 
         return IntPtr.Zero;
+    }
+
+    private void OnWindowDeactivated(object? sender, EventArgs e)
+    {
+        if (_isClosed || _isClickThrough)
+        {
+            return;
+        }
+
+        // Ignore brief focus handoff right after unlocking edit mode
+        if ((DateTime.UtcNow - _unlockedEditModeAtUtc).TotalMilliseconds < 450)
+        {
+            return;
+        }
+
+        // Clicking back into Aion 2 or Alt+Tabbing automatically re-locks Edit Mode so 1,2,3 keybinds NEVER get blocked!
+        SetClickThroughAndPersist(true, openDrawerOnUnlock: false);
     }
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
@@ -813,10 +869,10 @@ public partial class MainWindow : Window
             Background = Brushes.Transparent,
             Topmost = true,
             ShowInTaskbar = false,
+            ShowActivated = false,
             ResizeMode = ResizeMode.NoResize,
             SizeToContent = SizeToContent.WidthAndHeight,
             Content = _gamePillBorder,
-            Owner = this,
             Left = Left + Math.Max(40, Width - 104),
             Top = Top + 74
         };
@@ -825,6 +881,16 @@ public partial class MainWindow : Window
         {
             var pillHwnd = new WindowInteropHelper(_gamePillWindow).Handle;
             Win32Interop.SetNonActivatingToolWindow(pillHwnd);
+            var pillSource = HwndSource.FromHwnd(pillHwnd);
+            pillSource?.AddHook((IntPtr _, int msg, IntPtr _, IntPtr _, ref bool handled) =>
+            {
+                if (msg == Win32Interop.WM_MOUSEACTIVATE)
+                {
+                    handled = true;
+                    return new IntPtr(Win32Interop.MA_NOACTIVATE);
+                }
+                return IntPtr.Zero;
+            });
         };
 
         _gamePillBorder.MouseLeftButtonDown += (_, e) =>
@@ -942,7 +1008,8 @@ public partial class MainWindow : Window
             && !string.Equals(_settings.Overlay?.AutoHideMode, "off", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(_latestSnapshot.Mode, "simulator", StringComparison.OrdinalIgnoreCase);
 
-        bool shouldShow = (_settings.Overlay?.Enabled ?? true)
+        bool shouldShow = !_isOverlayDisabledByUser
+            && (_settings.Overlay?.Enabled ?? true)
             && (_settings.Overlay?.ShowGameButton ?? true)
             && Visibility == Visibility.Visible
             && IsLoaded
@@ -1054,7 +1121,7 @@ public partial class MainWindow : Window
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayBadgeIcon,
-            Text = "AetherLog v7.10 HUD (Alt+E für Controls)",
+            Text = "AetherLog v7.11 HUD (Alt+E für Controls)",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -1188,13 +1255,20 @@ public partial class MainWindow : Window
         }
 
         var ov = _settings.Overlay ?? new OverlaySettingsDto();
-        if (!ov.Enabled || Visibility != Visibility.Visible)
+        if (_isOverlayDisabledByUser || !ov.Enabled || Visibility != Visibility.Visible)
         {
+            if (OverlayCanvas.Visibility != Visibility.Collapsed)
+            {
+                OverlayCanvas.Visibility = Visibility.Collapsed;
+                OverlayCanvas.Opacity = 0.0;
+                _lastAppliedCanvasVisibility = Visibility.Collapsed;
+                _lastAppliedCanvasOpacity = 0.0;
+            }
             return;
         }
 
         double configuredOpacity = Math.Clamp(ov.Opacity, 0.25, 1.0);
-        string autoHideMode = (ov.AutoHideMode ?? "fade").Trim().ToLowerInvariant();
+        string autoHideMode = (ov.AutoHideMode ?? "minimized").Trim().ToLowerInvariant();
 
         bool isEditMode = !_isClickThrough;
         bool isSimulator = string.Equals(_latestSnapshot.Mode, "simulator", StringComparison.OrdinalIgnoreCase);
@@ -2870,7 +2944,14 @@ public partial class MainWindow : Window
 
     private void ToggleControlsFromHotkeyOrPill()
     {
-        if (Visibility != Visibility.Visible || !(_settings.Overlay?.Enabled ?? true))
+        var now = DateTime.UtcNow;
+        if ((now - _lastEditToggleUtc).TotalMilliseconds < 250)
+        {
+            return;
+        }
+        _lastEditToggleUtc = now;
+
+        if (_isOverlayDisabledByUser || Visibility != Visibility.Visible || !(_settings.Overlay?.Enabled ?? true))
         {
             ApplyOverlayEnabledState(true, persist: false);
         }
@@ -2891,8 +2972,15 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             if (_isClosed) return;
+            var now = DateTime.UtcNow;
+            if ((now - _lastEditToggleUtc).TotalMilliseconds < 250)
+            {
+                return;
+            }
+            _lastEditToggleUtc = now;
+
             bool nextLocked = !_isClickThrough;
-            if (!nextLocked && (Visibility != Visibility.Visible || !(_settings.Overlay?.Enabled ?? true)))
+            if (!nextLocked && (_isOverlayDisabledByUser || Visibility != Visibility.Visible || !(_settings.Overlay?.Enabled ?? true)))
             {
                 ApplyOverlayEnabledState(true, persist: false);
             }
@@ -3018,6 +3106,7 @@ public partial class MainWindow : Window
         }
         else if (willOpenDrawer)
         {
+            _unlockedEditModeAtUtc = DateTime.UtcNow;
             SetSettingsDrawerOpen(true);
             Activate();
         }

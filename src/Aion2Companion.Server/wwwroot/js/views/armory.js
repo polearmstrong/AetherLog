@@ -3228,8 +3228,8 @@ function buildDaevanionBoardGraph(detail) {
   const minC = Math.min(...rawNodes.map((n) => Number(n.col || 0)));
   const maxC = Math.max(...rawNodes.map((n) => Number(n.col || 0)));
 
-  const STRIDE = 78;
-  const PAD = 68;
+  const STRIDE = 88;
+  const PAD = 74;
   const normNodes = rawNodes.map((n) => {
     const r = Number(n.row || 0) - minR;
     const col = Number(n.col || 0) - minC;
@@ -3491,16 +3491,26 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey) {
           const nr = strictRarity(node.grade);
           const isSel = Number(ui.selectedNodeId) === Number(node.nodeId);
           const cap = node._cap;
+          const fallbackLabel = String(node.name || '').replace(/empyrean|minor|node/gi, '').trim().slice(0, 13);
+          const captionText = cap?.text || fallbackLabel;
           const stateCls = node.open ? 'is-active' : 'is-locked';
-          const showCaption = node._tier === 'keystone' || (node._tier === 'major' && node.open && cap.text);
+          const isKeystone = node._tier === 'keystone';
+          const isStart = node._tier === 'start';
+          const capStyle = isKeystone
+            ? 'font-size:10.5px;font-weight:800;max-width:118px;padding:2px 6px;border-color:rgba(251,191,36,0.78);color:#fef08a;background:rgba(15,12,4,0.94);'
+            : isStart
+              ? 'font-size:10px;font-weight:800;max-width:96px;padding:2px 6px;border-color:rgba(251,191,36,0.72);color:#fef08a;background:rgba(15,12,4,0.92);'
+              : node._tier === 'major'
+                ? `font-size:9.8px;font-weight:700;max-width:94px;opacity:${node.open ? '0.98' : '0.88'};border-color:${node.open ? 'rgba(56,189,248,0.58)' : 'rgba(148,163,184,0.34)'};`
+                : `font-size:9.2px;font-weight:700;max-width:86px;opacity:${node.open ? '0.96' : '0.84'};border-color:${node.open ? 'rgba(56,189,248,0.44)' : 'rgba(148,163,184,0.28)'};`;
           return `
             <button type="button"
               data-daev-node="${esc(node.nodeId)}"
-              class="daev-node-tile daev-grade-${nr.key} daev-tier-${node._tier} ${stateCls} ${node._tier === 'keystone' ? 'is-skill' : ''} ${isSel ? 'is-selected' : ''}"
-              style="left:${node._x}px; top:${node._y}px; --node-glow:${nr.color}99; z-index:${node._tier === 'keystone' || node._tier === 'start' ? 5 : (node.open ? 4 : 2)};">
+              class="daev-node-tile daev-grade-${nr.key} daev-tier-${node._tier} ${stateCls} ${isKeystone ? 'is-skill' : ''} ${isSel ? 'is-selected' : ''}"
+              style="left:${node._x}px; top:${node._y}px; --node-glow:${nr.color}99; z-index:${isKeystone || isStart ? 5 : (node.open ? 4 : 2)};">
               ${renderDaevNodeGlyph(node, nr)}
-              ${showCaption && cap.text
-                ? `<span class="daev-node-caption" style="${node._tier === 'keystone' ? 'font-size:10.5px;font-weight:800;max-width:112px;padding:2px 6px;border-color:rgba(251,191,36,0.72);color:#fef08a;background:rgba(15,12,4,0.92);' : 'font-size:9.5px;max-width:78px;opacity:0.92;'}">${esc(cap.text)}</span>`
+              ${captionText
+                ? `<span class="daev-node-caption" style="${capStyle}">${esc(captionText)}</span>`
                 : ''}
             </button>`;
         }).join('')}
@@ -3519,7 +3529,9 @@ function applyDaevanionTransform(viewport, { updateReadout = true } = {}) {
   const z = Math.max(0.3, Math.min(1.85, Number(ui.boardZoom || 0.7)));
   const px = Math.round(Number(ui.boardPanX || 0));
   const py = Math.round(Number(ui.boardPanY || 0));
+  const invCaptionScale = Math.max(0.95, Math.min(1.65, Number((0.72 / Math.max(0.32, z)).toFixed(3))));
   canvas.style.transform = `translate(${px}px, ${py}px) scale(${z})`;
+  canvas.style.setProperty('--daev-caption-scale', String(invCaptionScale));
   canvas.classList.toggle('daev-zoom-out', z < 0.56);
   if (updateReadout) {
     const readout = viewport.closest('.card')?.querySelector('[data-daev-zoom-readout]');

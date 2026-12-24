@@ -229,14 +229,20 @@ function renderAlertsNpcapApiTab(s, ctx) {
       <section class="card stack">
         <div class="card-header" style="margin-bottom:0;">
           <div>
-            <h2 class="card-title">🔌 ${ctx.t('Region, Client & PlayNC API Endpunkte', 'Region, Client & PlayNC API Endpoints')}</h2>
-            <p class="card-subtitle">${ctx.t('Anpassbar falls PlayNC API-Pfade oder Regionen nach einem Spiel-Patch ändern.', 'Customizable in case PlayNC API paths change after a game patch.')}</p>
+            <h2 class="card-title">🔌 ${ctx.state?.health?.isAdminClient
+              ? ctx.t('Region, Client & PlayNC API Endpunkte (Admin)', 'Region, Client & PlayNC API Endpoints (Admin)')
+              : ctx.t('Region & Spiel-Client', 'Region & Game Client')}</h2>
+            <p class="card-subtitle">${ctx.state?.health?.isAdminClient
+              ? ctx.t('Admin-Modus: PlayNC API-Endpunkte und Regionen sind frei konfigurierbar.', 'Admin Mode: PlayNC API endpoints and regions are fully configurable.')
+              : ctx.t('Standard-Region, Server und optionaler Aion 2 Spielpfad. API-Endpunkte werden automatisch sicher verwaltet.', 'Default region, server and optional Aion 2 install path. PlayNC API endpoints are managed automatically.')}</p>
           </div>
-          <label class="switch">
-            <input type="checkbox" id="inp-prefer-live" ${ep.preferLiveApi !== false ? 'checked' : ''} />
-            <span class="switch-track"></span>
-            <span>${ctx.t('Live API bevorzugen', 'Prefer Live API')}</span>
-          </label>
+          ${ctx.state?.health?.isAdminClient ? `
+            <label class="switch">
+              <input type="checkbox" id="inp-prefer-live" ${ep.preferLiveApi !== false ? 'checked' : ''} />
+              <span class="switch-track"></span>
+              <span>${ctx.t('Live API bevorzugen', 'Prefer Live API')}</span>
+            </label>` : `
+            <span class="badge badge-idle" style="font-size:0.72rem;">🔒 ${ctx.t('User Client (API geschützt)', 'User Client (API Protected)')}</span>`}
         </div>
 
         <div class="grid-3">
@@ -256,6 +262,7 @@ function renderAlertsNpcapApiTab(s, ctx) {
           </div>
         </div>
 
+        ${ctx.state?.health?.isAdminClient ? `
         <div class="grid-2">
           <div class="form-group">
             <label class="form-label"><span>Search Base URL</span></label>
@@ -273,7 +280,7 @@ function renderAlertsNpcapApiTab(s, ctx) {
             <label class="form-label"><span>CDN Base URL</span></label>
             <input type="text" class="input mono" id="inp-ep-cdn" value="${escapeHtml(ep.cdnBaseUrl || '')}" />
           </div>
-        </div>
+        </div>` : ''}
 
         <div class="flex-between flex-wrap" style="padding-top:6px;">
           <div class="flex gap-sm">
@@ -367,7 +374,7 @@ function renderWidgetsTab(s, ctx) {
 function renderProfileTab(ctx) {
   const s = ctx.state.settings || {};
   const u = ctx.state.updateStatus || {};
-  const curVer = u.currentVersion || '7.10.0';
+  const curVer = u.currentVersion || ctx.state?.health?.version || '7.11.0';
   const latestVer = u.latestVersion || curVer;
   const st = u.state || 'idle';
   const isBusy = st === 'checking' || st === 'downloading' || st === 'installing';
@@ -458,6 +465,9 @@ function renderProfileTab(ctx) {
           <a class="btn btn-sm" href="${escapeHtml(u.releaseUrl || 'https://github.com/polearmstrong/AetherLog/releases')}" target="_blank" rel="noopener">
             🌐 ${ctx.t('GitHub Releases öffnen', 'Open GitHub Releases')}
           </a>
+          <button type="button" class="btn btn-sm" data-action="replay-tour">
+            🎓 ${ctx.t('Einführung erneut starten', 'Replay Guided Tour')}
+          </button>
         </div>
       </section>
 
@@ -518,7 +528,7 @@ export function renderSettings(container, ctx) {
       </div>
       <div class="tabs" role="tablist">
         <button class="tab-btn ${activeSettingsTab === 'design' ? 'active' : ''}" data-stab="design">🎨 ${ctx.t('Design & Klassen', 'Design & Classes')}</button>
-        <button class="tab-btn ${activeSettingsTab === 'api' ? 'active' : ''}" data-stab="api">🔊 ${ctx.t('Stimme, Npcap & API', 'Voice, Npcap & API')}</button>
+        <button class="tab-btn ${activeSettingsTab === 'api' ? 'active' : ''}" data-stab="api">🔊 ${ctx.state?.health?.isAdminClient ? ctx.t('Stimme, Npcap & API', 'Voice, Npcap & API') : ctx.t('Stimme & Client', 'Voice & Client')}</button>
         <button class="tab-btn ${activeSettingsTab === 'widgets' ? 'active' : ''}" data-stab="widgets">⊞ ${ctx.t('Dashboard', 'Dashboard')}</button>
         <button class="tab-btn ${activeSettingsTab === 'profile' ? 'active' : ''}" data-stab="profile">💾 ${ctx.t('Profil & Reset', 'Profile & Reset')}</button>
       </div>
@@ -787,13 +797,15 @@ function bindSettingsEvents(container, ctx) {
     next.gameClientPath = container.querySelector('#inp-client-path')?.value?.trim() || '';
 
     const prevEp = next.armoryEndpoints || {};
-    next.armoryEndpoints = {
-      searchBaseUrl: container.querySelector('#inp-ep-search')?.value?.trim() || prevEp.searchBaseUrl || '',
-      infoBaseUrl: container.querySelector('#inp-ep-info')?.value?.trim() || prevEp.infoBaseUrl || '',
-      equipmentBaseUrl: container.querySelector('#inp-ep-equip')?.value?.trim() || prevEp.equipmentBaseUrl || '',
-      cdnBaseUrl: container.querySelector('#inp-ep-cdn')?.value?.trim() || prevEp.cdnBaseUrl || '',
-      preferLiveApi: Boolean(container.querySelector('#inp-prefer-live')?.checked)
-    };
+    if (ctx.state?.health?.isAdminClient) {
+      next.armoryEndpoints = {
+        searchBaseUrl: container.querySelector('#inp-ep-search')?.value?.trim() || prevEp.searchBaseUrl || '',
+        infoBaseUrl: container.querySelector('#inp-ep-info')?.value?.trim() || prevEp.infoBaseUrl || '',
+        equipmentBaseUrl: container.querySelector('#inp-ep-equip')?.value?.trim() || prevEp.equipmentBaseUrl || '',
+        cdnBaseUrl: container.querySelector('#inp-ep-cdn')?.value?.trim() || prevEp.cdnBaseUrl || '',
+        preferLiveApi: Boolean(container.querySelector('#inp-prefer-live')?.checked)
+      };
+    }
 
     await ctx.saveSettings(next, { silent: false, rerender: false });
     try {
@@ -894,7 +906,7 @@ function bindSettingsEvents(container, ctx) {
       } else if (res?.state === 'error') {
         ctx.notify(res.error || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
       } else {
-        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.10.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.10.0'} is up to date.`), 'success');
+        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.11.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.11.0'} is up to date.`), 'success');
       }
     } catch (err) {
       ctx.notify(err?.message || String(err), 'error');
@@ -914,6 +926,10 @@ function bindSettingsEvents(container, ctx) {
     } catch (err) {
       ctx.notify(err?.message || String(err), 'error');
     }
+  });
+
+  container.querySelector('[data-action="replay-tour"]')?.addEventListener('click', () => {
+    ctx.startGuidedTour?.({ skipAsk: true });
   });
 
   // Profile Export / Import & Reset

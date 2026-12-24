@@ -32,6 +32,7 @@ public class UserSettings
     public bool LegionAutoScan { get; set; } = false;
     public bool AutoCheckUpdates { get; set; } = true;
     public bool AutoInstallUpdates { get; set; } = true;
+    public bool OnboardingCompleted { get; set; } = false;
 
     public static List<DashboardWidgetConfig> CreateDefaultWidgets() => new()
     {
@@ -79,7 +80,7 @@ public class DashboardWidgetConfig
 public class OverlaySettings
 {
     public bool Enabled { get; set; } = true;
-    public bool ClickThrough { get; set; } = false;
+    public bool ClickThrough { get; set; } = true;
     public bool AlwaysOnTop { get; set; } = true;
     public int PosX { get; set; } = 32;
     public int PosY { get; set; } = 120;
@@ -95,7 +96,7 @@ public class OverlaySettings
     public bool ShowClassBadge { get; set; } = true;
     public string BarStyle { get; set; } = "gradient"; // gradient | solid | minimal
     public string BackgroundHex { get; set; } = "#0b0d17";
-    public string AutoHideMode { get; set; } = "fade"; // off | fade | hide (in inventory/menus!)
+    public string AutoHideMode { get; set; } = "minimized"; // off | minimized | fade | hide
     public double MenuFadeOpacity { get; set; } = 0.14;
     public bool ShowFavoriteTimersOnly { get; set; } = true;
     public bool ShowShopAdvisorModule { get; set; } = false;
@@ -173,6 +174,7 @@ public class UpdateStatusDto
     public bool Sha256Verified { get; set; }
     public bool AutoCheckUpdates { get; set; } = true;
     public bool AutoInstallUpdates { get; set; } = true;
+    public bool OnboardingCompleted { get; set; } = false;
     public string LastCheckedUtc { get; set; } = "";
     public string Error { get; set; } = "";
 }
@@ -588,8 +590,12 @@ public class SkillBreakdownDto
     public string SkillName { get; set; } = "";
     public string IconUrl { get; set; } = "";
     public long TotalDamage { get; set; }
+    public long MultihitDamage { get; set; }
+    public int MultihitCount { get; set; }
     public int Hits { get; set; }
     public int Crits { get; set; }
+    public int BackAttacks { get; set; }
+    public int DoubleHits { get; set; }
     public long MaxHit { get; set; }
     public double SharePercent { get; set; }
 }
@@ -599,14 +605,26 @@ public class CombatantDto
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string ClassName { get; set; } = "";
+    public string ClassIconUrl { get; set; } = "";
     public string Role { get; set; } = "DPS"; // Tank | DPS | Healer | Support
     public bool IsSelf { get; set; }
     public long TotalDamage { get; set; }
+    public long BaseDamage { get; set; }
+    public long MultihitDamage { get; set; }
+    public int MultihitCount { get; set; }
+    public double MultihitPercent { get; set; }
     public long TotalHealing { get; set; }
     public double Dps { get; set; }
     public double Hps { get; set; }
     public double DamageSharePercent { get; set; }
     public double CritPercent { get; set; }
+    public int BackAttacks { get; set; }
+    public double BackAttackPercent { get; set; }
+    public int FrontAttacks { get; set; }
+    public int DoubleHits { get; set; }
+    public double DoubleHitPercent { get; set; }
+    public int PerfectHits { get; set; }
+    public int Parries { get; set; }
     public long MaxHit { get; set; }
     public int Hits { get; set; }
     public int Crits { get; set; }
@@ -624,6 +642,10 @@ public class CombatLogEventDto
     public long Amount { get; set; }
     public string Type { get; set; } = "damage"; // damage | heal | buff
     public bool IsCrit { get; set; }
+    public bool IsBackAttack { get; set; }
+    public bool IsDoubleDamage { get; set; }
+    public int MultihitCount { get; set; }
+    public string AttackAngle { get; set; } = "Normal";
 }
 
 public class CombatSnapshotDto
