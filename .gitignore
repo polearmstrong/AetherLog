@@ -4,6 +4,7 @@ obj/
 dist/
 out/
 publish/
+artifacts/
 *.exe
 *.dll
 *.pdb

@@ -1,0 +1,191 @@
+name: Build & Release AetherLog
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag/version (e.g. v7.9.0 — leave empty to read AppVersion automatically)'
+        required: false
+        default: ''
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Windows x64 Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve release version & tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = ""
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.version }}")) {
+            $tag = "${{ inputs.version }}".Trim()
+          } else {
+            $hostFile = Get-Content -Raw "src/Aion2Companion.Server/AetherLogServerHost.cs"
+            if ($hostFile -match 'AppVersion\s*=\s*"([^"]+)"') {
+              $tag = "v$($Matches[1])"
+            } else {
+              $tag = "v0.0.0-$(git rev-parse --short HEAD)"
+            }
+          }
+
+          if (-not $tag.StartsWith("v")) {
+            $tag = "v$tag"
+          }
+          $cleanVersion = $tag.TrimStart("v")
+          $assemblyVersion = ($cleanVersion -replace '[^0-9.].*$', '')
+          if ([string]::IsNullOrWhiteSpace($assemblyVersion)) { $assemblyVersion = "1.0.0" }
+
+          Write-Host "Resolved Tag=$tag  Version=$cleanVersion  AssemblyVersion=$assemblyVersion"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$cleanVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "assembly_version=$assemblyVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Restore dependencies
+        shell: pwsh
+        run: dotnet restore src/Aion2Companion.Desktop/Aion2Companion.Desktop.csproj -r win-x64
+
+      - name: Publish Standalone (win-x64, Self-Contained)
+        shell: pwsh
+        run: |
+          $outDir = "artifacts/standalone/AetherLog"
+          dotnet publish src/Aion2Companion.Desktop/Aion2Companion.Desktop.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=${{ steps.meta.outputs.assembly_version }} `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -o $outDir `
+            --nologo
+
+          # Ensure static web assets are present and no local runtime data folder exists
+          Copy-Item -Path "src/Aion2Companion.Server/wwwroot/*" -Destination "$outDir/wwwroot" -Recurse -Force
+          if (Test-Path "$outDir/data") { Remove-Item -Recurse -Force "$outDir/data" }
+
+          foreach ($required in @("$outDir/AetherLog.exe", "$outDir/wwwroot/index.html", "$outDir/Assets/aion2/skills.json")) {
+            if (-not (Test-Path $required)) {
+              throw "Missing required release file: $required"
+            }
+          }
+
+      - name: Publish Framework-Dependent (win-x64, Compact)
+        shell: pwsh
+        run: |
+          $outDir = "artifacts/compact/AetherLog"
+          dotnet publish src/Aion2Companion.Desktop/Aion2Companion.Desktop.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:Version=${{ steps.meta.outputs.assembly_version }} `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -o $outDir `
+            --nologo
+
+          Copy-Item -Path "src/Aion2Companion.Server/wwwroot/*" -Destination "$outDir/wwwroot" -Recurse -Force
+          if (Test-Path "$outDir/data") { Remove-Item -Recurse -Force "$outDir/data" }
+
+          foreach ($required in @("$outDir/AetherLog.exe", "$outDir/wwwroot/index.html", "$outDir/Assets/aion2/skills.json")) {
+            if (-not (Test-Path $required)) {
+              throw "Missing required release file: $required"
+            }
+          }
+
+      - name: Package ZIP archives & SHA-256 checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "artifacts/release" | Out-Null
+          $ver = "${{ steps.meta.outputs.tag }}"
+          $standaloneZip = "artifacts/release/AetherLog-$ver-win-x64-standalone.zip"
+          $compactZip = "artifacts/release/AetherLog-$ver-win-x64-framework-dependent.zip"
+
+          Compress-Archive -Path "artifacts/standalone/AetherLog" -DestinationPath $standaloneZip -CompressionLevel Optimal -Force
+          Compress-Archive -Path "artifacts/compact/AetherLog" -DestinationPath $compactZip -CompressionLevel Optimal -Force
+
+          $hashes = @()
+          foreach ($file in @($standaloneZip, $compactZip)) {
+            $h = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            $name = Split-Path -Leaf $file
+            $hashes += "$h  $name"
+          }
+          $hashes | Out-File -FilePath "artifacts/release/SHA256SUMS.txt" -Encoding ascii
+          Get-Content "artifacts/release/SHA256SUMS.txt"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $standaloneZip = "artifacts/release/AetherLog-$tag-win-x64-standalone.zip"
+          $compactZip = "artifacts/release/AetherLog-$tag-win-x64-framework-dependent.zip"
+          $checksums = "artifacts/release/SHA256SUMS.txt"
+
+          $notes = @"
+          ## AetherLog $tag — Aion 2 Desktop Companion & HUD Overlay
+
+          ### Downloads
+          - **\`AetherLog-$tag-win-x64-standalone.zip\`** *(Recommended)* — Complete standalone build (includes .NET 10 runtime; unzip and run \`AetherLog.exe\`).
+          - **\`AetherLog-$tag-win-x64-framework-dependent.zip\`** — Compact build (requires [.NET 10 Desktop + ASP.NET Core Runtime](https://dotnet.microsoft.com/)).
+          - **\`SHA256SUMS.txt\`** — SHA-256 verification checksums.
+
+          ### Quick Start
+          1. Extract the ZIP to a folder of your choice.
+          2. Run \`AetherLog.exe\` (install [Npcap](https://npcap.com/) if you want live passive DPS & packet telemetry).
+          3. Press \`Alt + E\` for the in-game HUD Overlay Edit Mode, \`Ctrl + Shift + L\` to toggle click-through lock, and \`Ctrl + Shift + O\` to show/hide the overlay.
+          "@
+
+          $notesFile = "artifacts/release/RELEASE_NOTES.md"
+          $notes | Out-File -FilePath $notesFile -Encoding utf8
+
+          $exists = $false
+          try {
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) { $exists = $true }
+          } catch { $exists = $false }
+
+          if ($exists) {
+            Write-Host "Release $tag already exists — uploading updated assets with --clobber..."
+            gh release upload $tag $standaloneZip $compactZip $checksums --clobber
+          } else {
+            $argsList = @(
+              "release", "create", $tag,
+              $standaloneZip, $compactZip, $checksums,
+              "--target", "${{ github.sha }}",
+              "--title", "AetherLog $tag",
+              "--notes-file", $notesFile,
+              "--generate-notes"
+            )
+            if ("${{ inputs.prerelease }}" -eq "true") {
+              $argsList += "--prerelease"
+            }
+            & gh @argsList
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release create failed with exit code $LASTEXITCODE"
+            }
+          }
