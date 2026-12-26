@@ -2,6 +2,50 @@ using Aion2Companion.Server.Models;
 
 namespace Aion2Companion.Server.Models
 {
+    public sealed class TimerDropItemDto
+    {
+        public uint ItemId { get; set; }
+        public string Name { get; set; } = "";
+        public string NameEn { get; set; } = "";
+        public string NameDe { get; set; } = "";
+        public string IconUrl { get; set; } = "";
+        public string Grade { get; set; } = "Unique";
+    }
+
+    public sealed class EnrichedTimerEventItem : TimerEventItem
+    {
+        public int Level { get; set; }
+        public string MapSpot { get; set; } = "";
+        public string Region { get; set; } = "";
+        public string RegionKey { get; set; } = "";
+        public string Faction { get; set; } = "Shared";
+        public string Coords { get; set; } = "";
+        public int OpenDurationMinutes { get; set; }
+        public string? LastObservedUtc { get; set; }
+        public List<string> DropIcons { get; set; } = new();
+        public List<string> DropNames { get; set; } = new();
+        public List<TimerDropItemDto> Drops { get; set; } = new();
+    }
+
+    public sealed class ChecklistMatrixItemDto
+    {
+        public string Id { get; set; } = "";
+        public string TaskId { get; set; } = "";
+        public string Group { get; set; } = ""; // Entries | Keys | AbyssCorridors
+        public string Title { get; set; } = "";
+        public string TitleEn { get; set; } = "";
+        public string TitleDe { get; set; } = "";
+        public string Cadence { get; set; } = "daily"; // daily | weekly
+        public string RegenHint { get; set; } = "";
+        public string RegenHintEn { get; set; } = "";
+        public string RegenHintDe { get; set; } = "";
+        public int MaxCount { get; set; } = 1;
+        public string IconUrl { get; set; } = "";
+        public string RewardHint { get; set; } = "";
+        public string RewardHintEn { get; set; } = "";
+        public string RewardHintDe { get; set; } = "";
+    }
+
     public sealed class ChecklistCategorySummaryDto
     {
         public string Id { get; set; } = "";
@@ -26,6 +70,9 @@ namespace Aion2Companion.Server.Models
         public int WeeklyTicksCompleted { get; set; }
         public int WeeklyTicksTotal { get; set; }
         public List<ChecklistCategorySummaryDto> Categories { get; set; } = new();
+        public List<ChecklistMatrixItemDto> Entries { get; set; } = new();
+        public List<ChecklistMatrixItemDto> Keys { get; set; } = new();
+        public List<ChecklistMatrixItemDto> AbyssCorridors { get; set; } = new();
     }
 }
 
@@ -116,12 +163,12 @@ namespace Aion2Companion.Server.Services
                     "Hourly (:30, 20m) — Dimensional Core invasion waves for Abyss Points, Manastones & Empyrean Traces.",
                     "Stündlich (:30, 20 Min.) — Dimensionskern-Invasionswellen für Abyss-Punkte, Manastones & Empyrean Traces."),
                 ["tmr-arena"] = new(
-                    "Arena of Tactics (10v10)",
-                    "Arena of Tactics (10v10)",
+                    "Battlefield (Arena of Tactics)",
+                    "Schlachtfeld (Arena of Tactics)",
                     "Kaisinel / Marchutan Arena",
                     "Kaisinel / Marchutan Arena",
-                    "Daily 18:00 UTC (2h) — Ranked 10v10 Arena of Tactics window for PvP Potential & Medals.",
-                    "Täglich 18:00 UTC (2 Std.) — Gewertetes 10v10 Arena-Fenster für PvP-Potential & Medaillen."),
+                    "Daily 18:00 UTC (2h) — Ranked 10v10 Battlefield & Arena of Tactics window for PvP Potential & Medals.",
+                    "Täglich 18:00 UTC (2 Std.) — Gewertetes 10v10 Schlachtfeld- & Arena-Fenster für PvP-Potential & Medaillen."),
                 ["tmr-daily-reset"] = new(
                     "Daily Reset",
                     "Täglicher Reset (Daily Reset)",
@@ -193,8 +240,405 @@ namespace Aion2Companion.Server.Services
                     "The Abyss (Reshanta)",
                     "Der Abyss (Reshanta)",
                     "Thu & Sat 21:30 UTC — Abyss Artifact Siege Executor Boss (Kaira). Drops Siege Medals, Amplify Stones & AP.",
-                    "Do & Sa 21:30 UTC — Abyss-Artefakt-Siege-Boss (Executor Kaira). Droppt Medaillen, Amplify Stones & AP.")
+                    "Do & Sa 21:30 UTC — Abyss-Artefakt-Siege-Boss (Executor Kaira). Droppt Medaillen, Amplify Stones & AP."),
+                ["tmr-wb-mid-siege-bosses"] = new(
+                    "Middle Reshanta Siege Bosses",
+                    "Mittleres Reshanta Belagerungsbosse",
+                    "Middle Reshanta Fortresses",
+                    "Festungen im Mittleren Reshanta",
+                    "Thu & Sat 21:30 UTC — Middle Reshanta Artifact Siege Commanders & Guardian Bosses. Drops Heroic Gear, Medals & AP.",
+                    "Do & Sa 21:30 UTC — Belagerungs-Kommandanten & Wächterbosse im Mittleren Reshanta. Droppt Heroic-Gear, Medaillen & AP.")
             };
+
+        private sealed record BossDropTemplate(
+            uint ItemId,
+            string NameEn,
+            string NameDe,
+            string IconName,
+            string Grade);
+
+        private sealed record BossMetadataEntry(
+            int Level,
+            string RegionKey,
+            string RegionEn,
+            string RegionDe,
+            string Faction,
+            string MapSpotEn,
+            string MapSpotDe,
+            string Coords,
+            BossDropTemplate[] Drops);
+
+        private static BossDropTemplate Drop(uint itemId, string nameEn, string nameDe, string iconName, string grade) =>
+            new(itemId, nameEn, nameDe, iconName, grade);
+
+        private static readonly BossDropTemplate DropManastone =
+            Drop(511360003, "Superior Manastone", "Überlegener Manastein", "Icon_Item_Usable_Enchant_MagicStone_A_c_002", "Unique");
+        private static readonly BossDropTemplate DropSoulstone =
+            Drop(513560003, "Abyssal Soulstone", "Abgrund-Seelenstein", "Icon_Item_Usable_Enchant_SoulStone_A_c_002", "Heroic");
+        private static readonly BossDropTemplate DropArcanaPve =
+            Drop(535113001, "Arcana of the Grail", "Arkana des Grals", "Icon_Arcana_Grail_u_PveSet2", "Unique");
+        private static readonly BossDropTemplate DropArcanaDef =
+            Drop(535113002, "Arcana of the Aegis", "Arkana der Ägis", "Icon_Arcana_Grail_u_DefenceSet2", "Unique");
+        private static readonly BossDropTemplate DropTheostone =
+            Drop(300000011, "Heroic Theostone", "Heroischer Theostein", "Item/ETC/Icon_Item_Usable_Godstone_WP_r_011", "Heroic");
+        private static readonly BossDropTemplate DropAbyssClaymore =
+            Drop(110130060, "Abyssal Claymore", "Zweihandschwert des Abgrunds", "Icon_Equip_WP_L_GS_0086_T06", "Heroic");
+        private static readonly BossDropTemplate DropAbyssSword =
+            Drop(110230060, "Abyssal Longsword", "Langschwert des Abgrunds", "Icon_WP_SW_0086_T06", "Heroic");
+        private static readonly BossDropTemplate DropCrystal =
+            Drop(930100026, "Daevanion Crystal", "Daevanion-Kristall", "Icon_Item_Craft_Conversion_Crystal_L_lv5_01", "Heroic");
+        private static readonly BossDropTemplate DropDraconicSoul =
+            Drop(503700034, "Draconic Soul Fragment", "Drakonisches Seelenfragment", "Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a", "Unique");
+        private static readonly BossDropTemplate DropBracelet =
+            Drop(310430046, "Ascended Bracelet", "Armband des Aufstiegs", "Icon_Acc_Bracelet_R_027", "Unique");
+        private static readonly BossDropTemplate DropShugoMedal =
+            Drop(532500007, "Siege Merit Emblem", "Belagerungs-Verdienstabzeichen", "Icon_Item_Currency_Get_Title_Event_A_r_001", "Special");
+
+        private static BossMetadataEntry BossMeta(
+            int level,
+            string regionKey,
+            string regionEn,
+            string regionDe,
+            string faction,
+            string spotEn,
+            string spotDe,
+            string coords,
+            params BossDropTemplate[] drops) =>
+            new(level, regionKey, regionEn, regionDe, faction, spotEn, spotDe, coords, drops);
+
+        private static readonly Dictionary<int, BossMetadataEntry> BossMetadataByMobCode = new()
+        {
+            // ==================== ABYSS & WORLD BOSSES (8) ====================
+            [2600089] = BossMeta(62, "lower-reshanta", "Lower Reshanta", "Unteres Reshanta", "Shared",
+                "Lower Reshanta · Outer Aether Spire", "Unteres Reshanta · Äußere Ätherspitze", "X: 1,842 · Y: 2,315",
+                Drop(210130063, "Kaira's Chestplate", "Kairas Brustplatte", "Icon_Equip_AR_L_0012_T04_Torso", "Heroic"),
+                Drop(210230062, "Kaira's Greaves", "Kairas Beinschienen", "Icon_Equip_AR_L_0012_T04_Pants", "Heroic"),
+                Drop(210330062, "Kaira's Helm", "Kairas Helm", "Icon_Equip_AR_L_0012_T04_Helmet", "Heroic"),
+                DropAbyssClaymore, DropSoulstone),
+            [2600084] = BossMeta(63, "middle-reshanta", "Middle Reshanta", "Mittleres Reshanta", "Shared",
+                "Middle Reshanta · Sulfur Fortress Core", "Mittleres Reshanta · Schwefelfestungs-Kern", "X: 2,110 · Y: 1,980",
+                Drop(210130039, "Nahma's Breastplate", "Nahmas Brustpanzer", "Icon_GM_0045_T05_Torso", "Heroic"),
+                Drop(210230039, "Nahma's Legplates", "Nahmas Beinplatten", "Icon_GM_0045_T05_Pants", "Heroic"),
+                Drop(210330039, "Nahma's Crown", "Nahmas Krone", "Icon_GM_0045_T05_Helmet", "Heroic"),
+                Drop(210430039, "Nahma's Spaulders", "Nahmas Schulterschutz", "Icon_GM_0045_T05_Shoulder", "Heroic"),
+                DropTheostone),
+            [2600150] = BossMeta(65, "middle-reshanta", "Middle Reshanta", "Mittleres Reshanta", "Shared",
+                "Middle Reshanta · Awakened Abyssal Sanctum", "Mittleres Reshanta · Erwachtes Abgrund-Sanktum", "X: 2,140 · Y: 1,965",
+                Drop(210130039, "Enraged Nahma's Hauberk", "Wütender Nahmas Panzer", "Icon_GM_0045_T05_Torso", "Heroic"),
+                Drop(210530039, "Enraged Nahma's Gauntlets", "Wütender Nahmas Handschuhe", "Icon_GM_0045_T05_Gloves", "Heroic"),
+                DropAbyssClaymore, DropTheostone, DropCrystal),
+            [2600387] = BossMeta(64, "middle-reshanta", "Middle Reshanta", "Mittleres Reshanta", "Shared",
+                "Middle Reshanta · Siel's Wings Citadel", "Mittleres Reshanta · Zitadelle von Siels Flügeln", "X: 2,480 · Y: 1,620",
+                DropAbyssClaymore, DropAbyssSword, DropBracelet, DropSoulstone, DropCrystal),
+            [2600068] = BossMeta(62, "lower-reshanta", "Lower Reshanta", "Unteres Reshanta", "Shared",
+                "Lower Reshanta · Spirit Shrine Island", "Unteres Reshanta · Insel des Geisterschreins", "X: 1,520 · Y: 2,640",
+                Drop(110430033, "Argo's Spirit Longbow", "Argos Geister-Langbogen", "Icon_WP_BW_0056_T06", "Heroic"),
+                Drop(110430035, "Argo's Gale Bow", "Argos Sturmbogen", "Icon_WP_BW_0031_T06", "Heroic"),
+                Drop(110430037, "Argo's Tempest Bow", "Argos Orkanbogen", "Icon_WP_BW_0041_T06", "Heroic"),
+                DropArcanaPve, DropSoulstone),
+            [2600096] = BossMeta(63, "middle-reshanta", "Middle Reshanta", "Mittleres Reshanta", "Shared",
+                "Middle Reshanta · West Artifact Spire", "Mittleres Reshanta · West-Artefaktspitze", "X: 1,920 · Y: 1,840",
+                DropAbyssClaymore, DropShugoMedal, DropSoulstone, DropTheostone, DropArcanaDef),
+            [2600097] = BossMeta(63, "middle-reshanta", "Middle Reshanta", "Mittleres Reshanta", "Shared",
+                "Middle Reshanta · East Artifact Spire", "Mittleres Reshanta · Ost-Artefaktspitze", "X: 2,310 · Y: 1,890",
+                Drop(110430033, "Executor Argo's Bow", "Vollstrecker Argos Bogen", "Icon_WP_BW_0056_T06", "Heroic"),
+                DropShugoMedal, DropSoulstone, DropArcanaPve, DropCrystal),
+            [2600098] = BossMeta(63, "lower-reshanta", "Lower Reshanta", "Unteres Reshanta", "Shared",
+                "Lower Reshanta · South Artifact Spire", "Unteres Reshanta · Süd-Artefaktspitze", "X: 1,780 · Y: 2,420",
+                Drop(210130063, "Executor Kaira's Armor", "Vollstrecker Kairas Rüstung", "Icon_Equip_AR_L_0012_T04_Torso", "Heroic"),
+                DropShugoMedal, DropTheostone, DropSoulstone, DropArcanaDef),
+
+            // ==================== ELYOS FIELD BOSSES (24: Verteron / Eltnen / Heiron) ====================
+            [2100003] = BossMeta(46, "verteron", "Verteron", "Verteron", "Elyos",
+                "Verteron · Eastern Pilgrim Coast", "Verteron · Östliche Pilgerküste", "X: 1,640 · Y: 1,120",
+                Drop(210150056, "Neikel's Jerkin", "Neikels Wams", "Icon_GM_0107_T03_Torso", "Unique"),
+                Drop(210250056, "Neikel's Breeches", "Neikels Hose", "Icon_GM_0107_T03_Pants", "Unique"),
+                Drop(210350056, "Neikel's Hood", "Neikels Kapuze", "Icon_GM_0107_T03_Helmet", "Unique"),
+                DropManastone, DropArcanaPve),
+            [2100040] = BossMeta(47, "verteron", "Verteron", "Verteron", "Elyos",
+                "Verteron · Tursin Marsh Basin", "Verteron · Tursin-Sumpfbecken", "X: 1,385 · Y: 1,410",
+                Drop(210150057, "Kutar's Cuirass", "Kutars Kürass", "Icon_GM_0088_T03_Torso", "Unique"),
+                Drop(210250057, "Kutar's Greaves", "Kutars Beinschienen", "Icon_GM_0088_T03_Pants", "Unique"),
+                Drop(210350057, "Kutar's Helm", "Kutars Helm", "Icon_GM_0088_T03_Helmet", "Unique"),
+                DropManastone, DropArcanaDef),
+            [2100050] = BossMeta(48, "verteron", "Verteron", "Verteron", "Elyos",
+                "Verteron · Western Watchtower Ridge", "Verteron · Westlicher Wachturmgrat", "X: 980 · Y: 1,260",
+                Drop(210150046, "Kernon's Tunic", "Kernons Tunika", "Icon_GM_0100_T02_Torso", "Unique"),
+                Drop(210250046, "Kernon's Leggings", "Kernons Beinlinge", "Icon_GM_0100_T02_Pants", "Unique"),
+                Drop(210350046, "Kernon's Circlet", "Kernons Reif", "Icon_GM_0100_T02_Helmet", "Unique"),
+                DropManastone, DropArcanaPve),
+            [2100076] = BossMeta(49, "verteron", "Verteron", "Verteron", "Elyos",
+                "Verteron · Krall Arena Ruins", "Verteron · Krall-Arenaruinen", "X: 1,890 · Y: 1,540",
+                Drop(210140054, "Kusan's Plate", "Kusans Platte", "Icon_GM_0122_T01_Torso", "Unique"),
+                Drop(210240054, "Kusan's Chausses", "Kusans Beinpanzer", "Icon_GM_0122_T01_Pants", "Unique"),
+                Drop(210340054, "Kusan's Visor", "Kusans Visier", "Icon_GM_0122_T01_Helmet", "Unique"),
+                DropManastone, DropSoulstone),
+            [2100077] = BossMeta(50, "verteron", "Verteron", "Verteron", "Elyos",
+                "Verteron · Dukaki Ritual Grounds", "Verteron · Dukaki-Ritualplatz", "X: 1,720 · Y: 1,680",
+                Drop(210140055, "Garshim's Vestments", "Garshims Gewand", "Icon_GM_DebGuard_03_Torso", "Unique"),
+                Drop(210240055, "Garshim's Trousers", "Garshims Beinkleid", "Icon_GM_DebGuard_03_Pants", "Unique"),
+                Drop(210340055, "Garshim's Mask", "Garshims Maske", "Icon_GM_DebGuard_03_Helmet", "Unique"),
+                DropManastone, DropArcanaPve),
+            [2100079] = BossMeta(50, "verteron", "Verteron", "Verteron", "Elyos",
+                "Verteron · Citadel Gatehouse", "Verteron · Zitadellen-Torhaus", "X: 1,510 · Y: 1,790",
+                Drop(210150059, "Teegant's Hauberk", "Teegants Kettenhemd", "Icon_GM_0089_T02_Torso", "Unique"),
+                Drop(210250059, "Teegant's Greaves", "Teegants Beinschienen", "Icon_GM_0089_T02_Pants", "Unique"),
+                Drop(210350059, "Teegant's Helm", "Teegants Helm", "Icon_GM_0089_T02_Helmet", "Unique"),
+                DropManastone, DropArcanaDef),
+            [2100141] = BossMeta(51, "verteron", "Verteron", "Verteron", "Elyos",
+                "Verteron · Tolbas Blossom Grove", "Verteron · Tolbas-Blütenhain", "X: 1,190 · Y: 1,620",
+                Drop(210150058, "Korin's Blossom Coat", "Korins Blütenmantel", "Icon_GM_0092_T01_Torso", "Unique"),
+                Drop(210250058, "Korin's Legwraps", "Korins Beinwickel", "Icon_GM_0092_T01_Pants", "Unique"),
+                Drop(210350058, "Korin's Crown", "Korins Krone", "Icon_GM_0092_T01_Helmet", "Unique"),
+                DropManastone, DropArcanaPve),
+            [2100177] = BossMeta(52, "verteron", "Verteron", "Verteron", "Elyos",
+                "Verteron · Cantas Ravine", "Verteron · Cantas-Schlucht", "X: 2,010 · Y: 1,850",
+                Drop(210140057, "Saursus' Scale Mail", "Saursus' Schuppenpanzer", "Icon_GM_0098_T02_Torso", "Unique"),
+                Drop(210240057, "Saursus' Greaves", "Saursus' Beinschienen", "Icon_GM_0098_T02_Pants", "Unique"),
+                Drop(210340057, "Saursus' Crest", "Saursus' Helm", "Icon_GM_0098_T02_Helmet", "Unique"),
+                DropManastone, DropSoulstone),
+
+            [2100178] = BossMeta(53, "eltnen", "Eltnen", "Eltnen", "Elyos",
+                "Eltnen · Manduri Blood Gorge", "Eltnen · Manduri-Blutschlucht", "X: 1,280 · Y: 1,920",
+                Drop(210140056, "Pnyn's Bloodfang Coat", "Pnyns Blutzahn-Rüstung", "Icon_GM_0094_T03_Torso", "Unique"),
+                Drop(210240056, "Pnyn's Legguards", "Pnyns Beinschutz", "Icon_GM_0094_T03_Pants", "Unique"),
+                Drop(210340056, "Pnyn's Hood", "Pnyns Kapuze", "Icon_GM_0094_T03_Helmet", "Unique"),
+                DropManastone, DropArcanaPve),
+            [2100582] = BossMeta(54, "eltnen", "Eltnen", "Eltnen", "Elyos",
+                "Eltnen · Kyola Temple Courtyard", "Eltnen · Kyola-Tempelhof", "X: 1,760 · Y: 2,040",
+                Drop(210140069, "Layla's Heretic Robe", "Laylas Ketzerrobe", "Icon_GM_0054_T03_Torso", "Unique"),
+                Drop(210240069, "Layla's Trousers", "Laylas Beinkleid", "Icon_GM_0054_T03_Pants", "Unique"),
+                Drop(210340069, "Layla's Diadem", "Laylas Diadem", "Icon_GM_0054_T03_Helmet", "Unique"),
+                DropManastone, DropArcanaDef),
+            [2100617] = BossMeta(55, "eltnen", "Eltnen", "Eltnen", "Elyos",
+                "Eltnen · Eracus Subterranean Oasis", "Eltnen · Eracus-Oase", "X: 1,940 · Y: 1,380",
+                Drop(210140070, "Lawa's Tentacle Armor", "Lawas Tentakelrüstung", "Icon_Equip_AR_L_0023_T04_Torso", "Unique"),
+                Drop(210240070, "Lawa's Greaves", "Lawas Beinschienen", "Icon_Equip_AR_L_0023_T04_Pants", "Unique"),
+                Drop(210340070, "Lawa's Helm", "Lawas Helm", "Icon_Equip_AR_L_0023_T04_Helmet", "Unique"),
+                DropSoulstone, DropArcanaPve),
+            [2100661] = BossMeta(55, "eltnen", "Eltnen", "Eltnen", "Elyos",
+                "Eltnen · Mystic Dunes Altar", "Eltnen · Altar der Mystischen Dünen", "X: 2,210 · Y: 1,760",
+                Drop(210140083, "Kasia's Phantasm Vest", "Kasias Trugbild-Weste", "Icon_GM_0137_T03_Torso", "Unique"),
+                Drop(210240083, "Kasia's Leggings", "Kasias Beinlinge", "Icon_GM_0137_T03_Pants", "Unique"),
+                Drop(210340083, "Kasia's Veil", "Kasias Schleier", "Icon_GM_0137_T03_Helmet", "Unique"),
+                DropSoulstone, DropArcanaDef),
+            [2100708] = BossMeta(56, "eltnen", "Eltnen", "Eltnen", "Elyos",
+                "Eltnen · Kaiden Garrison Outpost", "Eltnen · Kaiden-Garnisonsaußenposten", "X: 2,380 · Y: 1,510",
+                Drop(210140071, "Demiros' Centurion Plate", "Demiros' Zenturio-Platte", "Icon_Equip_AR_L_Ulgorn_01_Torso", "Unique"),
+                Drop(210240071, "Demiros' Legplates", "Demiros' Beinplatten", "Icon_Equip_AR_L_Ulgorn_01_Pants", "Unique"),
+                Drop(210340071, "Demiros' Helm", "Demiros' Helm", "Icon_GM_Ulgorn_01_Helmet", "Unique"),
+                DropBracelet, DropSoulstone),
+            [2100718] = BossMeta(56, "eltnen", "Eltnen", "Eltnen", "Elyos",
+                "Eltnen · Golden Bough Sanctum", "Eltnen · Sanktum des Goldenen Zweigs", "X: 1,620 · Y: 2,290",
+                Drop(210140072, "Ansas' Divine Cuirass", "Ansas' Göttlicher Kürass", "Icon_Equip_AR_L_0021_T03_Torso", "Unique"),
+                Drop(210240072, "Ansas' Greaves", "Ansas' Beinschienen", "Icon_Equip_AR_L_0021_T03_Pants", "Unique"),
+                Drop(210340072, "Ansas' Halo", "Ansas' Heiligenschein", "Icon_Equip_AR_L_0021_T03_Helmet", "Unique"),
+                DropArcanaPve, DropSoulstone),
+            [2100876] = BossMeta(57, "eltnen", "Eltnen", "Eltnen", "Elyos",
+                "Eltnen · Sataloca's Harvest Field", "Eltnen · Satalocas Erntefeld", "X: 1,140 · Y: 2,180",
+                Drop(210140073, "Moshav's Warden Plate", "Moshavs Hüterplatte", "Icon_GM_0093_T04_Torso", "Unique"),
+                Drop(210240073, "Moshav's Greaves", "Moshavs Beinschienen", "Icon_GM_0093_T04_Pants", "Unique"),
+                Drop(210340073, "Moshav's Helm", "Moshavs Helm", "Icon_GM_0093_T04_Helmet", "Unique"),
+                DropManastone, DropSoulstone),
+            [2100877] = BossMeta(57, "eltnen", "Eltnen", "Eltnen", "Elyos",
+                "Eltnen · Kuriullu Sentinel Peak", "Eltnen · Kuriullu-Wächtergipfel", "X: 2,490 · Y: 2,050",
+                DropAbyssSword, DropBracelet, DropSoulstone, DropManastone, DropArcanaDef),
+
+            [2100988] = BossMeta(58, "heiron", "Heiron", "Heiron", "Elyos",
+                "Heiron · Arbolu's Scholar Spire", "Heiron · Arbolus Gelehrtenturm", "X: 1,420 · Y: 2,340",
+                Drop(210140058, "Aulla's Scholar Robe", "Aullas Gelehrtenrobe", "Icon_GM_0164_T03_Torso", "Unique"),
+                Drop(210240058, "Aulla's Leggings", "Aullas Beinlinge", "Icon_GM_0164_T03_Pants", "Unique"),
+                Drop(210140068, "Aulla's Mantle", "Aullas Mantel", "Icon_Equip_AR_L_0014_T03_Torso", "Unique"),
+                DropArcanaPve, DropSoulstone),
+            [2100989] = BossMeta(59, "heiron", "Heiron", "Heiron", "Elyos",
+                "Heiron · Lepharist Forest Clearing", "Heiron · Lepharisten-Waldlichtung", "X: 1,710 · Y: 2,480",
+                Drop(210140068, "Aullamu's Forest Armor", "Aullamus Waldrüstung", "Icon_Equip_AR_L_0014_T03_Torso", "Unique"),
+                Drop(210240058, "Aullamu's Greaves", "Aullamus Beinschienen", "Icon_GM_0164_T03_Pants", "Unique"),
+                DropBracelet, DropSoulstone, DropArcanaDef),
+            [2100991] = BossMeta(59, "heiron", "Heiron", "Heiron", "Elyos",
+                "Heiron · Jeiaparan Chaser Trail", "Heiron · Jeiaparan-Jägerpfad", "X: 2,080 · Y: 2,190",
+                Drop(210140067, "Taulo's Chaser Coat", "Taulos Jägermantel", "Icon_GM_0146_T03_Torso", "Unique"),
+                Drop(210240067, "Taulo's Trousers", "Taulos Hose", "Icon_GM_0146_T03_Pants", "Unique"),
+                Drop(210340067, "Taulo's Hood", "Taulos Kapuze", "Icon_GM_0146_T03_Helmet", "Unique"),
+                DropSoulstone, DropArcanaPve),
+            [2101016] = BossMeta(60, "heiron", "Heiron", "Heiron", "Elyos",
+                "Heiron · Secret Research Lab Ruins", "Heiron · Geheime Forschungslabor-Ruinen", "X: 2,340 · Y: 2,410",
+                Drop(210140082, "Setram's Research Plate", "Setrams Forscherplatte", "Icon_GM_DebGuard_01_Torso", "Heroic"),
+                Drop(210240082, "Setram's Legguards", "Setrams Beinschutz", "Icon_GM_DebGuard_01_Pants", "Heroic"),
+                Drop(210340082, "Setram's Helm", "Setrams Helm", "Icon_GM_DebGuard_01_Helmet", "Heroic"),
+                DropTheostone, DropSoulstone),
+            [2101074] = BossMeta(62, "heiron", "Heiron", "Heiron", "Elyos",
+                "Heiron · Storm Circle Citadel", "Heiron · Sturmkreis-Zitadelle", "X: 2,610 · Y: 2,520",
+                Drop(210130061, "Gartua's Eternal Plate", "Gartuas Ewige Platte", "Icon_GM_0007_T05_Torso", "Heroic"),
+                Drop(210230060, "Gartua's Eternal Greaves", "Gartuas Ewige Beinschienen", "Icon_GM_0007_T05_Pants", "Heroic"),
+                Drop(210330060, "Gartua's Eternal Helm", "Gartuas Ewiger Helm", "Icon_GM_0007_T05_Helmet", "Heroic"),
+                DropAbyssClaymore, DropTheostone),
+            [2101120] = BossMeta(61, "heiron", "Heiron", "Heiron", "Elyos",
+                "Heiron · Indratu Silent Canyon", "Heiron · Stiller Indratu-Canyon", "X: 2,450 · Y: 2,670",
+                Drop(210130060, "Dartan's Silent Hauberk", "Dartans Stiller Panzer", "Icon_GM_0041_T04_Torso", "Heroic"),
+                Drop(210230059, "Dartan's Silent Greaves", "Dartans Stille Beinschienen", "Icon_GM_0041_T04_Pants", "Heroic"),
+                Drop(210330059, "Dartan's Silent Mask", "Dartans Stille Maske", "Icon_GM_0041_T04_Helmet", "Heroic"),
+                DropSoulstone, DropDraconicSoul),
+            [2101122] = BossMeta(61, "heiron", "Heiron", "Heiron", "Elyos",
+                "Heiron · Kishar Soul Sanctuary", "Heiron · Kishar-Seelensanktum", "X: 1,920 · Y: 2,740",
+                Drop(210130073, "Kashapa's Soul Cuirass", "Kashapas Seelenkürass", "Icon_Equip_AR_L_0068_T05_Torso", "Heroic"),
+                Drop(210230072, "Kashapa's Soul Greaves", "Kashapas Seelenbeinschienen", "Icon_Equip_AR_L_0068_T05_Pants", "Heroic"),
+                Drop(210330072, "Kashapa's Soul Crown", "Kashapas Seelenkrone", "Icon_Equip_AR_L_0068_T05_Helmet", "Heroic"),
+                DropArcanaPve, DropTheostone),
+            [2101131] = BossMeta(62, "heiron", "Heiron", "Heiron", "Elyos",
+                "Heiron · Bakarma Command Bastion", "Heiron · Bakarma-Kommandobastion", "X: 2,790 · Y: 2,810",
+                Drop(210130074, "Lagta's Commander Plate", "Lagtas Kommandantenplatte", "Icon_GM_0062_T06_Torso", "Heroic"),
+                Drop(210230073, "Lagta's Commander Greaves", "Lagtas Beinschienen", "Icon_GM_0062_T06_Pants", "Heroic"),
+                Drop(210330073, "Lagta's Commander Helm", "Lagtas Kommandantenhelm", "Icon_GM_0062_T06_Helmet", "Heroic"),
+                DropAbyssClaymore, DropCrystal),
+
+            // ==================== ASMODIAN FIELD BOSSES (24: Altgard / Morheim) ====================
+            [2400017] = BossMeta(46, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Basfelt Frozen Crater", "Altgard · Gefrorener Basfelt-Krater", "X: 1,180 · Y: 1,320",
+                Drop(210150051, "Danar's Molten Plate", "Danars Geschmolzene Platte", "Icon_GM_0101_T01_Torso", "Unique"),
+                Drop(210250051, "Danar's Greaves", "Danars Beinschienen", "Icon_GM_0101_T01_Pants", "Unique"),
+                Drop(210350051, "Danar's Helm", "Danars Helm", "Icon_GM_0101_T01_Helmet", "Unique"),
+                DropManastone, DropArcanaPve),
+            [2400074] = BossMeta(47, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Mosbear Obsidian Ridge", "Altgard · Mosbär-Obsidiangrat", "X: 1,410 · Y: 1,190",
+                Drop(210150067, "Aed's Obsidian Hauberk", "Aeds Obsidianpanzer", "Icon_GM_0110_T01_Torso", "Unique"),
+                Drop(210250067, "Aed's Legguards", "Aeds Beinschutz", "Icon_GM_0110_T01_Pants", "Unique"),
+                Drop(210350067, "Aed's Warhelm", "Aeds Kriegshelm", "Icon_GM_0110_T01_Helmet", "Unique"),
+                DropManastone, DropArcanaDef),
+            [2400140] = BossMeta(48, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Impetusium Shrine", "Altgard · Impetusium-Schrein", "X: 1,690 · Y: 1,460",
+                Drop(210150068, "Rajit's Faithful Tunic", "Rajits Treue-Tunika", "Icon_GM_0105_T03_Torso", "Unique"),
+                Drop(210250068, "Rajit's Breeches", "Rajits Beinlinge", "Icon_GM_0105_T03_Pants", "Unique"),
+                Drop(210350068, "Rajit's Hood", "Rajits Kapuze", "Icon_GM_0105_T03_Helmet", "Unique"),
+                DropManastone, DropArcanaPve),
+            [2400141] = BossMeta(49, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Black Claw Outpost", "Altgard · Schwarzklauen-Außenposten", "X: 1,860 · Y: 1,610",
+                Drop(210150069, "Vargor's Berserker Mail", "Vargors Berserkerrüstung", "Icon_GM_0156_T02_Torso", "Unique"),
+                Drop(210250069, "Vargor's Greaves", "Vargors Beinschienen", "Icon_GM_0156_T02_Pants", "Unique"),
+                Drop(210350069, "Vargor's Horned Helm", "Vargors Hörnerhelm", "Icon_GM_0156_T02_Helmet", "Unique"),
+                DropManastone, DropSoulstone),
+            [2400212] = BossMeta(50, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Zemurru's Hunting Ground", "Altgard · Zemurrus Jagdgrund", "X: 1,290 · Y: 1,750",
+                Drop(210140060, "Garsan's Predator Coat", "Garsans Raubtiermantel", "Icon_GM_0106_T04_Torso", "Unique"),
+                Drop(210240060, "Garsan's Leggings", "Garsans Hose", "Icon_GM_0106_T04_Pants", "Unique"),
+                Drop(210340060, "Garsan's Visage", "Garsans Visier", "Icon_GM_0106_T04_Helmet", "Unique"),
+                DropManastone, DropArcanaPve),
+            [2400223] = BossMeta(51, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Mahisha's Blood Hollow", "Altgard · Mahishas Blutsenke", "X: 1,540 · Y: 1,880",
+                Drop(210150070, "Lannar's Bloodplate", "Lannars Blutplatte", "Icon_GM_0065_T03_Torso", "Unique"),
+                Drop(210250070, "Lannar's Greaves", "Lannars Beinschienen", "Icon_GM_0065_T03_Pants", "Unique"),
+                Drop(210350070, "Lannar's Helm", "Lannars Helm", "Icon_GM_0065_T03_Helmet", "Unique"),
+                DropManastone, DropArcanaDef),
+            [2400274] = BossMeta(52, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · MuMu Mirage Bluff", "Altgard · MuMu-Trugbildklippe", "X: 1,070 · Y: 1,920",
+                Drop(210140061, "Trid's Deceiver Jerkin", "Trids Täuschungs-Wams", "Icon_GM_0095_T02_Torso", "Unique"),
+                Drop(210240061, "Trid's Leggings", "Trids Beinlinge", "Icon_GM_0095_T02_Pants", "Unique"),
+                Drop(210340061, "Trid's Cowl", "Trids Kapuze", "Icon_GM_0095_T02_Helmet", "Unique"),
+                DropManastone, DropSoulstone),
+            [2400335] = BossMeta(53, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Ice Lake Shore", "Altgard · Eisseeküste", "X: 1,980 · Y: 1,780",
+                Drop(210140062, "Kelpina's Tide Robe", "Kelpinas Gezeitenrobe", "Icon_GM_0097_T03_Torso", "Unique"),
+                Drop(210240062, "Kelpina's Trousers", "Kelpinas Hose", "Icon_GM_0097_T03_Pants", "Unique"),
+                Drop(210340062, "Kelpina's Circlet", "Kelpinas Reif", "Icon_GM_0097_T03_Helmet", "Unique"),
+                DropArcanaPve, DropSoulstone),
+            [2400353] = BossMeta(53, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Watchtower Command Post", "Altgard · Wachturm-Kommandoposten", "X: 2,140 · Y: 1,590",
+                Drop(210140063, "Nutah's Overseer Plate", "Nutahs Aufseherplatte", "Icon_GM_0036_T04_Torso", "Unique"),
+                Drop(210240063, "Nutah's Greaves", "Nutahs Beinschienen", "Icon_GM_0036_T04_Pants", "Unique"),
+                Drop(210340063, "Nutah's Helm", "Nutahs Helm", "Icon_GM_0036_T04_Helmet", "Unique"),
+                DropManastone, DropSoulstone),
+            [2400358] = BossMeta(54, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Spire of Shadows", "Altgard · Schatten-Turmspitze", "X: 2,260 · Y: 1,830",
+                Drop(210140074, "Resana's Advisor Mantle", "Resanas Beratermantel", "Icon_Equip_AR_L_0017_T02_Torso", "Unique"),
+                Drop(210240074, "Resana's Legwraps", "Resanas Beinwickel", "Icon_Equip_AR_L_0017_T02_Pants", "Unique"),
+                Drop(210340074, "Resana's Crown", "Resanas Krone", "Icon_Equip_AR_L_0017_T02_Helmet", "Unique"),
+                DropArcanaDef, DropSoulstone),
+            [2400419] = BossMeta(54, "altgard", "Altgard", "Altgard", "Asmodian",
+                "Altgard · Shadow Ops Encampment", "Altgard · Geheimoperationslager", "X: 1,790 · Y: 2,110",
+                Drop(210140075, "Linx's Spec-Ops Vest", "Linx' Einsatzweste", "Icon_GM_DebGuard_02_Torso", "Unique"),
+                Drop(210240075, "Linx's Legguards", "Linx' Beinschutz", "Icon_GM_DebGuard_02_Pants", "Unique"),
+                Drop(210340075, "Linx's Mask", "Linx' Maske", "Icon_GM_DebGuard_02_Helmet", "Unique"),
+                DropBracelet, DropSoulstone),
+
+            [2400424] = BossMeta(55, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Desert Garrison Ruins", "Morheim · Wüstengarnisons-Ruinen", "X: 1,340 · Y: 2,190",
+                Drop(210140076, "Newbold's Desecrator Plate", "Newbolds Schänderplatte", "Icon_Equip_AR_L_0013_T03_Torso", "Heroic"),
+                Drop(210240076, "Newbold's Greaves", "Newbolds Beinschienen", "Icon_Equip_AR_L_0013_T03_Pants", "Heroic"),
+                Drop(210340076, "Newbold's Helm", "Newbolds Helm", "Icon_Equip_AR_L_0013_T03_Helmet", "Heroic"),
+                DropSoulstone, DropArcanaPve),
+            [2400425] = BossMeta(56, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Salt Desert Archon Spire", "Morheim · Salzwüsten-Archonspitze", "X: 1,620 · Y: 2,310",
+                Drop(210140077, "Axios' Specter Cuirass", "Axios' Gespensterkürass", "Icon_GM_0109_T04_Torso", "Heroic"),
+                Drop(210240077, "Axios' Greaves", "Axios' Beinschienen", "Icon_GM_0109_T04_Pants", "Heroic"),
+                Drop(210340077, "Axios' Crown", "Axios' Krone", "Icon_GM_0109_T04_Helmet", "Heroic"),
+                DropTheostone, DropArcanaDef),
+            [2400474] = BossMeta(56, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Alsig Village Ravine", "Morheim · Alsig-Dorfschlucht", "X: 1,910 · Y: 2,060",
+                Drop(210140078, "Hardirun's Coat", "Hardiruns Mantel", "Icon_GM_0056_T03_Torso", "Unique"),
+                Drop(210240078, "Hardirun's Breeches", "Hardiruns Hose", "Icon_GM_0056_T03_Pants", "Unique"),
+                Drop(210340078, "Hardirun's Cap", "Hardiruns Kappe", "Icon_GM_0056_T03_Helmet", "Unique"),
+                DropManastone, DropSoulstone),
+            [2400504] = BossMeta(57, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Halabam Execution Grounds", "Morheim · Halabam-Richtplatz", "X: 2,140 · Y: 2,240",
+                Drop(210140079, "Barthien's Executioner Mail", "Barthiens Henkerrüstung", "Icon_Equip_AR_L_0002_T04_Torso", "Heroic"),
+                Drop(210240079, "Barthien's Greaves", "Barthiens Beinschienen", "Icon_Equip_AR_L_0002_T04_Pants", "Heroic"),
+                Drop(210340079, "Barthien's Hood", "Barthiens Kapuze", "Icon_Equip_AR_L_0002_T04_Helmet", "Heroic"),
+                DropAbyssSword, DropSoulstone),
+            [2400593] = BossMeta(58, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Mist Mane Drakan Ridge", "Morheim · Nebelmähnen-Drakangrat", "X: 2,360 · Y: 2,120",
+                Drop(210140080, "Guruta's Drakan Plate", "Gurutas Drakanplatte", "Icon_Equip_AR_L_0015_T03_Torso", "Heroic"),
+                Drop(210240080, "Guruta's Legplates", "Gurutas Beinplatten", "Icon_Equip_AR_L_0015_T03_Pants", "Heroic"),
+                Drop(210340080, "Guruta's Helm", "Gurutas Helm", "Icon_Equip_AR_L_0015_T03_Helmet", "Heroic"),
+                DropDraconicSoul, DropSoulstone),
+            [2400607] = BossMeta(59, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Frost Eyrie Summit", "Morheim · Frosthorst-Gipfel", "X: 1,780 · Y: 2,540",
+                Drop(210140086, "Shujakan's Veteran Plate", "Shujakans Veteranenplatte", "Icon_GM_0031_T05_Torso", "Heroic"),
+                Drop(210240086, "Shujakan's Greaves", "Shujakans Beinschienen", "Icon_GM_0031_T05_Pants", "Heroic"),
+                Drop(210340086, "Shujakan's Helm", "Shujakans Helm", "Icon_GM_0031_T05_Helmet", "Heroic"),
+                DropBracelet, DropSoulstone),
+            [2400608] = BossMeta(59, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Musphel Volcanic Altar", "Morheim · Musphel-Vulkanaltar", "X: 2,040 · Y: 2,610",
+                Drop(210140087, "Karuka's Visionary Robe", "Karukas Seherrobe", "Icon_GM_0035_T05_Torso", "Heroic"),
+                Drop(210240087, "Karuka's Leggings", "Karukas Beinlinge", "Icon_GM_0035_T05_Pants", "Heroic"),
+                Drop(210340087, "Karuka's Diadem", "Karukas Diadem", "Icon_GM_0035_T05_Helmet", "Heroic"),
+                DropArcanaPve, DropTheostone),
+            [2400659] = BossMeta(60, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Patema Shadow Cavern", "Morheim · Patema-Schattenhöhle", "X: 2,290 · Y: 2,480",
+                Drop(210140088, "Vishwada's Shadow Coat", "Vishwadas Schattenmantel", "Icon_Equip_AR_L_0006_T05_Torso", "Heroic"),
+                Drop(210240088, "Vishwada's Trousers", "Vishwadas Hose", "Icon_Equip_AR_L_0006_T05_Pants", "Heroic"),
+                Drop(210340088, "Vishwada's Mask", "Vishwadas Maske", "Icon_Equip_AR_L_0006_T05_Helmet", "Heroic"),
+                DropSoulstone, DropArcanaDef),
+            [2400709] = BossMeta(60, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Silver Mane Glacier", "Morheim · Silbermähnen-Gletscher", "X: 2,520 · Y: 2,360",
+                Drop(210140089, "Shylak's Razor Vest", "Shylaks Klingenweste", "Icon_GM_0113_T04_Torso", "Heroic"),
+                Drop(210240089, "Shylak's Greaves", "Shylaks Beinschienen", "Icon_GM_0113_T04_Pants", "Heroic"),
+                Drop(210340089, "Shylak's Helm", "Shylaks Helm", "Icon_GM_0113_T04_Helmet", "Heroic"),
+                DropAbyssSword, DropSoulstone),
+            [2400800] = BossMeta(62, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Frozen Abyssal Spire", "Morheim · Gefrorene Abgrundspitze", "X: 2,680 · Y: 2,620",
+                Drop(210130101, "Gartua's Immortal Plate", "Gartuas Unsterbliche Platte", "Icon_GM_0007_T05_Torso", "Heroic"),
+                Drop(210230100, "Gartua's Immortal Greaves", "Gartuas Beinschienen", "Icon_GM_0007_T05_Pants", "Heroic"),
+                Drop(210330060, "Gartua's Immortal Helm", "Gartuas Helm", "Icon_GM_0007_T05_Helmet", "Heroic"),
+                DropAbyssClaymore, DropTheostone),
+            [2400853] = BossMeta(62, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Ice Fortress Citadel", "Morheim · Eisfestungs-Zitadelle", "X: 2,810 · Y: 2,740",
+                Drop(210130105, "Lagta's Commander Plate", "Lagtas Kommandantenplatte", "Icon_GM_0062_T06_Torso", "Heroic"),
+                Drop(210230104, "Lagta's Commander Greaves", "Lagtas Beinschienen", "Icon_GM_0062_T06_Pants", "Heroic"),
+                Drop(210330073, "Lagta's Commander Helm", "Lagtas Kommandantenhelm", "Icon_GM_0062_T06_Helmet", "Heroic"),
+                DropAbyssClaymore, DropCrystal),
+            [2400854] = BossMeta(61, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Soul Rift Sanctuary", "Morheim · Seelenriss-Sanktum", "X: 2,410 · Y: 2,790",
+                Drop(210130104, "Kashapa's Soul Cuirass", "Kashapas Seelenkürass", "Icon_Equip_AR_L_0068_T05_Torso", "Heroic"),
+                Drop(210230103, "Kashapa's Soul Greaves", "Kashapas Seelenbeinschienen", "Icon_Equip_AR_L_0068_T05_Pants", "Heroic"),
+                Drop(210330072, "Kashapa's Soul Crown", "Kashapas Seelenkrone", "Icon_Equip_AR_L_0068_T05_Helmet", "Heroic"),
+                DropArcanaPve, DropTheostone),
+            [2400855] = BossMeta(61, "morheim", "Morheim", "Morheim", "Asmodian",
+                "Morheim · Silent Glacier Gorge", "Morheim · Stille Gletscherschlucht", "X: 2,190 · Y: 2,850",
+                Drop(210130100, "Dartan's Silent Hauberk", "Dartans Stiller Panzer", "Icon_GM_0041_T04_Torso", "Heroic"),
+                Drop(210230099, "Dartan's Silent Greaves", "Dartans Stille Beinschienen", "Icon_GM_0041_T04_Pants", "Heroic"),
+                Drop(210330059, "Dartan's Silent Mask", "Dartans Stille Maske", "Icon_GM_0041_T04_Helmet", "Heroic"),
+                DropSoulstone, DropDraconicSoul)
+        };
 
         private sealed record EndgameTaskTemplate(
             string Id,
@@ -210,11 +654,82 @@ namespace Aion2Companion.Server.Services
 
         private static readonly (string Id, string LabelEn, string LabelDe)[] CanonicalCategories =
         {
+            ("Entries", "Entries", "Eintritte"),
+            ("Keys", "Keys", "Schlüssel"),
+            ("Abyss Corridors", "Abyss Corridors", "Abyss-Korridore"),
             ("Dungeons & Raids", "Dungeons & Raids", "Dungeons & Raids"),
             ("Abyss & PvP", "Abyss & PvP", "Abyss & PvP"),
             ("Events & Bosses", "Events & Bosses", "Events & Bosse"),
             ("Daeva Pass", "Daeva Pass", "Daeva Pass"),
             ("Crafting & Economy", "Crafting & Economy", "Handwerk & Wirtschaft")
+        };
+
+        private sealed record MatrixChecklistDefinition(
+            string Id,
+            string TaskId,
+            string Group,
+            string Cadence,
+            int MaxCount,
+            string TitleEn,
+            string TitleDe,
+            string RegenEn,
+            string RegenDe,
+            string IconName,
+            string RewardEn,
+            string RewardDe);
+
+        private static readonly MatrixChecklistDefinition[] MatrixDefinitions =
+        {
+            // Entries
+            new("ent-nightmare", "tsk-daily-nightmare", "Entries", "daily", 14,
+                "Nightmare Attempt Count", "Albtraum-Versuche",
+                "+2 daily", "+2 täglich",
+                "Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a",
+                "Phantasmal Fragments · Soul Codex", "Phantomfragmente · Seelenkodex"),
+            new("ent-unknown-fissure", "tsk-weekly-unknown-fissure", "Entries", "weekly", 14,
+                "Unknown Fissure Entry Count", "Unbekannter Riss (Eintritte)",
+                "+14 weekly", "+14 wöchentlich",
+                "Icon_Item_Craft_Conversion_Crystal_L_lv5_01",
+                "Soul Codex · Manastones · Heroic Gear", "Seelenkodex · Manasteine · Heroic-Gear"),
+            new("ent-ascension-trial", "tsk-weekly-ascension", "Entries", "weekly", 3,
+                "Ascension Trial Entry Count", "Aufstiegsprüfung (Eintritte)",
+                "+3 weekly", "+3 wöchentlich",
+                "Icon_Acc_Bracelet_R_027",
+                "Enhance Stones · Amplify Fragments", "Verstärkungssteine · Amplify-Fragmente"),
+
+            // Keys
+            new("key-shugo-festival", "tsk-daily-shugo", "Keys", "daily", 21,
+                "Shugo Festival Reward Key", "Shugo-Festival Belohnungsschlüssel",
+                "+2 daily", "+2 täglich",
+                "Icon_Item_Currency_Get_Title_Event_A_r_001",
+                "Centuryroot Tokens · Daevanion Crystals", "Ginsengmarken · Daevanion-Kristalle"),
+            new("key-dim-invasion", "tsk-daily-dim-key", "Keys", "daily", 7,
+                "Dimensional Invasion Reward Key", "Dimensions-Invasion Belohnungsschlüssel",
+                "+1 daily", "+1 täglich",
+                "Icon_Item_Usable_Enchant_SoulStone_A_c_002",
+                "Abyss Points · Empyrean Traces", "Abyss-Punkte · Empyrean Traces"),
+
+            // Abyss Corridors
+            new("cor-reshanta-root", "tsk-weekly-corridor-root", "Abyss Corridors", "weekly", 1,
+                "Reshanta's Root", "Reshantas Wurzel",
+                "Weekly reset", "Wöchentlicher Reset",
+                "Icon_Equip_WP_L_GS_0086_T06",
+                "Abyss Points · Artifact Buff · Loot Chest", "Abyss-Punkte · Artefakt-Buff · Beutetruhe"),
+            new("cor-sulfur-tree", "tsk-weekly-corridor-sulfur", "Abyss Corridors", "weekly", 1,
+                "Sulfur Tree Island", "Schwefelbauminsel",
+                "Weekly reset", "Wöchentlicher Reset",
+                "Icon_GM_0045_T05_Torso",
+                "Abyss Points · Sulfur Chest · Amplify Stones", "Abyss-Punkte · Schwefeltruhe · Amplify Stones"),
+            new("cor-siels-wings", "tsk-weekly-corridor-siel", "Abyss Corridors", "weekly", 1,
+                "Archipelago of Siel's Wings", "Archipel von Siels Flügeln",
+                "Weekly reset", "Wöchentlicher Reset",
+                "Icon_G_Item_Craft_Wing_A_u_004",
+                "Abyss Points · Wing Fragments · Manastones", "Abyss-Punkte · Flügelfragmente · Manasteine"),
+            new("cor-corroded-heart", "tsk-weekly-corridor-heart", "Abyss Corridors", "weekly", 1,
+                "Corroded Heart", "Korrumpiertes Herz",
+                "Weekly reset", "Wöchentlicher Reset",
+                "Icon_Item_Usable_Enchant_MagicStone_A_c_002",
+                "Abyss Points · Corroded Relics · Soulstones", "Abyss-Punkte · Korrumpierte Relikte · Seelensteine")
         };
 
         private static readonly EndgameTaskTemplate[] DefaultEndgameTemplates =
@@ -256,14 +771,80 @@ namespace Aion2Companion.Server.Services
             new(
                 Id: "tsk-daily-nightmare",
                 Cadence: "daily",
-                CategoryId: "Dungeons & Raids",
-                MaxCount: 2,
-                TitleEn: "Nightmare Solo Bosses (2/day)",
-                TitleDe: "Nightmare Solo-Bosse (2/Tag)",
-                NotesEn: "Complete 2 daily Nightmare solo boss attempts (bankable up to 14) for Phantasmal Fragments, Soul Codex & Daevanion mats.",
-                NotesDe: "2 tägliche Solo-Nightmare-Bosse (bis 14 ansparbar) für Phantasmal-Fragmente, Soul Codex & Daevanion-Material abschließen.",
+                CategoryId: "Entries",
+                MaxCount: 14,
+                TitleEn: "Nightmare Attempt Count (+2 daily / 14)",
+                TitleDe: "Albtraum-Versuche (+2 täglich / 14)",
+                NotesEn: "Regenerates +2 Nightmare solo boss attempts daily (bankable up to 14) for Phantasmal Fragments, Soul Codex & Daevanion mats.",
+                NotesDe: "Regeneriert +2 Solo-Albtraum-Versuche täglich (bis 14 ansparbar) für Phantomfragmente, Seelenkodex & Daevanion-Material.",
                 RewardEn: "Phantasmal Fragments · Soul Codex · Daevanion",
-                RewardDe: "Phantasmal-Fragmente · Soul Codex · Daevanion"),
+                RewardDe: "Phantomfragmente · Seelenkodex · Daevanion"),
+            new(
+                Id: "tsk-weekly-unknown-fissure",
+                Cadence: "weekly",
+                CategoryId: "Entries",
+                MaxCount: 14,
+                TitleEn: "Unknown Fissure Entry Count (+14 weekly / 14)",
+                TitleDe: "Unbekannter Riss Eintritte (+14 wöchentlich / 14)",
+                NotesEn: "14 weekly Unknown Fissure entries — clear dimensional rift pockets for Soul Codex, Manastones & Heroic gear.",
+                NotesDe: "14 wöchentliche Eintritte in den Unbekannten Riss — Dimensionsspalten für Seelenkodex, Manasteine & Heroic-Gear abschließen.",
+                RewardEn: "Soul Codex · Manastones · Heroic Gear",
+                RewardDe: "Seelenkodex · Manasteine · Heroic-Gear"),
+            new(
+                Id: "tsk-daily-dim-key",
+                Cadence: "daily",
+                CategoryId: "Keys",
+                MaxCount: 7,
+                TitleEn: "Dimensional Invasion Reward Key (+1 daily / 7)",
+                TitleDe: "Dimensions-Invasion Belohnungsschlüssel (+1 täglich / 7)",
+                NotesEn: "+1 daily Dimensional Invasion Reward Key (cap 7) — open Dimensional Core reward chests for AP & Empyrean Traces.",
+                NotesDe: "+1 täglicher Belohnungsschlüssel für Dimensions-Invasionen (Cap 7) — Truhen für Abyss-Punkte & Empyrean Traces öffnen.",
+                RewardEn: "Abyss Points · Empyrean Traces · Soulstones",
+                RewardDe: "Abyss-Punkte · Empyrean Traces · Seelensteine"),
+            new(
+                Id: "tsk-weekly-corridor-root",
+                Cadence: "weekly",
+                CategoryId: "Abyss Corridors",
+                MaxCount: 1,
+                TitleEn: "Abyss Corridor: Reshanta's Root",
+                TitleDe: "Abyss-Korridor: Reshantas Wurzel",
+                NotesEn: "Clear weekly Abyss Corridor at Reshanta's Root for AP, Artifact buffs & Abyssal loot chests.",
+                NotesDe: "Wöchentlichen Abyss-Korridor an Reshantas Wurzel für AP, Artefakt-Buffs & Beutetruhen abschließen.",
+                RewardEn: "Abyss Points · Artifact Buff · Loot Chest",
+                RewardDe: "Abyss-Punkte · Artefakt-Buff · Beutetruhe"),
+            new(
+                Id: "tsk-weekly-corridor-sulfur",
+                Cadence: "weekly",
+                CategoryId: "Abyss Corridors",
+                MaxCount: 1,
+                TitleEn: "Abyss Corridor: Sulfur Tree Island",
+                TitleDe: "Abyss-Korridor: Schwefelbauminsel",
+                NotesEn: "Clear weekly Abyss Corridor at Sulfur Tree Island for AP, Sulfur chests & Amplify Stones.",
+                NotesDe: "Wöchentlichen Abyss-Korridor auf der Schwefelbauminsel für AP, Schwefeltruhen & Amplify Stones abschließen.",
+                RewardEn: "Abyss Points · Sulfur Chest · Amplify Stones",
+                RewardDe: "Abyss-Punkte · Schwefeltruhe · Amplify Stones"),
+            new(
+                Id: "tsk-weekly-corridor-siel",
+                Cadence: "weekly",
+                CategoryId: "Abyss Corridors",
+                MaxCount: 1,
+                TitleEn: "Abyss Corridor: Archipelago of Siel's Wings",
+                TitleDe: "Abyss-Korridor: Archipel von Siels Flügeln",
+                NotesEn: "Clear weekly Abyss Corridor at Archipelago of Siel's Wings for AP, Wing Fragments & Manastones.",
+                NotesDe: "Wöchentlichen Abyss-Korridor im Archipel von Siels Flügeln für AP, Flügelfragmente & Manasteine abschließen.",
+                RewardEn: "Abyss Points · Wing Fragments · Manastones",
+                RewardDe: "Abyss-Punkte · Flügelfragmente · Manasteine"),
+            new(
+                Id: "tsk-weekly-corridor-heart",
+                Cadence: "weekly",
+                CategoryId: "Abyss Corridors",
+                MaxCount: 1,
+                TitleEn: "Abyss Corridor: Corroded Heart",
+                TitleDe: "Abyss-Korridor: Korrumpiertes Herz",
+                NotesEn: "Clear weekly Abyss Corridor at Corroded Heart for AP, Corroded Relics & Abyssal Soulstones.",
+                NotesDe: "Wöchentlichen Abyss-Korridor im Korrumpierten Herz für AP, Korrumpierte Relikte & Abgrund-Seelensteine abschließen.",
+                RewardEn: "Abyss Points · Corroded Relics · Soulstones",
+                RewardDe: "Abyss-Punkte · Korrumpierte Relikte · Seelensteine"),
             new(
                 Id: "tsk-daily-duty",
                 Cadence: "daily",
@@ -278,14 +859,14 @@ namespace Aion2Companion.Server.Services
             new(
                 Id: "tsk-daily-shugo",
                 Cadence: "daily",
-                CategoryId: "Events & Bosses",
-                MaxCount: 3,
-                TitleEn: "Shugo Festival Reward Keys (3/day)",
-                TitleDe: "Shugo-Festival Schlüssel (3/Tag)",
-                NotesEn: "Hourly Shugo Festival (:00) — spend 3 daily Reward Keys (cap 12 / 21 Membership) for Centuryroot Tokens & Daevanion Crystals.",
-                NotesDe: "Stündliches Shugo-Festival (:00) — 3 tägliche Belohnungsschlüssel (Cap 12 / 21 Abo) für Tokens & Daevanion-Kristalle nutzen.",
+                CategoryId: "Keys",
+                MaxCount: 21,
+                TitleEn: "Shugo Festival Reward Key (+2 daily / 21)",
+                TitleDe: "Shugo-Festival Belohnungsschlüssel (+2 täglich / 21)",
+                NotesEn: "Hourly Shugo Festival (:00) — +2 daily Reward Keys (cap 12 Free / 21 Membership) for Centuryroot Tokens & Daevanion Crystals.",
+                NotesDe: "Stündliches Shugo-Festival (:00) — +2 tägliche Belohnungsschlüssel (Cap 12 / 21 Abo) für Ginsengmarken & Daevanion-Kristalle.",
                 RewardEn: "Centuryroot Tokens · Daevanion Crystals · Kinah",
-                RewardDe: "Shugo-Tokens · Daevanion-Kristalle · Kinah"),
+                RewardDe: "Ginsengmarken · Daevanion-Kristalle · Kinah"),
             new(
                 Id: "tsk-daily-supply",
                 Cadence: "daily",
@@ -335,12 +916,12 @@ namespace Aion2Companion.Server.Services
             new(
                 Id: "tsk-weekly-ascension",
                 Cadence: "weekly",
-                CategoryId: "Dungeons & Raids",
+                CategoryId: "Entries",
                 MaxCount: 3,
-                TitleEn: "Ascension Trials (3/week)",
-                TitleDe: "Ascension Trials (3/Woche)",
+                TitleEn: "Ascension Trial Entry Count (+3 weekly / 3)",
+                TitleDe: "Aufstiegsprüfung Eintritte (+3 wöchentlich / 3)",
                 NotesEn: "Clear 3 weekly solo Ascension Trial entries (Nightmare Altar / Sanctum of Loathing) for Enhance & Amplify Stone Fragments.",
-                NotesDe: "3 wöchentliche Solo-Ascension-Trials (Nightmare Altar / Sanctum of Loathing) für Verstärkungs- & Amplify-Fragmente abschließen.",
+                NotesDe: "3 wöchentliche Solo-Aufstiegsprüfungen (Nightmare Altar / Sanctum of Loathing) für Verstärkungs- & Amplify-Fragmente abschließen.",
                 RewardEn: "Enhance Stones · Amplify Fragments · Titles",
                 RewardDe: "Verstärkungssteine · Amplify-Fragmente · Titel"),
             new(
@@ -415,6 +996,7 @@ namespace Aion2Companion.Server.Services
             DefaultEndgameTemplates.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
 
         private readonly ConfigStore _store;
+        private readonly Aion2CatalogService? _catalog;
         private readonly object _activeServerLock = new();
         private readonly object _autoDedupeLock = new();
         private readonly Dictionary<string, long> _recentAutoEventsMs = new(StringComparer.OrdinalIgnoreCase);
@@ -427,10 +1009,11 @@ namespace Aion2Companion.Server.Services
         public event Action<TimerEventItem>? BossKillSynced;
         public event Action<ChecklistResponseDto>? ChecklistsChanged;
 
-        public TimerChecklistService(ConfigStore store, LiveBossTimerService? liveTimerSync = null)
+        public TimerChecklistService(ConfigStore store, LiveBossTimerService? liveTimerSync = null, Aion2CatalogService? catalog = null)
         {
             _store = store;
             LiveTimerSync = liveTimerSync;
+            _catalog = catalog;
         }
 
         public void SetActiveServerContext(string? region, int serverId, string? serverName)
@@ -571,7 +1154,7 @@ namespace Aion2Companion.Server.Services
 
         // ==================== TIMERS ====================
 
-        public async Task<List<TimerEventItem>> GetTimersForServerAsync(
+        public async Task<List<EnrichedTimerEventItem>> GetTimersForServerAsync(
             string? lang,
             string? region,
             int serverId,
@@ -600,7 +1183,7 @@ namespace Aion2Companion.Server.Services
             return BuildLocalizedTimers(lang, effRegion, effServerId, effServerName, liveSnapshot, regionalEvents, nowUtc);
         }
 
-        public List<TimerEventItem> GetTimers(string? lang = null)
+        public List<EnrichedTimerEventItem> GetTimers(string? lang = null)
         {
             var (effRegion, effServerId, effServerName) = ResolveEffectiveServerContext(null, 0, null);
             var nowUtc = DateTime.UtcNow;
@@ -612,7 +1195,150 @@ namespace Aion2Companion.Server.Services
             return BuildLocalizedTimers(lang, effRegion, effServerId, effServerName, liveSnapshot, regionalEvents, nowUtc);
         }
 
-        private List<TimerEventItem> BuildLocalizedTimers(
+        private static string FormatCdnIconUrl(string? iconName)
+        {
+            if (string.IsNullOrWhiteSpace(iconName)) return "";
+            var trimmed = iconName.Trim().TrimStart('/');
+            if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                return trimmed;
+            if (!trimmed.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                trimmed += ".png";
+            return Aion2CatalogService.CdnResourcesBase + trimmed;
+        }
+
+        private void ApplyEnrichedBossAndEventMetadata(
+            EnrichedTimerEventItem copy,
+            bool isDe,
+            DateTime? liveObservedUtc)
+        {
+            copy.OpenDurationMinutes = Math.Max(1, copy.DurationMinutes);
+            if (liveObservedUtc.HasValue)
+                copy.LastObservedUtc = liveObservedUtc.Value.ToString("O");
+            else if (!string.IsNullOrWhiteSpace(copy.LastKilledUtc))
+                copy.LastObservedUtc = copy.LastKilledUtc;
+
+            if (copy.MobCode > 0 && BossMetadataByMobCode.TryGetValue(copy.MobCode, out var meta))
+            {
+                copy.Level = meta.Level;
+                copy.RegionKey = meta.RegionKey;
+                copy.Region = isDe ? meta.RegionDe : meta.RegionEn;
+                copy.Faction = meta.Faction;
+                copy.MapSpot = isDe ? meta.MapSpotDe : meta.MapSpotEn;
+                copy.Coords = meta.Coords;
+                copy.Zone = copy.MapSpot;
+
+                var langTag = isDe ? "de" : "en";
+                foreach (var drop in meta.Drops.Take(5))
+                {
+                    string nameEn = drop.NameEn;
+                    string nameDe = drop.NameDe;
+                    string iconUrl = FormatCdnIconUrl(drop.IconName);
+                    string grade = drop.Grade;
+
+                    if (_catalog is not null && drop.ItemId > 0 &&
+                        _catalog.TryResolveItem(drop.ItemId, out var catName, out var catRarity, out var catIcon, langTag))
+                    {
+                        if (!string.IsNullOrWhiteSpace(catName) && !catName.StartsWith("Item #", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (isDe) nameDe = catName; else nameEn = catName;
+                        }
+                        if (!string.IsNullOrWhiteSpace(catIcon))
+                            iconUrl = catIcon;
+                        if (!string.IsNullOrWhiteSpace(catRarity))
+                            grade = catRarity;
+                    }
+
+                    var localizedName = isDe ? nameDe : nameEn;
+                    copy.DropIcons.Add(iconUrl);
+                    copy.DropNames.Add(localizedName);
+                    copy.Drops.Add(new TimerDropItemDto
+                    {
+                        ItemId = drop.ItemId,
+                        Name = localizedName,
+                        NameEn = nameEn,
+                        NameDe = nameDe,
+                        IconUrl = iconUrl,
+                        Grade = grade
+                    });
+                }
+                return;
+            }
+
+            // Safe fallback defaults for custom timers or scheduled Events
+            var hay = $"{copy.Zone} {copy.Name} {copy.Notes}".ToLowerInvariant();
+            if (copy.MobCode is >= 2400000 and < 2500000 || hay.Contains("altgard") || hay.Contains("morheim") || hay.Contains("asmodian"))
+            {
+                bool isMorheim = hay.Contains("morheim") || copy.IntervalHours >= 8;
+                copy.Level = copy.IntervalHours >= 11 ? 62 : (copy.IntervalHours >= 8 ? 60 : 54);
+                copy.RegionKey = isMorheim ? "morheim" : "altgard";
+                copy.Region = isMorheim ? "Morheim" : "Altgard";
+                copy.Faction = "Asmodian";
+                copy.MapSpot = string.IsNullOrWhiteSpace(copy.Zone) ? copy.Region : copy.Zone;
+                copy.Coords = "X: 1,850 · Y: 2,050";
+            }
+            else if (copy.MobCode is >= 2100000 and < 2200000 || hay.Contains("verteron") || hay.Contains("eltnen") || hay.Contains("heiron") || hay.Contains("elyos"))
+            {
+                bool isHeiron = hay.Contains("heiron") || copy.IntervalHours >= 8;
+                copy.Level = copy.IntervalHours >= 11 ? 62 : (copy.IntervalHours >= 8 ? 60 : 54);
+                copy.RegionKey = isHeiron ? "heiron" : "verteron";
+                copy.Region = isHeiron ? "Heiron" : "Verteron";
+                copy.Faction = "Elyos";
+                copy.MapSpot = string.IsNullOrWhiteSpace(copy.Zone) ? copy.Region : copy.Zone;
+                copy.Coords = "X: 1,720 · Y: 1,880";
+            }
+            else if (hay.Contains("middle reshanta") || hay.Contains("mittler") || string.Equals(copy.Id, "tmr-wb-mid-siege-bosses", StringComparison.OrdinalIgnoreCase))
+            {
+                copy.Level = string.Equals(copy.Category, "Events", StringComparison.OrdinalIgnoreCase) ? 0 : 63;
+                copy.RegionKey = "middle-reshanta";
+                copy.Region = isDe ? "Mittleres Reshanta" : "Middle Reshanta";
+                copy.Faction = "Shared";
+                copy.MapSpot = string.IsNullOrWhiteSpace(copy.Zone) ? copy.Region : copy.Zone;
+                copy.Coords = "X: 2,120 · Y: 1,940";
+            }
+            else if (hay.Contains("reshanta") || hay.Contains("abyss") || string.Equals(copy.Category, "WorldBoss", StringComparison.OrdinalIgnoreCase))
+            {
+                copy.Level = string.Equals(copy.Category, "Events", StringComparison.OrdinalIgnoreCase) ? 0 : 62;
+                copy.RegionKey = "lower-reshanta";
+                copy.Region = isDe ? "Unteres Reshanta" : "Lower Reshanta";
+                copy.Faction = "Shared";
+                copy.MapSpot = string.IsNullOrWhiteSpace(copy.Zone) ? copy.Region : copy.Zone;
+                copy.Coords = "X: 1,810 · Y: 2,290";
+            }
+            else
+            {
+                copy.Level = 0;
+                copy.RegionKey = "global";
+                copy.Region = "Global";
+                copy.Faction = "Shared";
+                copy.MapSpot = string.IsNullOrWhiteSpace(copy.Zone) ? "Global" : copy.Zone;
+            }
+
+            if (copy.Drops.Count == 0 &&
+                (string.Equals(copy.Category, "FieldBoss", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(copy.Category, "WorldBoss", StringComparison.OrdinalIgnoreCase)))
+            {
+                var fallbackDrops = new[] { DropAbyssClaymore, DropSoulstone, DropManastone, DropArcanaPve };
+                foreach (var d in fallbackDrops)
+                {
+                    var iconUrl = FormatCdnIconUrl(d.IconName);
+                    var nm = isDe ? d.NameDe : d.NameEn;
+                    copy.DropIcons.Add(iconUrl);
+                    copy.DropNames.Add(nm);
+                    copy.Drops.Add(new TimerDropItemDto
+                    {
+                        ItemId = d.ItemId,
+                        Name = nm,
+                        NameEn = d.NameEn,
+                        NameDe = d.NameDe,
+                        IconUrl = iconUrl,
+                        Grade = d.Grade
+                    });
+                }
+            }
+        }
+
+        private List<EnrichedTimerEventItem> BuildLocalizedTimers(
             string? lang,
             string effectiveRegion,
             int effectiveServerId,
@@ -623,7 +1349,7 @@ namespace Aion2Companion.Server.Services
         {
             var isDe = ResolveIsDe(lang);
             var raw = _store.GetTimers();
-            var result = new List<TimerEventItem>(raw.Count);
+            var result = new List<EnrichedTimerEventItem>(raw.Count + 1);
 
             const System.Globalization.DateTimeStyles utcParseStyles =
                 System.Globalization.DateTimeStyles.AssumeUniversal |
@@ -634,7 +1360,7 @@ namespace Aion2Companion.Server.Services
 
             foreach (var t in raw)
             {
-                var copy = new TimerEventItem
+                var copy = new EnrichedTimerEventItem
                 {
                     Id = t.Id,
                     Name = LocalizeTimerNameFallback(t.Name, isDe),
@@ -663,6 +1389,7 @@ namespace Aion2Companion.Server.Services
                     var nameIsBuiltIn = string.IsNullOrWhiteSpace(t.Name)
                         || string.Equals(t.Name, loc.NameEn, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(t.Name, loc.NameDe, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(t.Name, "Arena of Tactics (10v10)", StringComparison.OrdinalIgnoreCase)
                         || (!isDe && ContainsGermanTokens(t.Name));
                     if (nameIsBuiltIn)
                         copy.Name = isDe ? loc.NameDe : loc.NameEn;
@@ -695,6 +1422,7 @@ namespace Aion2Companion.Server.Services
                 // 1. Field/Abyss Boss with MobCode > 0 -> Live NotMeter targetAt (unless local Npcap LastKilledUtc is strictly newer!)
                 // 2. Otherwise local Npcap LastKilledUtc if within valid respawn window
                 // 3. Otherwise regional shugo.gg schedule (EU/NA/SA/AS/KR/TW)
+                DateTime? resolvedObservedUtc = null;
                 if (copy.MobCode > 0)
                 {
                     DateTime localKillUtc = default;
@@ -711,6 +1439,7 @@ namespace Aion2Companion.Server.Services
                         DateTime? liveObservedUtc = liveSnapshot.ObservedByBoss.TryGetValue(copy.MobCode, out var bossObs)
                             ? bossObs
                             : liveSnapshot.ObservedAtUtc;
+                        resolvedObservedUtc = liveObservedUtc;
 
                         bool localKillStrictlyNewer = hasLocalKill && localNextValid &&
                             (!liveObservedUtc.HasValue || localKillUtc > liveObservedUtc.Value);
@@ -719,6 +1448,7 @@ namespace Aion2Companion.Server.Services
                         {
                             copy.NextSpawnUtc = localNextUtc.ToString("O");
                             copy.SpawnSource = "npcap-kill";
+                            resolvedObservedUtc = localKillUtc;
                         }
                         else
                         {
@@ -730,6 +1460,7 @@ namespace Aion2Companion.Server.Services
                     {
                         copy.NextSpawnUtc = localNextUtc.ToString("O");
                         copy.SpawnSource = "npcap-kill";
+                        resolvedObservedUtc = localKillUtc;
                     }
                     else if (regionalEvents is not null && regionalEvents.TryGetValue(copy.Id, out var regBossNextUtc))
                     {
@@ -753,7 +1484,37 @@ namespace Aion2Companion.Server.Services
                     copy.SpawnSource = "schedule";
                 }
 
+                ApplyEnrichedBossAndEventMetadata(copy, isDe, resolvedObservedUtc);
                 result.Add(copy);
+            }
+
+            // Ensure Middle Reshanta Siege Bosses event exists for Event Alerts parity without mutating timers.json
+            if (!result.Any(x => string.Equals(x.Id, "tmr-wb-mid-siege-bosses", StringComparison.OrdinalIgnoreCase)))
+            {
+                var siegeRef = result.FirstOrDefault(x => string.Equals(x.Id, "tmr-siege", StringComparison.OrdinalIgnoreCase));
+                var midLoc = TimerLocalizationById["tmr-wb-mid-siege-bosses"];
+                var midSiege = new EnrichedTimerEventItem
+                {
+                    Id = "tmr-wb-mid-siege-bosses",
+                    Name = isDe ? midLoc.NameDe : midLoc.NameEn,
+                    Category = "Events",
+                    Zone = isDe ? midLoc.ZoneDe : midLoc.ZoneEn,
+                    ScheduleType = "weekly_utc",
+                    AnchorHourUtc = siegeRef?.AnchorHourUtc ?? 21,
+                    MinuteOfHour = siegeRef?.MinuteOfHour ?? 30,
+                    DaysOfWeek = siegeRef?.DaysOfWeek is { Count: > 0 } ? new List<int>(siegeRef.DaysOfWeek) : new List<int> { 4, 6 },
+                    DurationMinutes = 45,
+                    AlertEnabled = false,
+                    Favorite = false,
+                    Color = "#f43f5e",
+                    Notes = isDe ? midLoc.NotesDe : midLoc.NotesEn,
+                    NextSpawnUtc = siegeRef?.NextSpawnUtc,
+                    SpawnSource = "schedule",
+                    ServerId = effectiveServerId,
+                    ServerName = effectiveServerName
+                };
+                ApplyEnrichedBossAndEventMetadata(midSiege, isDe, null);
+                result.Add(midSiege);
             }
 
             return result;
@@ -901,6 +1662,24 @@ namespace Aion2Companion.Server.Services
                     updated.IntervalHours = Math.Clamp(updated.IntervalHours, 1, 48);
                     if (updated.DurationMinutes < 1) updated.DurationMinutes = 10;
                     list[idx] = updated;
+                    saved = updated;
+                }
+                else if (string.Equals(id, "tmr-wb-mid-siege-bosses", StringComparison.OrdinalIgnoreCase))
+                {
+                    updated.Id = "tmr-wb-mid-siege-bosses";
+                    updated.Category = NormalizeTimerCategory(updated.Category);
+                    updated.ScheduleType = string.IsNullOrWhiteSpace(updated.ScheduleType) ? "weekly_utc" : updated.ScheduleType.Trim();
+                    updated.DaysOfWeek = (updated.DaysOfWeek ?? new List<int> { 4, 6 })
+                        .Where(d => d is >= 0 and <= 6)
+                        .Distinct()
+                        .OrderBy(d => d)
+                        .ToList();
+                    if (updated.DaysOfWeek.Count == 0) updated.DaysOfWeek = new List<int> { 4, 6 };
+                    updated.MinuteOfHour = Math.Clamp(updated.MinuteOfHour, 0, 59);
+                    updated.AnchorHourUtc = ((updated.AnchorHourUtc % 24) + 24) % 24;
+                    updated.IntervalHours = Math.Clamp(updated.IntervalHours, 1, 48);
+                    if (updated.DurationMinutes < 1) updated.DurationMinutes = 45;
+                    list.Add(updated);
                     saved = updated;
                 }
                 return list;
@@ -1743,8 +2522,9 @@ namespace Aion2Companion.Server.Services
             {
                 "sanctuary" => new List<string> { "tsk-weekly-ludra" },
                 "nightmare" => new List<string> { "tsk-daily-nightmare" },
+                "fissure" or "unknown-fissure" => new List<string> { "tsk-weekly-unknown-fissure" },
                 "shugo" => new List<string> { "tsk-daily-shugo" },
-                "dimensional" => new List<string> { "tsk-weekly-siege" },
+                "dimensional" => new List<string> { "tsk-daily-dim-key", "tsk-weekly-siege" },
                 "ascension" => new List<string> { "tsk-weekly-ascension" },
                 "transcendence" => new List<string> { "tsk-daily-transcendence", "tsk-daily-odyle" },
                 "expedition" or "conquest" => new List<string> { "tsk-daily-expedition", "tsk-daily-odyle" },
@@ -1806,6 +2586,7 @@ namespace Aion2Companion.Server.Services
                         result.Add("tsk-weekly-arena");
                         return result;
                     case "dimensional-key":
+                        result.Add("tsk-daily-dim-key");
                         result.Add("tsk-weekly-siege");
                         return result;
                     case "stigma-shard":
@@ -2265,6 +3046,72 @@ namespace Aion2Companion.Server.Services
                 };
             }).ToList();
 
+            var matrixEntries = MatrixDefinitions
+                .Where(m => string.Equals(m.Group, "Entries", StringComparison.OrdinalIgnoreCase))
+                .Select(m => new ChecklistMatrixItemDto
+                {
+                    Id = m.Id,
+                    TaskId = m.TaskId,
+                    Group = m.Group,
+                    Title = isDe ? m.TitleDe : m.TitleEn,
+                    TitleEn = m.TitleEn,
+                    TitleDe = m.TitleDe,
+                    Cadence = m.Cadence,
+                    RegenHint = isDe ? m.RegenDe : m.RegenEn,
+                    RegenHintEn = m.RegenEn,
+                    RegenHintDe = m.RegenDe,
+                    MaxCount = m.MaxCount,
+                    IconUrl = FormatCdnIconUrl(m.IconName),
+                    RewardHint = isDe ? m.RewardDe : m.RewardEn,
+                    RewardHintEn = m.RewardEn,
+                    RewardHintDe = m.RewardDe
+                })
+                .ToList();
+
+            var matrixKeys = MatrixDefinitions
+                .Where(m => string.Equals(m.Group, "Keys", StringComparison.OrdinalIgnoreCase))
+                .Select(m => new ChecklistMatrixItemDto
+                {
+                    Id = m.Id,
+                    TaskId = m.TaskId,
+                    Group = m.Group,
+                    Title = isDe ? m.TitleDe : m.TitleEn,
+                    TitleEn = m.TitleEn,
+                    TitleDe = m.TitleDe,
+                    Cadence = m.Cadence,
+                    RegenHint = isDe ? m.RegenDe : m.RegenEn,
+                    RegenHintEn = m.RegenEn,
+                    RegenHintDe = m.RegenDe,
+                    MaxCount = m.MaxCount,
+                    IconUrl = FormatCdnIconUrl(m.IconName),
+                    RewardHint = isDe ? m.RewardDe : m.RewardEn,
+                    RewardHintEn = m.RewardEn,
+                    RewardHintDe = m.RewardDe
+                })
+                .ToList();
+
+            var matrixCorridors = MatrixDefinitions
+                .Where(m => string.Equals(m.Group, "Abyss Corridors", StringComparison.OrdinalIgnoreCase))
+                .Select(m => new ChecklistMatrixItemDto
+                {
+                    Id = m.Id,
+                    TaskId = m.TaskId,
+                    Group = m.Group,
+                    Title = isDe ? m.TitleDe : m.TitleEn,
+                    TitleEn = m.TitleEn,
+                    TitleDe = m.TitleDe,
+                    Cadence = m.Cadence,
+                    RegenHint = isDe ? m.RegenDe : m.RegenEn,
+                    RegenHintEn = m.RegenEn,
+                    RegenHintDe = m.RegenDe,
+                    MaxCount = m.MaxCount,
+                    IconUrl = FormatCdnIconUrl(m.IconName),
+                    RewardHint = isDe ? m.RewardDe : m.RewardEn,
+                    RewardHintEn = m.RewardEn,
+                    RewardHintDe = m.RewardDe
+                })
+                .ToList();
+
             return new ChecklistResponseDto
             {
                 Language = isDe ? "de" : "en",
@@ -2290,13 +3137,22 @@ namespace Aion2Companion.Server.Services
                 DailyTicksTotal = dailyTicksTotal,
                 WeeklyTicksCompleted = weeklyTicksDone,
                 WeeklyTicksTotal = weeklyTicksTotal,
-                Categories = categories
+                Categories = categories,
+                Entries = matrixEntries,
+                Keys = matrixKeys,
+                AbyssCorridors = matrixCorridors
             };
         }
 
         private static string NormalizeCategoryId(string? raw)
         {
             var c = (raw ?? "").Trim().ToLowerInvariant();
+            if (c.Contains("corridor") || c.Contains("korridor"))
+                return "Abyss Corridors";
+            if (c == "entries" || c == "eintritte" || c.Contains("fissure"))
+                return "Entries";
+            if (c == "keys" || c == "schlüssel" || c == "schluessel")
+                return "Keys";
             if (c.Contains("dungeon") || c.Contains("raid") || c == "pve")
                 return "Dungeons & Raids";
             if (c.Contains("abyss") || c.Contains("pvp") || c.Contains("arena") || c.Contains("siege"))

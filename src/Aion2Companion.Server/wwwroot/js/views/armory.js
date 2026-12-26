@@ -16,21 +16,21 @@ import {
 
 function ensureArmoryStyles() {
   if (typeof document === 'undefined') return;
-  for (const legacyId of ['armory-v712-styles', 'armory-v713-styles', 'aetherlog-daev-ingame-v713', 'aetherlog-daev-rune-styles']) {
+  for (const legacyId of ['armory-v712-styles', 'armory-v713-styles', 'aetherlog-daev-ingame-v713', 'aetherlog-daev-rune-styles', 'aetherlog-daev-rune-styles-v715']) {
     const legacy = document.getElementById(legacyId);
     if (legacy) legacy.remove();
   }
 
-  if (!document.getElementById('aetherlog-daev-rune-styles-v715')) {
+  if (!document.getElementById('aetherlog-daev-rune-styles-v717')) {
     const shared = document.createElement('style');
-    shared.id = 'aetherlog-daev-rune-styles-v715';
+    shared.id = 'aetherlog-daev-rune-styles-v717';
     shared.textContent = `
-      /* AetherLog v7.15 — Square Beveled Rune-Stone Daevanion Tiles with In-Tile Stats */
+      /* AetherLog v7.17 — High-Legibility Square Beveled Rune-Stone Daevanion Tiles + Real Skill Icon Backdrops */
       .daev-board-canvas .daev-rune-tile {
         position: absolute;
         transform: translate(-50%, -50%);
-        width: 68px;
-        height: 68px;
+        width: 72px;
+        height: 72px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -49,15 +49,15 @@ function ensureArmoryStyles() {
         user-select: none;
       }
       .daev-board-canvas .daev-rune-tile.daev-rune-start {
-        width: 74px;
-        height: 74px;
+        width: 78px;
+        height: 78px;
       }
       .daev-board-canvas .daev-rune-tile.daev-rune-keystone {
-        width: 72px;
-        height: 72px;
+        width: 76px;
+        height: 76px;
       }
       .daev-board-canvas .daev-rune-tile:hover {
-        transform: translate(-50%, -50%) scale(1.09) !important;
+        transform: translate(-50%, -50%) scale(1.1) !important;
         z-index: 28 !important;
       }
       .daev-board-canvas .daev-rune-tile.is-selected {
@@ -81,12 +81,12 @@ function ensureArmoryStyles() {
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        background: linear-gradient(160deg, rgba(24, 32, 48, 0.96) 0%, rgba(10, 14, 24, 0.98) 100%);
-        border: 1.5px solid var(--tile-border, rgba(148, 163, 184, 0.34));
+        background: linear-gradient(160deg, rgba(22, 30, 46, 0.97) 0%, rgba(9, 13, 23, 0.99) 100%);
+        border: 1.6px solid var(--tile-border, rgba(148, 163, 184, 0.38));
         box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.12),
-          inset 0 -2px 4px rgba(0, 0, 0, 0.68),
-          0 4px 10px rgba(0, 0, 0, 0.64);
+          inset 0 1px 0 rgba(255, 255, 255, 0.14),
+          inset 0 -2px 4px rgba(0, 0, 0, 0.72),
+          0 4px 10px rgba(0, 0, 0, 0.66);
         transition: border-color 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
         overflow: hidden;
       }
@@ -99,6 +99,38 @@ function ensureArmoryStyles() {
         border-width: 2px;
       }
 
+      /* Real PlayNC Skill Icon inside Skill/Keystone Daevanion Tiles */
+      .daev-rune-skill-bg {
+        position: absolute;
+        inset: 1px;
+        width: calc(100% - 2px);
+        height: calc(100% - 2px);
+        object-fit: cover;
+        border-radius: 8px;
+        z-index: 1;
+        pointer-events: none;
+        opacity: 0.9;
+        transition: opacity 0.16s ease, filter 0.16s ease;
+      }
+      .daev-rune-tile.is-locked .daev-rune-skill-bg {
+        opacity: 0.5;
+        filter: grayscale(0.55) brightness(0.68);
+      }
+      .daev-rune-tile.is-locked:hover .daev-rune-skill-bg {
+        opacity: 0.84;
+        filter: grayscale(0.15) brightness(0.92);
+      }
+      .daev-rune-skill-scrim {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        pointer-events: none;
+        background: linear-gradient(180deg, rgba(6, 10, 20, 0.16) 0%, rgba(6, 10, 20, 0.58) 54%, rgba(5, 8, 16, 0.92) 100%);
+      }
+      .daev-board-canvas:not(.show-rune-labels) .daev-rune-skill-scrim {
+        background: linear-gradient(180deg, rgba(6, 10, 20, 0.04) 0%, rgba(6, 10, 20, 0.22) 100%);
+      }
+
       .daev-rune-watermark {
         position: absolute;
         inset: 0;
@@ -106,7 +138,7 @@ function ensureArmoryStyles() {
         place-items: center;
         pointer-events: none;
         z-index: 1;
-        opacity: 0.24;
+        opacity: 0.2;
         transition: opacity 0.16s ease, filter 0.16s ease;
       }
       .daev-rune-watermark svg {
@@ -115,11 +147,11 @@ function ensureArmoryStyles() {
         display: block;
       }
       .daev-rune-tile.is-active .daev-rune-watermark {
-        opacity: 0.26;
+        opacity: 0.22;
         filter: drop-shadow(0 0 5px var(--tile-glow, rgba(56, 189, 248, 0.45)));
       }
       .daev-rune-tile.is-locked .daev-rune-watermark {
-        opacity: 0.16;
+        opacity: 0.14;
         filter: grayscale(0.72) brightness(0.62);
       }
       .daev-board-canvas:not(.show-rune-labels) .daev-rune-in-body {
@@ -134,7 +166,7 @@ function ensureArmoryStyles() {
 
       .daev-rune-in-body {
         position: relative;
-        z-index: 2;
+        z-index: 3;
         width: 100%;
         max-width: 100%;
         display: flex;
@@ -147,40 +179,52 @@ function ensureArmoryStyles() {
         padding: 0 2px;
         box-sizing: border-box;
       }
+      .daev-rune-stone.has-skill-icon .daev-rune-in-body {
+        height: 100%;
+        justify-content: flex-end;
+        padding-bottom: 2px;
+      }
       .daev-rune-in-val {
         font-family: var(--font-mono);
         font-variant-numeric: tabular-nums;
-        font-size: 11.5px;
+        font-size: 13.5px;
         font-weight: 900;
         line-height: 1.05;
         letter-spacing: -0.02em;
-        color: var(--tile-val-color, #f8fafc);
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96), 0 0 8px rgba(0, 0, 0, 0.75);
+        color: var(--tile-val-color, #ffffff);
+        text-shadow:
+          0 1px 2px rgba(0, 0, 0, 1),
+          0 0 7px rgba(0, 0, 0, 0.92);
         max-width: 100%;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .daev-rune-in-stat {
-        font-size: 8px;
+        font-size: 9.5px;
         font-weight: 800;
-        line-height: 1.1;
-        letter-spacing: 0.02em;
+        line-height: 1.08;
+        letter-spacing: 0.015em;
         text-transform: uppercase;
-        color: var(--tile-stat-color, #cbd5e1);
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.96);
+        color: var(--tile-stat-color, #e2e8f0);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 1);
         max-width: 100%;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .daev-rune-in-skill {
-        font-size: 8.5px;
-        font-weight: 800;
-        line-height: 1.12;
+        font-size: 9.8px;
+        font-weight: 900;
+        line-height: 1.08;
         letter-spacing: -0.01em;
-        color: var(--tile-val-color, #fef3c7);
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98);
+        color: #ffffff;
+        text-shadow:
+          -1px -1px 0 rgba(0, 0, 0, 0.95),
+           1px -1px 0 rgba(0, 0, 0, 0.95),
+          -1px  1px 0 rgba(0, 0, 0, 0.95),
+           1px  1px 0 rgba(0, 0, 0, 0.95),
+           0 2px 4px rgba(0, 0, 0, 0.98);
         display: -webkit-box;
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
@@ -192,33 +236,33 @@ function ensureArmoryStyles() {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        padding: 0 5px;
-        min-height: 13px;
+        padding: 1px 6px;
+        min-height: 15px;
         border-radius: 999px;
         font-family: var(--font-mono);
-        font-size: 8.5px;
+        font-size: 9.5px;
         font-weight: 900;
-        line-height: 1.15;
-        color: #fffbeb;
-        background: var(--tile-pill-bg, rgba(245, 158, 11, 0.32));
-        border: 1px solid var(--tile-border, rgba(251, 191, 36, 0.72));
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+        line-height: 1.1;
+        color: #ecfeff;
+        background: var(--tile-pill-bg, rgba(8, 51, 68, 0.9));
+        border: 1px solid var(--tile-border, rgba(56, 189, 248, 0.85));
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+        box-shadow: 0 1px 5px rgba(0, 0, 0, 0.72);
       }
       .daev-rune-in-star {
-        font-size: 13px;
+        font-size: 14px;
         line-height: 1;
         color: #fde047;
         text-shadow: 0 0 8px rgba(250, 204, 21, 0.85), 0 1px 2px rgba(0, 0, 0, 0.95);
       }
       .daev-rune-in-board {
-        font-size: 8.5px;
+        font-size: 9.5px;
         font-weight: 900;
         line-height: 1.08;
         letter-spacing: 0.02em;
         text-transform: uppercase;
         color: #fef08a;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98);
         max-width: 100%;
         white-space: nowrap;
         overflow: hidden;
@@ -226,59 +270,59 @@ function ensureArmoryStyles() {
       }
       .daev-rune-in-start-tag {
         font-family: var(--font-mono);
-        font-size: 7px;
+        font-size: 7.5px;
         font-weight: 900;
         letter-spacing: 0.1em;
         color: #fde68a;
         padding: 0 4px;
         border-radius: 3px;
-        background: rgba(250, 204, 21, 0.2);
-        border: 1px solid rgba(250, 204, 21, 0.52);
+        background: rgba(250, 204, 21, 0.22);
+        border: 1px solid rgba(250, 204, 21, 0.58);
         line-height: 1.3;
       }
 
       /* Active (Open) Luminous Rune Stone */
       .daev-rune-tile.is-active .daev-rune-stone {
         background: var(--tile-bg, linear-gradient(160deg, rgba(22, 44, 74, 0.96) 0%, rgba(9, 14, 26, 0.98) 100%));
-        border-color: var(--tile-border, rgba(56, 189, 248, 0.85));
+        border-color: var(--tile-border, rgba(56, 189, 248, 0.88));
         box-shadow:
-          0 0 14px var(--tile-glow, rgba(56, 189, 248, 0.55)),
-          inset 0 1px 0 rgba(255, 255, 255, 0.24),
+          0 0 15px var(--tile-glow, rgba(56, 189, 248, 0.58)),
+          inset 0 1px 0 rgba(255, 255, 255, 0.26),
           inset 0 -2px 4px rgba(0, 0, 0, 0.55),
           0 4px 12px rgba(0, 0, 0, 0.68);
       }
 
-      /* Locked Dark Stone */
+      /* Locked Dark Stone (crisp readable text even zoomed out) */
       .daev-rune-tile.is-locked .daev-rune-stone {
-        background: linear-gradient(160deg, rgba(16, 21, 33, 0.96) 0%, rgba(7, 10, 18, 0.99) 100%);
-        border-color: rgba(100, 116, 139, 0.34);
+        background: linear-gradient(160deg, rgba(16, 22, 35, 0.96) 0%, rgba(7, 10, 18, 0.99) 100%);
+        border-color: rgba(100, 116, 139, 0.4);
         box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.05),
+          inset 0 1px 0 rgba(255, 255, 255, 0.06),
           inset 0 -2px 5px rgba(0, 0, 0, 0.8),
           0 3px 8px rgba(0, 0, 0, 0.6);
       }
       .daev-rune-tile.is-locked .daev-rune-in-val,
       .daev-rune-tile.is-locked .daev-rune-in-skill {
-        color: #cbd5e1;
-        opacity: 0.78;
+        color: #e2e8f0;
+        opacity: 0.88;
       }
       .daev-rune-tile.is-locked .daev-rune-in-stat {
-        color: #94a3b8;
-        opacity: 0.72;
+        color: #cbd5e1;
+        opacity: 0.82;
       }
       .daev-rune-tile.is-locked .daev-rune-in-pill {
-        background: rgba(51, 65, 85, 0.55);
-        border-color: rgba(100, 116, 139, 0.45);
-        color: #cbd5e1;
+        background: rgba(30, 41, 59, 0.85);
+        border-color: rgba(148, 163, 184, 0.52);
+        color: #e2e8f0;
       }
       .daev-rune-tile.is-locked:hover .daev-rune-stone {
-        border-color: rgba(148, 163, 184, 0.72);
+        border-color: rgba(148, 163, 184, 0.78);
       }
       .daev-rune-tile.is-locked:hover .daev-rune-in-val,
       .daev-rune-tile.is-locked:hover .daev-rune-in-skill,
       .daev-rune-tile.is-locked:hover .daev-rune-in-stat {
         opacity: 1;
-        color: #f1f5f9;
+        color: #ffffff;
       }
 
       /* Pre-Builder Preview Diff States */
@@ -320,15 +364,325 @@ function ensureArmoryStyles() {
         color: #fef2f2;
         border: 1px solid #fca5a5;
       }
+
+      /* ALL BOARDS · TOTALS Summary Card */
+      .daev-all-boards-totals {
+        margin-top: 12px;
+        padding: 14px 16px;
+        border-radius: 12px;
+        background: linear-gradient(160deg, rgba(13, 19, 32, 0.96) 0%, rgba(8, 12, 22, 0.98) 100%);
+        border: 1px solid rgba(56, 189, 248, 0.24);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.34);
+      }
+      .daev-totals-stats-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+        gap: 6px;
+      }
+      .daev-totals-stat-pill {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 10px;
+        border-radius: 8px;
+        background: rgba(15, 23, 42, 0.76);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+        font-size: 0.76rem;
+        min-width: 0;
+      }
+      .daev-totals-skills-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .daev-totals-skill-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 9px;
+        border-radius: 9px;
+        background: rgba(15, 23, 42, 0.82);
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        min-width: 0;
+      }
+      @media (max-width: 1120px) {
+        .daev-totals-skills-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      @media (max-width: 640px) {
+        .daev-totals-skills-grid { grid-template-columns: 1fr; }
+      }
+
+      /* Tarot-Style 6-Column Arcana Meta Showcase (Armory & Pre-Builder) */
+      .a2-arcana-tarot-grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 10px;
+        align-items: stretch;
+      }
+      @media (max-width: 1340px) {
+        .a2-arcana-tarot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      }
+      @media (max-width: 760px) {
+        .a2-arcana-tarot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      @media (max-width: 500px) {
+        .a2-arcana-tarot-grid { grid-template-columns: 1fr; }
+      }
+      .a2-arcana-tarot-card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        border-radius: 13px;
+        background: linear-gradient(180deg, rgba(20, 24, 38, 0.97) 0%, rgba(11, 14, 24, 0.99) 52%, rgba(9, 12, 20, 1) 100%);
+        border: 1px solid var(--arc-border, rgba(212, 175, 95, 0.34));
+        box-shadow: inset 0 1px 0 rgba(255, 235, 180, 0.12), 0 10px 26px rgba(0, 0, 0, 0.45);
+        overflow: hidden;
+        transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.16s ease;
+        min-width: 0;
+      }
+      .a2-arcana-tarot-card:hover {
+        transform: translateY(-3px);
+        border-color: var(--arc-hover-border, rgba(251, 191, 36, 0.72));
+        box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.22), 0 14px 32px rgba(0, 0, 0, 0.56), 0 0 18px var(--arc-glow, rgba(245, 158, 11, 0.18));
+      }
+      .a2-arcana-tarot-card.is-selected {
+        border-color: #38bdf8;
+        box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.75), 0 12px 28px rgba(0, 0, 0, 0.56);
+      }
+      .a2-arcana-tarot-art-wrap {
+        position: relative;
+        padding: 14px 12px 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 50% 42%, var(--arc-radial, rgba(245, 158, 11, 0.22)) 0%, rgba(10, 13, 22, 0.92) 74%);
+        border-bottom: 1px solid rgba(251, 191, 36, 0.14);
+        min-height: 126px;
+      }
+      .a2-arcana-tarot-frame {
+        position: relative;
+        width: 78px;
+        height: 102px;
+        border-radius: 8px;
+        padding: 3px;
+        background: linear-gradient(155deg, #f7dd94 0%, #b8842e 45%, #f2cf78 100%);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.72), 0 0 14px var(--arc-glow, rgba(245, 158, 11, 0.24));
+        transform: rotate(-3.2deg);
+        transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .a2-arcana-tarot-card:hover .a2-arcana-tarot-frame {
+        transform: rotate(0deg) scale(1.04);
+      }
+      .a2-arcana-tarot-frame-inner {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 5px;
+        overflow: hidden;
+        background: radial-gradient(circle at 50% 35%, #272235 0%, #0d0f1a 100%);
+        border: 1px solid rgba(255, 243, 199, 0.42);
+        display: grid;
+        place-items: center;
+      }
+      .a2-arcana-tarot-frame-inner img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .a2-arcana-tarot-vignette {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(circle at 50% 42%, transparent 48%, rgba(6, 8, 16, 0.62) 100%);
+      }
+      .a2-arcana-enchant-badge {
+        position: absolute;
+        top: 8px;
+        right: 9px;
+        padding: 1px 6px;
+        border-radius: 6px;
+        font-family: var(--font-mono);
+        font-size: 0.71rem;
+        font-weight: 900;
+        color: #fef3c7;
+        background: linear-gradient(135deg, rgba(180, 83, 9, 0.92), rgba(120, 53, 15, 0.96));
+        border: 1px solid rgba(253, 224, 71, 0.7);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.62);
+        z-index: 3;
+      }
+      .a2-arcana-slot-corner {
+        position: absolute;
+        top: 8px;
+        left: 9px;
+        font-size: 0.62rem;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #cbd5e1;
+        background: rgba(9, 13, 24, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 5px;
+        padding: 1px 5px;
+        z-index: 3;
+      }
+      .a2-arcana-tarot-body {
+        padding: 9px 10px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        flex: 1;
+        min-width: 0;
+      }
+      .a2-arcana-tarot-title {
+        font-size: 0.72rem;
+        font-weight: 900;
+        letter-spacing: 0.055em;
+        text-transform: uppercase;
+        text-align: center;
+        color: #f3d08a;
+        line-height: 1.22;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+        min-height: 2.4em;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .a2-arcana-tarot-chips {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+      .a2-arcana-tarot-chip {
+        font-size: 0.62rem;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(251, 191, 36, 0.1);
+        border: 1px solid rgba(251, 191, 36, 0.28);
+        color: #fde68a;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .a2-arcana-diamond-meter {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 4px 6px;
+        border-radius: 7px;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        font-size: 0.66rem;
+        font-weight: 700;
+        color: #cbd5e1;
+      }
+      .a2-arcana-diamonds {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        font-size: 0.76rem;
+        line-height: 1;
+      }
+      .a2-arcana-diamonds .is-lit {
+        color: #fbbf24;
+        text-shadow: 0 0 6px rgba(251, 191, 36, 0.65);
+      }
+      .a2-arcana-diamonds .is-dim {
+        color: rgba(148, 163, 184, 0.28);
+      }
+      .a2-arcana-skill-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-top: 2px;
+      }
+      .a2-arcana-skill-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 5px;
+        padding: 4px 6px;
+        border-radius: 7px;
+        background: rgba(15, 23, 42, 0.74);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+        min-width: 0;
+        transition: opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      }
+      .a2-arcana-skill-row.is-meta {
+        background: linear-gradient(90deg, rgba(16, 185, 129, 0.16) 0%, rgba(14, 116, 144, 0.14) 100%);
+        border-color: rgba(52, 211, 153, 0.44);
+      }
+      .a2-arcana-skill-row.is-offmeta {
+        opacity: 0.56;
+      }
+      .a2-arcana-skill-row.is-empty {
+        opacity: 0.34;
+        border-style: dashed;
+      }
+      .a2-arcana-level-pips {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+      .a2-arcana-level-pip {
+        width: 8px;
+        height: 4px;
+        border-radius: 2px;
+        background: rgba(148, 163, 184, 0.2);
+      }
+      .a2-arcana-level-pip.is-on {
+        background: #38bdf8;
+        box-shadow: 0 0 5px rgba(56, 189, 248, 0.7);
+      }
+      .a2-arcana-skill-row.is-meta .a2-arcana-level-pip.is-on {
+        background: #34d399;
+        box-shadow: 0 0 5px rgba(52, 211, 153, 0.7);
+      }
+      .a2-arcana-verdict {
+        padding: 7px 10px;
+        font-size: 0.71rem;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        text-align: center;
+        border-top: 1px solid rgba(148, 163, 184, 0.14);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+      }
+      .a2-arcana-verdict--meta {
+        background: linear-gradient(90deg, rgba(16, 185, 129, 0.2), rgba(5, 150, 105, 0.14));
+        color: #6ee7b7;
+        border-top-color: rgba(52, 211, 153, 0.38);
+      }
+      .a2-arcana-verdict--keep {
+        background: linear-gradient(90deg, rgba(71, 85, 105, 0.32), rgba(30, 41, 59, 0.34));
+        color: #cbd5e1;
+        border-top-color: rgba(148, 163, 184, 0.26);
+      }
+      .a2-arcana-verdict--craft {
+        background: linear-gradient(90deg, rgba(220, 38, 38, 0.24), rgba(153, 27, 27, 0.18));
+        color: #fca5a5;
+        border-top-color: rgba(248, 113, 113, 0.42);
+      }
     `;
     document.head.appendChild(shared);
   }
 
-  const oldLayout = document.getElementById('armory-layout-styles');
-  if (oldLayout) oldLayout.remove();
-  if (document.getElementById('armory-layout-styles-v716')) return;
+  for (const oldLayoutId of ['armory-layout-styles', 'armory-layout-styles-v716']) {
+    const oldLayout = document.getElementById(oldLayoutId);
+    if (oldLayout) oldLayout.remove();
+  }
+  if (document.getElementById('armory-layout-styles-v717')) return;
   const style = document.createElement('style');
-  style.id = 'armory-layout-styles-v716';
+  style.id = 'armory-layout-styles-v717';
   style.textContent = `
     [data-armory-root] {
       width: 100%;
@@ -443,56 +797,142 @@ function ensureArmoryStyles() {
       color: #fde8e8;
       flex-shrink: 0;
     }
-    /* Plaque Rarity & Prestige Variants */
-    .a2-title-plaque--divine,
-    .a2-title-plaque--heroic,
-    .a2-title-plaque--unique {
+    /* Plaque Rarity & Prestige Variants — Authentic Aion 2 Notched-Corner Double-Outline Plaques for ALL Grades */
+    .a2-title-plaque--divine {
       --plaque-bg: #3e2226;
-      --plaque-bg-end: #2b1518;
+      --plaque-bg-end: #281317;
       --plaque-border: #e88b8b;
-      --plaque-inner-border: rgba(232, 139, 139, 0.55);
+      --plaque-inner-border: rgba(245, 165, 165, 0.62);
       --plaque-text: #98e05b;
-      --plaque-glow: rgba(232, 139, 139, 0.3);
+      --plaque-glow: rgba(232, 139, 139, 0.34);
+    }
+    .a2-title-plaque--heroic,
+    .a2-title-plaque--mythic {
+      --plaque-bg: #461921;
+      --plaque-bg-end: #290d12;
+      --plaque-border: #f87171;
+      --plaque-inner-border: rgba(252, 165, 165, 0.6);
+      --plaque-text: #fecaca;
+      --plaque-glow: rgba(239, 68, 68, 0.34);
     }
     .a2-title-plaque--ludra {
       --plaque-bg: #471c22;
       --plaque-bg-end: #260d11;
       --plaque-border: #f59e0b;
-      --plaque-inner-border: rgba(251, 191, 36, 0.62);
+      --plaque-inner-border: rgba(253, 224, 71, 0.66);
       --plaque-text: #fde047;
-      --plaque-glow: rgba(245, 158, 11, 0.35);
+      --plaque-glow: rgba(245, 158, 11, 0.38);
+    }
+    .a2-title-plaque--unique {
+      --plaque-bg: #3b2a14;
+      --plaque-bg-end: #23180b;
+      --plaque-border: #fbbf24;
+      --plaque-inner-border: rgba(253, 224, 71, 0.58);
+      --plaque-text: #fef08a;
+      --plaque-glow: rgba(245, 158, 11, 0.32);
     }
     .a2-title-plaque--abyss {
       --plaque-bg: #361932;
       --plaque-bg-end: #200d21;
       --plaque-border: #e879f9;
-      --plaque-inner-border: rgba(232, 121, 249, 0.5);
+      --plaque-inner-border: rgba(240, 171, 252, 0.56);
       --plaque-text: #f5d0fe;
-      --plaque-glow: rgba(192, 132, 252, 0.3);
+      --plaque-glow: rgba(192, 132, 252, 0.32);
     }
     .a2-title-plaque--special {
-      --plaque-bg: #1c2c3d;
-      --plaque-bg-end: #101b28;
-      --plaque-border: #7dd3fc;
-      --plaque-inner-border: rgba(125, 211, 252, 0.5);
+      --plaque-bg: #152b3d;
+      --plaque-bg-end: #0c1a27;
+      --plaque-border: #38bdf8;
+      --plaque-inner-border: rgba(125, 211, 252, 0.56);
       --plaque-text: #bae6fd;
-      --plaque-glow: rgba(56, 189, 248, 0.28);
+      --plaque-glow: rgba(56, 189, 248, 0.3);
     }
     .a2-title-plaque--rare {
-      --plaque-bg: #1b3127;
-      --plaque-bg-end: #102019;
-      --plaque-border: #6ee7b7;
-      --plaque-inner-border: rgba(110, 231, 183, 0.45);
+      --plaque-bg: #173226;
+      --plaque-bg-end: #0d1f17;
+      --plaque-border: #4ade80;
+      --plaque-inner-border: rgba(134, 239, 172, 0.52);
       --plaque-text: #98e05b;
-      --plaque-glow: rgba(52, 211, 153, 0.24);
+      --plaque-glow: rgba(52, 211, 153, 0.28);
     }
     .a2-title-plaque--common {
-      --plaque-bg: #262c38;
-      --plaque-bg-end: #171b24;
+      --plaque-bg: #262d3a;
+      --plaque-bg-end: #161b24;
       --plaque-border: #94a3b8;
-      --plaque-inner-border: rgba(148, 163, 184, 0.4);
+      --plaque-inner-border: rgba(203, 213, 225, 0.44);
       --plaque-text: #e2e8f0;
-      --plaque-glow: rgba(148, 163, 184, 0.18);
+      --plaque-glow: rgba(148, 163, 184, 0.22);
+    }
+
+    /* Armory History Tab (KPIs + SVG Combat Power Chart + Daily Activity Strip + What Changed) */
+    .a2-history-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 9px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 1080px) {
+      .a2-history-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .a2-history-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .a2-history-chart {
+      position: relative;
+      width: 100%;
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgba(10, 15, 28, 0.94) 0%, rgba(7, 10, 18, 0.98) 100%);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      padding: 12px 14px 10px;
+      box-sizing: border-box;
+    }
+    .a2-history-tooltip {
+      position: absolute;
+      pointer-events: none;
+      z-index: 20;
+      min-width: 170px;
+      max-width: 240px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(8, 12, 22, 0.97);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.72);
+      font-size: 0.73rem;
+      display: none;
+    }
+    .a2-history-activity-strip {
+      display: flex;
+      align-items: flex-end;
+      gap: 3px;
+      height: 22px;
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    .a2-history-activity-cell {
+      flex: 1;
+      min-width: 4px;
+      border-radius: 2px;
+      background: rgba(148, 163, 184, 0.14);
+      transition: transform 0.12s ease, background 0.14s ease;
+    }
+    .a2-history-activity-cell.is-active {
+      background: linear-gradient(180deg, #38bdf8, #0284c7);
+      box-shadow: 0 0 6px rgba(56, 189, 248, 0.45);
+    }
+    .a2-what-changed-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .a2-what-changed-card {
+      padding: 11px 14px;
+      border-radius: 10px;
+      background: rgba(13, 19, 32, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
 
     /* Upgraded Hero Combat Power & Item Level Showcase Cards */
@@ -797,6 +1237,245 @@ function tierStyle(scoreOrTier) {
   };
 }
 
+function resolveEffectiveLang(ctx) {
+  const fromCtx = ctx?.state?.settings?.language;
+  const fromWin = typeof window !== 'undefined' ? window.__aetherLang : '';
+  let fromLs = '';
+  try {
+    if (typeof localStorage !== 'undefined') fromLs = localStorage.getItem('aetherlog.lang') || '';
+  } catch {}
+  const fromState = getPlayNcLang();
+  const raw = String(fromCtx || fromWin || fromLs || fromState || 'de').trim().toLowerCase();
+  return raw.startsWith('en') ? 'en' : 'de';
+}
+
+function resolvePlayNcLang(ctx) {
+  return resolveEffectiveLang(ctx) === 'en' ? 'en-US' : 'de-DE';
+}
+
+const DE_TO_EN_STAT_TRANSLATIONS = [
+  [/^pve-angriffskraft|^pve-angriff$/i, 'PvE Attack'],
+  [/^pvp-angriffskraft|^pvp-angriff$/i, 'PvP Attack'],
+  [/^pve-verteidigung$/i, 'PvE Defense'],
+  [/^pvp-verteidigung$/i, 'PvP Defense'],
+  [/^pve-schadenstoleranz$/i, 'PvE Damage Tolerance'],
+  [/^pvp-schadenstoleranz$/i, 'PvP Damage Tolerance'],
+  [/^pve-schadensverst[äa]rkung$/i, 'PvE Damage Boost'],
+  [/^pvp-schadensverst[äa]rkung$/i, 'PvP Damage Boost'],
+  [/^boss-schadensverst[äa]rkung|^boss-schaden$/i, 'Boss Damage Boost'],
+  [/^krit\.?\s*schadensverst[äa]rkung|^kritischer?\s*schaden$/i, 'Critical Damage Boost'],
+  [/^krit\.?\s*treffer(?:rate)?|^kritischer?\s*treffer$/i, 'Critical Hit'],
+  [/^krit\.?\s*resistenz|^kritische?\s*resistenz$/i, 'Critical Hit Resist'],
+  [/^waffenschadensverst[äa]rkung|^waffenschaden$/i, 'Weapon Damage Boost'],
+  [/^schadensverst[äa]rkung|^schadensbonus$/i, 'Damage Boost'],
+  [/^schadenstoleranz|^schadensreduktion$/i, 'Damage Tolerance'],
+  [/^angriffskraft|^angriff$/i, 'Attack'],
+  [/^magieangriff$/i, 'Magic Attack'],
+  [/^magieverst[äa]rkung$/i, 'Magic Boost'],
+  [/^magieresistenz$/i, 'Magic Resist'],
+  [/^magiepr[äa]zision$/i, 'Magic Accuracy'],
+  [/^pr[äa]zision|^genauigkeit$/i, 'Accuracy'],
+  [/^verteidigung|^abwehr$/i, 'Defense'],
+  [/^kampftempo|^angriffstempo$/i, 'Combat Speed'],
+  [/^wirkgeschwindigkeit|^zaubertempo$/i, 'Cast Speed'],
+  [/^bewegungstempo$/i, 'Movement Speed'],
+  [/^mehrfachtreffer(?:chance)?$/i, 'Multi-Hit Chance'],
+  [/^abklingzeit(?:verringerung)?$/i, 'Cooldown Reduction'],
+  [/^max\.?\s*(?:tp|lp|lebenspunkte)|^lebenspunkte$|^tp$|^lp$/i, 'Max HP'],
+  [/^max\.?\s*mp$|^mp$/i, 'Max MP'],
+  [/^(?:tp|lp)-regeneration$/i, 'HP Regen'],
+  [/^mp-regeneration$/i, 'MP Regen'],
+  [/^ausdauer$/i, 'Stamina'],
+  [/^ausweichen$/i, 'Evasion'],
+  [/^parieren$/i, 'Parry'],
+  [/^blocken$/i, 'Block'],
+  [/^heilungsverst[äa]rkung|^heilung$/i, 'Healing Boost'],
+  [/^durchschlag$/i, 'Penetration'],
+  [/^haupthand$/i, 'Main Hand'],
+  [/^nebenhand$/i, 'Off Hand'],
+  [/^helm$|^kopfschutz$/i, 'Helmet'],
+  [/^schultern?$|^schulterschutz$/i, 'Pauldrons'],
+  [/^brust(?:r[üu]stung)?$|^oberteil$/i, 'Chest'],
+  [/^handschuhe$/i, 'Gloves'],
+  [/^beine$|^beinschutz$|^hose$/i, 'Legs'],
+  [/^schuhe$|^stiefel$/i, 'Boots'],
+  [/^umhang$/i, 'Cloak'],
+  [/^halskette$/i, 'Necklace'],
+  [/^ohrring(\s*\d)?$/i, 'Earring$1'],
+  [/^armband(\s*\d)?$/i, 'Bracelet$1'],
+  [/^g[üu]rtel$/i, 'Belt'],
+  [/^amulett$|^offenbarungsamulett$/i, 'Amulet']
+];
+
+function translateGearStatName(raw, isEn = false) {
+  const s = String(raw || '').trim();
+  if (!s || !isEn) return s;
+  for (const [rx, en] of DE_TO_EN_STAT_TRANSLATIONS) {
+    if (rx.test(s)) return s.replace(rx, en);
+  }
+  // Inline phrase fallback for compound lines like "Angriffskraft +42"
+  return s
+    .replace(/\bKrit\.?\s*Schadensverst[äa]rkung\b/gi, 'Critical Damage Boost')
+    .replace(/\bKrit(?:ischer?)?\s*Treffer\b/gi, 'Critical Hit')
+    .replace(/\bBoss-Schadensverst[äa]rkung\b/gi, 'Boss Damage Boost')
+    .replace(/\bBoss-Schaden\b/gi, 'Boss Damage')
+    .replace(/\bWaffenschaden\b/gi, 'Weapon Damage')
+    .replace(/\bSchadensverst[äa]rkung\b/gi, 'Damage Boost')
+    .replace(/\bSchadenstoleranz\b/gi, 'Damage Tolerance')
+    .replace(/\bPvE-Angriff\b/gi, 'PvE Attack')
+    .replace(/\bPvP-Angriff\b/gi, 'PvP Attack')
+    .replace(/\bPvE-Verteidigung\b/gi, 'PvE Defense')
+    .replace(/\bPvP-Verteidigung\b/gi, 'PvP Defense')
+    .replace(/\bAngriffskraft\b/gi, 'Attack')
+    .replace(/\bAngriff\b/gi, 'Attack')
+    .replace(/\bVerteidigung\b/gi, 'Defense')
+    .replace(/\bKampftempo\b/gi, 'Combat Speed')
+    .replace(/\bPr[äa]zision\b/gi, 'Accuracy')
+    .replace(/\bMehrfachtreffer\b/gi, 'Multi-Hit Chance')
+    .replace(/\bMagieverst[äa]rkung\b/gi, 'Magic Boost')
+    .replace(/\bMagieresistenz\b/gi, 'Magic Resist')
+    .replace(/\bLebenspunkte\b/gi, 'Max HP')
+    .replace(/\bAusweichen\b/gi, 'Evasion')
+    .replace(/\bParieren\b/gi, 'Parry')
+    .replace(/\bAbklingzeit\b/gi, 'Cooldown')
+    .replace(/\bStufe\b/gi, 'Lv.');
+}
+
+function normalizeSkillMatchKey(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/\s*(?:lv\.?|stufe)\s*[+\-]?\s*\d+.*$/i, '')
+    .replace(/\s*[+\-]\s*\d+\s*$/i, '')
+    .replace(/[^a-z0-9äöüß]+/gi, ' ')
+    .trim();
+}
+
+function buildSkillIconLookup(c) {
+  const map = new Map();
+  if (!c || typeof c !== 'object') return map;
+  const addEntry = (name, iconUrl) => {
+    const cleanUrl = String(iconUrl || '').trim();
+    if (!cleanUrl || /UT_FWindow_Daevanion_Node_/i.test(cleanUrl)) return;
+    const key = normalizeSkillMatchKey(name);
+    if (key && !map.has(key)) map.set(key, cleanUrl);
+  };
+  const pools = [
+    ...(Array.isArray(c.skills) ? c.skills : []),
+    ...(Array.isArray(c.activeSkills) ? c.activeSkills : []),
+    ...(Array.isArray(c.passiveSkills) ? c.passiveSkills : []),
+    ...(Array.isArray(c.stigmas) ? c.stigmas : [])
+  ];
+  for (const sk of pools) {
+    if (!sk) continue;
+    addEntry(sk.name || sk.skillName, sk.iconUrl || sk.icon);
+    if (sk.nameEn) addEntry(sk.nameEn, sk.iconUrl || sk.icon);
+    if (sk.nameDe) addEntry(sk.nameDe, sk.iconUrl || sk.icon);
+  }
+  for (const item of [...(Array.isArray(c.arcanas) ? c.arcanas : []), ...(Array.isArray(c.equipment) ? c.equipment : [])]) {
+    for (const ss of extractSubSkills(item)) {
+      addEntry(ss.skillName, ss.iconUrl);
+    }
+  }
+  return map;
+}
+
+function lookupSkillIconFromMap(skillLookup, rawName) {
+  if (!skillLookup || skillLookup.size === 0 || !rawName) return '';
+  const key = normalizeSkillMatchKey(rawName);
+  if (!key) return '';
+  if (skillLookup.has(key)) return skillLookup.get(key);
+  for (const [k, url] of skillLookup.entries()) {
+    if (k.length >= 4 && (key.includes(k) || k.includes(key))) return url;
+  }
+  return '';
+}
+
+function resolveDaevanionNodeSkillIcon(node, skillLookup) {
+  const direct = getValidDaevanionIconUrl(node);
+  if (direct && /skill|sk_|ability/i.test(direct)) return direct;
+  const candidates = [];
+  if (Array.isArray(node?.effects)) {
+    for (const ef of node.effects) candidates.push(ef);
+  }
+  if (node?.name) candidates.push(node.name);
+  if (node?._cap?.line1) candidates.push(node._cap.line1);
+  for (const cand of candidates) {
+    const found = lookupSkillIconFromMap(skillLookup, cand);
+    if (found) return found;
+  }
+  return direct || '';
+}
+
+const ARMORY_CLASS_META_SKILLS = {
+  gladiator: ['rending blow', 'overhead slam', 'ruinous blow', 'rush strike', 'impact hit', 'destructive impulse', 'identify weakness', 'attack preparation', 'fury', 'zerreißen', 'überkopfschlag', 'sturmhieb', 'vernichtender schlag', 'angriffsvorbereitung', 'schwäche erkennen', 'zerstörerischer impuls', 'wut'],
+  templar: ['judgment', 'punishing strike', 'shield smite', 'executing blade', 'blade storm', 'shield rush', 'impact hit', 'enhance health', 'ironclad defense', 'fury', 'urteil', 'strafender schlag', 'schildschlag'],
+  assassin: ['heart gore', 'ambush', 'shadowstrike', 'savage fang', 'insignia explosion', 'spiral slice', 'exploit weakness', 'rear smite', 'heightened sixth sense', 'impact hit', 'hinterhalt', 'schattenschlag'],
+  ranger: ['snipe', 'rapid fire', 'spiral arrow', 'deadshot', 'gale arrow', 'tempest arrow', 'concentrated fire', 'vigilant eye', 'focused eye', 'scharfschuss', 'schnellfeuer'],
+  sorcerer: ['firestorm', 'blaze', 'hellfire', 'glacial smite', 'cold storm', 'pyroclasm', 'fire mark', 'absorb essence', 'grace of enhancement', 'feuersturm', 'höllenfeuer'],
+  spiritmaster: ['cold shock', 'vacuum explosion', 'combustion', 'elemental fusion', 'curse of despair', 'spirit strike', 'element unification', 'mental focus'],
+  cleric: ['radiant recovery', 'condemnation', 'healing light', 'divine punishment', 'judgment thunder', 'warm benediction', 'healing enhancement', 'prayer of concentration'],
+  chanter: ['dark crush', 'resonance crush', 'incandescent blow', 'crushing blow', 'power of the storm', 'blessing of life', 'inspiring spell', 'attack preparation', 'impact hit'],
+  brawler: ['flurry', 'torrent', 'beatdown', 'whirlwind', 'exploding fist', 'typhoon flurry', 'shatter frontline', 'dominance', 'impact hit', 'massive rage']
+};
+
+function getClassMetaSkillSet(className, res = null) {
+  const out = new Set();
+  const lowCls = String(className || '').trim().toLowerCase();
+  const base = ARMORY_CLASS_META_SKILLS[lowCls] || ARMORY_CLASS_META_SKILLS.gladiator;
+  for (const s of base) out.add(normalizeSkillMatchKey(s));
+  if (Array.isArray(res?.arcanaAdvice)) {
+    for (const tip of res.arcanaAdvice) {
+      const matches = String(tip || '').match(/[A-Za-zÄÖÜäöüß'\-]{4,}(?:\s+[A-Za-zÄÖÜäöüß'\-]{3,}){0,2}/g) || [];
+      for (const m of matches) {
+        const nk = normalizeSkillMatchKey(m);
+        if (nk.length >= 5) out.add(nk);
+      }
+    }
+  }
+  return out;
+}
+
+function isSkillOnArcanaMeta(skillName, metaSkillSet) {
+  const key = normalizeSkillMatchKey(skillName);
+  if (!key || !metaSkillSet || metaSkillSet.size === 0) return false;
+  if (metaSkillSet.has(key)) return true;
+  for (const m of metaSkillSet) {
+    if (m.length >= 5 && (key.includes(m) || m.includes(key))) return true;
+  }
+  return false;
+}
+
+function evaluateArcanaTarotMeta(item, subSkills, metaSkillSet, t) {
+  const skills = Array.isArray(subSkills) ? subSkills : [];
+  let metaHits = 0;
+  let totalLv = 0;
+  const annotated = skills.map((sk) => {
+    const onMeta = isSkillOnArcanaMeta(sk.skillName, metaSkillSet);
+    if (onMeta) metaHits += 1;
+    totalLv += Number(sk.bonusLevel || 1);
+    return { ...sk, onMeta };
+  });
+  const denom = 4;
+  const displayHits = Math.min(denom, metaHits);
+  let verdict = 'craft';
+  let verdictIcon = '✦';
+  let verdictText = t('Neu herstellen', 'Craft a new one');
+  if (!item || skills.length === 0) {
+    verdict = 'craft';
+    verdictIcon = '✦';
+    verdictText = t('Neu herstellen', 'Craft a new one');
+  } else if (metaHits >= 3 || (metaHits >= 2 && totalLv >= 7)) {
+    verdict = 'meta';
+    verdictIcon = '✓';
+    verdictText = t('Auf Meta', 'On meta');
+  } else if (metaHits >= 2 || (metaHits >= 1 && totalLv >= 5)) {
+    verdict = 'keep';
+    verdictIcon = '🔒';
+    verdictText = t('Behalten', 'Keep');
+  }
+  return { annotated, metaHits: displayHits, denom, totalLv, verdict, verdictIcon, verdictText };
+}
+
 function normalizeRegion(reg) {
   const r = String(reg || 'eu').toLowerCase().trim();
   if (r === 'naev') return 'nae';
@@ -877,77 +1556,46 @@ function trimAtWordBoundary(str, maxLen = 15) {
 }
 
 const DAEV_SHORT_STAT_MAP = [
-  [/pvp-angriff/i, 'PVP-ANGR.'],
-  [/pvp\s*attack(?:\s*power)?/i, 'PVP ATK'],
-  [/pvp-vert/i, 'PVP-VERT.'],
-  [/pvp\s*defense/i, 'PVP DEF'],
-  [/pve-angriff/i, 'PVE-ANGR.'],
-  [/pve\s*attack(?:\s*power)?/i, 'PVE ATK'],
-  [/pve-vert/i, 'PVE-VERT.'],
-  [/pve\s*defense/i, 'PVE DEF'],
-  [/krit.*resist/i, 'KRIT-RES.'],
-  [/crit(?:ical)?\s*(?:hit\s*)?resist/i, 'CRIT RES'],
-  [/krit.*schaden/i, 'KRIT-SCH.'],
-  [/crit(?:ical)?\s*damage(?:\s*boost)?/i, 'CRIT DMG'],
-  [/krit.*treffer|krit.*rate|^krit$/i, 'KRIT'],
-  [/crit(?:ical)?\s*(?:hit|rate)/i, 'CRIT'],
-  [/boss-schaden/i, 'BOSS-SCH.'],
-  [/boss\s*damage(?:\s*boost)?/i, 'BOSS DMG'],
-  [/waffenschaden/i, 'WAFF.-SCH.'],
-  [/weapon\s*damage(?:\s*boost)?/i, 'WPN DMG'],
-  [/schadenstoleranz|schadensred/i, 'SCH.-RES.'],
-  [/damage\s*tolerance|damage\s*reduction/i, 'DMG RES'],
-  [/schadensverst|schadensbonus/i, 'SCHADEN+'],
-  [/damage\s*boost/i, 'DMG+'],
-  [/kampftempo|angriffstempo/i, 'TEMPO'],
-  [/combat\s*speed|attack\s*speed/i, 'SPD'],
-  [/wirkgeschwindigkeit|zaubertempo/i, 'ZAUB.-TMP'],
-  [/cast(?:ing)?\s*speed/i, 'CAST SPD'],
-  [/bewegungstempo/i, 'BEW.-TMP'],
-  [/move(?:ment)?\s*speed/i, 'MOVE SPD'],
-  [/abklingzeit/i, 'ABKL.'],
-  [/cooldown/i, 'CD'],
-  [/mehrfachtreffer/i, 'MEHRFACH'],
-  [/multi-?hit(?:\s*chance)?/i, 'MULTI-HIT'],
-  [/magieresist/i, 'M.RES.'],
-  [/magic\s*resist(?:ance)?/i, 'M.RES'],
-  [/magieverst/i, 'M.VERST.'],
-  [/magic\s*boost/i, 'M.BOOST'],
-  [/magieangriff/i, 'M.ANGR.'],
-  [/magic\s*attack/i, 'M.ATK'],
-  [/magiepräz/i, 'M.PRÄZ.'],
-  [/magic\s*acc/i, 'M.ACC'],
-  [/angriffskraft|angriffsbonus|^angriff$/i, 'ANGRIFF'],
-  [/attack\s*(?:power|bonus)?/i, 'ATK'],
-  [/präzision|genauigkeit/i, 'PRÄZ.'],
-  [/accuracy/i, 'ACC'],
-  [/verteidigung|abwehr/i, 'VERTEID.'],
-  [/defense/i, 'DEF'],
-  [/ausweichen/i, 'AUSW.'],
-  [/evasion/i, 'EVA'],
-  [/parieren/i, 'PARIEREN'],
-  [/parry/i, 'PARRY'],
-  [/block/i, 'BLOCK'],
-  [/tp-regen|lp-regen/i, 'LP-REG.'],
-  [/hp\s*regen/i, 'HP REG'],
-  [/mp-regen/i, 'MP-REG.'],
-  [/mp\s*regen/i, 'MP REG'],
-  [/lebenspunkte|max\.?\s*tp|^tp$|^lp$/i, 'LP'],
-  [/max\.?\s*hp|^hp$/i, 'HP'],
-  [/max\.?\s*mp|^mp$|mana/i, 'MP'],
-  [/ausdauer/i, 'AUSD.'],
-  [/stamina/i, 'STAM'],
-  [/heilung/i, 'HEIL.'],
-  [/heal(?:ing)?/i, 'HEAL'],
-  [/durchschlag/i, 'DURCH.'],
-  [/penetrat/i, 'PEN']
+  [/pvp-angriff|pvp\s*attack(?:\s*power)?/i, 'PVP-ANGR.', 'PVP ATK'],
+  [/pvp-vert|pvp\s*defense/i, 'PVP-VERT.', 'PVP DEF'],
+  [/pve-angriff|pve\s*attack(?:\s*power)?/i, 'PVE-ANGR.', 'PVE ATK'],
+  [/pve-vert|pve\s*defense/i, 'PVE-VERT.', 'PVE DEF'],
+  [/krit.*resist|crit(?:ical)?\s*(?:hit\s*)?resist/i, 'KRIT-RES.', 'CRIT RES'],
+  [/krit.*schaden|crit(?:ical)?\s*damage(?:\s*boost)?/i, 'KRIT-SCH.', 'CRIT DMG'],
+  [/krit.*treffer|krit.*rate|^krit$|crit(?:ical)?\s*(?:hit|rate)/i, 'KRIT', 'CRIT'],
+  [/boss-schaden|boss\s*damage(?:\s*boost)?/i, 'BOSS-SCH.', 'BOSS DMG'],
+  [/waffenschaden|weapon\s*damage(?:\s*boost)?/i, 'WAFF.-SCH.', 'WPN DMG'],
+  [/schadenstoleranz|schadensred|damage\s*tolerance|damage\s*reduction/i, 'SCH.-RES.', 'DMG RES'],
+  [/schadensverst|schadensbonus|damage\s*boost/i, 'SCHADEN+', 'DMG+'],
+  [/kampftempo|angriffstempo|combat\s*speed|attack\s*speed/i, 'TEMPO', 'SPD'],
+  [/wirkgeschwindigkeit|zaubertempo|cast(?:ing)?\s*speed/i, 'ZAUB.-TMP', 'CAST SPD'],
+  [/bewegungstempo|move(?:ment)?\s*speed/i, 'BEW.-TMP', 'MOVE SPD'],
+  [/abklingzeit|cooldown/i, 'ABKL.', 'CD'],
+  [/mehrfachtreffer|multi-?hit(?:\s*chance)?/i, 'MEHRFACH', 'MULTI-HIT'],
+  [/magieresist|magic\s*resist(?:ance)?/i, 'M.RES.', 'M.RES'],
+  [/magieverst|magic\s*boost/i, 'M.VERST.', 'M.BOOST'],
+  [/magieangriff|magic\s*attack/i, 'M.ANGR.', 'M.ATK'],
+  [/magiepräz|magic\s*acc/i, 'M.PRÄZ.', 'M.ACC'],
+  [/angriffskraft|angriffsbonus|^angriff$|attack\s*(?:power|bonus)?/i, 'ANGRIFF', 'ATK'],
+  [/präzision|genauigkeit|accuracy/i, 'PRÄZ.', 'ACC'],
+  [/verteidigung|abwehr|defense/i, 'VERTEID.', 'DEF'],
+  [/ausweichen|evasion/i, 'AUSW.', 'EVA'],
+  [/parieren|parry/i, 'PARIEREN', 'PARRY'],
+  [/block/i, 'BLOCK', 'BLOCK'],
+  [/tp-regen|lp-regen|hp\s*regen/i, 'LP-REG.', 'HP REG'],
+  [/mp-regen|mp\s*regen/i, 'MP-REG.', 'MP REG'],
+  [/lebenspunkte|max\.?\s*tp|^tp$|^lp$|max\.?\s*hp|^hp$/i, 'LP', 'HP'],
+  [/max\.?\s*mp|^mp$|mana/i, 'MP', 'MP'],
+  [/ausdauer|stamina/i, 'AUSD.', 'STAM'],
+  [/heilung|heal(?:ing)?/i, 'HEIL.', 'HEAL'],
+  [/durchschlag|penetrat/i, 'DURCH.', 'PEN']
 ];
 
-function abbreviateDaevStat(rawStat, maxLen = 11) {
+function abbreviateDaevStat(rawStat, maxLen = 11, isEn = false) {
   const clean = String(rawStat || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
-  for (const [rx, label] of DAEV_SHORT_STAT_MAP) {
-    if (rx.test(clean)) return label;
+  for (const [rx, labelDe, labelEn] of DAEV_SHORT_STAT_MAP) {
+    if (rx.test(clean)) return isEn ? labelEn : labelDe;
   }
   const stripped = clean
     .replace(/\b(bonus|increase|erhöhung|power|kraft|rate|chance)\b/gi, '')
@@ -957,7 +1605,7 @@ function abbreviateDaevStat(rawStat, maxLen = 11) {
 }
 
 // Parse concise 2-line inside-node labels for In-Game Daevanion Tiles (never overflows, never uses "...")
-function compactNodeCaption(node, boardTitle = '') {
+function compactNodeCaption(node, boardTitle = '', isEn = false) {
   const eff = Array.isArray(node?.effects) && node.effects.length > 0 ? String(node.effects[0]).trim() : '';
   const typeStr = String(node?.type || '');
   const isStart = /start|origin|center/i.test(typeStr) || /\bstart\b/i.test(String(node?.name || ''));
@@ -987,7 +1635,7 @@ function compactNodeCaption(node, boardTitle = '') {
     const val = m[2].replace(/\s+/g, '');
 
     if (isSkill) {
-      const skillLabel = trimAtWordBoundary(rawStat, 15);
+      const skillLabel = trimAtWordBoundary(rawStat, 16);
       return {
         text: `${skillLabel} ${val}`,
         line1: skillLabel,
@@ -996,7 +1644,7 @@ function compactNodeCaption(node, boardTitle = '') {
       };
     }
 
-    const shortStat = abbreviateDaevStat(rawStat, 11);
+    const shortStat = abbreviateDaevStat(rawStat, 11, isEn);
     const keyLabel = trimAtWordBoundary(rawStat, 14);
     return {
       text: `${val} ${shortStat}`,
@@ -1503,12 +2151,25 @@ const ui = {
   boardShowLabels: true,
   // User Card showcase (active by default in left Overview column)
   show3dModel: true,
-  // External Intel Caches (Non-blocking async enrichment: Npcap Observed Specialties + kisk.app Character Intel)
+  // External Intel Caches (Non-blocking async enrichment: Npcap Observed Specialties + kisk.app Character Intel + Aion2Index History/Genus)
   observedSpecCache: {},
   observedSpecLoading: false,
   kiskCharCache: {},
   kiskCharLoading: false,
   specialtyMetaCache: {},
+  genusCache: {},
+  genusLoading: false,
+  daevAllLoading: false,
+  // Armory History tab state
+  historyDays: 30,
+  historyFilter: 'progress',
+  historyCache: {},
+  historyLoading: false,
+  historyError: null,
+  historyRivalOpen: false,
+  historyRivalQuery: '',
+  historyRivalData: null,
+  historyRivalLoading: false,
   // Soul Binding Rate cache
   resonanceCache: {},
   // Compare state
@@ -1580,9 +2241,10 @@ async function fetchJson(url, opts) {
 
 async function fetchServers(ctx) {
   try {
+    const lang = resolvePlayNcLang(ctx);
     const data = ctx.api?.getServers
-      ? await ctx.api.getServers(ui.region)
-      : await fetchJson(`/api/armory/servers?region=${encodeURIComponent(ui.region)}&lang=${encodeURIComponent(getPlayNcLang())}`);
+      ? await ctx.api.getServers(ui.region, lang)
+      : await fetchJson(`/api/armory/servers?region=${encodeURIComponent(ui.region)}&lang=${encodeURIComponent(lang)}`);
     ui.servers = Array.isArray(data) ? data : [];
   } catch {
     ui.servers = [];
@@ -1621,7 +2283,7 @@ async function fetchCharacterDetail(id, region, serverId, live, ctx, { deep = tr
   const reg = normalizeRegion(region || ui.region || 'eu');
   const sid = serverId ? String(serverId) : '';
   const cleanName = String(fallbackName || '').trim();
-  const lang = getPlayNcLang();
+  const lang = resolvePlayNcLang(ctx);
   if (ctx?.api?.getArmoryCharacter) {
     return await ctx.api.getArmoryCharacter({
       id: String(id),
@@ -1674,6 +2336,11 @@ function restoreArmoryScroll(container, snap) {
 
 function drawPreservingArmoryState(container, ctx) {
   if (!container || !container.isConnected || !container.querySelector('[data-armory-root]')) return;
+  // Never tear down / flicker an already-open Legion modal from background hydration
+  if (ui.legionModal.open && container.querySelector('[data-legion-modal-shell]')) {
+    updateLegionModalInPlace(container, ctx);
+    return;
+  }
   const snap = captureArmoryScroll(container);
   draw(container, ctx);
   restoreArmoryScroll(container, snap);
@@ -1984,6 +2651,16 @@ async function enrichCharacterExternalIntel(seq, char, container, ctx) {
     tasks.push(pMeta);
   }
 
+  const genusKey = makeGenusKey(char);
+  if (ui.genusCache[genusKey] === undefined) {
+    const pGenus = (ctx.api?.getArmoryGenus
+      ? ctx.api.getArmoryGenus({ region: reg, server, name })
+      : fetchJson(`/api/armory/genus?${new URLSearchParams({ region: reg, server, name }).toString()}`))
+      .then((res) => { ui.genusCache[genusKey] = res || null; })
+      .catch(() => { ui.genusCache[genusKey] = null; });
+    tasks.push(pGenus);
+  }
+
   if (tasks.length === 0) {
     if (applyObservedAndMetaSpecialtiesToChar(char, ctx) && seq === _inspectSeq && container?.querySelector?.('[data-armory-root]')) {
       drawPreservingArmoryState(container, ctx);
@@ -2102,7 +2779,7 @@ function renderKiskCharacterIntelCard(c, ctx) {
 }
 
 function makeCharCacheKey(idOrName, reg, sid, lang) {
-  const cleanLang = String(lang || getPlayNcLang() || 'de').toLowerCase();
+  const cleanLang = String(lang || resolvePlayNcLang() || 'de').toLowerCase();
   const cleanReg = normalizeRegion(reg || ui.region || 'eu');
   const cleanSid = String(sid || '').trim();
   const cleanId = String(idOrName || '').trim().toLowerCase();
@@ -2113,7 +2790,7 @@ function putCachedChar(char, reg, sid, lang) {
   if (!char || isDemoCharacter(char)) return;
   const effReg = normalizeRegion(char.region || reg || ui.region || 'eu');
   const effSid = String(char.serverId || sid || '').trim();
-  const effLang = String(lang || getPlayNcLang() || 'de').toLowerCase();
+  const effLang = String(lang || resolvePlayNcLang() || 'de').toLowerCase();
   if (char.id) {
     ui.charCache[makeCharCacheKey(char.id, effReg, effSid, effLang)] = char;
     ui.charCache[makeCharCacheKey(char.id, effReg, '', effLang)] = char;
@@ -2125,7 +2802,7 @@ function putCachedChar(char, reg, sid, lang) {
 }
 
 function getCachedChar(id, fallbackName, reg, sid, lang, ctx) {
-  const effLang = String(lang || getPlayNcLang() || 'de').toLowerCase();
+  const effLang = String(lang || resolvePlayNcLang(ctx) || 'de').toLowerCase();
   const effReg = normalizeRegion(reg || ui.region || 'eu');
   const effSid = String(sid || '').trim();
   const keys = [];
@@ -2163,7 +2840,7 @@ function getCachedChar(id, fallbackName, reg, sid, lang, ctx) {
 async function hydrateCharacterDeep(seq, id, region, serverId, container, ctx, { fallbackName = '' } = {}) {
   ui.deepHydrating = true;
   ui.deepWarning = null;
-  const lang = getPlayNcLang();
+  const lang = resolvePlayNcLang(ctx);
   if (container?.querySelector?.('[data-armory-root]')) {
     drawPreservingArmoryState(container, ctx);
   }
@@ -2208,7 +2885,7 @@ async function inspectCharacter(id, region, serverId, container, ctx, { silentLo
   const sid = serverId ? String(serverId) : '';
   const cleanFallbackName = String(fallbackName || '').trim();
   const effectiveId = String(id || cleanFallbackName);
-  const lang = getPlayNcLang();
+  const lang = resolvePlayNcLang(ctx);
   ui.lastInspectTarget = { id: effectiveId, region: reg, serverId: sid, name: cleanFallbackName };
   ui.inspectError = null;
   ui.deepWarning = null;
@@ -2332,14 +3009,15 @@ async function runSearch(container, ctx) {
   ui.searchOpen = true;
   draw(container, ctx);
   try {
+    const lang = resolvePlayNcLang(ctx);
     const res = ctx.api?.searchArmory
-      ? await ctx.api.searchArmory(ui.keyword || '', ui.region || 'eu', ui.serverId || '', Boolean(ui.live))
+      ? await ctx.api.searchArmory(ui.keyword || '', ui.region || 'eu', ui.serverId || '', Boolean(ui.live), lang)
       : await fetchJson(`/api/armory/search?${new URLSearchParams({
           keyword: ui.keyword || '',
           region: ui.region || 'eu',
           serverId: ui.serverId || '',
           live: String(Boolean(ui.live)),
-          lang: getPlayNcLang()
+          lang
         }).toString()}`);
     ui.searchSource = res?.source || 'plaync';
     ui.searchWarning = res?.warning || null;
@@ -2353,39 +3031,181 @@ async function runSearch(container, ctx) {
   }
 }
 
-async function loadDaevanionBoard(boardId, container, ctx) {
+async function loadDaevanionBoard(boardId, container, ctx, { silent = false } = {}) {
   const c = ui.inspectedChar;
-  if (!c || !boardId) return;
-  ui.selectedBoardId = Number(boardId);
-  ui.selectedNodeId = null;
-  ui.boardAutoFitKey = '';
-  ui.boardUserAdjusted = false;
-  const cacheKey = `${c.id}:${boardId}:${getPlayNcLang()}`;
-  if (ui.boardCache[cacheKey]) {
-    draw(container, ctx);
-    return;
+  if (!c || !boardId) return null;
+  const lang = resolvePlayNcLang(ctx);
+  if (!silent) {
+    ui.selectedBoardId = Number(boardId);
+    ui.selectedNodeId = null;
+    ui.boardAutoFitKey = '';
+    ui.boardUserAdjusted = false;
   }
-  ui.boardLoading = true;
-  draw(container, ctx);
+  const cacheKey = `${c.id}:${boardId}:${lang}`;
+  if (ui.boardCache[cacheKey]) {
+    if (!silent) draw(container, ctx);
+    return ui.boardCache[cacheKey];
+  }
+  if (!silent) {
+    ui.boardLoading = true;
+    draw(container, ctx);
+  }
   try {
     const reg = normalizeRegion(c.region || ui.region || 'eu');
     const data = ctx.api?.getDaevanionBoard
-      ? await ctx.api.getDaevanionBoard({ id: c.id, region: reg, serverId: c.serverId || '', boardId })
+      ? await ctx.api.getDaevanionBoard({ id: c.id, region: reg, serverId: c.serverId || '', boardId, lang })
       : await fetchJson(`/api/armory/daevanion?${new URLSearchParams({
           id: String(c.id),
           region: reg,
           serverId: String(c.serverId || ''),
           boardId: String(boardId),
-          lang: getPlayNcLang()
+          lang
         }).toString()}`);
     if (data) {
       ui.boardCache[cacheKey] = data;
     }
+    return data || null;
   } catch (err) {
-    ctx.notify?.(err?.message || ctx.t('Daevanion-Board konnte nicht geladen werden', 'Daevanion board load failed'), 'warn');
+    if (!silent) {
+      ctx.notify?.(err?.message || ctx.t('Daevanion-Board konnte nicht geladen werden', 'Daevanion board load failed'), 'warn');
+    }
+    return null;
   } finally {
-    ui.boardLoading = false;
-    if (container.querySelector('[data-armory-root]')) draw(container, ctx);
+    if (!silent) {
+      ui.boardLoading = false;
+      if (container.querySelector('[data-armory-root]')) draw(container, ctx);
+    }
+  }
+}
+
+async function loadAllDaevanionBoardsSilent(c, container, ctx) {
+  if (!c || !Array.isArray(c.daevanionBoards) || c.daevanionBoards.length === 0 || ui.daevAllLoading) return;
+  const lang = resolvePlayNcLang(ctx);
+  const missing = c.daevanionBoards.filter((bd) => bd?.id && !ui.boardCache[`${c.id}:${bd.id}:${lang}`]);
+  if (missing.length === 0) return;
+  ui.daevAllLoading = true;
+  const charId = c.id;
+  try {
+    await Promise.allSettled(missing.map((bd) => loadDaevanionBoard(bd.id, container, ctx, { silent: true })));
+  } finally {
+    ui.daevAllLoading = false;
+    if (ui.inspectedChar?.id === charId && ui.profileTab === 'daevanion' && container?.querySelector?.('[data-armory-root]')) {
+      drawPreservingArmoryState(container, ctx);
+    }
+  }
+}
+
+function makeGenusKey(char) {
+  const reg = normalizeRegion(char?.region || ui.region || 'eu');
+  const srv = String(char?.server || char?.serverName || '').trim().toLowerCase();
+  const nm = String(char?.name || '').trim().toLowerCase();
+  return `${reg}:${srv}:${nm}`;
+}
+
+async function loadGenusInsight(c, container, ctx, { force = false } = {}) {
+  if (!c || !c.name) return;
+  const key = makeGenusKey(c);
+  if (!force && ui.genusCache[key] !== undefined) return;
+  ui.genusLoading = true;
+  if (ui.profileTab === 'genus' && container?.querySelector?.('[data-armory-root]')) {
+    drawPreservingArmoryState(container, ctx);
+  }
+  try {
+    const reg = normalizeRegion(c.region || ui.region || 'eu');
+    const server = String(c.server || c.serverName || '').trim();
+    const name = String(c.name || '').trim();
+    const res = ctx.api?.getArmoryGenus
+      ? await ctx.api.getArmoryGenus({ region: reg, server, name })
+      : await fetchJson(`/api/armory/genus?${new URLSearchParams({ region: reg, server, name }).toString()}`);
+    ui.genusCache[key] = res || null;
+  } catch {
+    ui.genusCache[key] = null;
+  } finally {
+    ui.genusLoading = false;
+    if (ui.profileTab === 'genus' && container?.querySelector?.('[data-armory-root]')) {
+      drawPreservingArmoryState(container, ctx);
+    }
+  }
+}
+
+function makeHistoryKey(char, days) {
+  const reg = normalizeRegion(char?.region || ui.region || 'eu');
+  const srv = String(char?.server || char?.serverName || '').trim().toLowerCase();
+  const nm = String(char?.name || '').trim().toLowerCase();
+  return `${reg}:${srv}:${nm}:${Number(days || 0)}`;
+}
+
+async function loadCharacterHistory(c, days, container, ctx, { force = false } = {}) {
+  if (!c || !c.name) return;
+  const effDays = Number(days ?? ui.historyDays ?? 30);
+  ui.historyDays = effDays;
+  const key = makeHistoryKey(c, effDays);
+  if (!force && ui.historyCache[key]) {
+    ui.historyError = null;
+    if (ui.profileTab === 'history' && container?.querySelector?.('[data-armory-root]')) {
+      drawPreservingArmoryState(container, ctx);
+    }
+    return;
+  }
+  ui.historyLoading = true;
+  ui.historyError = null;
+  if (ui.profileTab === 'history' && container?.querySelector?.('[data-armory-root]')) {
+    drawPreservingArmoryState(container, ctx);
+  }
+  try {
+    const reg = normalizeRegion(c.region || ui.region || 'eu');
+    const server = String(c.server || c.serverName || '').trim();
+    const name = String(c.name || '').trim();
+    const daysParam = effDays > 0 ? effDays : 3650;
+    const data = ctx.api?.getArmoryHistory
+      ? await ctx.api.getArmoryHistory({ region: reg, server, name, days: daysParam })
+      : await fetchJson(`/api/armory/history?${new URLSearchParams({
+          region: reg,
+          server,
+          name,
+          days: String(daysParam)
+        }).toString()}`);
+    ui.historyCache[key] = data || { series: [], whatChanged: [] };
+  } catch (err) {
+    ui.historyError = err?.message || ctx.t('Verlauf konnte nicht geladen werden.', 'Failed to load character history.');
+  } finally {
+    ui.historyLoading = false;
+    if (ui.profileTab === 'history' && container?.querySelector?.('[data-armory-root]')) {
+      drawPreservingArmoryState(container, ctx);
+    }
+  }
+}
+
+async function loadHistoryRival(rivalName, rivalServer, rivalRegion, c, container, ctx) {
+  const cleanName = String(rivalName || '').trim();
+  if (!cleanName) return;
+  ui.historyRivalLoading = true;
+  if (container?.querySelector?.('[data-armory-root]')) drawPreservingArmoryState(container, ctx);
+  try {
+    const reg = normalizeRegion(rivalRegion || c?.region || ui.region || 'eu');
+    const server = String(rivalServer || c?.server || c?.serverName || '').trim();
+    const daysParam = Number(ui.historyDays || 30) > 0 ? Number(ui.historyDays || 30) : 3650;
+    const data = ctx.api?.getArmoryHistory
+      ? await ctx.api.getArmoryHistory({ region: reg, server, name: cleanName, days: daysParam })
+      : await fetchJson(`/api/armory/history?${new URLSearchParams({
+          region: reg,
+          server,
+          name: cleanName,
+          days: String(daysParam)
+        }).toString()}`);
+    ui.historyRivalData = {
+      name: cleanName,
+      server,
+      region: reg,
+      raw: data || null
+    };
+    ui.historyRivalOpen = false;
+    ui.historyRivalQuery = '';
+  } catch (err) {
+    ctx.notify?.(err?.message || ctx.t('Rivale konnte nicht geladen werden.', 'Failed to load rival history.'), 'warn');
+  } finally {
+    ui.historyRivalLoading = false;
+    if (container?.querySelector?.('[data-armory-root]')) drawPreservingArmoryState(container, ctx);
   }
 }
 
@@ -2396,8 +3216,9 @@ async function loadSoulBindingMode(mode, container, ctx) {
     draw(container, ctx);
     return;
   }
+  const lang = resolvePlayNcLang(ctx);
   const existing = mode === 'pvp' ? c.resonancePvp : c.resonancePve;
-  const cacheKey = `${c.id}:${mode}:${getPlayNcLang()}`;
+  const cacheKey = `${c.id}:${mode}:${lang}`;
   if (existing || ui.resonanceCache[cacheKey]) {
     draw(container, ctx);
     return;
@@ -2406,13 +3227,13 @@ async function loadSoulBindingMode(mode, container, ctx) {
   try {
     const reg = normalizeRegion(c.region || ui.region || 'eu');
     const report = ctx.api?.getResonance
-      ? await ctx.api.getResonance({ id: c.id, region: reg, serverId: c.serverId || '', mode })
+      ? await ctx.api.getResonance({ id: c.id, region: reg, serverId: c.serverId || '', mode, lang })
       : await fetchJson(`/api/armory/resonance?${new URLSearchParams({
           id: String(c.id),
           region: reg,
           serverId: String(c.serverId || ''),
           mode,
-          lang: getPlayNcLang()
+          lang
         }).toString()}`);
     if (report) {
       ui.resonanceCache[cacheKey] = report;
@@ -2488,7 +3309,7 @@ function sanitizeSoulBindingReport(report) {
 function getSoulBindingReport(c, mode, ctx) {
   if (!c) return null;
   const t = ctx.t || ((de, en) => en);
-  const cacheKey = `${c.id}:${mode}:${getPlayNcLang()}`;
+  const cacheKey = `${c.id}:${mode}:${resolvePlayNcLang(ctx)}`;
   if (ui.resonanceCache[cacheKey]) return sanitizeSoulBindingReport(ui.resonanceCache[cacheKey]);
   const direct = mode === 'pvp' ? c.resonancePvp : c.resonancePve;
   if (direct && Array.isArray(direct.pieces) && direct.pieces.length > 0) {
@@ -2687,8 +3508,238 @@ export function cleanupArmory() {
   stopBackgroundLegionPoll();
 }
 
-function drawPreservingLegionFocus(container, ctx) {
+function computeFilteredLegionMembers(lm) {
+  const roster = lm?.data || {};
+  const members = Array.isArray(roster.members) ? roster.members : [];
+  const q = String(lm?.search || '').trim().toLowerCase();
+  const filtered = members.filter((m) => {
+    if (!q) return true;
+    return `${m.name || ''} ${m.className || ''} ${m.source || ''}`.toLowerCase().includes(q);
+  });
+  const dirMul = lm?.sortDir === 'asc' ? 1 : -1;
+  filtered.sort((a, b) => {
+    if (lm?.sortBy === 'name') return dirMul * String(a.name || '').localeCompare(String(b.name || ''));
+    if (lm?.sortBy === 'class') return dirMul * String(a.className || '').localeCompare(String(b.className || ''));
+    if (lm?.sortBy === 'level') return dirMul * (Number(a.level || 0) - Number(b.level || 0));
+    if (lm?.sortBy === 'ilvl') return dirMul * (Number(a.itemLevel || 0) - Number(b.itemLevel || 0));
+    return dirMul * (Number(a.combatPower || 0) - Number(b.combatPower || 0));
+  });
+  return { members, filtered };
+}
+
+function renderLegionMemberRowsHtml(filteredMembers, lm, ctx, t) {
+  return filteredMembers.map((m) => {
+    const col = getClassColor(ctx, m.className);
+    const src = legionSourceMeta(m.source, t);
+    const charId = m.characterId || m.id || m.name;
+    return `
+      <tr>
+        <td>
+          <button type="button" class="legion-member-link"
+            data-legion-inspect-member="${esc(charId)}"
+            data-legion-member-name="${esc(m.name)}"
+            data-legion-member-server="${esc(m.serverId || lm.serverId || '')}"
+            data-legion-member-region="${esc(m.region || lm.region || 'eu')}"
+            title="${t('In Armory inspizieren', 'Inspect in Armory')}">
+            ${renderAvatar({ name: m.name, className: m.className, profileImageUrl: m.profileImageUrl }, col, 28)}
+            <strong style="color:var(--text-primary);">${esc(m.name)}</strong>
+          </button>
+        </td>
+        <td>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            ${renderClassIcon(m.className, 18)}
+            <span style="color:${col};font-weight:700;font-size:0.82em;">${esc(m.className || '—')}</span>
+          </span>
+        </td>
+        <td class="mono" style="text-align:right;">${Number(m.level || 45)}</td>
+        <td class="mono" style="text-align:right;font-weight:800;color:${col};">${Number(m.combatPower || 0) > 0 ? fmtNum(ctx, m.combatPower) : '—'}</td>
+        <td class="mono" style="text-align:right;color:#fbbf24;font-weight:700;">${Number(m.itemLevel || 0) > 0 ? fmtNum(ctx, m.itemLevel) : '—'}</td>
+        <td style="text-align:right;">
+          <span class="badge" style="background:${src.bg};color:${src.color};border:1px solid ${src.border};font-size:0.66em;padding:1px 6px;">${src.label}</span>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+function renderLegionScanActionBtn(lm, isScanning, t) {
+  return isScanning
+    ? `<button type="button" class="btn btn-sm btn-danger" data-legion-stop-scan ${lm.stopping ? 'disabled' : ''}
+        title="${t('Laufenden PlayNC Armory-Scan stoppen — alle bisher gefundenen Mitglieder bleiben sichtbar', 'Stop the running PlayNC Armory scan — all discovered members remain visible')}">
+        ⏹ ${lm.stopping ? t('Stoppe…', 'Stopping…') : t('Scan stoppen', 'Stop Scan')}
+      </button>`
+    : `<button type="button" class="btn btn-sm btn-primary" data-legion-start-scan ${lm.loading ? 'disabled' : ''}
+        title="${t('Manuellen PlayNC Armory-Scan starten, um Mitglieder dieser Legion auf diesem Server zu finden & aktualisieren', 'Start a manual PlayNC Armory scan to discover & refresh members of this Legion on this server')}">
+        ▶ ${t('Scan starten', 'Start Scan')}
+      </button>`;
+}
+
+function updateLegionModalInPlace(container, ctx) {
   if (!container || !container.isConnected || !container.querySelector('[data-armory-root]')) return;
+  const shell = container.querySelector('[data-legion-modal-shell]');
+  const lm = ui.legionModal;
+  if (!lm.open) {
+    if (shell) shell.remove();
+    return;
+  }
+  if (!shell) {
+    draw(container, ctx);
+    return;
+  }
+
+  const t = ctx.t || ((de, en) => en);
+  const roster = lm.data || {};
+  const { members, filtered: filteredMembers } = computeFilteredLegionMembers(lm);
+  const memberCount = Number(roster.memberCount || members.length || 0);
+  const avgCp = Number(roster.averageCombatPower || (members.length > 0 ? Math.round(members.reduce((s, m) => s + Number(m.combatPower || 0), 0) / members.length) : 0));
+  const avgIlvl = Number(roster.averageItemLevel || (members.length > 0 ? Math.round(members.reduce((s, m) => s + Number(m.itemLevel || 0), 0) / members.length) : 0));
+  const faction = roster.faction || lm.faction || '';
+  const serverName = roster.serverName || lm.serverName || (lm.serverId ? `Server #${lm.serverId}` : 'Lumiel');
+  const regUpper = String(roster.region || lm.region || 'eu').toUpperCase();
+  const classDist = normalizeClassBreakdown(roster);
+  const isScanning = Boolean(lm.discovering || lm.refreshing || lm.discovery?.running);
+
+  // 1) Update ONLY progress banner in place
+  const progressHost = shell.querySelector('[data-legion-progress-bar]');
+  if (progressHost) {
+    progressHost.innerHTML = renderLegionDiscoveryBanner(lm, members, serverName, regUpper, faction, t);
+  }
+
+  // 2) Update scan Start/Stop action button ONLY if state changed
+  const scanSlot = shell.querySelector('[data-legion-scan-btn-slot]');
+  if (scanSlot) {
+    const nextKey = `${isScanning ? '1' : '0'}:${lm.stopping ? '1' : '0'}:${lm.loading ? '1' : '0'}`;
+    if (scanSlot.getAttribute('data-scan-state') !== nextKey) {
+      scanSlot.setAttribute('data-scan-state', nextKey);
+      scanSlot.innerHTML = renderLegionScanActionBtn(lm, isScanning, t);
+      scanSlot.querySelector('[data-legion-start-scan]')?.addEventListener('click', () => startManualLegionScan(container, ctx));
+      scanSlot.querySelector('[data-legion-stop-scan]')?.addEventListener('click', () => stopManualLegionScan(container, ctx));
+    }
+  }
+
+  // 3) Update KPI values in place
+  const kpiHost = shell.querySelector('[data-legion-kpi-row]');
+  if (kpiHost) {
+    kpiHost.innerHTML = `
+      <div class="stat-box">
+        <div class="stat-label">${t('Mitglieder', 'Members')}</div>
+        <div class="stat-value" style="color:#a5b4fc;">${memberCount}</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">${t('Ø Combat Power', 'Avg CP')}</div>
+        <div class="stat-value" style="color:#38bdf8;">${avgCp > 0 ? fmtNum(ctx, avgCp) : '—'}</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">${t('Ø Item Level', 'Avg iLvl')}</div>
+        <div class="stat-value" style="color:#fbbf24;">${avgIlvl > 0 ? fmtNum(ctx, avgIlvl) : '—'}</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">${t('Klassen-Vielfalt', 'Classes')}</div>
+        <div class="stat-value" style="color:#4ade80;">${classDist.length}</div>
+      </div>`;
+  }
+
+  // 4) Update Class Distribution in place
+  const classHost = shell.querySelector('[data-legion-class-dist]');
+  if (classHost) {
+    if (classDist.length > 0) {
+      classHost.style.display = '';
+      classHost.innerHTML = `
+        <div style="font-size:0.72em;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);margin-bottom:6px;">
+          ${t('Klassenverteilung', 'Class Distribution')}
+        </div>
+        <div class="legion-class-bar">
+          ${classDist.map((item) => {
+            const col = getClassColor(ctx, item.className);
+            return `<div style="width:${item.pct.toFixed(1)}%;background:${col};" title="${esc(item.className)}: ${item.count} (${Math.round(item.pct)}%)"></div>`;
+          }).join('')}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+          ${classDist.map((item) => {
+            const col = getClassColor(ctx, item.className);
+            return `
+              <span class="pill" style="display:inline-flex;align-items:center;gap:5px;border-color:${col}55;padding:2px 8px;font-size:0.74em;">
+                ${renderClassIcon(item.className, 16)}
+                <span style="color:${col};font-weight:700;">${esc(item.className)}</span>
+                <strong class="mono">${item.count}</strong>
+              </span>`;
+          }).join('')}
+        </div>`;
+    } else {
+      classHost.style.display = 'none';
+    }
+  }
+
+  // 5) Update count label in place
+  const countEl = shell.querySelector('[data-legion-count]');
+  if (countEl) {
+    countEl.textContent = t(
+      `${filteredMembers.length} von ${members.length} Mitgliedern · Klicke einen Namen für Armory`,
+      `${filteredMembers.length} of ${members.length} members · Click any name to inspect in Armory`
+    );
+  }
+
+  // 6) Update sort arrows in table headers without recreating table
+  const sortArrow = (col) => (lm.sortBy === col ? (lm.sortDir === 'asc' ? ' ▲' : ' ▼') : '');
+  const headerLabels = {
+    name: t('Mitglied', 'Member'),
+    class: t('Klasse', 'Class'),
+    level: 'Level',
+    cp: 'CP',
+    ilvl: 'Item Level'
+  };
+  shell.querySelectorAll('[data-legion-sort]').forEach((th) => {
+    const col = th.getAttribute('data-legion-sort');
+    if (col && headerLabels[col]) th.textContent = `${headerLabels[col]}${sortArrow(col)}`;
+  });
+
+  // 7) Update ONLY tbody + empty state visibility (NEVER touches modal shell, scrollTop, or search input!)
+  const tableWrap = shell.querySelector('[data-legion-table-wrap]');
+  const tbody = shell.querySelector('[data-legion-tbody]');
+  const emptyHost = shell.querySelector('[data-legion-empty-state]');
+
+  if (filteredMembers.length > 0 && tbody) {
+    if (emptyHost) emptyHost.style.display = 'none';
+    if (tableWrap) tableWrap.style.display = '';
+    tbody.innerHTML = renderLegionMemberRowsHtml(filteredMembers, lm, ctx, t);
+    tbody.querySelectorAll('[data-legion-inspect-member]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const memberName = (btn.getAttribute('data-legion-member-name') || '').trim();
+        const rawId = (btn.getAttribute('data-legion-inspect-member') || '').trim();
+        const id = rawId || memberName;
+        const srv = btn.getAttribute('data-legion-member-server') || '';
+        const reg = btn.getAttribute('data-legion-member-region') || ui.region;
+        if (!id) return;
+        closeLegionModal(container, ctx, { redraw: false });
+        inspectCharacter(id, reg, srv, container, ctx, { fallbackName: memberName });
+      });
+    });
+  } else {
+    if (tableWrap) tableWrap.style.display = 'none';
+    if (tbody) tbody.innerHTML = '';
+    if (emptyHost) {
+      emptyHost.style.display = '';
+      emptyHost.innerHTML = (lm.loading || isScanning) && members.length === 0
+        ? `<div class="empty-state" style="padding:2rem;display:flex;flex-direction:column;align-items:center;gap:10px;">
+            <span class="legion-spinner" style="width:26px;height:26px;border-width:3px;"></span>
+            <div>${lm.loading
+              ? t(`Lade Legions-Roster für ${lm.legionName} (${regUpper} · ${serverName})…`, `Loading Legion roster for ${lm.legionName} (${regUpper} · ${serverName})…`)
+              : t(`Suche Mitglieder von ${lm.legionName} (${regUpper} · ${serverName}) über die PlayNC Armory…`, `Searching PlayNC Armory for ${lm.legionName} (${regUpper} · ${serverName}) members…`)}</div>
+          </div>`
+        : `<div class="empty-state" style="padding:1.6rem;">
+            ${members.length === 0
+              ? t('Noch keine Mitglieder im Cache. Klicke oben auf „▶ Scan starten“, öffne im Spiel das Legionsfenster (Taste G), nutze „+ Mitglied hinzufügen“ oder „📋 Batch-Import“.', 'No cached members yet. Click "▶ Start Scan" above, open your Legion window (G) in-game, use "+ Add Member", or "📋 Batch Import".')
+              : t('Keine Mitglieder entsprechen deinem Filter.', 'No members match your filter.')}
+          </div>`;
+    }
+  }
+}
+
+function drawPreservingLegionFocus(container, ctx, { forceFullModal = false } = {}) {
+  if (!container || !container.isConnected || !container.querySelector('[data-armory-root]')) return;
+  if (!forceFullModal && ui.legionModal.open && container.querySelector('[data-legion-modal-shell]')) {
+    updateLegionModalInPlace(container, ctx);
+    return;
+  }
   const active = document.activeElement;
   let focusSelector = null;
   let selStart = null;
@@ -2882,6 +3933,21 @@ async function triggerLegionDiscovery(sessionId, initialKey, container, ctx, { n
   }
 }
 
+function canonicalizeLegionClassName(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'Unknown';
+  const low = s.toLowerCase();
+  if (low.includes('gladiator') || low === '검성') return 'Gladiator';
+  if (low.includes('templar') || low.includes('templer') || low === '수호성') return 'Templar';
+  if (low.includes('assassin') || low === '살성') return 'Assassin';
+  if (low.includes('ranger') || low.includes('waldl') || low.includes('jäger') || low === '궁성') return 'Ranger';
+  if (low.includes('sorcerer') || low.includes('zauberer') || low.includes('magier') || low === '마도성') return 'Sorcerer';
+  if (low.includes('spiritmaster') || low.includes('elementalist') || low.includes('beschw') || low === '정령성') return 'Spiritmaster';
+  if (low.includes('cleric') || low.includes('kleriker') || low === '치유성') return 'Cleric';
+  if (low.includes('chanter') || low.includes('kantor') || low === '호법성') return 'Chanter';
+  return s;
+}
+
 function normalizeClassBreakdown(roster) {
   const members = Array.isArray(roster?.members) ? roster.members : [];
   const rawMap = roster?.classBreakdown && typeof roster.classBreakdown === 'object' ? roster.classBreakdown : null;
@@ -2889,11 +3955,12 @@ function normalizeClassBreakdown(roster) {
   if (rawMap && Object.keys(rawMap).length > 0) {
     for (const [k, v] of Object.entries(rawMap)) {
       const n = Number(v || 0);
-      if (k && n > 0) counts.set(k, n);
+      const cls = canonicalizeLegionClassName(k);
+      if (cls && n > 0) counts.set(cls, (counts.get(cls) || 0) + n);
     }
   } else {
     for (const m of members) {
-      const cls = String(m.className || 'Unknown').trim() || 'Unknown';
+      const cls = canonicalizeLegionClassName(m.className || 'Unknown');
       counts.set(cls, (counts.get(cls) || 0) + 1);
     }
   }
@@ -3379,9 +4446,9 @@ function renderLegionModal(ctx) {
   const lm = ui.legionModal;
   if (!lm.open) return '';
   const t = ctx.t || ((de, en) => en);
-  const isEn = ctx.state?.settings?.language === 'en';
+  const isEn = resolveEffectiveLang(ctx) === 'en';
   const roster = lm.data || {};
-  const members = Array.isArray(roster.members) ? roster.members : [];
+  const { members, filtered: filteredMembers } = computeFilteredLegionMembers(lm);
   const memberCount = Number(roster.memberCount || members.length || 0);
   const avgCp = Number(roster.averageCombatPower || (members.length > 0 ? Math.round(members.reduce((s, m) => s + Number(m.combatPower || 0), 0) / members.length) : 0));
   const avgIlvl = Number(roster.averageItemLevel || (members.length > 0 ? Math.round(members.reduce((s, m) => s + Number(m.itemLevel || 0), 0) / members.length) : 0));
@@ -3392,30 +4459,16 @@ function renderLegionModal(ctx) {
   const classDist = normalizeClassBreakdown(roster);
   const parsedBatchCount = parseBatchMemberNames(lm.batchText).length;
 
-  const q = String(lm.search || '').trim().toLowerCase();
-  const filteredMembers = members.filter((m) => {
-    if (!q) return true;
-    return `${m.name || ''} ${m.className || ''} ${m.source || ''}`.toLowerCase().includes(q);
-  });
-
-  const dirMul = lm.sortDir === 'asc' ? 1 : -1;
-  filteredMembers.sort((a, b) => {
-    if (lm.sortBy === 'name') return dirMul * String(a.name || '').localeCompare(String(b.name || ''));
-    if (lm.sortBy === 'class') return dirMul * String(a.className || '').localeCompare(String(b.className || ''));
-    if (lm.sortBy === 'level') return dirMul * (Number(a.level || 0) - Number(b.level || 0));
-    if (lm.sortBy === 'ilvl') return dirMul * (Number(a.itemLevel || 0) - Number(b.itemLevel || 0));
-    return dirMul * (Number(a.combatPower || 0) - Number(b.combatPower || 0));
-  });
-
   const sortArrow = (col) => (lm.sortBy === col ? (lm.sortDir === 'asc' ? ' ▲' : ' ▼') : '');
   const autoScanOn = isLegionAutoScanEnabled(ctx);
   const isScanning = Boolean(lm.discovering || lm.refreshing || lm.discovery?.running);
   const updatedStr = roster.lastUpdatedUtc
     ? new Date(roster.lastUpdatedUtc).toLocaleTimeString(isEn ? 'en-US' : 'de-DE', { hour: '2-digit', minute: '2-digit' })
     : '';
+  const scanStateKey = `${isScanning ? '1' : '0'}:${lm.stopping ? '1' : '0'}:${lm.loading ? '1' : '0'}`;
 
   return `
-    <div class="legion-modal-backdrop" data-close-legion-modal>
+    <div class="legion-modal-backdrop" data-close-legion-modal data-legion-modal-shell>
       <div class="legion-modal" role="dialog" aria-modal="true" aria-label="${esc(lm.legionName)}">
         <!-- Header -->
         <div class="legion-modal-header">
@@ -3445,25 +4498,17 @@ function renderLegionModal(ctx) {
               title="${t('Wenn aktiviert, wird die Legion eines Spielers automatisch im Hintergrund beim Armory-Aufruf & Öffnen gescannt. Jederzeit manuell umschaltbar.', 'When enabled, a player\'s Legion is scanned automatically in the background on Armory inspect & modal open. Toggle off anytime for manual-only scans.')}">
               ${autoScanOn ? `⚡ ${t('Auto-Scan: AN', 'Auto-Scan: ON')}` : `⏸ ${t('Auto-Scan: AUS', 'Auto-Scan: OFF')}`}
             </button>
-            ${isScanning
-              ? `<button type="button" class="btn btn-sm btn-danger" data-legion-stop-scan ${lm.stopping ? 'disabled' : ''}
-                  title="${t('Laufenden PlayNC Armory-Scan stoppen — alle bisher gefundenen Mitglieder bleiben sichtbar', 'Stop the running PlayNC Armory scan — all discovered members remain visible')}">
-                  ⏹ ${lm.stopping ? t('Stoppe…', 'Stopping…') : t('Scan stoppen', 'Stop Scan')}
-                </button>`
-              : `<button type="button" class="btn btn-sm btn-primary" data-legion-start-scan ${lm.loading ? 'disabled' : ''}
-                  title="${t('Manuellen PlayNC Armory-Scan starten, um Mitglieder dieser Legion auf diesem Server zu finden & aktualisieren', 'Start a manual PlayNC Armory scan to discover & refresh members of this Legion on this server')}">
-                  ▶ ${t('Scan starten', 'Start Scan')}
-                </button>`}
+            <span data-legion-scan-btn-slot data-scan-state="${scanStateKey}">${renderLegionScanActionBtn(lm, isScanning, t)}</span>
             <button type="button" class="btn btn-ghost btn-sm" data-close-legion-modal-btn aria-label="${t('Schließen', 'Close')}">✕</button>
           </div>
         </div>
 
         <div class="legion-modal-body">
-          <!-- Live Armory Discovery Loading / Progress Banner -->
-          ${renderLegionDiscoveryBanner(lm, members, serverName, regUpper, faction, t)}
+          <!-- Live Armory Discovery Loading / Progress Banner (Updated in-place without modal flicker) -->
+          <div data-legion-progress-bar>${renderLegionDiscoveryBanner(lm, members, serverName, regUpper, faction, t)}</div>
 
           <!-- KPI Row -->
-          <div class="legion-kpi-row">
+          <div class="legion-kpi-row" data-legion-kpi-row>
             <div class="stat-box">
               <div class="stat-label">${t('Mitglieder', 'Members')}</div>
               <div class="stat-value" style="color:#a5b4fc;">${memberCount}</div>
@@ -3483,29 +4528,28 @@ function renderLegionModal(ctx) {
           </div>
 
           <!-- Class Distribution Bar -->
-          ${classDist.length > 0 ? `
-            <div class="panel" style="padding:10px 12px;">
-              <div style="font-size:0.72em;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);margin-bottom:6px;">
-                ${t('Klassenverteilung', 'Class Distribution')}
-              </div>
-              <div class="legion-class-bar">
-                ${classDist.map((item) => {
-                  const col = getClassColor(ctx, item.className);
-                  return `<div style="width:${item.pct.toFixed(1)}%;background:${col};" title="${esc(item.className)}: ${item.count} (${Math.round(item.pct)}%)"></div>`;
-                }).join('')}
-              </div>
-              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
-                ${classDist.map((item) => {
-                  const col = getClassColor(ctx, item.className);
-                  return `
-                    <span class="pill" style="display:inline-flex;align-items:center;gap:5px;border-color:${col}55;padding:2px 8px;font-size:0.74em;">
-                      ${renderClassIcon(item.className, 16)}
-                      <span style="color:${col};font-weight:700;">${esc(item.className)}</span>
-                      <strong class="mono">${item.count}</strong>
-                    </span>`;
-                }).join('')}
-              </div>
-            </div>` : ''}
+          <div class="panel" data-legion-class-dist style="padding:10px 12px;${classDist.length === 0 ? 'display:none;' : ''}">
+            <div style="font-size:0.72em;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);margin-bottom:6px;">
+              ${t('Klassenverteilung', 'Class Distribution')}
+            </div>
+            <div class="legion-class-bar">
+              ${classDist.map((item) => {
+                const col = getClassColor(ctx, item.className);
+                return `<div style="width:${item.pct.toFixed(1)}%;background:${col};" title="${esc(item.className)}: ${item.count} (${Math.round(item.pct)}%)"></div>`;
+              }).join('')}
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+              ${classDist.map((item) => {
+                const col = getClassColor(ctx, item.className);
+                return `
+                  <span class="pill" style="display:inline-flex;align-items:center;gap:5px;border-color:${col}55;padding:2px 8px;font-size:0.74em;">
+                    ${renderClassIcon(item.className, 16)}
+                    <span style="color:${col};font-weight:700;">${esc(item.className)}</span>
+                    <strong class="mono">${item.count}</strong>
+                  </span>`;
+              }).join('')}
+            </div>
+          </div>
 
           <!-- Action Toolbar: Quick Add Member + Collapsible Batch Import -->
           <div class="panel" style="padding:10px 12px;display:flex;flex-direction:column;gap:9px;">
@@ -3574,71 +4618,43 @@ function renderLegionModal(ctx) {
             <input class="input" data-legion-search value="${esc(lm.search)}"
               placeholder="🔍 ${t('Mitglied oder Klasse filtern…', 'Filter member or class…')}"
               style="max-width:300px;padding:5px 10px;font-size:0.8em;" />
-            <span class="muted" style="font-size:0.75em;">
+            <span class="muted" data-legion-count style="font-size:0.75em;">
               ${t(`${filteredMembers.length} von ${members.length} Mitgliedern · Klicke einen Namen für Armory`, `${filteredMembers.length} of ${members.length} members · Click any name to inspect in Armory`)}
             </span>
           </div>
 
-          ${(lm.loading || isScanning) && members.length === 0
-            ? `<div class="empty-state" style="padding:2rem;display:flex;flex-direction:column;align-items:center;gap:10px;">
-                <span class="legion-spinner" style="width:26px;height:26px;border-width:3px;"></span>
-                <div>${lm.loading
-                  ? t(`Lade Legions-Roster für ${lm.legionName} (${regUpper} · ${serverName})…`, `Loading Legion roster for ${lm.legionName} (${regUpper} · ${serverName})…`)
-                  : t(`Suche Mitglieder von ${lm.legionName} (${regUpper} · ${serverName}) über die PlayNC Armory…`, `Searching PlayNC Armory for ${lm.legionName} (${regUpper} · ${serverName}) members…`)}</div>
-              </div>`
-            : filteredMembers.length === 0
-              ? `<div class="empty-state" style="padding:1.6rem;">
+          <div data-legion-empty-state style="${filteredMembers.length > 0 ? 'display:none;' : ''}">
+            ${(lm.loading || isScanning) && members.length === 0
+              ? `<div class="empty-state" style="padding:2rem;display:flex;flex-direction:column;align-items:center;gap:10px;">
+                  <span class="legion-spinner" style="width:26px;height:26px;border-width:3px;"></span>
+                  <div>${lm.loading
+                    ? t(`Lade Legions-Roster für ${lm.legionName} (${regUpper} · ${serverName})…`, `Loading Legion roster for ${lm.legionName} (${regUpper} · ${serverName})…`)
+                    : t(`Suche Mitglieder von ${lm.legionName} (${regUpper} · ${serverName}) über die PlayNC Armory…`, `Searching PlayNC Armory for ${lm.legionName} (${regUpper} · ${serverName}) members…`)}</div>
+                </div>`
+              : `<div class="empty-state" style="padding:1.6rem;">
                   ${members.length === 0
                     ? t('Noch keine Mitglieder im Cache. Klicke oben auf „▶ Scan starten“, öffne im Spiel das Legionsfenster (Taste G), nutze „+ Mitglied hinzufügen“ oder „📋 Batch-Import“.', 'No cached members yet. Click "▶ Start Scan" above, open your Legion window (G) in-game, use "+ Add Member", or "📋 Batch Import".')
                     : t('Keine Mitglieder entsprechen deinem Filter.', 'No members match your filter.')}
-                </div>`
-              : `<div class="table-wrap legion-roster-table-wrap">
-                  <table class="table legion-roster-table">
-                    <thead>
-                      <tr>
-                        <th class="legion-sort-th" data-legion-sort="name">${t('Mitglied', 'Member')}${sortArrow('name')}</th>
-                        <th class="legion-sort-th" data-legion-sort="class">${t('Klasse', 'Class')}${sortArrow('class')}</th>
-                        <th class="legion-sort-th" data-legion-sort="level" style="text-align:right;">Level${sortArrow('level')}</th>
-                        <th class="legion-sort-th" data-legion-sort="cp" style="text-align:right;">CP${sortArrow('cp')}</th>
-                        <th class="legion-sort-th" data-legion-sort="ilvl" style="text-align:right;">Item Level${sortArrow('ilvl')}</th>
-                        <th style="text-align:right;">${t('Quelle', 'Source')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      ${filteredMembers.map((m) => {
-                        const col = getClassColor(ctx, m.className);
-                        const src = legionSourceMeta(m.source, t);
-                        const charId = m.characterId || m.id || m.name;
-                        return `
-                          <tr>
-                            <td>
-                              <button type="button" class="legion-member-link"
-                                data-legion-inspect-member="${esc(charId)}"
-                                data-legion-member-name="${esc(m.name)}"
-                                data-legion-member-server="${esc(m.serverId || lm.serverId || '')}"
-                                data-legion-member-region="${esc(m.region || lm.region || 'eu')}"
-                                title="${t('In Armory inspizieren', 'Inspect in Armory')}">
-                                ${renderAvatar({ name: m.name, className: m.className, profileImageUrl: m.profileImageUrl }, col, 28)}
-                                <strong style="color:var(--text-primary);">${esc(m.name)}</strong>
-                              </button>
-                            </td>
-                            <td>
-                              <span style="display:inline-flex;align-items:center;gap:6px;">
-                                ${renderClassIcon(m.className, 18)}
-                                <span style="color:${col};font-weight:700;font-size:0.82em;">${esc(m.className || '—')}</span>
-                              </span>
-                            </td>
-                            <td class="mono" style="text-align:right;">${Number(m.level || 45)}</td>
-                            <td class="mono" style="text-align:right;font-weight:800;color:${col};">${Number(m.combatPower || 0) > 0 ? fmtNum(ctx, m.combatPower) : '—'}</td>
-                            <td class="mono" style="text-align:right;color:#fbbf24;font-weight:700;">${Number(m.itemLevel || 0) > 0 ? fmtNum(ctx, m.itemLevel) : '—'}</td>
-                            <td style="text-align:right;">
-                              <span class="badge" style="background:${src.bg};color:${src.color};border:1px solid ${src.border};font-size:0.66em;padding:1px 6px;">${src.label}</span>
-                            </td>
-                          </tr>`;
-                      }).join('')}
-                    </tbody>
-                  </table>
                 </div>`}
+          </div>
+
+          <div class="table-wrap legion-roster-table-wrap" data-legion-table-wrap style="${filteredMembers.length === 0 ? 'display:none;' : ''}">
+            <table class="table legion-roster-table">
+              <thead>
+                <tr>
+                  <th class="legion-sort-th" data-legion-sort="name">${t('Mitglied', 'Member')}${sortArrow('name')}</th>
+                  <th class="legion-sort-th" data-legion-sort="class">${t('Klasse', 'Class')}${sortArrow('class')}</th>
+                  <th class="legion-sort-th" data-legion-sort="level" style="text-align:right;">Level${sortArrow('level')}</th>
+                  <th class="legion-sort-th" data-legion-sort="cp" style="text-align:right;">CP${sortArrow('cp')}</th>
+                  <th class="legion-sort-th" data-legion-sort="ilvl" style="text-align:right;">Item Level${sortArrow('ilvl')}</th>
+                  <th style="text-align:right;">${t('Quelle', 'Source')}</th>
+                </tr>
+              </thead>
+              <tbody data-legion-tbody>
+                ${filteredMembers.length > 0 ? renderLegionMemberRowsHtml(filteredMembers, lm, ctx, t) : ''}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
@@ -3761,8 +4777,11 @@ function classifyInGameTitle(titleName, titleGrade, titlesArray) {
   if (TITLE_RX_LUDRA.test(cleanName)) {
     return { tier: 'ludra', tag: 'SANCTUARY', rarity: r, matched };
   }
-  if (TITLE_RX_DIVINE.test(cleanName) || r.key === 'heroic' || /legend|mythic/i.test(String(resolvedGrade))) {
+  if (TITLE_RX_DIVINE.test(cleanName)) {
     return { tier: 'divine', tag: r.key === 'heroic' ? 'HEROIC' : 'DIVINE', rarity: r, matched };
+  }
+  if (r.key === 'heroic' || /legend|mythic/i.test(String(resolvedGrade))) {
+    return { tier: 'heroic', tag: /mythic/i.test(String(resolvedGrade)) ? 'MYTHIC' : 'HEROIC', rarity: r, matched };
   }
   if (TITLE_RX_ABYSS.test(cleanName)) {
     return { tier: 'abyss', tag: 'ABYSS', rarity: r, matched };
@@ -3911,6 +4930,7 @@ function renderHeroHeader(c, ctx) {
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
           ${[
             { id: 'overview', label: t('Übersicht', 'Overview') },
+            { id: 'history', label: t('📈 Verlauf', '📈 History') },
             { id: 'daevanion', label: `Daevanion (${(c.daevanionBoards || []).length})` },
             { id: 'upgrades', label: t('Soul Binding Rate', 'Soul Binding Rate') },
             { id: 'arcanas', label: `Arcanas (${(c.arcanas || []).length}/6)` },
@@ -4385,6 +5405,7 @@ function renderRollQualityBars(bars) {
 
 function renderGearUpgradesPanel(c, intel, ctx) {
   const t = ctx.t || ((de, en) => en);
+  const isEn = resolveEffectiveLang(ctx) === 'en';
   const { rows, isKiskLive } = buildGearUpgradeRows(c, intel, ctx);
   if (rows.length === 0) return '';
 
@@ -4425,6 +5446,7 @@ function renderGearUpgradesPanel(c, intel, ctx) {
           ${rows.map((row) => {
             const rr = strictRarity(row.piece.rarity);
             const isSel = row.key === selected.key;
+            const slotLabel = translateGearStatName(row.piece.slot, isEn);
             return `
               <div class="gear-upgrade-row${isSel ? ' is-selected' : ''}" data-select-upgrade-slot="${esc(row.key)}" role="button" tabindex="0">
                 <span style="display:flex;align-items:center;gap:6px;min-width:0;">
@@ -4432,7 +5454,7 @@ function renderGearUpgradesPanel(c, intel, ctx) {
                     ? `<img src="${esc(row.piece.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:20px;height:20px;border-radius:4px;border:1px solid ${rr.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
                     : `<span style="color:${rr.text};">◈</span>`}
                   <span style="min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;color:${rr.text};" title="${esc(row.piece.itemName)}">
-                    ${esc(row.piece.slot)}
+                    ${esc(slotLabel)}
                   </span>
                 </span>
                 <span>${renderRollQualityBars(row.rollBars)}</span>
@@ -4455,7 +5477,7 @@ function renderGearUpgradesPanel(c, intel, ctx) {
                 ${selected.piece.enchantLevel > 0 ? `+${selected.piece.enchantLevel} ` : ''}${esc(selected.piece.itemName)}
               </div>
               <div style="font-size:0.68rem;color:var(--text-secondary);margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span>${esc(selected.piece.slot)}</span>
+                <span>${esc(translateGearStatName(selected.piece.slot, isEn))}</span>
                 <span>·</span>
                 <span class="mono" style="color:#fbbf24;font-weight:700;">Soulbind ${selItem?.soulBindRate ? `${selItem.soulBindRate}%` : `${selected.score}%`}</span>
                 ${renderRollQualityBars(selected.rollBars)}
@@ -4471,7 +5493,7 @@ function renderGearUpgradesPanel(c, intel, ctx) {
               ? `<div style="display:flex;flex-direction:column;gap:3px;font-size:0.73rem;">
                   ${subStats.map((s) => `
                     <div style="display:flex;justify-content:space-between;gap:8px;color:${s.isAdded ? '#e9d5ff' : '#e2e8f0'};">
-                      <span>${s.isAdded ? '✦ ' : '• '}${esc(s.name)}</span>
+                      <span>${s.isAdded ? '✦ ' : '• '}${esc(translateGearStatName(s.name, isEn))}</span>
                       ${s.value ? `<span class="mono" style="font-weight:700;">${esc(s.value)}</span>` : ''}
                     </div>`).join('')}
                 </div>`
@@ -4510,7 +5532,7 @@ function renderGearUpgradesPanel(c, intel, ctx) {
 
           ${idealLines.length > 0 ? `
             <div style="display:flex;flex-wrap:wrap;gap:4px;">
-              ${idealLines.slice(0, 4).map((l) => `<span class="pill" style="font-size:0.65rem;color:#4ade80;border-color:rgba(74,222,128,0.35);">✓ ${esc(l)}</span>`).join('')}
+              ${idealLines.slice(0, 4).map((l) => `<span class="pill" style="font-size:0.65rem;color:#4ade80;border-color:rgba(74,222,128,0.35);">✓ ${esc(translateGearStatName(l, isEn))}</span>`).join('')}
             </div>` : ''}
 
           ${selected.eqIdx !== undefined ? `
@@ -4676,14 +5698,22 @@ function renderOverviewTab(c, ctx) {
 
 function renderGenusInsightTab(c, ctx) {
   const t = ctx.t || ((de, en) => en);
+  const isEn = resolveEffectiveLang(ctx) === 'en';
   const intel = ui.kiskCharCache[makeKiskCharKey(c)];
-  const gi = c?.genusInsight || intel?.genusInsight || null;
+  const extGenus = ui.genusCache[makeGenusKey(c)] || null;
+  const gi = (extGenus && (extGenus.available || extGenus.genera?.length || extGenus.effects?.length || extGenus.totalInsight > 0 || extGenus.maxAttack))
+    ? { ...(intel?.genusInsight || {}), ...(c?.genusInsight || {}), ...extGenus }
+    : (c?.genusInsight || intel?.genusInsight || extGenus || null);
   const pw = c?.petWing || null;
 
   const rawEffects = Array.isArray(gi?.effects)
     ? gi.effects
-    : (Array.isArray(gi?.analyzedEffects) ? gi.analyzedEffects : []);
-  const rawGenera = Array.isArray(gi?.genera) ? gi.genera : [];
+    : (Array.isArray(gi?.analyzedEffects)
+        ? gi.analyzedEffects
+        : (Array.isArray(gi?.rolledStats) ? gi.rolledStats : (Array.isArray(gi?.stats) ? gi.stats : [])));
+  const rawGenera = Array.isArray(gi?.genera)
+    ? gi.genera
+    : (Array.isArray(gi?.species) ? gi.species : (Array.isArray(gi?.categories) ? gi.categories : []));
   const rawCogni = Array.isArray(gi?.cogniBots)
     ? gi.cogniBots
     : (Array.isArray(gi?.cognibots) ? gi.cognibots : rawGenera.filter((g) => /cogni|bot/i.test(String(g?.name || ''))));
@@ -4709,13 +5739,13 @@ function renderGenusInsightTab(c, ctx) {
     { key: 'accuracy', icon: '🎯', labelDe: 'Präzision', labelEn: 'Accuracy', color: '#c084fc', val: gi?.accuracy || findEffectVal(/accur|präz/i) }
   ];
 
-  const hasLiveEffects = effectCards.some((e) => Boolean(e.val)) || rawEffects.length > 0 || rawGenera.length > 0 || Number(gi?.totalInsight || 0) > 0;
+  const hasLiveEffects = Boolean(gi?.available) || effectCards.some((e) => Boolean(e.val)) || rawEffects.length > 0 || rawGenera.length > 0 || Number(gi?.totalInsight || 0) > 0;
   const collectedCount = Number(gi?.collectedPetsCount ?? gi?.petsOwned ?? (rawPets.length || (activePetName ? 1 : 0)));
   const totalPetsCount = Number(gi?.totalPetsCount ?? gi?.petsTotal ?? 0);
   const petPct = totalPetsCount > 0 ? Math.min(100, Math.round((collectedCount / totalPetsCount) * 100)) : 0;
   const sourceLabel = gi?.source === 'kisk-api-v1'
     ? 'kisk.app API v1 Live'
-    : (hasLiveEffects ? (gi?.source || 'PlayNC / kisk.app Live') : t('PlayNC Begleiter-Sync (ohne Schätzwerte)', 'PlayNC Pet Sync (Zero Fabricated Values)'));
+    : (hasLiveEffects ? (gi?.source || 'aion2index.com / PlayNC Live') : t('PlayNC Begleiter-Sync (ohne Schätzwerte)', 'PlayNC Pet Sync (Zero Fabricated Values)'));
 
   return `
     <div class="card" style="padding:15px 18px;margin-bottom:12px;">
@@ -4726,25 +5756,31 @@ function renderGenusInsightTab(c, ctx) {
             <span class="badge" style="font-size:0.66rem;padding:2px 8px;background:${hasLiveEffects ? 'rgba(34,197,94,0.16)' : 'rgba(56,189,248,0.14)'};color:${hasLiveEffects ? '#86efac' : '#7dd3fc'};border:1px solid ${hasLiveEffects ? 'rgba(34,197,94,0.45)' : 'rgba(56,189,248,0.4)'};">
               ${esc(sourceLabel)}
             </span>
+            ${ui.genusLoading ? `<span class="badge" style="font-size:0.64rem;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.38);">${t('Lade Genus-Daten…', 'Fetching Genus data…')}</span>` : ''}
           </div>
           <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:3px;">
-            ${t('Analysierte Genus-Effekte, Cogni-Bots & gefarmte Begleiter direkt aus verifizierten Charakterdaten.', 'Analyzed Genus effects, Cogni-Bots & farmed pets sourced strictly from verified character data.')}
+            ${t('Analysierte Genus-Stufen, gerollte Effekte, Cogni-Bots & gefarmte Begleiter direkt aus verifizierten Quellen.', 'Analyzed Genus levels, rolled stats, Cogni-Bots & farmed pets sourced strictly from verified character data.')}
           </div>
         </div>
-        ${totalPetsCount > 0
-          ? `<div style="text-align:right;">
-              <div class="mono" style="font-size:1.25rem;font-weight:900;color:#38bdf8;">${collectedCount} <span style="font-size:0.72rem;color:var(--text-muted);">/ ${totalPetsCount}</span></div>
-              <div style="font-size:0.7rem;color:#4ade80;">${petPct}% ${t('Begleiter gesammelt', 'Pets Collected')}</div>
-            </div>`
-          : `<span class="pill mono" style="font-size:0.74rem;">🐾 ${collectedCount} ${t('erfasst', 'synced')}</span>`}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${totalPetsCount > 0
+            ? `<div style="text-align:right;">
+                <div class="mono" style="font-size:1.25rem;font-weight:900;color:#38bdf8;">${collectedCount} <span style="font-size:0.72rem;color:var(--text-muted);">/ ${totalPetsCount}</span></div>
+                <div style="font-size:0.7rem;color:#4ade80;">${petPct}% ${t('Begleiter gesammelt', 'Pets Collected')}</div>
+              </div>`
+            : `<span class="pill mono" style="font-size:0.74rem;">🐾 ${collectedCount} ${t('erfasst', 'synced')}</span>`}
+          <button type="button" class="btn btn-xs btn-ghost" data-refresh-genus style="border:1px solid var(--border-subtle);" ${ui.genusLoading ? 'disabled' : ''}>
+            ↻ ${t('Sync', 'Refresh')}
+          </button>
+        </div>
       </div>
 
       ${!hasLiveEffects ? `
         <div style="display:flex;align-items:flex-start;gap:8px;padding:8px 11px;border-radius:8px;background:rgba(56,189,248,0.09);border:1px solid rgba(56,189,248,0.32);font-size:0.75rem;color:#bae6fd;margin-bottom:12px;">
           <span style="flex-shrink:0;">ℹ</span>
           <span>${t(
-            'Hinweis: Die öffentliche PlayNC Web-Armory liefert für diesen Charakter aktuell nur den aktiven Begleiter (keine detaillierten Genus-Insight-Stufen). Es werden keine geschätzten oder erfundenen Werte angezeigt — sobald PlayNC / kisk.app Genus-Daten bereitstellt, erscheinen sie hier live.',
-            'Info: PlayNC public Web Armory currently exposes the active pet only (not raw Genus Insight levels) for this character. No fabricated numbers are shown — as soon as PlayNC / kisk.app exposes Genus Insight data, it populates live here.'
+            'Hinweis: Die öffentliche PlayNC Web-Armory & aion2index.com liefern für diesen Charakter aktuell nur den aktiven Begleiter (keine detaillierten Genus-Insight-Stufen). Es werden keine geschätzten oder erfundenen Werte angezeigt — sobald externe Quellen Genus-Stufen & gerollte Stats bereitstellen, erscheinen sie hier live.',
+            'Info: PlayNC public Web Armory & aion2index.com currently expose the active pet only (no detailed Genus Insight levels yet) for this character. Zero fabricated numbers are shown — as soon as PlayNC / aion2index / kisk.app exposes Genus Insight levels & rolled stats, they populate live here.'
           )}</span>
         </div>` : ''}
 
@@ -4765,19 +5801,50 @@ function renderGenusInsightTab(c, ctx) {
           </div>`).join('')}
       </div>
 
-      <!-- Genera & Cogni-Bots Breakdown -->
+      ${rawEffects.length > 0 ? `
+        <div class="panel" style="padding:9px 11px;margin-bottom:10px;border-color:rgba(74,222,128,0.28);background:rgba(16,185,129,0.06);">
+          <div style="font-size:0.7rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#86efac;margin-bottom:6px;">
+            ✦ ${t('Alle gerollten Genus-Stats', 'All Rolled Genus Stats')} (${rawEffects.length})
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            ${rawEffects.map((ef) => {
+              const nm = translateGearStatName(ef?.name || ef?.stat || ef?.label || (typeof ef === 'string' ? ef : ''), isEn);
+              const val = ef?.value ?? ef?.display ?? ef?.amount ?? '';
+              return `<span class="pill mono" style="font-size:0.72rem;border-color:rgba(74,222,128,0.34);">${esc(nm)}${val ? ` <strong style="color:#4ade80;">${esc(String(val))}</strong>` : ''}</span>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+
+      <!-- Genera & Rolled Stats Breakdown -->
       ${rawGenera.length > 0 ? `
         <div class="panel" style="padding:10px 12px;margin-bottom:10px;border-color:rgba(56,189,248,0.32);background:rgba(14,116,144,0.12);">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-            <span style="font-size:0.78rem;font-weight:800;color:#7dd3fc;">🧬 ${t('Analysierte Gattungen (Genera)', 'Analyzed Genera')} (${rawGenera.length})</span>
+            <span style="font-size:0.78rem;font-weight:800;color:#7dd3fc;">🧬 ${t('Analysierte Gattungen (Genera & Rolls)', 'Analyzed Genera & Rolled Stats')} (${rawGenera.length})</span>
             ${Number(gi?.totalInsight || 0) > 0 ? `<span class="badge mono" style="font-size:0.68rem;background:rgba(56,189,248,0.18);color:#bae6fd;border:1px solid rgba(56,189,248,0.45);">${t('Gesamt-Insight', 'Total Insight')}: ${fmtNum(ctx, gi.totalInsight)}</span>` : ''}
           </div>
           <div class="genus-insight-grid">
-            ${rawGenera.map((g) => `
-              <div class="panel" style="padding:7px 9px;">
-                <div style="font-weight:700;font-size:0.78rem;color:#f8fafc;">${esc(g.name || `Genus #${g.id || ''}`)}</div>
-                <div class="mono" style="font-size:0.71rem;color:#7dd3fc;margin-top:2px;">Lv.${Number(g.level || 0)} · Insight ${fmtNum(ctx, g.insight || 0)}</div>
-              </div>`).join('')}
+            ${rawGenera.map((g) => {
+              const gRolls = Array.isArray(g.rolledStats) ? g.rolledStats
+                : (Array.isArray(g.stats) ? g.stats
+                : (Array.isArray(g.effects) ? g.effects : []));
+              return `
+                <div class="panel" style="padding:8px 10px;display:flex;flex-direction:column;gap:4px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                    <span style="font-weight:700;font-size:0.79rem;color:#f8fafc;">${esc(g.name || `Genus #${g.id || ''}`)}</span>
+                    <span class="badge mono" style="font-size:0.66rem;background:rgba(56,189,248,0.18);color:#7dd3fc;border:1px solid rgba(56,189,248,0.4);">Lv.${Number(g.level || 0)}</span>
+                  </div>
+                  ${Number(g.insight || g.points || 0) > 0 ? `<div class="mono" style="font-size:0.69rem;color:#94a3b8;">Insight ${fmtNum(ctx, g.insight || g.points || 0)}</div>` : ''}
+                  ${gRolls.length > 0 ? `
+                    <div style="display:flex;flex-direction:column;gap:2px;margin-top:2px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.14);font-size:0.7rem;">
+                      ${gRolls.map((rs) => {
+                        if (typeof rs === 'string') return `<div style="color:#86efac;">✦ ${esc(translateGearStatName(rs, isEn))}</div>`;
+                        const rn = translateGearStatName(rs?.name || rs?.stat || rs?.label || '', isEn);
+                        const rv = rs?.value ?? rs?.amount ?? '';
+                        return `<div style="display:flex;justify-content:space-between;gap:6px;color:#cbd5e1;"><span>✦ ${esc(rn)}</span>${rv ? `<strong class="mono" style="color:#4ade80;">${esc(String(rv))}</strong>` : ''}</div>`;
+                      }).join('')}
+                    </div>` : ''}
+                </div>`;
+            }).join('')}
           </div>
         </div>` : ''}
 
@@ -5067,8 +6134,11 @@ function renderSoulBindingTab(c, ctx) {
 
 function renderArcanasTab(c, ctx) {
   const t = ctx.t || ((de, en) => en);
+  const isEn = resolveEffectiveLang(ctx) === 'en';
   const arcanas = Array.isArray(c.arcanas) ? c.arcanas.filter(Boolean) : [];
   const res = getSoulBindingReport(c, ui.resonanceMode, ctx);
+  const skillLookup = buildSkillIconLookup(c);
+  const metaSkillSet = getClassMetaSkillSet(c.className, res);
 
   // Strict non-duplicating slot matching across all 6 Arcana slots (pos 41..46 or slot name)
   const usedItems = new Set();
@@ -5126,94 +6196,126 @@ function renderArcanasTab(c, ctx) {
       </div>
     </div>
 
-    <div class="grid-3" style="gap:10px;margin-bottom:12px;">
+    <!-- 6-Column Vertical Tarot-Style Arcana Meta Showcase -->
+    <div class="a2-arcana-tarot-grid" style="margin-bottom:12px;">
       ${slots.map(({ meta, item }) => {
+        const slotName = t(meta.labelDe, meta.labelEn);
         if (!item) {
           return `
-            <div class="card" style="padding:14px;opacity:0.6;border-style:dashed;">
-              <div style="font-size:0.76em;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:4px;">
-                ${meta.icon} ${t(meta.labelDe, meta.labelEn)}
+            <div class="a2-arcana-tarot-card" style="opacity:0.65;border-style:dashed;--arc-border:rgba(148,163,184,0.28);">
+              <div class="a2-arcana-tarot-art-wrap" style="--arc-radial:rgba(148,163,184,0.12);">
+                <span class="a2-arcana-slot-corner">${esc(slotName)}</span>
+                <div class="a2-arcana-tarot-frame" style="background:linear-gradient(155deg,#64748b,#334155);">
+                  <div class="a2-arcana-tarot-frame-inner" style="font-size:1.8rem;opacity:0.6;">${meta.icon}</div>
+                </div>
               </div>
-              <div style="font-size:0.84em;color:var(--text-muted);">${t('Kein Arkana ausgerüstet', 'Empty Arcana slot')}</div>
+              <div class="a2-arcana-tarot-body">
+                <div class="a2-arcana-tarot-title" style="color:#94a3b8;">${esc(slotName.toUpperCase())}</div>
+                <div class="a2-arcana-diamond-meter">
+                  <span class="a2-arcana-diamonds"><span class="is-dim">◇◇◇◇</span></span>
+                  <span>0 ${t('von 4', 'of 4')}</span>
+                </div>
+                <div class="a2-arcana-skill-list">
+                  ${[0, 1, 2, 3].map(() => `<div class="a2-arcana-skill-row is-empty"><span style="font-size:0.68rem;color:var(--text-muted);">${t('Leer', 'Empty')}</span></div>`).join('')}
+                </div>
+              </div>
+              <div class="a2-arcana-verdict a2-arcana-verdict--craft">✦ ${t('Neu herstellen', 'Craft a new one')}</div>
             </div>`;
         }
         const r = strictRarity(item.rarity);
         const arcanaIdx = arcanas.indexOf(item);
         const subSkills = extractSubSkills(item);
+        const evalRes = evaluateArcanaTarotMeta(item, subSkills, metaSkillSet, t);
+        const mainStats = Array.isArray(item.mainStats) ? item.mainStats : [];
         const structuredSubStats = Array.isArray(item.subStats) && item.subStats.length > 0
           ? item.subStats
           : (Array.isArray(item.bonusStats) ? item.bonusStats.map((line) => {
               const sp = splitStatString(line);
               return { name: sp.name, value: sp.value, isAdded: false };
             }) : []);
-        const mainStats = Array.isArray(item.mainStats) ? item.mainStats : [];
+        const primaryStat = mainStats[0] || structuredSubStats[0] || null;
+        const primaryStatChip = primaryStat
+          ? `${translateGearStatName(primaryStat.name, isEn)}${primaryStat.value ? ` ${primaryStat.value}` : ''}`
+          : '';
         const exc = Number(item.exceedLevel || 0);
         const ench = Number(item.enchantLevel || 0);
-        const soulRate = Number(item.soulBindRate || 0);
+        const rowSlots = evalRes.annotated.slice(0, 5);
+        const emptyPad = Math.max(0, 4 - rowSlots.length);
+
+        const radialCol = r.key === 'heroic'
+          ? 'rgba(239, 68, 68, 0.28)'
+          : r.key === 'unique'
+            ? 'rgba(245, 158, 11, 0.28)'
+            : r.key === 'special'
+              ? 'rgba(56, 189, 248, 0.26)'
+              : 'rgba(148, 163, 184, 0.18)';
+
         return `
-          <div class="card" ${arcanaIdx >= 0 ? `data-open-arcana-idx="${arcanaIdx}"` : ''}
+          <div class="a2-arcana-tarot-card" ${arcanaIdx >= 0 ? `data-open-arcana-idx="${arcanaIdx}"` : ''}
             title="${t('Klicken für vollständigen Soul Binding In-Game Tooltip', 'Click for full Soul Binding In-Game Tooltip')}"
-            style="padding:13px 14px;border:1px solid ${r.border};background:${r.bg};display:flex;flex-direction:column;${arcanaIdx >= 0 ? 'cursor:pointer;transition:transform 0.12s ease, border-color 0.14s ease;' : ''}">
-            <div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:8px;">
-              <div style="display:flex;flex-direction:column;align-items:center;gap:3px;flex-shrink:0;">
-                ${item.iconUrl
-                  ? `<img src="${esc(item.iconUrl)}" alt="${esc(item.itemName)}" referrerpolicy="no-referrer"
-                      style="width:44px;height:44px;border-radius:9px;object-fit:cover;border:1.5px solid ${r.border};background:rgba(0,0,0,0.45);display:block;"
-                      onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid';" />
-                    <div style="display:none;width:44px;height:44px;border-radius:9px;border:1.5px solid ${r.border};place-items:center;font-size:1.2rem;background:rgba(0,0,0,0.35);">${meta.icon}</div>`
-                  : `<div style="width:44px;height:44px;border-radius:9px;border:1.5px solid ${r.border};display:grid;place-items:center;font-size:1.2rem;background:rgba(0,0,0,0.35);">${meta.icon}</div>`}
-                ${exc > 0 ? `<div class="a2-exceed-diamonds" style="font-size:0.55rem;">${Array.from({ length: Math.min(5, exc) }, () => '<span class="a2-exceed-diamond lit">♦</span>').join('')}</div>` : ''}
-              </div>
-              <div style="flex:1;min-width:0;">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;">
-                  <span style="font-size:0.7em;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-secondary);">${meta.icon} ${t(meta.labelDe, meta.labelEn)}</span>
-                  <div style="display:flex;gap:4px;align-items:center;">
-                    ${soulRate > 0 ? `<span class="mono" style="font-size:0.68em;color:#fbbf24;font-weight:700;" title="Soul Binding Rate">${soulRate}%</span>` : ''}
-                    ${ench > 0 ? `<span class="badge mono" style="color:${r.text};border-color:${r.border};padding:1px 6px;font-size:0.7em;">+${ench}</span>` : ''}
-                    <span class="badge" style="color:${r.text};border-color:${r.border};padding:1px 6px;font-size:0.68em;">${r.label}</span>
-                  </div>
+            style="--arc-border:${r.border};--arc-hover-border:${r.color};--arc-glow:${r.color}44;--arc-radial:${radialCol};${arcanaIdx >= 0 ? 'cursor:pointer;' : ''}">
+            <div class="a2-arcana-tarot-art-wrap">
+              <span class="a2-arcana-slot-corner">${esc(slotName)}</span>
+              ${ench > 0 ? `<span class="a2-arcana-enchant-badge">+${ench}</span>` : ''}
+              <div class="a2-arcana-tarot-frame">
+                <div class="a2-arcana-tarot-frame-inner">
+                  ${item.iconUrl
+                    ? `<img src="${esc(item.iconUrl)}" alt="${esc(item.itemName)}" referrerpolicy="no-referrer"
+                        onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid';" />
+                       <span style="display:none;font-size:1.9rem;">${meta.icon}</span>`
+                    : `<span style="font-size:1.9rem;">${meta.icon}</span>`}
+                  <div class="a2-arcana-tarot-vignette"></div>
                 </div>
-                <div style="font-weight:700;font-size:0.88em;color:${r.text};margin-top:2px;line-height:1.25;word-break:break-word;">${esc(item.itemName)}</div>
-                ${item.setName ? `<div style="font-size:0.72em;color:#fbbf24;margin-top:2px;">✦ Set: ${esc(item.setName)}</div>` : ''}
+              </div>
+              ${exc > 0 ? `<div class="a2-exceed-diamonds" style="position:absolute;bottom:4px;left:50%;transform:translateX(-50%);font-size:0.55rem;z-index:3;">${Array.from({ length: Math.min(5, exc) }, () => '<span class="a2-exceed-diamond lit">♦</span>').join('')}</div>` : ''}
+            </div>
+
+            <div class="a2-arcana-tarot-body">
+              <div class="a2-arcana-tarot-title" title="${esc(item.itemName)}">${esc(String(item.itemName || slotName).toUpperCase())}</div>
+              <div class="a2-arcana-tarot-chips">
+                ${item.setName ? `<span class="a2-arcana-tarot-chip">✦ ${esc(item.setName)}</span>` : ''}
+                ${primaryStatChip ? `<span class="a2-arcana-tarot-chip" style="background:rgba(56,189,248,0.1);border-color:rgba(56,189,248,0.28);color:#bae6fd;">${esc(primaryStatChip)}</span>` : ''}
+              </div>
+
+              <!-- Diamond Meter: ◆◆◆◆ X of 4 best skills -->
+              <div class="a2-arcana-diamond-meter">
+                <span class="a2-arcana-diamonds" aria-hidden="true">
+                  ${[1, 2, 3, 4].map((d) => `<span class="${d <= evalRes.metaHits ? 'is-lit' : 'is-dim'}">◆</span>`).join('')}
+                </span>
+                <span>${evalRes.metaHits} ${t('von 4 Meta-Skills', 'of 4 best skills')}</span>
+              </div>
+
+              <!-- 4 Rolled Skill Rows with Real PlayNC Skill Icons & Segmented Level Pips -->
+              <div class="a2-arcana-skill-list">
+                ${rowSlots.map((sk) => {
+                  const skIcon = sk.iconUrl || lookupSkillIconFromMap(skillLookup, sk.skillName);
+                  const lv = Math.max(1, Math.min(5, Number(sk.bonusLevel || 1)));
+                  const pips = [1, 2, 3, 4].map((p) => `<span class="a2-arcana-level-pip${p <= lv ? ' is-on' : ''}"></span>`).join('');
+                  return `
+                    <div class="a2-arcana-skill-row ${sk.onMeta ? 'is-meta' : 'is-offmeta'}" title="${esc(sk.skillName)} +${lv}${sk.onMeta ? ' · Meta' : ''}">
+                      <div style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;">
+                        ${skIcon
+                          ? `<img src="${esc(skIcon)}" alt="" referrerpolicy="no-referrer" style="width:19px;height:19px;border-radius:4px;object-fit:cover;border:1px solid ${sk.onMeta ? 'rgba(52,211,153,0.6)' : 'rgba(148,163,184,0.3)'};flex-shrink:0;" onerror="this.style.display='none';" />`
+                          : `<span style="width:19px;height:19px;border-radius:4px;display:grid;place-items:center;font-size:0.7rem;background:rgba(15,23,42,0.8);color:${sk.onMeta ? '#34d399' : '#94a3b8'};flex-shrink:0;">✦</span>`}
+                        <span style="font-size:0.7rem;font-weight:${sk.onMeta ? '700' : '600'};color:${sk.onMeta ? '#f8fafc' : '#cbd5e1'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sk.skillName)}</span>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                        <span class="a2-arcana-level-pips" aria-label="+${lv}">${pips}</span>
+                        <span class="mono" style="font-size:0.68rem;font-weight:800;color:${sk.onMeta ? '#6ee7b7' : '#7dd3fc'};">+${lv}</span>
+                      </div>
+                    </div>`;
+                }).join('')}
+                ${Array.from({ length: emptyPad }, () => `
+                  <div class="a2-arcana-skill-row is-empty">
+                    <span style="font-size:0.66rem;color:var(--text-muted);">${ui.deepHydrating ? t('Lade Roll…', 'Loading roll…') : '—'}</span>
+                  </div>`).join('')}
               </div>
             </div>
 
-            ${(mainStats.length > 0 || structuredSubStats.length > 0) ? `
-              <div style="margin-bottom:7px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);">
-                <div style="font-size:0.68em;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:4px;">${t('Gerollte Sub-Stats', 'Rolled Sub-Stats')}</div>
-                <div style="display:flex;flex-wrap:wrap;gap:4px;">
-                  ${mainStats.map((st) => `<span class="pill" style="font-size:0.71em;padding:2px 7px;border-color:rgba(148,163,184,0.34);">${esc(st.name)}${st.value ? ` <strong class="mono">${esc(st.value)}</strong>` : ''}</span>`).join('')}
-                  ${structuredSubStats.map((st) => {
-                    const label = st.value ? `${st.name} ${st.value}` : st.name;
-                    return st.isAdded
-                      ? `<span class="pill" style="font-size:0.71em;padding:2px 7px;background:rgba(139,92,246,0.24);border-color:rgba(192,132,252,0.52);color:#e9d5ff;font-weight:700;">✦ ${esc(label)}</span>`
-                      : `<span class="pill" style="font-size:0.71em;padding:2px 7px;">${esc(label)}</span>`;
-                  }).join('')}
-                </div>
-              </div>` : (ui.deepHydrating ? `
-              <div style="margin-bottom:7px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);font-size:0.72em;color:#7dd3fc;">
-                ✦ ${t('Lade Arkana Sub-Stats…', 'Hydrating Arcana sub-stats…')}
-              </div>` : '')}
-
-            <div style="padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);margin-top:auto;">
-              <div style="font-size:0.68em;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:4px;">${t('Gerollte Skill-Level Boni', 'Rolled Skill Level Bonuses')}${subSkills.length > 0 ? ` (${subSkills.length})` : ''}</div>
-              ${subSkills.length > 0
-                ? `<div style="display:flex;flex-direction:column;gap:4px;">
-                    ${subSkills.map((sk) => `
-                      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 7px;border-radius:7px;background:${sk.isAdded ? 'rgba(139,92,246,0.16)' : 'rgba(10,14,23,0.55)'};border:1px solid ${sk.isAdded ? 'rgba(192,132,252,0.42)' : 'rgba(74,222,128,0.28)'};">
-                        <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-                          ${sk.iconUrl
-                            ? `<img src="${esc(sk.iconUrl)}" alt="${esc(sk.skillName)}" referrerpolicy="no-referrer" class="skill-icon-sm" style="width:20px;height:20px;border-radius:4px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" /><span style="display:none;color:#4ade80;font-size:0.85em;flex-shrink:0;">✦</span>`
-                            : `<span style="color:${sk.isAdded ? '#e9d5ff' : '#4ade80'};font-size:0.85em;flex-shrink:0;">✦</span>`}
-                          <span style="font-size:0.8em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(sk.skillName)}">${esc(sk.skillName)}</span>
-                        </div>
-                        <span class="mono" style="font-size:0.78em;font-weight:800;color:${sk.isAdded ? '#e9d5ff' : '#4ade80'};flex-shrink:0;">+${sk.bonusLevel}</span>
-                      </div>`).join('')}
-                  </div>`
-                : `<div style="font-size:0.76em;color:var(--text-muted);">${ui.deepHydrating ? t('Lade Skill-Boni…', 'Loading skill bonuses…') : t('Keine Skill-Boni gerollt', 'No skill bonuses rolled')}</div>`}
-              <div style="margin-top:7px;font-size:0.68em;color:var(--text-muted);display:flex;justify-content:flex-end;">
-                <span>🔍 ${t('Klicken für Soul Binding Tooltip', 'Click for Soul Binding tooltip')}</span>
-              </div>
+            <!-- Verdict Bar: 🔒 Keep | ✓ On meta | ✦ Craft a new one -->
+            <div class="a2-arcana-verdict a2-arcana-verdict--${evalRes.verdict}">
+              <span>${evalRes.verdictIcon}</span>
+              <span>${esc(evalRes.verdictText)}</span>
             </div>
           </div>`;
       }).join('')}
@@ -5627,7 +6729,7 @@ function classifyDaevNode(node, isStart, cap) {
   return 'minor';
 }
 
-function buildDaevanionBoardGraph(detail, boardTitle = '') {
+function buildDaevanionBoardGraph(detail, boardTitle = '', isEn = false) {
   const rawNodes = Array.isArray(detail?.nodes)
     ? detail.nodes.filter((n) => n && String(n.type || '').toLowerCase() !== 'none')
     : [];
@@ -5638,9 +6740,9 @@ function buildDaevanionBoardGraph(detail, boardTitle = '') {
   const minC = Math.min(...rawNodes.map((n) => Number(n.col || 0)));
   const maxC = Math.max(...rawNodes.map((n) => Number(n.col || 0)));
 
-  const STRIDE_X = 78;
-  const STRIDE_Y = 78;
-  const PAD = 58;
+  const STRIDE_X = 82;
+  const STRIDE_Y = 82;
+  const PAD = 60;
   const normNodes = rawNodes.map((n) => {
     const r = Number(n.row || 0) - minR;
     const col = Number(n.col || 0) - minC;
@@ -5650,7 +6752,7 @@ function buildDaevanionBoardGraph(detail, boardTitle = '') {
       _c: col,
       _x: PAD + col * STRIDE_X,
       _y: PAD + r * STRIDE_Y,
-      _cap: compactNodeCaption(n, boardTitle || detail?.boardName || '')
+      _cap: compactNodeCaption(n, boardTitle || detail?.boardName || '', isEn)
     };
   });
 
@@ -5753,10 +6855,10 @@ function buildDaevanionBoardGraph(detail, boardTitle = '') {
   };
 }
 
-function renderOfficialRuneDaevTile(node, nr, boardTitle = '') {
+function renderOfficialRuneDaevTile(node, nr, boardTitle = '', skillLookup = null, isEn = false) {
   const tier = node._tier;
   const open = Boolean(node.open);
-  const cap = node._cap || compactNodeCaption(node, boardTitle);
+  const cap = node._cap || compactNodeCaption(node, boardTitle, isEn);
 
   const isStart = tier === 'start';
   const isHeroic = nr.key === 'heroic';
@@ -5786,12 +6888,12 @@ function renderOfficialRuneDaevTile(node, nr, boardTitle = '') {
   const valColor = isStart
     ? '#fef08a'
     : isHeroic
-      ? '#fed7aa'
+      ? '#ffedd5'
       : isUnique
-        ? '#e0f2fe'
+        ? '#f0f9ff'
         : isSpecialOrRare
-          ? '#d1fae5'
-          : '#f8fafc';
+          ? '#ecfdf5'
+          : '#ffffff';
 
   const statColor = isStart
     ? '#fde68a'
@@ -5801,15 +6903,18 @@ function renderOfficialRuneDaevTile(node, nr, boardTitle = '') {
         ? '#7dd3fc'
         : isSpecialOrRare
           ? '#6ee7b7'
-          : '#cbd5e1';
+          : '#e2e8f0';
 
   const pillBg = isHeroic
-    ? 'rgba(234, 88, 12, 0.38)'
+    ? 'rgba(154, 52, 18, 0.9)'
     : isUnique
-      ? 'rgba(14, 116, 144, 0.42)'
-      : 'rgba(245, 158, 11, 0.34)';
+      ? 'rgba(8, 51, 68, 0.92)'
+      : 'rgba(120, 53, 15, 0.88)';
 
-  const runeSvg = renderDaevanionRuneSvg(node, tier, open, nr, isStart ? 46 : isHeroic ? 44 : 40);
+  const realSkillIcon = (!isStart && (cap.isSkill || tier === 'keystone'))
+    ? resolveDaevanionNodeSkillIcon(node, skillLookup)
+    : '';
+  const runeSvg = realSkillIcon ? '' : renderDaevanionRuneSvg(node, tier, open, nr, isStart ? 48 : isHeroic ? 46 : 42);
 
   let inTileHtml = '';
   if (isStart) {
@@ -5834,15 +6939,19 @@ function renderOfficialRuneDaevTile(node, nr, boardTitle = '') {
   }
 
   return `
-    <span class="daev-rune-stone" style="--tile-border:${borderCol};--tile-bg:${bgGrad};--tile-val-color:${valColor};--tile-stat-color:${statColor};--tile-pill-bg:${pillBg};">
-      <span class="daev-rune-watermark" aria-hidden="true">${runeSvg}</span>
+    <span class="daev-rune-stone${realSkillIcon ? ' has-skill-icon' : ''}" style="--tile-border:${borderCol};--tile-bg:${bgGrad};--tile-val-color:${valColor};--tile-stat-color:${statColor};--tile-pill-bg:${pillBg};">
+      ${realSkillIcon
+        ? `<img class="daev-rune-skill-bg" src="${esc(realSkillIcon)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';" />
+           <span class="daev-rune-skill-scrim" aria-hidden="true"></span>`
+        : `<span class="daev-rune-watermark" aria-hidden="true">${runeSvg}</span>`}
       <span class="daev-rune-in-body">${inTileHtml}</span>
     </span>
   `;
 }
 
-function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '') {
-  const graph = buildDaevanionBoardGraph(detail, boardTitle);
+function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '', skillLookup = null) {
+  const isEn = resolveEffectiveLang(ctx) === 'en';
+  const graph = buildDaevanionBoardGraph(detail, boardTitle, isEn);
   _activeDaevGraph = graph;
   if (!graph) {
     return `<div style="padding:36px;text-align:center;color:var(--text-muted);">${ctx.t('Keine Nodes in diesem Board gefunden.', 'No nodes found in this board.')}</div>`;
@@ -5937,7 +7046,7 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '') 
               data-daev-node-id="${esc(node.nodeId)}"
               class="daev-rune-tile daev-rune-${node._tier} daev-grade-${nr.key} daev-tier-${node._tier} ${stateCls} ${isKeystone ? 'is-skill is-keystone' : ''} ${isSel ? 'is-selected' : ''}"
               style="left:${node._x}px; top:${node._y}px; --tile-glow:${glowCol}; --node-glow:${glowCol}; --node-color:${nr.color}; z-index:${isStart ? 6 : isKeystone ? 5 : (node.open ? 4 : 2)};">
-              ${renderOfficialRuneDaevTile(node, nr, boardTitle || detail?.boardName || '')}
+              ${renderOfficialRuneDaevTile(node, nr, boardTitle || detail?.boardName || '', skillLookup, isEn)}
             </button>`;
         }).join('')}
       </div>
@@ -6161,9 +7270,9 @@ function bindDaevanionInteractions(container, ctx) {
       if (!hoverCard || !node) return;
       const nr = strictRarity(node.grade);
       const effects = Array.isArray(node.effects) ? node.effects : [];
-      const iconUrl = getValidDaevanionIconUrl(node);
+      const iconUrl = resolveDaevanionNodeSkillIcon(node, buildSkillIconLookup(ui.inspectedChar));
       const hoverGlyph = iconUrl
-        ? `<img src="${esc(iconUrl)}" referrerpolicy="no-referrer" alt="" style="width:24px;height:24px;object-fit:contain;border-radius:5px;background:rgba(15,23,42,0.85);border:1px solid ${nr.border};padding:1px;flex-shrink:0;" onerror="this.style.display='none';" />`
+        ? `<img src="${esc(iconUrl)}" referrerpolicy="no-referrer" alt="" style="width:26px;height:26px;object-fit:cover;border-radius:6px;background:rgba(15,23,42,0.85);border:1px solid ${nr.border};flex-shrink:0;" onerror="this.style.display='none';" />`
         : `<span style="width:24px;height:24px;border-radius:5px;background:rgba(15,23,42,0.85);border:1px solid ${nr.border};display:grid;place-items:center;flex-shrink:0;">${renderDaevanionRuneSvg(node, node._tier, Boolean(node.open), nr, 18)}</span>`;
       hoverCard.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
@@ -6232,12 +7341,87 @@ function bindDaevanionInteractions(container, ctx) {
   }
 }
 
+function aggregateAllLoadedDaevanionBoards(c, ctx, skillLookup) {
+  const isEn = resolveEffectiveLang(ctx) === 'en';
+  const lang = resolvePlayNcLang(ctx);
+  const boards = Array.isArray(c?.daevanionBoards) ? c.daevanionBoards : [];
+  const statTotals = new Map();
+  const skillTotals = new Map();
+  let loadedBoardsCount = 0;
+  let unlockedFromLoaded = 0;
+
+  const addEffectLine = (rawLine, isKnownSkill = false) => {
+    const line = String(rawLine || '').trim();
+    if (!line) return;
+    const skillMatch = line.match(/^(.+?)\s*(?:Lv\.?|Stufe)\s*\+\s*(\d+)$/i);
+    if (skillMatch || isKnownSkill) {
+      const m = skillMatch || line.match(/^(.+?)\s*\+\s*(\d+)$/);
+      if (m) {
+        const name = m[1].replace(/\s*(?:Lv\.?|Stufe)$/i, '').trim();
+        const lv = Number(m[2] || 1);
+        const key = normalizeSkillMatchKey(name) || name.toLowerCase();
+        const prev = skillTotals.get(key) || { name, total: 0, iconUrl: lookupSkillIconFromMap(skillLookup, name) };
+        prev.total += lv;
+        if (!prev.iconUrl) prev.iconUrl = lookupSkillIconFromMap(skillLookup, name);
+        skillTotals.set(key, prev);
+        return;
+      }
+    }
+    const statMatch = line.match(/^(.+?)\s*([+\-])\s*([\d.,]+)(%?)$/);
+    if (statMatch) {
+      const rawName = translateGearStatName(statMatch[1].replace(/[:\-]+$/, '').trim(), isEn);
+      const sign = statMatch[2] === '-' ? -1 : 1;
+      const num = parseFloat(statMatch[3].replace(',', '.'));
+      const unit = statMatch[4] || '';
+      if (!Number.isNaN(num) && rawName) {
+        const key = `${rawName.toLowerCase()}|${unit}`;
+        const prev = statTotals.get(key) || { label: rawName, value: 0, unit };
+        prev.value = Math.round((prev.value + sign * num) * 100) / 100;
+        statTotals.set(key, prev);
+      }
+    }
+  };
+
+  for (const bd of boards) {
+    const detail = ui.boardCache[`${c.id}:${bd.id}:${lang}`];
+    if (!detail) continue;
+    loadedBoardsCount += 1;
+    const nodes = Array.isArray(detail.nodes) ? detail.nodes : [];
+    const openNodes = nodes.filter((n) => n && n.open && String(n.type || '').toLowerCase() !== 'none');
+    if (openNodes.length > 0) {
+      unlockedFromLoaded += openNodes.length;
+      for (const n of openNodes) {
+        const isSk = /skill|core|keystone/i.test(String(n.type || ''));
+        for (const ef of (Array.isArray(n.effects) ? n.effects : [])) {
+          addEffectLine(ef, isSk && /lv\.?\s*\+|\+\s*\d+$/i.test(String(ef)));
+        }
+      }
+    } else {
+      for (const ef of (Array.isArray(detail.openSkillEffects) ? detail.openSkillEffects : [])) addEffectLine(ef, true);
+      for (const ef of (Array.isArray(detail.openStatEffects) ? detail.openStatEffects : [])) addEffectLine(ef, false);
+    }
+  }
+
+  const totalUnlockedAll7 = boards.reduce((sum, bd) => sum + Number(bd.openNodeCount || 0), 0) || unlockedFromLoaded;
+  const stats = Array.from(statTotals.values()).sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.label.localeCompare(b.label));
+  const skills = Array.from(skillTotals.values()).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  return {
+    totalBoards: boards.length || 7,
+    loadedBoardsCount,
+    totalUnlockedAll7,
+    stats,
+    skills
+  };
+}
+
 function renderDaevanionTab(c, ctx) {
   const t = ctx.t || ((de, en) => en);
+  const lang = resolvePlayNcLang(ctx);
   const boards = Array.isArray(c.daevanionBoards) ? c.daevanionBoards : [];
   const activeBoardId = ui.selectedBoardId || (boards[0]?.id ?? null);
-  const boardKey = activeBoardId ? `${c.id}:${activeBoardId}:${getPlayNcLang()}` : '';
+  const boardKey = activeBoardId ? `${c.id}:${activeBoardId}:${lang}` : '';
   const detail = activeBoardId ? ui.boardCache[boardKey] : null;
+  const skillLookup = buildSkillIconLookup(c);
   const nodes = Array.isArray(detail?.nodes) ? detail.nodes : [];
   const inspectedNode = nodes.find((n) => Number(n.nodeId) === Number(ui.selectedNodeId)) || nodes.find((n) => n.open && n.effects?.length) || null;
   const activeNodeCount = nodes.filter((n) => n && String(n.type || '').toLowerCase() !== 'none' && n.open).length;
@@ -6249,6 +7433,7 @@ function renderDaevanionTab(c, ctx) {
   const totalDaevSpentSp = boards.reduce((sum, bd) => sum + Number(bd.openNodeCount || 0), 0);
   const totalDaevBoardNodes = boards.reduce((sum, bd) => sum + Number(bd.totalNodeCount || 0), 0);
   const totalDaevMaxSp = Math.max(450, totalDaevBoardNodes, totalDaevSpentSp);
+  const allTotals = aggregateAllLoadedDaevanionBoards(c, ctx, skillLookup);
 
   const toolbarControlsHtml = `
     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
@@ -6274,7 +7459,7 @@ function renderDaevanionTab(c, ctx) {
         <h4 style="margin:0 0 6px;">🔎 ${t('Node-Inspektor', 'Node Inspector')}</h4>
         ${inspectedNode ? (() => {
           const nr = strictRarity(inspectedNode.grade);
-          const inspIcon = getValidDaevanionIconUrl(inspectedNode);
+          const inspIcon = resolveDaevanionNodeSkillIcon(inspectedNode, skillLookup);
           const inspTier = inspectedNode._tier || (/\bstart\b/i.test(String(inspectedNode.type || inspectedNode.name || '')) ? 'start' : 'minor');
           return `
             <div style="display:flex;align-items:center;gap:7px;margin-bottom:6px;">
@@ -6349,7 +7534,7 @@ function renderDaevanionTab(c, ctx) {
           <div style="min-width:0;">
             ${ui.boardLoading
               ? `<div style="padding:64px;text-align:center;color:var(--text-secondary);">${t('Lade Daevanion-Konstellation von PlayNC…', 'Loading Daevanion constellation from PlayNC…')}</div>`
-              : detail ? renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle) : ''}
+              : detail ? renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle, skillLookup) : ''}
           </div>
           ${sidePanelHtml}
         </div>
@@ -6415,10 +7600,67 @@ function renderDaevanionTab(c, ctx) {
               ? `<div style="padding:44px;text-align:center;">
                   <button type="button" class="btn btn-primary btn-sm" data-daev-board="${esc(activeBoardId)}">💠 ${t('Board jetzt laden', 'Load Board Now')}</button>
                 </div>`
-              : renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle)}
+              : renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle, skillLookup)}
         </div>
 
         ${sidePanelHtml}
+      </div>` : ''}
+
+    <!-- Full-Width ALL BOARDS · TOTALS Summary Card -->
+    ${boards.length > 0 ? `
+      <div class="daev-all-boards-totals">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span style="font-size:0.8rem;font-weight:900;letter-spacing:0.1em;text-transform:uppercase;color:#f8fafc;">
+              💠 ${t('ALLE BOARDS · GESAMT', 'ALL BOARDS · TOTALS')}
+            </span>
+            <span class="badge mono" style="font-size:0.7rem;padding:2px 8px;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.4);">
+              ${allTotals.totalUnlockedAll7} ${t(`Nodes über ${allTotals.totalBoards} Boards freigeschaltet`, `nodes unlocked across ${allTotals.totalBoards} boards`)}
+            </span>
+            <span class="muted mono" style="font-size:0.7rem;">
+              (${allTotals.loadedBoardsCount}/${allTotals.totalBoards} ${t('Boards aggregiert', 'boards loaded')})
+            </span>
+          </div>
+          ${allTotals.loadedBoardsCount < allTotals.totalBoards ? `
+            <button type="button" class="btn btn-xs btn-primary" data-armory-daev-load-all ${ui.daevAllLoading ? 'disabled' : ''}>
+              ${ui.daevAllLoading ? `⏳ ${t('Lade alle 7 Boards…', 'Loading all 7 boards…')}` : `↻ ${t('Alle 7 Boards laden', 'Load all 7 boards')}`}
+            </button>` : ''}
+        </div>
+
+        <!-- STATS Compact Multi-Column Pill Grid -->
+        <div style="margin-bottom:14px;">
+          <div style="font-size:0.68rem;font-weight:800;letter-spacing:0.09em;text-transform:uppercase;color:#5eead4;margin-bottom:7px;">
+            ◈ ${t('STATS', 'STATS')} (${allTotals.stats.length})
+          </div>
+          ${allTotals.stats.length > 0
+            ? `<div class="daev-totals-stats-grid">
+                ${allTotals.stats.map((st) => `
+                  <div class="daev-totals-stat-pill">
+                    <span style="color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(st.label)}">${esc(st.label)}</span>
+                    <strong class="mono" style="color:${st.value >= 0 ? '#5eead4' : '#fca5a5'};flex-shrink:0;">${st.value >= 0 ? '+' : ''}${st.value}${st.unit}</strong>
+                  </div>`).join('')}
+              </div>`
+            : `<div class="muted" style="font-size:0.76rem;">${ui.daevAllLoading ? t('Aggregiere alle Daevanion-Boards…', 'Aggregating all Daevanion boards…') : t('Klicke ein Board oder „Alle 7 Boards laden“, um alle Gesamt-Stats zu summieren.', 'Select a board or click "Load all 7 boards" to aggregate all unlocked stats.')}</div>`}
+        </div>
+
+        <!-- SKILL LEVELS 4-Column Grid with Real PlayNC Skill Icons & +N Cyan Bonus -->
+        <div>
+          <div style="font-size:0.68rem;font-weight:800;letter-spacing:0.09em;text-transform:uppercase;color:#38bdf8;margin-bottom:7px;">
+            ⚡ ${t('SKILL-STUFEN', 'SKILL LEVELS')} (${allTotals.skills.length})
+          </div>
+          ${allTotals.skills.length > 0
+            ? `<div class="daev-totals-skills-grid">
+                ${allTotals.skills.map((sk) => `
+                  <div class="daev-totals-skill-item" title="${esc(sk.name)} +${sk.total}">
+                    ${sk.iconUrl
+                      ? `<img src="${esc(sk.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:28px;height:28px;border-radius:6px;object-fit:cover;border:1px solid rgba(56,189,248,0.55);flex-shrink:0;" onerror="this.style.display='none';" />`
+                      : `<span style="width:28px;height:28px;border-radius:6px;display:grid;place-items:center;background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.4);color:#38bdf8;flex-shrink:0;">⚡</span>`}
+                    <span style="font-size:0.77rem;font-weight:700;color:#f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;">${esc(sk.name)}</span>
+                    <span class="mono" style="font-size:0.82rem;font-weight:900;color:#38bdf8;text-shadow:0 0 8px rgba(56,189,248,0.45);flex-shrink:0;">+${sk.total}</span>
+                  </div>`).join('')}
+              </div>`
+            : `<div class="muted" style="font-size:0.76rem;">${t('Keine freigeschalteten Skill-Nodes in den bisher geladenen Boards.', 'No unlocked skill nodes found in loaded boards yet.')}</div>`}
+        </div>
       </div>` : ''}
   `;
 }
@@ -6618,6 +7860,536 @@ function renderCompareTab(c, ctx) {
 
 // ==================== MAIN DRAW & EVENT BINDING ====================
 
+// ==================== ARMORY HISTORY TAB (CP LINE CHART + WHAT CHANGED TIMELINE) ====================
+
+function normalizeHistorySeries(rawData, fallbackChar = null) {
+  const rawPts = Array.isArray(rawData?.series) ? rawData.series
+    : (Array.isArray(rawData?.points) ? rawData.points
+    : (Array.isArray(rawData?.snapshots) ? rawData.snapshots
+    : (Array.isArray(rawData?.history) ? rawData.history : [])));
+
+  const milestoneByDay = new Map();
+  if (Array.isArray(rawData?.milestones)) {
+    for (const ms of rawData.milestones) {
+      const dKey = String(ms?.day || ms?.date || '').slice(0, 10);
+      const txt = String(ms?.text || ms?.short || ms?.summary || '').trim();
+      if (dKey && txt) milestoneByDay.set(dKey, txt);
+    }
+  }
+
+  const pts = rawPts
+    .map((p, idx) => {
+      const ts = p?.day || p?.timestampUtc || p?.timestamp || p?.recordedAtUtc || p?.date || p?.dateUtc || '';
+      const dObj = ts ? new Date(ts) : null;
+      const validDate = dObj && !Number.isNaN(dObj.getTime()) ? dObj : null;
+      const label = p?.label || (validDate ? validDate.toISOString().slice(0, 10) : String(ts || `#${idx + 1}`).slice(0, 10));
+      const cp = Number(p?.combatPower ?? p?.cp ?? p?.power ?? 0);
+      const ilvl = Number(p?.itemLevel ?? p?.ilvl ?? 0);
+      const gain = p?.gain !== undefined ? Number(p.gain) : null;
+      const milestone = String(p?.milestone || p?.note || p?.summary || milestoneByDay.get(label) || '').trim();
+      const active = p?.state ? String(p.state).toLowerCase() === 'active' : (Number(p?.changes || 0) > 0 || Number(p?.pieces || 0) > 0 || (gain !== null && gain !== 0));
+      return { ts: validDate ? validDate.getTime() : idx, dateStr: label, cp, ilvl, gain, milestone, active };
+    })
+    .filter((p) => p.cp > 0)
+    .sort((a, b) => a.ts - b.ts);
+
+  if (pts.length === 0 && fallbackChar && Number(fallbackChar.combatPower || 0) > 0) {
+    const today = new Date().toISOString().slice(0, 10);
+    pts.push({
+      ts: Date.now(),
+      dateStr: today,
+      cp: Number(fallbackChar.combatPower),
+      ilvl: computeItemLevel(fallbackChar),
+      gain: 0,
+      milestone: 'Current Live Snapshot',
+      active: true
+    });
+  }
+  return pts;
+}
+
+function formatPieceDeltaTag(item) {
+  if (!item) return '';
+  const parts = [];
+  if (Number(item.enchantLevel || 0) > 0) parts.push(`+${item.enchantLevel}`);
+  if (Number(item.exceedLevel || 0) > 0) parts.push(`♦${item.exceedLevel}`);
+  return parts.join(' ');
+}
+
+function normalizeHistoryChanges(rawData) {
+  const raw = Array.isArray(rawData?.whatChanged) ? rawData.whatChanged
+    : (Array.isArray(rawData?.changes) ? rawData.changes
+    : (Array.isArray(rawData?.events) ? rawData.events
+    : (Array.isArray(rawData?.timeline) ? rawData.timeline : [])));
+  return raw.map((ev) => {
+    const cpDelta = Number(ev?.gain ?? ev?.cpDelta ?? ev?.combatPowerDelta ?? ev?.deltaCp ?? 0);
+    const moments = Array.isArray(ev?.moments) ? ev.moments : [];
+
+    // Flatten Aion2IndexService moments (gear / arcana / upgrades / boards) AND accept direct arrays
+    const swaps = Array.isArray(ev?.itemSwaps) ? [...ev.itemSwaps]
+      : (Array.isArray(ev?.swaps) ? [...ev.swaps]
+      : (Array.isArray(ev?.gearChanges) ? [...ev.gearChanges]
+      : (Array.isArray(ev?.items) ? [...ev.items] : [])));
+    const enchants = Array.isArray(ev?.enchantJumps) ? [...ev.enchantJumps]
+      : (Array.isArray(ev?.enchants) ? [...ev.enchants] : []);
+    const arcanas = Array.isArray(ev?.arcanaSwaps) ? [...ev.arcanaSwaps]
+      : (Array.isArray(ev?.arcanas) ? [...ev.arcanas] : []);
+    const daevanion = Array.isArray(ev?.daevanion) ? [...ev.daevanion]
+      : (Array.isArray(ev?.daevanionProgress) ? [...ev.daevanionProgress] : []);
+
+    for (const m of moments) {
+      if (!m || typeof m !== 'object') continue;
+      for (const g of (Array.isArray(m.gear) ? m.gear : [])) {
+        const oldTag = formatPieceDeltaTag(g.before);
+        const newTag = formatPieceDeltaTag(g.after);
+        swaps.push({
+          slot: g.slot || '',
+          oldName: g.before?.name ? `${oldTag ? `${oldTag} ` : ''}${g.before.name}` : '',
+          oldRarity: g.before?.grade || 'Unique',
+          oldIconUrl: g.before?.iconUrl || '',
+          newName: g.after?.name ? `${newTag ? `${newTag} ` : ''}${g.after.name}` : (g.slot || 'Item'),
+          newRarity: g.after?.grade || 'Heroic',
+          newIconUrl: g.after?.iconUrl || ''
+        });
+      }
+      for (const ar of (Array.isArray(m.arcana) ? m.arcana : [])) {
+        arcanas.push({
+          slot: ar.slot || 'Arcana',
+          oldName: ar.before?.name || '',
+          newName: ar.after?.name || ar.before?.name || 'Arcana',
+          oldIconUrl: ar.before?.iconUrl || '',
+          newIconUrl: ar.after?.iconUrl || ''
+        });
+      }
+      for (const up of (Array.isArray(m.upgrades) ? m.upgrades : [])) {
+        enchants.push({
+          itemName: up.after?.name || up.before?.name || up.slot || 'Upgrade',
+          slot: up.slot || '',
+          from: formatPieceDeltaTag(up.before) || '+0',
+          to: formatPieceDeltaTag(up.after) || '+0'
+        });
+      }
+      for (const bd of (Array.isArray(m.boards) ? m.boards : [])) {
+        daevanion.push({
+          boardName: bd.name || 'Board',
+          iconUrl: bd.iconUrl || '',
+          from: Number(bd.from || 0),
+          to: Number(bd.open ?? bd.to ?? 0),
+          total: Number(bd.total || 64)
+        });
+      }
+    }
+
+    const notes = Array.isArray(ev?.notes) ? [...ev.notes] : [];
+    if (ev?.note && !notes.includes(ev.note)) notes.push(ev.note);
+    if (ev?.summary && !notes.includes(ev.summary)) notes.push(ev.summary);
+    const isProgress = ev?.isProgress !== undefined
+      ? Boolean(ev.isProgress)
+      : (Boolean(ev?.big) || cpDelta > 0 || swaps.length > 0 || enchants.length > 0 || arcanas.length > 0 || daevanion.length > 0);
+    const dateLabel = String(
+      ev?.dateLabel ||
+      ev?.day ||
+      (ev?.from && ev?.to ? `${ev.from} → ${ev.to}` : '') ||
+      ev?.date ||
+      (ev?.timestampUtc ? String(ev.timestampUtc).slice(0, 10) : '—')
+    );
+    return {
+      dateLabel,
+      cpDelta,
+      ilvlDelta: Number(ev?.ilvlDelta ?? ev?.itemLevelDelta ?? 0),
+      swaps,
+      enchants,
+      arcanas,
+      daevanion,
+      notes,
+      isProgress
+    };
+  });
+}
+
+function renderHistorySvgChart(series, rivalSeries, rivalName, c, ctx) {
+  const t = ctx.t || ((de, en) => en);
+  const W = 860;
+  const H = 248;
+  const PAD_L = 64;
+  const PAD_R = 24;
+  const PAD_T = 22;
+  const PAD_B = 34;
+  const plotW = W - PAD_L - PAD_R;
+  const plotH = H - PAD_T - PAD_B;
+
+  const allCps = [
+    ...series.map((p) => p.cp),
+    ...(Array.isArray(rivalSeries) ? rivalSeries.map((p) => p.cp) : [])
+  ].filter((v) => v > 0);
+
+  if (allCps.length === 0) {
+    return `<div style="padding:44px;text-align:center;color:var(--text-muted);font-size:0.84rem;">${t('Noch keine historischen Combat-Power-Datenpunkte für diesen Zeitraum.', 'No historical Combat Power data points for this range yet.')}</div>`;
+  }
+
+  let minCp = Math.min(...allCps);
+  let maxCp = Math.max(...allCps);
+  if (minCp === maxCp) {
+    minCp = Math.max(0, minCp - 1500);
+    maxCp = maxCp + 1500;
+  } else {
+    const pad = Math.round((maxCp - minCp) * 0.14);
+    minCp = Math.max(0, minCp - pad);
+    maxCp = maxCp + pad;
+  }
+
+  const xOf = (idx, len) => (len <= 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (len - 1)) * plotW);
+  const yOf = (cp) => PAD_T + plotH - ((cp - minCp) / Math.max(1, maxCp - minCp)) * plotH;
+
+  const mainCoords = series.map((p, i) => ({ ...p, x: xOf(i, series.length), y: yOf(p.cp), delta: i > 0 ? p.cp - series[i - 1].cp : 0 }));
+  const linePath = mainCoords.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
+  const areaPath = mainCoords.length > 1
+    ? `${linePath} L ${mainCoords[mainCoords.length - 1].x.toFixed(1)} ${(PAD_T + plotH).toFixed(1)} L ${mainCoords[0].x.toFixed(1)} ${(PAD_T + plotH).toFixed(1)} Z`
+    : '';
+
+  const rivalCoords = Array.isArray(rivalSeries) && rivalSeries.length > 0
+    ? rivalSeries.map((p, i) => ({ ...p, x: xOf(i, rivalSeries.length), y: yOf(p.cp) }))
+    : [];
+  const rivalPath = rivalCoords.length > 1
+    ? rivalCoords.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ')
+    : '';
+
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((frac) => {
+    const val = Math.round(minCp + (maxCp - minCp) * frac);
+    const y = yOf(val);
+    return { val, y };
+  });
+
+  const xTickIndices = [];
+  if (mainCoords.length <= 6) {
+    mainCoords.forEach((_, i) => xTickIndices.push(i));
+  } else {
+    for (let k = 0; k < 6; k++) {
+      xTickIndices.push(Math.round((k / 5) * (mainCoords.length - 1)));
+    }
+  }
+
+  // Daily activity strip (up to 30 cells)
+  const stripPts = mainCoords.slice(-30);
+
+  return `
+    <div class="a2-history-chart" data-history-chart-wrap>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:0.74rem;">
+          <span style="display:inline-flex;align-items:center;gap:5px;color:#7dd3fc;font-weight:700;">
+            <span style="width:12px;height:3px;border-radius:2px;background:#38bdf8;box-shadow:0 0 8px #38bdf8;display:inline-block;"></span>
+            ${esc(c.name)} (${fmtNum(ctx, mainCoords[mainCoords.length - 1]?.cp || c.combatPower)} CP)
+          </span>
+          ${rivalName ? `
+            <span style="display:inline-flex;align-items:center;gap:5px;color:#fbbf24;font-weight:700;">
+              <span style="width:12px;height:3px;border-radius:2px;background:#f59e0b;display:inline-block;"></span>
+              ${esc(rivalName)}${rivalCoords.length ? ` (${fmtNum(ctx, rivalCoords[rivalCoords.length - 1].cp)} CP)` : ''}
+              <button type="button" class="btn btn-ghost btn-xs" data-history-clear-rival style="padding:0 4px;font-size:0.68rem;color:#fca5a5;">✕</button>
+            </span>` : ''}
+        </div>
+        <span class="muted" style="font-size:0.68rem;">${t('Fahre über Datenpunkte für Meilenstein-Details', 'Hover any data point for milestone tooltip')}</span>
+      </div>
+
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;overflow:visible;" role="img" aria-label="Combat Power History Chart">
+        <defs>
+          <linearGradient id="a2HistAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.01" />
+          </linearGradient>
+          <filter id="a2HistGlow" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="3.2" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+
+        <!-- Horizontal Gridlines & Y Ticks -->
+        ${yTicks.map((tk) => `
+          <line x1="${PAD_L}" y1="${tk.y.toFixed(1)}" x2="${W - PAD_R}" y2="${tk.y.toFixed(1)}" stroke="rgba(148,163,184,0.12)" stroke-width="1" />
+          <text x="${PAD_L - 8}" y="${(tk.y + 3.5).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="10.5" font-family="var(--font-mono)">${esc(fmtNum(ctx, tk.val))}</text>
+        `).join('')}
+
+        <!-- Area Fill -->
+        ${areaPath ? `<path d="${areaPath}" fill="url(#a2HistAreaGrad)" />` : ''}
+
+        <!-- Optional Rival Curve -->
+        ${rivalPath ? `<path d="${rivalPath}" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5 4" stroke-opacity="0.88" />` : ''}
+
+        <!-- Glowing Cyan Combat Power Stroke -->
+        ${mainCoords.length > 1 ? `<path d="${linePath}" fill="none" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" filter="url(#a2HistGlow)" />` : ''}
+
+        <!-- X Axis Date Labels -->
+        ${Array.from(new Set(xTickIndices)).map((idx) => {
+          const pt = mainCoords[idx];
+          if (!pt) return '';
+          return `<text x="${pt.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="var(--font-mono)">${esc(pt.dateStr.slice(5))}</text>`;
+        }).join('')}
+
+        <!-- Interactive Points + Milestone Rings -->
+        ${mainCoords.map((pt, i) => {
+          const isMilestone = Boolean(pt.milestone) || pt.delta >= 1500;
+          return `
+            <g class="a2-hist-pt" data-hist-pt-idx="${i}"
+              data-hist-date="${esc(pt.dateStr)}"
+              data-hist-cp="${esc(fmtNum(ctx, pt.cp))}"
+              data-hist-delta="${pt.delta >= 0 ? `+${esc(fmtNum(ctx, pt.delta))}` : esc(fmtNum(ctx, pt.delta))}"
+              data-hist-ilvl="${pt.ilvl > 0 ? esc(fmtNum(ctx, pt.ilvl)) : ''}"
+              data-hist-milestone="${esc(pt.milestone)}"
+              style="cursor:pointer;">
+              <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="10" fill="transparent" />
+              ${isMilestone ? `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="6.5" fill="rgba(56,189,248,0.22)" stroke="#7dd3fc" stroke-width="1.2" />` : ''}
+              <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${isMilestone ? 4 : 3}" fill="${pt.delta > 0 ? '#38bdf8' : '#94a3b8'}" stroke="#070a12" stroke-width="1.4" />
+            </g>`;
+        }).join('')}
+      </svg>
+
+      <!-- Floating Milestone Callout Tooltip -->
+      <div class="a2-history-tooltip" data-history-tooltip></div>
+
+      <!-- Daily Activity Strip -->
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;">
+        <span style="font-size:0.64rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:var(--text-muted);">${t('Tägliche Aktivität', 'Daily Activity Strip')}</span>
+        <span class="mono muted" style="font-size:0.65rem;">${stripPts.length} ${t('Snapshots', 'snapshots')}</span>
+      </div>
+      <div class="a2-history-activity-strip">
+        ${stripPts.map((pt) => {
+          const active = pt.delta !== 0 || Boolean(pt.milestone);
+          const barH = active ? Math.min(100, Math.max(38, 38 + Math.min(62, Math.round(Math.abs(pt.delta) / 100)))) : 24;
+          return `<div class="a2-history-activity-cell${active ? ' is-active' : ''}" style="height:${barH}%;" title="${esc(`${pt.dateStr}: ${fmtNum(ctx, pt.cp)} CP (${pt.delta >= 0 ? '+' : ''}${fmtNum(ctx, pt.delta)})`)}"></div>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderHistoryTab(c, ctx) {
+  const t = ctx.t || ((de, en) => en);
+  const key = makeHistoryKey(c, ui.historyDays);
+  const raw = ui.historyCache[key] || null;
+  const series = normalizeHistorySeries(raw, c);
+  const rivalSeries = ui.historyRivalData?.raw ? normalizeHistorySeries(ui.historyRivalData.raw, null) : [];
+  const allChanges = normalizeHistoryChanges(raw);
+  const visibleChanges = ui.historyFilter === 'progress'
+    ? allChanges.filter((ev) => ev.isProgress)
+    : allChanges;
+
+  const firstPt = series[0] || null;
+  const lastPt = series[series.length - 1] || null;
+  const kpiSummary = raw?.kpis || raw?.summary || raw || {};
+  const cpGained = Number(kpiSummary.cpGained ?? kpiSummary.combatPowerGained ?? kpiSummary.cpDelta ?? (firstPt && lastPt ? lastPt.cp - firstPt.cp : 0));
+  const curIlvl = computeItemLevel(c) || lastPt?.ilvl || 0;
+  const ilvlDelta = Number(kpiSummary.itemLevelDelta ?? kpiSummary.ilvlDelta ?? (firstPt && lastPt && firstPt.ilvl && lastPt.ilvl ? lastPt.ilvl - firstPt.ilvl : 0));
+  const newPieces = Number(kpiSummary.newPieces ?? kpiSummary.piecesChanged ?? allChanges.reduce((acc, ev) => acc + ev.swaps.length + ev.arcanas.length, 0));
+  const activeDays = Number(kpiSummary.activeDays ?? allChanges.filter((ev) => ev.isProgress).length);
+  const totalDays = Number(kpiSummary.totalDays ?? (ui.historyDays > 0 ? ui.historyDays : Math.max(1, series.length)));
+  const lastChangeLabel = String(kpiSummary.lastChangeLabel || kpiSummary.lastChange || (allChanges[0]?.dateLabel) || (lastPt?.dateStr) || '—');
+  const sourceTag = raw?.source || 'aion2index.com + Local Snapshots';
+
+  const rivalCands = [...ui.roster, ...ui.pinned]
+    .filter((x) => x?.name && x.name.toLowerCase() !== String(c.name || '').toLowerCase())
+    .slice(0, 6);
+
+  return `
+    <!-- History Controls Bar -->
+    <div class="card" style="padding:13px 16px;margin-bottom:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h4 style="font-size:0.96rem;margin:0;">📈 ${t('Charakter-Verlauf & Fortschritt', 'Character Progression History')}</h4>
+            <span class="badge" style="font-size:0.65rem;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.4);">${esc(sourceTag)}</span>
+          </div>
+          <div style="font-size:0.74rem;color:var(--text-secondary);margin-top:2px;">
+            ${t('Historische Combat-Power-Entwicklung, Ausrüstungswechsel, Verzauberungs-Sprünge & Daevanion-Fortschritt.', 'Historical Combat Power progression, item swaps, enchant/exceed jumps & Daevanion board progress.')}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <div style="display:inline-flex;border-radius:8px;border:1px solid var(--border-subtle);overflow:hidden;">
+            ${[
+              { d: 7, label: '7d' },
+              { d: 30, label: '30d' },
+              { d: 90, label: '90d' },
+              { d: 0, label: t('Alle', 'All') }
+            ].map((opt) => `
+              <button type="button" data-history-days="${opt.d}"
+                class="btn btn-xs ${Number(ui.historyDays) === opt.d ? 'btn-primary' : 'btn-ghost'}"
+                style="border-radius:0;padding:4px 9px;font-size:0.74rem;">
+                ${opt.label}
+              </button>`).join('')}
+          </div>
+          <button type="button" class="btn btn-xs ${ui.historyRivalOpen ? 'btn-primary' : 'btn-ghost'}" data-history-toggle-rival style="border:1px solid var(--border-subtle);">
+            + ${t('Rivalen vergleichen', 'Add a rival')}
+          </button>
+          <button type="button" class="btn btn-xs btn-ghost" data-history-refresh style="border:1px solid var(--border-subtle);" ${ui.historyLoading ? 'disabled' : ''}>
+            ↻ ${t('Sync', 'Refresh')}
+          </button>
+        </div>
+      </div>
+
+      ${ui.historyRivalOpen ? `
+        <div class="panel" style="margin-top:10px;padding:10px 12px;border-color:rgba(245,158,11,0.42);background:rgba(245,158,11,0.07);">
+          <form data-history-rival-form style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <input class="input" data-history-rival-input value="${esc(ui.historyRivalQuery)}"
+              placeholder="${t('Rivalen-Charaktername eingeben…', 'Enter rival character name…')}"
+              style="flex:1;min-width:190px;padding:5px 10px;font-size:0.8rem;" />
+            <button type="submit" class="btn btn-primary btn-xs" ${ui.historyRivalLoading ? 'disabled' : ''}>
+              ${ui.historyRivalLoading ? t('Lade…', 'Loading…') : `⚔ ${t('Vergleichen', 'Compare')}`}
+            </button>
+          </form>
+          ${rivalCands.length > 0 ? `
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:7px;">
+              <span class="muted" style="font-size:0.69rem;">${t('Schnellwahl:', 'Quick pick:')}</span>
+              ${rivalCands.map((rc) => `
+                <button type="button" class="btn btn-ghost btn-xs" data-history-pick-rival="${esc(rc.name)}" data-history-pick-server="${esc(rc.server || '')}" data-history-pick-region="${esc(rc.region || ui.region)}" style="border:1px solid var(--border-subtle);font-size:0.7rem;">
+                  ${esc(rc.name)}
+                </button>`).join('')}
+            </div>` : ''}
+        </div>` : ''}
+    </div>
+
+    ${ui.historyError ? `<div class="card" style="padding:10px 14px;margin-bottom:12px;border-color:rgba(245,158,11,0.45);color:#fde68a;font-size:0.8rem;">⚠ ${esc(ui.historyError)}</div>` : ''}
+
+    <!-- 5 KPI Cards -->
+    <div class="a2-history-kpi-grid">
+      <div class="card" style="padding:10px 13px;border-top:2px solid ${cpGained >= 0 ? '#4ade80' : '#f87171'};">
+        <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);">${t('Combat Power Gewinn', 'Combat Power Gained')}</div>
+        <div class="mono" style="font-size:1.2rem;font-weight:900;color:${cpGained > 0 ? '#4ade80' : cpGained < 0 ? '#f87171' : '#e2e8f0'};margin-top:3px;">
+          ${cpGained > 0 ? '+' : ''}${fmtNum(ctx, cpGained)}
+        </div>
+      </div>
+      <div class="card" style="padding:10px 13px;border-top:2px solid #fbbf24;">
+        <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);">${t('Item Level', 'Item Level')}</div>
+        <div class="mono" style="font-size:1.2rem;font-weight:900;color:#fbbf24;margin-top:3px;">
+          ${curIlvl > 0 ? fmtNum(ctx, curIlvl) : '—'}
+          ${ilvlDelta !== 0 ? `<span style="font-size:0.72rem;color:${ilvlDelta > 0 ? '#4ade80' : '#f87171'};margin-left:4px;">${ilvlDelta > 0 ? '+' : ''}${ilvlDelta}</span>` : ''}
+        </div>
+      </div>
+      <div class="card" style="padding:10px 13px;border-top:2px solid #38bdf8;">
+        <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);">${t('Neue Ausrüstung', 'New Pieces')}</div>
+        <div class="mono" style="font-size:1.2rem;font-weight:900;color:#38bdf8;margin-top:3px;">${newPieces}</div>
+      </div>
+      <div class="card" style="padding:10px 13px;border-top:2px solid #a78bfa;">
+        <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);">${t('Aktive Tage', 'Active Days')}</div>
+        <div class="mono" style="font-size:1.2rem;font-weight:900;color:#c4b5fd;margin-top:3px;">${activeDays} <span style="font-size:0.72rem;color:var(--text-muted);">/ ${totalDays}</span></div>
+      </div>
+      <div class="card" style="padding:10px 13px;border-top:2px solid #2dd4bf;">
+        <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);">${t('Letzte Änderung', 'Last Change')}</div>
+        <div class="mono" style="font-size:0.96rem;font-weight:800;color:#5eead4;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(lastChangeLabel)}">${esc(lastChangeLabel)}</div>
+      </div>
+    </div>
+
+    <!-- Combat Power Line Chart + Daily Activity Strip -->
+    <div style="margin-bottom:12px;">
+      ${ui.historyLoading && !raw
+        ? `<div class="card" style="padding:48px;text-align:center;color:var(--text-secondary);">⏳ ${t('Lade Combat-Power-Verlauf…', 'Loading Combat Power history…')}</div>`
+        : renderHistorySvgChart(series, rivalSeries, ui.historyRivalData?.name || '', c, ctx)}
+    </div>
+
+    <!-- WHAT CHANGED Timeline -->
+    <div class="card" style="padding:14px 16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <h4 style="font-size:0.9rem;margin:0;letter-spacing:0.06em;text-transform:uppercase;">⚡ ${t('WAS SICH GEÄNDERT HAT', 'WHAT CHANGED')}</h4>
+          <span class="pill mono" style="font-size:0.7rem;">${visibleChanges.length}</span>
+        </div>
+        <div style="display:inline-flex;border-radius:8px;border:1px solid var(--border-subtle);overflow:hidden;">
+          <button type="button" data-history-filter="progress" class="btn btn-xs ${ui.historyFilter === 'progress' ? 'btn-primary' : 'btn-ghost'}" style="border-radius:0;padding:4px 10px;font-size:0.73rem;">
+            ${t('Fortschritt', 'Progress')}
+          </button>
+          <button type="button" data-history-filter="all" class="btn btn-xs ${ui.historyFilter === 'all' ? 'btn-primary' : 'btn-ghost'}" style="border-radius:0;padding:4px 10px;font-size:0.73rem;">
+            ${t('Alle Änderungen', 'All changes')}
+          </button>
+        </div>
+      </div>
+
+      ${visibleChanges.length === 0
+        ? `<div class="empty-state" style="padding:1.4rem;font-size:0.8rem;">
+            ${t('Noch keine Ausrüstungs- oder Fortschrittsänderungen in diesem Zeitraum erfasst. Jeder Armory-Abruf speichert automatisch einen lokalen Snapshot.', 'No gear or progression changes recorded in this range yet. Every Armory inspect automatically saves a local progression snapshot.')}
+          </div>`
+        : `<div class="a2-what-changed-list">
+            ${visibleChanges.map((ev) => `
+              <div class="a2-what-changed-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span class="mono" style="font-size:0.8rem;font-weight:800;color:#e2e8f0;">📅 ${esc(ev.dateLabel)}</span>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    ${ev.cpDelta !== 0 ? `<span class="badge mono" style="font-size:0.72rem;background:${ev.cpDelta > 0 ? 'rgba(34,197,94,0.16)' : 'rgba(239,68,68,0.16)'};color:${ev.cpDelta > 0 ? '#4ade80' : '#fca5a5'};border:1px solid ${ev.cpDelta > 0 ? 'rgba(34,197,94,0.45)' : 'rgba(239,68,68,0.45)'};">${ev.cpDelta > 0 ? '+' : ''}${fmtNum(ctx, ev.cpDelta)} CP</span>` : ''}
+                    ${ev.ilvlDelta !== 0 ? `<span class="pill mono" style="font-size:0.7rem;color:#fbbf24;">${ev.ilvlDelta > 0 ? '+' : ''}${ev.ilvlDelta} iLvl</span>` : ''}
+                  </div>
+                </div>
+
+                <!-- Old -> New Item Icon Swaps -->
+                ${ev.swaps.length > 0 ? `
+                  <div style="display:flex;flex-direction:column;gap:6px;">
+                    ${ev.swaps.map((sw) => {
+                      const oldR = strictRarity(sw.oldRarity || 'Unique');
+                      const newR = strictRarity(sw.newRarity || sw.rarity || 'Heroic');
+                      return `
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.14);font-size:0.75rem;">
+                          ${sw.slot ? `<span class="pill" style="font-size:0.65rem;padding:1px 6px;">${esc(sw.slot)}</span>` : ''}
+                          ${sw.oldName ? `
+                            <span style="display:inline-flex;align-items:center;gap:5px;opacity:0.78;">
+                              ${sw.oldIconUrl ? `<img src="${esc(sw.oldIconUrl)}" alt="" referrerpolicy="no-referrer" style="width:22px;height:22px;border-radius:4px;border:1px solid ${oldR.border};object-fit:cover;" onerror="this.style.display='none';" />` : ''}
+                              <span style="color:${oldR.text};">${esc(sw.oldName)}</span>
+                            </span>
+                            <span style="color:#38bdf8;font-weight:900;">→</span>` : ''}
+                          <span style="display:inline-flex;align-items:center;gap:5px;">
+                            ${(sw.newIconUrl || sw.iconUrl) ? `<img src="${esc(sw.newIconUrl || sw.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:24px;height:24px;border-radius:5px;border:1.5px solid ${newR.border};object-fit:cover;" onerror="this.style.display='none';" />` : ''}
+                            <strong style="color:${newR.text};">${esc(sw.newName || sw.name || 'Item')}</strong>
+                          </span>
+                        </div>`;
+                    }).join('')}
+                  </div>` : ''}
+
+                <!-- Enchant / Exceed Jumps -->
+                ${ev.enchants.length > 0 ? `
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                    ${ev.enchants.map((en) => `
+                      <span class="badge" style="font-size:0.71rem;background:rgba(245,158,11,0.14);color:#fde68a;border:1px solid rgba(245,158,11,0.38);">
+                        ✦ ${esc(en.itemName || en.slot || 'Enchant')}: <strong class="mono">${esc(en.from || '')} → ${esc(en.to || '')}</strong>
+                      </span>`).join('')}
+                  </div>` : ''}
+
+                <!-- Arcana Swaps -->
+                ${ev.arcanas.length > 0 ? `
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                    ${ev.arcanas.map((ar) => `
+                      <span class="badge" style="font-size:0.71rem;background:rgba(168,85,247,0.16);color:#e9d5ff;border:1px solid rgba(168,85,247,0.42);">
+                        🃏 ${esc(ar.slot || 'Arcana')}: ${ar.oldName ? `${esc(ar.oldName)} → ` : ''}<strong>${esc(ar.newName || ar.name || '')}</strong>
+                      </span>`).join('')}
+                  </div>` : ''}
+
+                <!-- Daevanion Board Progress Bars -->
+                ${ev.daevanion.length > 0 ? `
+                  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px;">
+                    ${ev.daevanion.map((dv) => {
+                      const cur = Number(dv.to ?? dv.openNodes ?? dv.current ?? 0);
+                      const prev = Number(dv.from ?? dv.previous ?? 0);
+                      const max = Math.max(cur, Number(dv.total ?? dv.max ?? 64), 1);
+                      const pct = Math.min(100, Math.round((cur / max) * 100));
+                      return `
+                        <div class="panel" style="padding:6px 8px;">
+                          <div style="display:flex;justify-content:space-between;font-size:0.7rem;margin-bottom:4px;">
+                            <span style="font-weight:700;color:#5eead4;">💠 ${esc(dv.boardName || dv.name || 'Board')}</span>
+                            <span class="mono" style="color:#7dd3fc;">${prev > 0 ? `${prev} → ` : ''}${cur}/${max}</span>
+                          </div>
+                          <div style="height:4px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;">
+                            <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#14b8a6,#38bdf8);"></div>
+                          </div>
+                        </div>`;
+                    }).join('')}
+                  </div>` : ''}
+
+                ${ev.notes.length > 0 ? `
+                  <div style="font-size:0.73rem;color:var(--text-secondary);">
+                    ${ev.notes.map((n) => `<div>• ${esc(n)}</div>`).join('')}
+                  </div>` : ''}
+              </div>`).join('')}
+          </div>`}
+    </div>
+  `;
+}
+
 function draw(container, ctx) {
   ensureArmoryStyles();
   destroyAllArmory3dViewers();
@@ -6723,6 +8495,7 @@ function draw(container, ctx) {
                 </div>
               </div>` : ''}
             ${ui.profileTab === 'overview' ? renderOverviewTab(c, ctx) : ''}
+            ${ui.profileTab === 'history' ? renderHistoryTab(c, ctx) : ''}
             ${ui.profileTab === 'daevanion' ? renderDaevanionTab(c, ctx) : ''}
             ${ui.profileTab === 'upgrades' ? renderSoulBindingTab(c, ctx) : ''}
             ${ui.profileTab === 'arcanas' ? renderArcanasTab(c, ctx) : ''}
@@ -7117,7 +8890,7 @@ function bindEvents(container, ctx) {
   });
   container.querySelector('[data-legion-toggle-batch]')?.addEventListener('click', () => {
     ui.legionModal.batchOpen = !ui.legionModal.batchOpen;
-    drawPreservingLegionFocus(container, ctx);
+    drawPreservingLegionFocus(container, ctx, { forceFullModal: true });
   });
   container.querySelector('[data-legion-batch-textarea]')?.addEventListener('input', (e) => {
     ui.legionModal.batchText = e.target.value || '';
@@ -7230,13 +9003,114 @@ function bindEvents(container, ctx) {
       const tab = el.getAttribute('data-profile-tab');
       if (!tab) return;
       ui.profileTab = tab;
-      if (tab === 'daevanion' && ui.inspectedChar?.daevanionBoards?.length && !ui.selectedBoardId) {
-        loadDaevanionBoard(ui.inspectedChar.daevanionBoards[0].id, container, ctx);
+      if (tab === 'daevanion' && ui.inspectedChar?.daevanionBoards?.length) {
+        if (!ui.selectedBoardId) {
+          loadDaevanionBoard(ui.inspectedChar.daevanionBoards[0].id, container, ctx);
+        } else {
+          draw(container, ctx);
+        }
+        loadAllDaevanionBoardsSilent(ui.inspectedChar, container, ctx);
+        return;
+      }
+      if (tab === 'history' && ui.inspectedChar) {
+        draw(container, ctx);
+        loadCharacterHistory(ui.inspectedChar, ui.historyDays, container, ctx);
+        return;
+      }
+      if (tab === 'genus' && ui.inspectedChar) {
+        draw(container, ctx);
+        loadGenusInsight(ui.inspectedChar, container, ctx);
         return;
       }
       draw(container, ctx);
     });
   });
+
+  // Load all 7 Daevanion boards button (ALL BOARDS · TOTALS)
+  container.querySelector('[data-armory-daev-load-all]')?.addEventListener('click', () => {
+    if (ui.inspectedChar) loadAllDaevanionBoardsSilent(ui.inspectedChar, container, ctx);
+  });
+
+  // Genus Insight manual refresh
+  container.querySelector('[data-refresh-genus]')?.addEventListener('click', () => {
+    if (ui.inspectedChar) loadGenusInsight(ui.inspectedChar, container, ctx, { force: true });
+  });
+
+  // History Tab controls (Range toggle, Filter toggle, Refresh, Rival comparison & SVG hover tooltip)
+  container.querySelectorAll('[data-history-days]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const d = Number(btn.getAttribute('data-history-days') || 0);
+      if (ui.inspectedChar) loadCharacterHistory(ui.inspectedChar, d, container, ctx);
+    });
+  });
+  container.querySelectorAll('[data-history-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const f = btn.getAttribute('data-history-filter');
+      if (f && f !== ui.historyFilter) {
+        ui.historyFilter = f;
+        drawPreservingArmoryState(container, ctx);
+      }
+    });
+  });
+  container.querySelector('[data-history-refresh]')?.addEventListener('click', () => {
+    if (ui.inspectedChar) loadCharacterHistory(ui.inspectedChar, ui.historyDays, container, ctx, { force: true });
+  });
+  container.querySelector('[data-history-toggle-rival]')?.addEventListener('click', () => {
+    ui.historyRivalOpen = !ui.historyRivalOpen;
+    drawPreservingArmoryState(container, ctx);
+  });
+  container.querySelector('[data-history-clear-rival]')?.addEventListener('click', () => {
+    ui.historyRivalData = null;
+    drawPreservingArmoryState(container, ctx);
+  });
+  container.querySelector('[data-history-rival-input]')?.addEventListener('input', (e) => {
+    ui.historyRivalQuery = e.target.value || '';
+  });
+  container.querySelector('[data-history-rival-form]')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nm = String(ui.historyRivalQuery || '').trim();
+    if (nm && ui.inspectedChar) {
+      loadHistoryRival(nm, ui.inspectedChar.server || '', ui.inspectedChar.region || ui.region, ui.inspectedChar, container, ctx);
+    }
+  });
+  container.querySelectorAll('[data-history-pick-rival]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nm = btn.getAttribute('data-history-pick-rival') || '';
+      const srv = btn.getAttribute('data-history-pick-server') || ui.inspectedChar?.server || '';
+      const reg = btn.getAttribute('data-history-pick-region') || ui.inspectedChar?.region || ui.region;
+      if (nm && ui.inspectedChar) {
+        loadHistoryRival(nm, srv, reg, ui.inspectedChar, container, ctx);
+      }
+    });
+  });
+  const histChartWrap = container.querySelector('[data-history-chart-wrap]');
+  const histTip = histChartWrap?.querySelector('[data-history-tooltip]');
+  if (histChartWrap && histTip) {
+    histChartWrap.querySelectorAll('[data-hist-pt-idx]').forEach((ptEl) => {
+      ptEl.addEventListener('mouseenter', (e) => {
+        const dt = ptEl.getAttribute('data-hist-date') || '';
+        const cp = ptEl.getAttribute('data-hist-cp') || '';
+        const delta = ptEl.getAttribute('data-hist-delta') || '';
+        const ilvl = ptEl.getAttribute('data-hist-ilvl') || '';
+        const ms = ptEl.getAttribute('data-hist-milestone') || '';
+        histTip.innerHTML = `
+          <div class="mono" style="font-weight:800;color:#7dd3fc;">${esc(dt)}</div>
+          <div class="mono" style="font-size:0.86rem;font-weight:900;color:#f8fafc;margin-top:2px;">${esc(cp)} CP <span style="font-size:0.72rem;color:${delta.startsWith('-') ? '#fca5a5' : '#4ade80'};">(${esc(delta)})</span></div>
+          ${ilvl ? `<div class="mono" style="font-size:0.7rem;color:#fbbf24;">iLvl ${esc(ilvl)}</div>` : ''}
+          ${ms ? `<div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.18);color:#cbd5e1;font-size:0.7rem;">✦ ${esc(ms)}</div>` : ''}
+        `;
+        const rect = histChartWrap.getBoundingClientRect();
+        const relX = Math.min(rect.width - 210, Math.max(10, e.clientX - rect.left + 12));
+        const relY = Math.max(10, e.clientY - rect.top - 58);
+        histTip.style.left = `${Math.round(relX)}px`;
+        histTip.style.top = `${Math.round(relY)}px`;
+        histTip.style.display = 'block';
+      });
+      ptEl.addEventListener('mouseleave', () => {
+        histTip.style.display = 'none';
+      });
+    });
+  }
 
   container.querySelector('[data-hero-refresh]')?.addEventListener('click', async () => {
     const c = ui.inspectedChar;
@@ -7388,7 +9262,7 @@ export async function renderArmory(container, ctx) {
   if (!container) return;
 
   const langRev = ctx.state?.languageRevision || 0;
-  const currentLang = String(getPlayNcLang() || ctx.state?.settings?.language || 'de').toLowerCase();
+  const currentLang = String(resolvePlayNcLang(ctx) || 'de-de').toLowerCase();
   if (ui.initialized && (ui.lastLangRev !== langRev || (ui.lastLang && ui.lastLang !== currentLang))) {
     // Language changed (DE <-> EN) -> clear ALL stale wrong-language caches and reload active character + Daevanion board!
     ui.lastLangRev = langRev;

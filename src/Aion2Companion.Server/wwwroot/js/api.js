@@ -1,8 +1,8 @@
-// Typed REST + SSE client wrapper for AetherLog v7.16.0 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.17.0 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
-export const APP_VERSION = '7.16.0';
+export const APP_VERSION = '7.17.0';
 const API_BASE = '';
 let _inFlightRequests = 0;
 
@@ -392,7 +392,7 @@ export const api = {
   resetChecklists: (cadence = 'daily') =>
     request(`/api/checklists/reset${buildQuery({ cadence })}`, { method: 'POST', body: { cadence } }),
 
-  // Shop, Odyle Energy & Daily/Weekly Limit Tracker
+  // Shop, Odyle Energy & Daily/Weekly Limit Tracker + Shop Rotation Showcase (v7.17)
   getShopTracker: (characterIdOrOpts = '', lang) => {
     const opts = typeof characterIdOrOpts === 'object' && characterIdOrOpts !== null
       ? characterIdOrOpts
@@ -404,10 +404,53 @@ export const api = {
   },
   updateShopTracker: (payload) =>
     request('/api/shop-tracker/update', { method: 'POST', body: payload }),
+  completeShopTrackerCategory: (payload) =>
+    request('/api/shop-tracker/category-complete', { method: 'POST', body: payload }),
   resetShopTracker: (payload = {}) =>
     request('/api/shop-tracker/reset', { method: 'POST', body: payload }),
   saveCustomShopItem: (payload) =>
     request('/api/shop-tracker/custom', { method: 'POST', body: payload }),
+
+  getShopRotation: (params = {}) => {
+    const opts = typeof params === 'string' ? { category: params } : (params || {});
+    return request(`/api/shop-rotation${buildQuery({
+      category: opts.category ?? '',
+      lang: resolveLang(opts.lang)
+    })}`);
+  },
+  toggleShopRotationItem: (payload = {}) =>
+    request('/api/shop-rotation/toggle', { method: 'POST', body: payload }),
+
+  // Aion2Index Rankings, Character Progression History & Genus Insight (v7.17)
+  getRankings: (params = {}) => {
+    const opts = typeof params === 'object' && params !== null ? params : {};
+    return request(`/api/rankings${buildQuery({
+      region: opts.region ?? '',
+      server: opts.server ?? '',
+      class: opts.class ?? opts.classKey ?? '',
+      faction: opts.faction ?? '',
+      mode: opts.mode ?? 'cp',
+      page: opts.page ?? 1,
+      limit: opts.limit ?? 50
+    })}`);
+  },
+  getArmoryHistory: (params = {}) => {
+    const opts = typeof params === 'object' && params !== null ? params : {};
+    return request(`/api/armory/history${buildQuery({
+      region: opts.region ?? 'eu',
+      server: opts.server ?? opts.serverSlug ?? '',
+      name: opts.name ?? '',
+      days: opts.days ?? 30
+    })}`);
+  },
+  getArmoryGenus: (params = {}) => {
+    const opts = typeof params === 'object' && params !== null ? params : {};
+    return request(`/api/armory/genus${buildQuery({
+      region: opts.region ?? 'eu',
+      server: opts.server ?? opts.serverSlug ?? '',
+      name: opts.name ?? ''
+    })}`);
+  },
 
   // Neural Voice TTS
   getVoiceUrl: (text, lang, voice = '') =>
@@ -429,7 +472,7 @@ export const api = {
   },
   deleteBuild: (id) => request(`/api/builds/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Local Game Data / Client Importer & Aion 2 Wiki / Database (v7.16)
+  // Local Game Data / Client Importer & Aion 2 Wiki / Database (v7.17)
   getGameData: (qOrOpts = '', category = 'all') => {
     const opts = typeof qOrOpts === 'object' && qOrOpts !== null
       ? qOrOpts

@@ -3,6 +3,15 @@ using Aion2Companion.Server.Models;
 
 namespace Aion2Companion.Server.Services;
 
+public sealed class ShopTrackerCategoryCompleteRequest
+{
+    public string? CharacterId { get; set; }
+    public string Category { get; set; } = ""; // energy | nightmare | abyss | shugo | supply | custom | all
+    public bool? Completed { get; set; } // true = mark all Sold Out / Done, false = reset category to 0
+    public string? Cadence { get; set; } // optional: daily | weekly | all
+    public string? Lang { get; set; }
+}
+
 /// <summary>
 /// Tracks 100% authentic Aion 2 in-game Shop limits, Odyle/Odella Energy crafting quotas,
 /// Nightmare/Abyss/Shugo exchanges, and Daily/Weekly key &amp; supply limits.
@@ -12,6 +21,18 @@ namespace Aion2Companion.Server.Services;
 public sealed class ShopTrackerService
 {
     private const string FileName = "shop-tracker.json";
+
+    public const string SyncTransparencyTooltipDe =
+        "Live Npcap erfasst neue Käufe, Substanzumwandlungen & Dungeon-Clears automatisch solange AetherLog läuft. " +
+        "PlayNC sendet beim bloßen Öffnen bereits ausverkaufter In-Game-Shops keine TCP-Bestandsdaten — " +
+        "bereits vorher gekaufte Artikel kannst du mit 1 Klick als Ausverkauft/Erledigt abhaken " +
+        "(Auto-Reset täglich 07:00 UTC / wöchentlich Mi 07:00 UTC).";
+
+    public const string SyncTransparencyTooltipEn =
+        "Live Npcap automatically tracks new purchases, Substance Morphs & dungeon clears while AetherLog is running. " +
+        "PlayNC does not send TCP stock packets when opening already-sold-out in-game shops — " +
+        "check off earlier purchases in 1 click as Sold Out / Done " +
+        "(auto-resets Daily at 07:00 UTC / Weekly Wed 07:00 UTC).";
 
     private sealed class ShopTrackerPersistedState
     {
@@ -354,9 +375,15 @@ public sealed class ShopTrackerService
     private readonly ConfigStore _store;
     private readonly CharacterSyncService _me;
     private readonly AccountRosterService _roster;
+    private CombatEngineService? _combat;
+    private PvpTrackerService? _pvp;
     private readonly object _autoDedupeLock = new();
+    private readonly object _seedSyncLock = new();
     private readonly Dictionary<string, long> _recentAutoEventsMs = new(StringComparer.OrdinalIgnoreCase);
     private long _lastShugoActivityMs;
+    private string _lastActivityFingerprint = "";
+    private long _lastSeedProbeMs;
+    private bool _isReseeding;
 
     public event Action<ShopTrackerResponseDto>? ShopTrackerUpdated;
 
@@ -368,15 +395,32 @@ public sealed class ShopTrackerService
         int ServerId,
         string Region);
 
-    public ShopTrackerService(ConfigStore store, CharacterSyncService me, AccountRosterService roster)
+    public ShopTrackerService(
+        ConfigStore store,
+        CharacterSyncService me,
+        AccountRosterService roster,
+        CombatEngineService? combat = null,
+        PvpTrackerService? pvp = null)
     {
         _store = store;
         _me = me;
         _roster = roster;
+        _combat = combat;
+        _pvp = pvp;
     }
+
+    public static (string De, string En) GetLiveSyncTransparencyTooltip() =>
+        (SyncTransparencyTooltipDe, SyncTransparencyTooltipEn);
+
+    public string GetSyncTransparencyTooltip(string? lang = null) =>
+        ResolveIsDe(lang) ? SyncTransparencyTooltipDe : SyncTransparencyTooltipEn;
 
     public ShopTrackerResponseDto GetSnapshot(string? characterId = null, string? lang = null)
     {
+        // Safely re-run idempotent activity backfill if new combat encounters, PvP sessions,
+        // or Abyss loot arrived since the last snapshot read.
+        TryReseedFromFreshActivity();
+
         var nowUtc = DateTime.UtcNow;
         var ctx = ResolveCharacterContext(characterId);
         var isDe = ResolveIsDe(lang);
@@ -392,6 +436,234 @@ public sealed class ShopTrackerService
         }
 
         return BuildResponse(state, ctx, isDe, nowUtc);
+    }
+
+    /// <summary>
+    /// Instant 1-click "Mark Sold Out / ✓ Done" (or uncheck to 0) for a single shop/limit item.
+    /// </summary>
+    public ShopTrackerResponseDto MarkItemComplete(
+        string itemId,
+        bool completed = true,
+        string? characterId = null,
+        string? lang = null)
+    {
+        var nowUtc = DateTime.UtcNow;
+        var ctx = ResolveCharacterContext(characterId);
+        var isDe = ResolveIsDe(lang);
+        var cleanId = (itemId ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanId))
+            return GetSnapshot(characterId, lang);
+
+        var updated = _store.Update(FileName, () => CreateDefaultState(nowUtc, ctx.Region), state =>
+        {
+            EnsureAutoResetLocked(state, nowUtc, ctx.Region);
+            var meta = FindItemMeta(state, cleanId);
+            if (meta is null)
+                return state;
+
+            var progressKey = BuildProgressKey(ctx, cleanId, meta.Value.Scope);
+            if (completed)
+            {
+                state.Progress[progressKey] = meta.Value.MaxCount;
+            }
+            else
+            {
+                state.Progress.Remove(progressKey);
+                state.AutoTrackMeta?.Remove(progressKey);
+            }
+            return state;
+        });
+
+        var resp = BuildResponse(updated, ctx, isDe, nowUtc);
+        try { ShopTrackerUpdated?.Invoke(resp); } catch { }
+        return resp;
+    }
+
+    /// <summary>
+    /// Instant 1-click "Mark Sold Out / ✓ Done" (or reset to 0) for an entire shop category
+    /// (energy | nightmare | abyss | shugo | supply | custom | all).
+    /// </summary>
+    public ShopTrackerResponseDto MarkCategoryComplete(
+        ShopTrackerCategoryCompleteRequest? req,
+        string? lang = null)
+    {
+        req ??= new ShopTrackerCategoryCompleteRequest();
+        var effLang = !string.IsNullOrWhiteSpace(lang) ? lang : req.Lang;
+        return MarkCategoryComplete(
+            category: req.Category,
+            completed: req.Completed ?? true,
+            characterId: req.CharacterId,
+            lang: effLang,
+            cadence: req.Cadence);
+    }
+
+    /// <summary>
+    /// Instant 1-click "Mark Sold Out / ✓ Done" (or reset to 0) for an entire shop category
+    /// (energy | nightmare | abyss | shugo | supply | custom | all).
+    /// </summary>
+    public ShopTrackerResponseDto MarkCategoryComplete(
+        string category,
+        bool completed = true,
+        string? characterId = null,
+        string? lang = null,
+        string? cadence = null)
+    {
+        var nowUtc = DateTime.UtcNow;
+        var ctx = ResolveCharacterContext(characterId);
+        var isDe = ResolveIsDe(lang);
+        var catNorm = (category ?? "").Trim().ToLowerInvariant();
+        var cadenceNorm = (cadence ?? "all").Trim().ToLowerInvariant();
+        bool matchAllCategories = string.IsNullOrWhiteSpace(catNorm) || catNorm == "all";
+        bool matchAllCadence = cadenceNorm is not ("daily" or "weekly");
+
+        var updated = _store.Update(FileName, () => CreateDefaultState(nowUtc, ctx.Region), state =>
+        {
+            EnsureAutoResetLocked(state, nowUtc, ctx.Region);
+
+            foreach (var tmpl in BuiltInTemplates)
+            {
+                if (!matchAllCategories && !string.Equals(tmpl.Category, catNorm, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!matchAllCadence && !string.Equals(tmpl.Cadence, cadenceNorm, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                int maxCount = state.MaxCountOverrides.TryGetValue(tmpl.Id, out var ov) && ov > 0
+                    ? ov
+                    : tmpl.MaxCount;
+                var key = BuildProgressKey(ctx, tmpl.Id, tmpl.Scope);
+                if (completed)
+                {
+                    state.Progress[key] = maxCount;
+                }
+                else
+                {
+                    state.Progress.Remove(key);
+                    state.AutoTrackMeta?.Remove(key);
+                }
+            }
+
+            if (state.CustomItems is { Count: > 0 })
+            {
+                foreach (var c in state.CustomItems)
+                {
+                    if (string.IsNullOrWhiteSpace(c.Id))
+                        continue;
+                    var cCat = NormalizeCategory(c.Category);
+                    var cCad = string.Equals(c.Cadence, "daily", StringComparison.OrdinalIgnoreCase) ? "daily" : "weekly";
+                    if (!matchAllCategories && !string.Equals(cCat, catNorm, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!matchAllCadence && !string.Equals(cCad, cadenceNorm, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var scope = string.Equals(c.Scope, "server", StringComparison.OrdinalIgnoreCase) ? "server" : "character";
+                    var key = BuildProgressKey(ctx, c.Id, scope);
+                    if (completed)
+                    {
+                        state.Progress[key] = Math.Max(1, c.MaxCount);
+                    }
+                    else
+                    {
+                        state.Progress.Remove(key);
+                        state.AutoTrackMeta?.Remove(key);
+                    }
+                }
+            }
+
+            return state;
+        });
+
+        var resp = BuildResponse(updated, ctx, isDe, nowUtc);
+        try { ShopTrackerUpdated?.Invoke(resp); } catch { }
+        return resp;
+    }
+
+    private void TryReseedFromFreshActivity()
+    {
+        var combat = _combat;
+        var pvp = _pvp;
+        if (combat is null && pvp is null)
+            return;
+
+        long nowMs = Environment.TickCount64;
+        string fingerprint;
+        lock (_seedSyncLock)
+        {
+            if (_isReseeding)
+                return;
+            if ((nowMs - _lastSeedProbeMs) < 1500 && !string.IsNullOrEmpty(_lastActivityFingerprint))
+                return;
+            _lastSeedProbeMs = nowMs;
+        }
+
+        try
+        {
+            fingerprint = ComputeActivityFingerprint(combat, pvp);
+        }
+        catch
+        {
+            return;
+        }
+
+        lock (_seedSyncLock)
+        {
+            if (_isReseeding || string.Equals(_lastActivityFingerprint, fingerprint, StringComparison.Ordinal))
+                return;
+            _isReseeding = true;
+            _lastActivityFingerprint = fingerprint;
+        }
+
+        try
+        {
+            SeedFromTodaysActivity(combat!, pvp!);
+        }
+        catch
+        {
+            // Keep snapshot resilient even if history files are mid-write
+        }
+        finally
+        {
+            lock (_seedSyncLock)
+            {
+                _isReseeding = false;
+            }
+        }
+    }
+
+    private static string ComputeActivityFingerprint(CombatEngineService? combat, PvpTrackerService? pvp)
+    {
+        int histCount = 0;
+        string latestHistTs = "";
+        if (combat is not null)
+        {
+            var hist = combat.GetHistory();
+            if (hist is { Count: > 0 })
+            {
+                histCount = hist.Count;
+                latestHistTs = hist[0]?.TimestampUtc ?? hist[^1]?.TimestampUtc ?? "";
+            }
+        }
+
+        int sessCount = 0;
+        int arenaCount = 0;
+        int lootCount = 0;
+        string latestLootTs = "";
+        if (pvp is not null)
+        {
+            var ps = pvp.GetState();
+            if (ps is not null)
+            {
+                sessCount = (ps.AbyssSessions?.Count ?? 0) + (ps.ActiveAbyssSession is not null ? 1 : 0);
+                arenaCount = ps.ArenaMatches?.Count ?? 0;
+            }
+            var ls = pvp.GetAbyssLootSummary();
+            if (ls?.RecentLoot is { Count: > 0 })
+            {
+                lootCount = ls.RecentLoot.Count;
+                latestLootTs = ls.RecentLoot[0]?.TimestampUtc ?? ls.RecentLoot[^1]?.TimestampUtc ?? "";
+            }
+        }
+
+        return $"{histCount}|{latestHistTs}|{sessCount}|{arenaCount}|{lootCount}|{latestLootTs}";
     }
 
     public ShopTrackerResponseDto UpdateItem(ShopTrackerUpdateRequest? req, string? lang = null)
@@ -723,8 +995,11 @@ public sealed class ShopTrackerService
     /// (combat-history.json) and PvP sessions / Arena matches / Abyss loot (pvp.json) and updates
     /// matching daily/weekly shop &amp; activity quotas without ever double-counting.
     /// </summary>
-    public int SeedFromTodaysActivity(CombatEngineService combat, PvpTrackerService pvp)
+    public int SeedFromTodaysActivity(CombatEngineService? combat, PvpTrackerService? pvp)
     {
+        if (combat is not null) _combat ??= combat;
+        if (pvp is not null) _pvp ??= pvp;
+
         if (combat is null && pvp is null)
             return 0;
 

@@ -1,10 +1,14 @@
-// AetherLog v7.16 Main Application Bootstrap & Coordinator
+// AetherLog v7.17 Main Application Bootstrap & Coordinator
 
 import { api } from './api.js';
 import {
   state,
   applyTheme,
   t,
+  setActiveLanguage,
+  getActiveLanguage,
+  isWithinLanguageLockWindow,
+  getLanguageLockTarget,
   getPlayNcLang,
   formatNumber,
   formatDuration,
@@ -35,6 +39,8 @@ import { renderTimers, tickTimers, syncTimersVoiceVolume } from './views/timers.
 import { renderChecklists, updateChecklistsLive, tickChecklistTimers } from './views/checklists.js';
 import { renderOverlayEditor, cleanupOverlayEditor, isOverlayEditorInteracting } from './views/overlayEditor.js';
 import { renderDatabase } from './views/database.js';
+import { renderRankings } from './views/rankings.js';
+import { renderShopRotation } from './views/shopRotation.js';
 import { renderSettings } from './views/settings.js';
 
 const viewRoot = document.getElementById('view-root');
@@ -623,9 +629,17 @@ function renderSidebarCharacterCard() {
   }
 }
 
-function syncShellChrome() {
-  const s = state.settings;
-  const lang = s?.language === 'en' ? 'en' : 'de';
+function applyStaticI18n() {
+  const lang = getActiveLanguage();
+  if (state.settings && state.settings.language !== lang) {
+    state.settings.language = lang;
+  }
+  if (typeof window !== 'undefined') {
+    window.__aetherLang = lang;
+  }
+  if (document.documentElement) {
+    document.documentElement.lang = lang;
+  }
 
   document.querySelectorAll('[data-i18n-de]').forEach((el) => {
     const val = lang === 'en' ? el.getAttribute('data-i18n-en') : el.getAttribute('data-i18n-de');
@@ -639,6 +653,12 @@ function syncShellChrome() {
 
   document.getElementById('btn-lang-de')?.classList.toggle('active', lang === 'de');
   document.getElementById('btn-lang-en')?.classList.toggle('active', lang === 'en');
+  return lang;
+}
+
+function syncShellChrome() {
+  const s = state.settings;
+  applyStaticI18n();
 
   // Sidebar Large Character Portrait Card & Switcher Popover
   renderSidebarCharacterCard();
@@ -742,15 +762,26 @@ function syncCombatChrome(snap) {
 }
 
 async function saveSettings(nextSettings, { silent = false, rerender = false } = {}) {
-  const prevLang = state.settings?.language;
+  const prevLang = getActiveLanguage();
+  const nextLang = nextSettings?.language === 'en' ? 'en' : (nextSettings?.language === 'de' ? 'de' : prevLang);
+  const langChanged = nextLang !== prevLang;
+
   state.settings = nextSettings;
+  state.settings.language = nextLang;
+  if (langChanged) {
+    setActiveLanguage(nextLang, { markUserIntent: true });
+  }
   applyTheme(state.settings);
   syncShellChrome();
 
   try {
     const saved = await api.saveSettings(state.settings);
     if (saved) {
-      state.settings = saved;
+      if (isWithinLanguageLockWindow(5000)) {
+        saved.language = getLanguageLockTarget();
+      }
+      state.settings = ensureShopTrackerWidgetInSettings(saved);
+      setActiveLanguage(state.settings.language, { markUserIntent: false });
       applyTheme(state.settings);
       syncShellChrome();
     }
@@ -761,8 +792,8 @@ async function saveSettings(nextSettings, { silent = false, rerender = false } =
     notify(t(`Speichern fehlgeschlagen: ${err.message}`, `Failed to save: ${err.message}`), 'error');
   }
 
-  if (prevLang && nextSettings?.language && prevLang !== nextSettings.language) {
-    await handleLanguageSwitchReload(nextSettings.language);
+  if (langChanged) {
+    await handleLanguageSwitchReload(nextLang);
     return state.settings;
   }
 
@@ -818,21 +849,30 @@ async function handleLanguageSwitchReload(lang) {
 
 async function switchLanguage(lang) {
   const normalized = lang === 'en' ? 'en' : 'de';
-  if (state.settings?.language === normalized) return;
+  if (getActiveLanguage() === normalized && state.settings?.language === normalized) return;
+
+  // Lock language immediately in memory, window.__aetherLang & localStorage so in-flight SSE frames cannot revert it
+  setActiveLanguage(normalized, { markUserIntent: true });
   const next = structuredClone(state.settings);
   next.language = normalized;
   state.settings = next;
   applyTheme(next);
+  applyStaticI18n();
   syncShellChrome();
 
   try {
     const saved = await api.saveSettings(next);
     if (saved) {
-      state.settings = saved;
+      saved.language = normalized;
+      state.settings = ensureShopTrackerWidgetInSettings(saved);
+      setActiveLanguage(normalized, { markUserIntent: true });
       applyTheme(state.settings);
+      applyStaticI18n();
+      syncShellChrome();
     }
   } catch {
-    // proceed with local language switch
+    // keep local user-chosen language locked
+    setActiveLanguage(normalized, { markUserIntent: true });
   }
 
   notify(
@@ -917,7 +957,11 @@ async function refreshAll({ langOverride } = {}) {
     try {
       const savedSettings = await api.getSettings();
       if (savedSettings) {
+        if (isWithinLanguageLockWindow(5000)) {
+          savedSettings.language = getLanguageLockTarget();
+        }
         state.settings = ensureShopTrackerWidgetInSettings(savedSettings);
+        setActiveLanguage(state.settings.language, { markUserIntent: false });
         setLiveVoiceVolume(state.settings.voiceVolume);
         applyTheme(state.settings);
       }
@@ -948,7 +992,14 @@ async function refreshAll({ langOverride } = {}) {
   ]);
 
   if (results[0].status === 'fulfilled' && results[0].value) {
-    state.settings = ensureShopTrackerWidgetInSettings(results[0].value);
+    const incomingSettings = results[0].value;
+    if (isWithinLanguageLockWindow(5000)) {
+      incomingSettings.language = getLanguageLockTarget();
+    } else if (langOverride) {
+      incomingSettings.language = String(langOverride).toLowerCase().startsWith('en') ? 'en' : 'de';
+    }
+    state.settings = ensureShopTrackerWidgetInSettings(incomingSettings);
+    setActiveLanguage(state.settings.language, { markUserIntent: false });
     setLiveVoiceVolume(state.settings.voiceVolume);
     applyTheme(state.settings);
   }
@@ -1046,8 +1097,43 @@ const VALID_VIEWS = [
   'servers',
   'overlayEditor',
   'database',
+  'rankings',
+  'shopRotation',
   'settings'
 ];
+
+function openCharacterInArmory(target, serverIdArg, regionArg) {
+  if (!target) {
+    navigate('armory');
+    return;
+  }
+  if (typeof target === 'string') {
+    const clean = target.trim();
+    if (!clean) {
+      navigate('armory');
+      return;
+    }
+    if (/^\d+$/.test(clean) || clean.length > 24) {
+      navigate('armory', { characterId: clean, serverId: serverIdArg || '', region: regionArg || undefined });
+    } else {
+      state.armoryQuickSearch = clean;
+      navigate('armory', { serverId: serverIdArg || '', region: regionArg || undefined });
+    }
+    return;
+  }
+  const id = String(target.characterId || target.id || '').trim();
+  const name = String(target.name || target.characterName || '').trim();
+  const serverId = target.serverId || target.serverSlug || target.server || serverIdArg || '';
+  const region = target.region || regionArg || undefined;
+  if (name) {
+    state.armoryQuickSearch = name;
+  }
+  if (id) {
+    navigate('armory', { characterId: id, serverId, region });
+  } else {
+    navigate('armory', { serverId, region });
+  }
+}
 
 function navigate(view, opts = {}) {
   let navKey = view;
@@ -1062,6 +1148,9 @@ function navigate(view, opts = {}) {
   } else if (view === 'overlayEditor') {
     navKey = 'overlayEditor';
     state.overlayEditorInitialTab = opts?.tab || 'editor';
+  } else if (view === 'shop-rotation') {
+    normalized = 'shopRotation';
+    navKey = 'shopRotation';
   }
 
   const prevView = state.activeView;
@@ -1081,6 +1170,7 @@ function navigate(view, opts = {}) {
   if (opts?.region) {
     state.selectedArmoryRegion = opts.region;
   }
+  applyStaticI18n();
   syncShellChrome();
   renderActiveView();
 }
@@ -1115,6 +1205,8 @@ function renderCmdk() {
     { view: 'overlayEditor', icon: '🪟', title: t('Overlay & Layouts', 'Overlay & Layouts'), group: t('Übersicht', 'Overview') },
     { view: 'overlayLayouts', icon: '⧉', title: t('Overlay-Layouts & Codes', 'Overlay Layouts & Codes'), group: t('Übersicht', 'Overview') },
     { view: 'database', icon: '📚', title: t('Aion 2 Wiki & DB', 'Aion 2 Wiki & DB'), group: t('Übersicht', 'Overview') },
+    { view: 'rankings', icon: '🏆', title: t('Rankings', 'Rankings'), group: t('Übersicht', 'Overview') },
+    { view: 'shopRotation', icon: '🛍', title: t('Shop-Rotation', 'Shop Rotation'), group: t('Übersicht', 'Overview') },
     { view: 'dps', icon: '⚔', title: 'Live DPS & Logs', group: t('Im Spiel', 'In Game') },
     { view: 'pvp', icon: '🔥', title: 'PvP & Abyss', group: t('Im Spiel', 'In Game') },
     { view: 'timers', icon: '⏱', title: t('Event- & Boss-Timer', 'Event & Boss Timers'), group: t('Im Spiel', 'In Game') },
@@ -1259,6 +1351,8 @@ const ctx = {
   saveSettings,
   refreshAll,
   navigate,
+  openCharacterInArmory,
+  applyStaticI18n,
   computeNextOccurrence,
   playAlertChime,
   syncChrome: syncShellChrome,
@@ -1270,6 +1364,7 @@ const ctx = {
 
 function renderActiveView() {
   if (!viewRoot) return;
+  applyStaticI18n();
   try {
     switch (state.activeView) {
       case 'dashboard':
@@ -1301,6 +1396,12 @@ function renderActiveView() {
         break;
       case 'database':
         renderDatabase(viewRoot, ctx);
+        break;
+      case 'rankings':
+        renderRankings(viewRoot, ctx);
+        break;
+      case 'shopRotation':
+        renderShopRotation(viewRoot, ctx);
         break;
       case 'settings':
         renderSettings(viewRoot, ctx);
@@ -1469,7 +1570,7 @@ function bindShellEvents() {
   document.querySelectorAll('.lang-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const lang = btn.dataset.lang;
-      if (!lang || state.settings.language === lang) return;
+      if (!lang || (getActiveLanguage() === lang && state.settings.language === lang)) return;
       switchLanguage(lang);
     });
   });
@@ -1752,7 +1853,7 @@ function syncUpdaterButtonChrome() {
   if (!btn || !iconEl || !labelEl || !badgeEl) return;
 
   const u = state.updateStatus;
-  const curVer = u?.currentVersion || state.health?.version || '7.16.0';
+  const curVer = u?.currentVersion || state.health?.version || '7.17.0';
   const shortVer = curVer.split('.').slice(0, 2).join('.');
   const hasUpdate = Boolean(u?.updateAvailable);
   const st = u?.state || 'idle';
@@ -1818,7 +1919,7 @@ function renderPatcherModal() {
   root.setAttribute('aria-hidden', 'false');
 
   const u = state.updateStatus || {};
-  const curVer = u.currentVersion || state.health?.version || '7.16.0';
+  const curVer = u.currentVersion || state.health?.version || '7.17.0';
   const latestVer = u.latestVersion || curVer;
   const latestTag = u.releaseTag || `v${latestVer}`;
   const isAdminClient = Boolean(state.health?.isAdminClient);
@@ -2308,7 +2409,7 @@ function startGuidedTour({ skipAsk = false } = {}) {
 }
 
 function syncEditionAndVersionChrome() {
-  const ver = state.health?.version || '7.16.0';
+  const ver = state.health?.version || '7.17.0';
   const shortVer = ver.split('.').slice(0, 2).join('.');
   const isAdminClient = Boolean(state.health?.isAdminClient);
   const sub = document.getElementById('sidebar-version-sub');
@@ -2361,9 +2462,19 @@ async function boot() {
     },
     (updatedSettings) => {
       if (!updatedSettings) return;
-      state.settings = ensureShopTrackerWidgetInSettings(updatedSettings);
+      // CRITICAL GUARD: never let a stale/in-flight SSE settings snapshot within 5s of a user language click revert EN -> DE!
+      const incoming = { ...updatedSettings };
+      if (isWithinLanguageLockWindow(5000)) {
+        incoming.language = getLanguageLockTarget();
+      } else if (incoming.language === 'en' || incoming.language === 'de') {
+        setActiveLanguage(incoming.language, { markUserIntent: false });
+      } else {
+        incoming.language = getActiveLanguage();
+      }
+      state.settings = ensureShopTrackerWidgetInSettings(incoming);
       setLiveVoiceVolume(state.settings.voiceVolume);
       applyTheme(state.settings);
+      applyStaticI18n();
       syncShellChrome();
       syncAllVoiceVolumeUis();
       if (state.activeView === 'overlayEditor') {

@@ -12,308 +12,254 @@ import {
 
 function ensurePreBuilderDaevStyles() {
   if (typeof document === 'undefined') return;
-  for (const legacyId of ['aetherlog-daev-ingame-v713', 'aetherlog-daev-rune-styles']) {
+  for (const legacyId of ['aetherlog-daev-ingame-v713', 'aetherlog-daev-rune-styles', 'aetherlog-daev-rune-styles-v715']) {
     const legacy = document.getElementById(legacyId);
     if (legacy) legacy.remove();
   }
-  if (document.getElementById('aetherlog-daev-rune-styles-v715')) return;
+  if (!document.getElementById('aetherlog-daev-rune-styles-v717')) {
+    const shared = document.createElement('style');
+    shared.id = 'aetherlog-daev-rune-styles-v717';
+    shared.textContent = `
+      /* AetherLog v7.17 — High-Legibility Square Beveled Rune-Stone Daevanion Tiles + Real Skill Icon Backdrops */
+      .daev-board-canvas .daev-rune-tile {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        width: 72px;
+        height: 72px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: none !important;
+        border-radius: 10px !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        outline: none !important;
+        overflow: visible !important;
+        cursor: pointer;
+        box-sizing: border-box;
+        transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), filter 0.14s ease;
+        font-family: inherit;
+        user-select: none;
+      }
+      .daev-board-canvas .daev-rune-tile.daev-rune-start { width: 78px; height: 78px; }
+      .daev-board-canvas .daev-rune-tile.daev-rune-keystone { width: 76px; height: 76px; }
+      .daev-board-canvas .daev-rune-tile:hover { transform: translate(-50%, -50%) scale(1.1) !important; z-index: 28 !important; }
+      .daev-board-canvas .daev-rune-tile.is-selected { z-index: 26 !important; }
+      .daev-board-canvas .daev-rune-tile.is-selected .daev-rune-stone {
+        box-shadow: 0 0 0 2px #ffffff, 0 0 18px rgba(56, 189, 248, 0.88), inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+      }
+      .daev-rune-stone {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 10px;
+        padding: 4px 3px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(160deg, rgba(22, 30, 46, 0.97) 0%, rgba(9, 13, 23, 0.99) 100%);
+        border: 1.6px solid var(--tile-border, rgba(148, 163, 184, 0.38));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -2px 4px rgba(0, 0, 0, 0.72), 0 4px 10px rgba(0, 0, 0, 0.66);
+        transition: border-color 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+        overflow: hidden;
+      }
+      .daev-rune-start .daev-rune-stone { border-radius: 12px; border-width: 2px; }
+      .daev-rune-keystone .daev-rune-stone { border-radius: 11px; border-width: 2px; }
+      .daev-rune-skill-bg {
+        position: absolute;
+        inset: 1px;
+        width: calc(100% - 2px);
+        height: calc(100% - 2px);
+        object-fit: cover;
+        border-radius: 8px;
+        z-index: 1;
+        pointer-events: none;
+        opacity: 0.9;
+        transition: opacity 0.16s ease, filter 0.16s ease;
+      }
+      .daev-rune-tile.is-locked .daev-rune-skill-bg { opacity: 0.5; filter: grayscale(0.55) brightness(0.68); }
+      .daev-rune-tile.is-locked:hover .daev-rune-skill-bg { opacity: 0.84; filter: grayscale(0.15) brightness(0.92); }
+      .daev-rune-skill-scrim {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        pointer-events: none;
+        background: linear-gradient(180deg, rgba(6, 10, 20, 0.16) 0%, rgba(6, 10, 20, 0.58) 54%, rgba(5, 8, 16, 0.92) 100%);
+      }
+      .daev-board-canvas:not(.show-rune-labels) .daev-rune-skill-scrim {
+        background: linear-gradient(180deg, rgba(6, 10, 20, 0.04) 0%, rgba(6, 10, 20, 0.22) 100%);
+      }
+      .daev-rune-watermark {
+        position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 1; opacity: 0.2;
+        transition: opacity 0.16s ease, filter 0.16s ease;
+      }
+      .daev-rune-watermark svg { width: 78%; height: 78%; display: block; }
+      .daev-rune-tile.is-active .daev-rune-watermark { opacity: 0.22; filter: drop-shadow(0 0 5px var(--tile-glow, rgba(56, 189, 248, 0.45))); }
+      .daev-rune-tile.is-locked .daev-rune-watermark { opacity: 0.14; filter: grayscale(0.72) brightness(0.62); }
+      .daev-board-canvas:not(.show-rune-labels) .daev-rune-in-body { display: none !important; }
+      .daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-active .daev-rune-watermark { opacity: 0.94; }
+      .daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-locked .daev-rune-watermark { opacity: 0.48; }
+      .daev-rune-in-body {
+        position: relative; z-index: 3; width: 100%; max-width: 100%; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 2px; text-align: center; pointer-events: none; padding: 0 2px; box-sizing: border-box;
+      }
+      .daev-rune-stone.has-skill-icon .daev-rune-in-body { height: 100%; justify-content: flex-end; padding-bottom: 2px; }
+      .daev-rune-in-val {
+        font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 13.5px; font-weight: 900; line-height: 1.05;
+        letter-spacing: -0.02em; color: var(--tile-val-color, #ffffff); text-shadow: 0 1px 2px rgba(0,0,0,1), 0 0 7px rgba(0,0,0,0.92);
+        max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .daev-rune-in-stat {
+        font-size: 9.5px; font-weight: 800; line-height: 1.08; letter-spacing: 0.015em; text-transform: uppercase;
+        color: var(--tile-stat-color, #e2e8f0); text-shadow: 0 1px 3px rgba(0,0,0,1); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .daev-rune-in-skill {
+        font-size: 9.8px; font-weight: 900; line-height: 1.08; letter-spacing: -0.01em; color: #ffffff;
+        text-shadow: -1px -1px 0 rgba(0,0,0,0.95), 1px -1px 0 rgba(0,0,0,0.95), -1px 1px 0 rgba(0,0,0,0.95), 1px 1px 0 rgba(0,0,0,0.95), 0 2px 4px rgba(0,0,0,0.98);
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; max-width: 100%;
+      }
+      .daev-rune-in-pill {
+        display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; min-height: 15px; border-radius: 999px;
+        font-family: var(--font-mono); font-size: 9.5px; font-weight: 900; line-height: 1.1; color: #ecfeff;
+        background: var(--tile-pill-bg, rgba(8, 51, 68, 0.9)); border: 1px solid var(--tile-border, rgba(56, 189, 248, 0.85));
+        text-shadow: 0 1px 2px rgba(0,0,0,0.95); box-shadow: 0 1px 5px rgba(0,0,0,0.72);
+      }
+      .daev-rune-in-star { font-size: 14px; line-height: 1; color: #fde047; text-shadow: 0 0 8px rgba(250, 204, 21, 0.85), 0 1px 2px rgba(0,0,0,0.95); }
+      .daev-rune-in-board { font-size: 9.5px; font-weight: 900; line-height: 1.08; letter-spacing: 0.02em; text-transform: uppercase; color: #fef08a; text-shadow: 0 1px 3px rgba(0,0,0,0.98); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .daev-rune-in-start-tag { font-family: var(--font-mono); font-size: 7.5px; font-weight: 900; letter-spacing: 0.1em; color: #fde68a; padding: 0 4px; border-radius: 3px; background: rgba(250,204,21,0.22); border: 1px solid rgba(250,204,21,0.58); line-height: 1.3; }
+      .daev-rune-tile.is-active .daev-rune-stone {
+        background: var(--tile-bg, linear-gradient(160deg, rgba(22, 44, 74, 0.96) 0%, rgba(9, 14, 26, 0.98) 100%));
+        border-color: var(--tile-border, rgba(56, 189, 248, 0.88));
+        box-shadow: 0 0 15px var(--tile-glow, rgba(56, 189, 248, 0.58)), inset 0 1px 0 rgba(255,255,255,0.26), inset 0 -2px 4px rgba(0,0,0,0.55), 0 4px 12px rgba(0,0,0,0.68);
+      }
+      .daev-rune-tile.is-locked .daev-rune-stone {
+        background: linear-gradient(160deg, rgba(16, 22, 35, 0.96) 0%, rgba(7, 10, 18, 0.99) 100%);
+        border-color: rgba(100, 116, 139, 0.4);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), inset 0 -2px 5px rgba(0,0,0,0.8), 0 3px 8px rgba(0,0,0,0.6);
+      }
+      .daev-rune-tile.is-locked .daev-rune-in-val, .daev-rune-tile.is-locked .daev-rune-in-skill { color: #e2e8f0; opacity: 0.88; }
+      .daev-rune-tile.is-locked .daev-rune-in-stat { color: #cbd5e1; opacity: 0.82; }
+      .daev-rune-tile.is-locked .daev-rune-in-pill { background: rgba(30, 41, 59, 0.85); border-color: rgba(148, 163, 184, 0.52); color: #e2e8f0; }
+      .daev-rune-tile.is-locked:hover .daev-rune-stone { border-color: rgba(148, 163, 184, 0.78); }
+      .daev-rune-tile.is-locked:hover .daev-rune-in-val, .daev-rune-tile.is-locked:hover .daev-rune-in-skill, .daev-rune-tile.is-locked:hover .daev-rune-in-stat { opacity: 1; color: #ffffff; }
+      .daev-rune-tile.is-added .daev-rune-stone { border-color: #4ade80 !important; box-shadow: 0 0 16px rgba(74, 222, 128, 0.74), inset 0 1px 0 rgba(187, 247, 208, 0.34), 0 4px 12px rgba(0, 0, 0, 0.7) !important; }
+      .daev-rune-tile.is-removed .daev-rune-stone { border-color: #f87171 !important; border-style: dashed !important; box-shadow: 0 0 12px rgba(248, 113, 113, 0.48) !important; }
+      .daev-rune-diff-badge { position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 900; line-height: 1; z-index: 6; pointer-events: none; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.78); }
+      .daev-rune-diff-badge.is-add { background: #16a34a; color: #f0fdf4; border: 1px solid #86efac; }
+      .daev-rune-diff-badge.is-rem { background: #b91c1c; color: #fef2f2; border: 1px solid #fca5a5; }
+
+      .daev-all-boards-totals {
+        margin-top: 12px; padding: 14px 16px; border-radius: 12px;
+        background: linear-gradient(160deg, rgba(13, 19, 32, 0.96) 0%, rgba(8, 12, 22, 0.98) 100%);
+        border: 1px solid rgba(56, 189, 248, 0.24);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.34);
+      }
+      .daev-totals-stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 6px; }
+      .daev-totals-stat-pill {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px;
+        background: rgba(15, 23, 42, 0.76); border: 1px solid rgba(148, 163, 184, 0.16); font-size: 0.76rem; min-width: 0;
+      }
+      .daev-totals-skills-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+      .daev-totals-skill-item {
+        display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 9px;
+        background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(56, 189, 248, 0.28); min-width: 0;
+      }
+      @media (max-width: 1120px) { .daev-totals-skills-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 640px) { .daev-totals-skills-grid { grid-template-columns: 1fr; } }
+
+      .a2-arcana-tarot-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+      @media (max-width: 1340px) { .a2-arcana-tarot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+      @media (max-width: 760px) { .a2-arcana-tarot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 500px) { .a2-arcana-tarot-grid { grid-template-columns: 1fr; } }
+      .a2-arcana-tarot-card {
+        position: relative; display: flex; flex-direction: column; border-radius: 13px;
+        background: linear-gradient(180deg, rgba(20, 24, 38, 0.97) 0%, rgba(11, 14, 24, 0.99) 52%, rgba(9, 12, 20, 1) 100%);
+        border: 1px solid var(--arc-border, rgba(212, 175, 95, 0.34));
+        box-shadow: inset 0 1px 0 rgba(255, 235, 180, 0.12), 0 10px 26px rgba(0, 0, 0, 0.45);
+        overflow: hidden; transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.16s ease; min-width: 0;
+      }
+      .a2-arcana-tarot-card:hover {
+        transform: translateY(-3px); border-color: var(--arc-hover-border, rgba(251, 191, 36, 0.72));
+        box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.22), 0 14px 32px rgba(0, 0, 0, 0.56), 0 0 18px var(--arc-glow, rgba(245, 158, 11, 0.18));
+      }
+      .a2-arcana-tarot-card.is-selected { border-color: #38bdf8; box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.78), 0 12px 28px rgba(0, 0, 0, 0.56); }
+      .a2-arcana-tarot-art-wrap {
+        position: relative; padding: 14px 12px 10px; display: flex; align-items: center; justify-content: center;
+        background: radial-gradient(circle at 50% 42%, var(--arc-radial, rgba(245, 158, 11, 0.22)) 0%, rgba(10, 13, 22, 0.92) 74%);
+        border-bottom: 1px solid rgba(251, 191, 36, 0.14); min-height: 124px;
+      }
+      .a2-arcana-tarot-frame {
+        position: relative; width: 76px; height: 98px; border-radius: 8px; padding: 3px;
+        background: linear-gradient(155deg, #f7dd94 0%, #b8842e 45%, #f2cf78 100%);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.72), 0 0 14px var(--arc-glow, rgba(245, 158, 11, 0.24));
+        transform: rotate(-3.2deg); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .a2-arcana-tarot-card:hover .a2-arcana-tarot-frame { transform: rotate(0deg) scale(1.04); }
+      .a2-arcana-tarot-frame-inner {
+        position: relative; width: 100%; height: 100%; border-radius: 5px; overflow: hidden;
+        background: radial-gradient(circle at 50% 35%, #272235 0%, #0d0f1a 100%); border: 1px solid rgba(255, 243, 199, 0.42);
+        display: grid; place-items: center;
+      }
+      .a2-arcana-tarot-frame-inner img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .a2-arcana-tarot-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 42%, transparent 48%, rgba(6, 8, 16, 0.62) 100%); }
+      .a2-arcana-enchant-badge {
+        position: absolute; top: 8px; right: 9px; padding: 1px 6px; border-radius: 6px; font-family: var(--font-mono); font-size: 0.71rem; font-weight: 900;
+        color: #fef3c7; background: linear-gradient(135deg, rgba(180, 83, 9, 0.92), rgba(120, 53, 15, 0.96)); border: 1px solid rgba(253, 224, 71, 0.7);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.62); z-index: 3;
+      }
+      .a2-arcana-slot-corner {
+        position: absolute; top: 8px; left: 9px; font-size: 0.62rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+        color: #cbd5e1; background: rgba(9, 13, 24, 0.78); border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 5px; padding: 1px 5px; z-index: 3;
+      }
+      .a2-arcana-tarot-body { padding: 9px 10px 8px; display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+      .a2-arcana-tarot-title {
+        font-size: 0.72rem; font-weight: 900; letter-spacing: 0.055em; text-transform: uppercase; text-align: center; color: #f3d08a;
+        line-height: 1.22; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); min-height: 2.4em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      }
+      .a2-arcana-tarot-chips { display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap; }
+      .a2-arcana-tarot-chip {
+        font-size: 0.62rem; padding: 1px 6px; border-radius: 999px; background: rgba(251, 191, 36, 0.1);
+        border: 1px solid rgba(251, 191, 36, 0.28); color: #fde68a; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .a2-arcana-diamond-meter {
+        display: flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 6px; border-radius: 7px;
+        background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.14); font-size: 0.65rem; font-weight: 700; color: #cbd5e1;
+      }
+      .a2-arcana-diamonds { display: inline-flex; align-items: center; gap: 2px; font-size: 0.76rem; line-height: 1; }
+      .a2-arcana-diamonds .is-lit { color: #fbbf24; text-shadow: 0 0 6px rgba(251, 191, 36, 0.65); }
+      .a2-arcana-diamonds .is-dim { color: rgba(148, 163, 184, 0.28); }
+      .a2-arcana-skill-list { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+      .a2-arcana-skill-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 5px; padding: 4px 6px; border-radius: 7px;
+        background: rgba(15, 23, 42, 0.74); border: 1px solid rgba(148, 163, 184, 0.16); min-width: 0;
+        transition: opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      }
+      .a2-arcana-skill-row.is-meta { background: linear-gradient(90deg, rgba(16, 185, 129, 0.16) 0%, rgba(14, 116, 144, 0.14) 100%); border-color: rgba(52, 211, 153, 0.44); }
+      .a2-arcana-skill-row.is-offmeta { opacity: 0.56; }
+      .a2-arcana-skill-row.is-empty { opacity: 0.34; border-style: dashed; }
+      .a2-arcana-level-pips { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+      .a2-arcana-level-pip { width: 8px; height: 4px; border-radius: 2px; background: rgba(148, 163, 184, 0.2); }
+      .a2-arcana-level-pip.is-on { background: #38bdf8; box-shadow: 0 0 5px rgba(56, 189, 248, 0.7); }
+      .a2-arcana-skill-row.is-meta .a2-arcana-level-pip.is-on { background: #34d399; box-shadow: 0 0 5px rgba(52, 211, 153, 0.7); }
+      .a2-arcana-verdict {
+        padding: 7px 10px; font-size: 0.71rem; font-weight: 800; letter-spacing: 0.02em; text-align: center;
+        border-top: 1px solid rgba(148, 163, 184, 0.14); display: flex; align-items: center; justify-content: center; gap: 5px;
+      }
+      .a2-arcana-verdict--meta { background: linear-gradient(90deg, rgba(16, 185, 129, 0.2), rgba(5, 150, 105, 0.14)); color: #6ee7b7; border-top-color: rgba(52, 211, 153, 0.38); }
+      .a2-arcana-verdict--keep { background: linear-gradient(90deg, rgba(71, 85, 105, 0.32), rgba(30, 41, 59, 0.34)); color: #cbd5e1; border-top-color: rgba(148, 163, 184, 0.26); }
+      .a2-arcana-verdict--craft { background: linear-gradient(90deg, rgba(220, 38, 38, 0.24), rgba(153, 27, 27, 0.18)); color: #fca5a5; border-top-color: rgba(248, 113, 113, 0.42); }
+    `;
+    document.head.appendChild(shared);
+  }
+  if (document.getElementById('aetherlog-pb-styles-v717')) return;
   const style = document.createElement('style');
-  style.id = 'aetherlog-daev-rune-styles-v715';
+  style.id = 'aetherlog-pb-styles-v717';
   style.textContent = `
-    /* AetherLog v7.15 — Square Beveled Rune-Stone Daevanion Tiles with In-Tile Stats */
-    .daev-board-canvas .daev-rune-tile {
-      position: absolute;
-      transform: translate(-50%, -50%);
-      width: 68px;
-      height: 68px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0 !important;
-      margin: 0 !important;
-      border: none !important;
-      border-radius: 10px !important;
-      background: transparent !important;
-      box-shadow: none !important;
-      outline: none !important;
-      overflow: visible !important;
-      cursor: pointer;
-      box-sizing: border-box;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), filter 0.14s ease;
-      font-family: inherit;
-      user-select: none;
-    }
-    .daev-board-canvas .daev-rune-tile.daev-rune-start {
-      width: 74px;
-      height: 74px;
-    }
-    .daev-board-canvas .daev-rune-tile.daev-rune-keystone {
-      width: 72px;
-      height: 72px;
-    }
-    .daev-board-canvas .daev-rune-tile:hover {
-      transform: translate(-50%, -50%) scale(1.09) !important;
-      z-index: 28 !important;
-    }
-    .daev-board-canvas .daev-rune-tile.is-selected {
-      z-index: 26 !important;
-    }
-    .daev-board-canvas .daev-rune-tile.is-selected .daev-rune-stone {
-      box-shadow:
-        0 0 0 2px #ffffff,
-        0 0 18px rgba(56, 189, 248, 0.88),
-        inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
-    }
-
-    .daev-rune-stone {
-      position: relative;
-      width: 100%;
-      height: 100%;
-      border-radius: 10px;
-      padding: 4px 3px;
-      box-sizing: border-box;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      background: linear-gradient(160deg, rgba(24, 32, 48, 0.96) 0%, rgba(10, 14, 24, 0.98) 100%);
-      border: 1.5px solid var(--tile-border, rgba(148, 163, 184, 0.34));
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.12),
-        inset 0 -2px 4px rgba(0, 0, 0, 0.68),
-        0 4px 10px rgba(0, 0, 0, 0.64);
-      transition: border-color 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
-      overflow: hidden;
-    }
-    .daev-rune-start .daev-rune-stone {
-      border-radius: 12px;
-      border-width: 2px;
-    }
-    .daev-rune-keystone .daev-rune-stone {
-      border-radius: 11px;
-      border-width: 2px;
-    }
-
-    .daev-rune-watermark {
-      position: absolute;
-      inset: 0;
-      display: grid;
-      place-items: center;
-      pointer-events: none;
-      z-index: 1;
-      opacity: 0.24;
-      transition: opacity 0.16s ease, filter 0.16s ease;
-    }
-    .daev-rune-watermark svg {
-      width: 78%;
-      height: 78%;
-      display: block;
-    }
-    .daev-rune-tile.is-active .daev-rune-watermark {
-      opacity: 0.26;
-      filter: drop-shadow(0 0 5px var(--tile-glow, rgba(56, 189, 248, 0.45)));
-    }
-    .daev-rune-tile.is-locked .daev-rune-watermark {
-      opacity: 0.16;
-      filter: grayscale(0.72) brightness(0.62);
-    }
-    .daev-board-canvas:not(.show-rune-labels) .daev-rune-in-body {
-      display: none !important;
-    }
-    .daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-active .daev-rune-watermark {
-      opacity: 0.94;
-    }
-    .daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-locked .daev-rune-watermark {
-      opacity: 0.48;
-    }
-
-    .daev-rune-in-body {
-      position: relative;
-      z-index: 2;
-      width: 100%;
-      max-width: 100%;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 2px;
-      text-align: center;
-      pointer-events: none;
-      padding: 0 2px;
-      box-sizing: border-box;
-    }
-    .daev-rune-in-val {
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 11.5px;
-      font-weight: 900;
-      line-height: 1.05;
-      letter-spacing: -0.02em;
-      color: var(--tile-val-color, #f8fafc);
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96), 0 0 8px rgba(0, 0, 0, 0.75);
-      max-width: 100%;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .daev-rune-in-stat {
-      font-size: 8px;
-      font-weight: 800;
-      line-height: 1.1;
-      letter-spacing: 0.02em;
-      text-transform: uppercase;
-      color: var(--tile-stat-color, #cbd5e1);
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.96);
-      max-width: 100%;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .daev-rune-in-skill {
-      font-size: 8.5px;
-      font-weight: 800;
-      line-height: 1.12;
-      letter-spacing: -0.01em;
-      color: var(--tile-val-color, #fef3c7);
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98);
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-      word-break: break-word;
-      max-width: 100%;
-    }
-    .daev-rune-in-pill {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0 5px;
-      min-height: 13px;
-      border-radius: 999px;
-      font-family: var(--font-mono);
-      font-size: 8.5px;
-      font-weight: 900;
-      line-height: 1.15;
-      color: #fffbeb;
-      background: var(--tile-pill-bg, rgba(245, 158, 11, 0.32));
-      border: 1px solid var(--tile-border, rgba(251, 191, 36, 0.72));
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-    }
-    .daev-rune-in-star {
-      font-size: 13px;
-      line-height: 1;
-      color: #fde047;
-      text-shadow: 0 0 8px rgba(250, 204, 21, 0.85), 0 1px 2px rgba(0, 0, 0, 0.95);
-    }
-    .daev-rune-in-board {
-      font-size: 8.5px;
-      font-weight: 900;
-      line-height: 1.08;
-      letter-spacing: 0.02em;
-      text-transform: uppercase;
-      color: #fef08a;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
-      max-width: 100%;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .daev-rune-in-start-tag {
-      font-family: var(--font-mono);
-      font-size: 7px;
-      font-weight: 900;
-      letter-spacing: 0.1em;
-      color: #fde68a;
-      padding: 0 4px;
-      border-radius: 3px;
-      background: rgba(250, 204, 21, 0.2);
-      border: 1px solid rgba(250, 204, 21, 0.52);
-      line-height: 1.3;
-    }
-
-    .daev-rune-tile.is-active .daev-rune-stone {
-      background: var(--tile-bg, linear-gradient(160deg, rgba(22, 44, 74, 0.96) 0%, rgba(9, 14, 26, 0.98) 100%));
-      border-color: var(--tile-border, rgba(56, 189, 248, 0.85));
-      box-shadow:
-        0 0 14px var(--tile-glow, rgba(56, 189, 248, 0.55)),
-        inset 0 1px 0 rgba(255, 255, 255, 0.24),
-        inset 0 -2px 4px rgba(0, 0, 0, 0.55),
-        0 4px 12px rgba(0, 0, 0, 0.68);
-    }
-
-    .daev-rune-tile.is-locked .daev-rune-stone {
-      background: linear-gradient(160deg, rgba(16, 21, 33, 0.96) 0%, rgba(7, 10, 18, 0.99) 100%);
-      border-color: rgba(100, 116, 139, 0.34);
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.05),
-        inset 0 -2px 5px rgba(0, 0, 0, 0.8),
-        0 3px 8px rgba(0, 0, 0, 0.6);
-    }
-    .daev-rune-tile.is-locked .daev-rune-in-val,
-    .daev-rune-tile.is-locked .daev-rune-in-skill {
-      color: #cbd5e1;
-      opacity: 0.78;
-    }
-    .daev-rune-tile.is-locked .daev-rune-in-stat {
-      color: #94a3b8;
-      opacity: 0.72;
-    }
-    .daev-rune-tile.is-locked .daev-rune-in-pill {
-      background: rgba(51, 65, 85, 0.55);
-      border-color: rgba(100, 116, 139, 0.45);
-      color: #cbd5e1;
-    }
-    .daev-rune-tile.is-locked:hover .daev-rune-stone {
-      border-color: rgba(148, 163, 184, 0.72);
-    }
-    .daev-rune-tile.is-locked:hover .daev-rune-in-val,
-    .daev-rune-tile.is-locked:hover .daev-rune-in-skill,
-    .daev-rune-tile.is-locked:hover .daev-rune-in-stat {
-      opacity: 1;
-      color: #f1f5f9;
-    }
-
-    .daev-rune-tile.is-added .daev-rune-stone {
-      border-color: #4ade80 !important;
-      box-shadow:
-        0 0 16px rgba(74, 222, 128, 0.74),
-        inset 0 1px 0 rgba(187, 247, 208, 0.34),
-        0 4px 12px rgba(0, 0, 0, 0.7) !important;
-    }
-    .daev-rune-tile.is-removed .daev-rune-stone {
-      border-color: #f87171 !important;
-      border-style: dashed !important;
-      box-shadow: 0 0 12px rgba(248, 113, 113, 0.48) !important;
-    }
-    .daev-rune-diff-badge {
-      position: absolute;
-      top: -5px;
-      right: -5px;
-      width: 16px;
-      height: 16px;
-      border-radius: 50%;
-      display: grid;
-      place-items: center;
-      font-size: 10px;
-      font-weight: 900;
-      line-height: 1;
-      z-index: 6;
-      pointer-events: none;
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.78);
-    }
-    .daev-rune-diff-badge.is-add {
-      background: #16a34a;
-      color: #f0fdf4;
-      border: 1px solid #86efac;
-    }
-    .daev-rune-diff-badge.is-rem {
-      background: #b91c1c;
-      color: #fef2f2;
-      border: 1px solid #fca5a5;
-    }
-
-    /* AetherLog v7.16 — Pre-Builder Sleek Top Progress Bar & Active-Skill Specialties Picker */
+    /* AetherLog v7.17 — Pre-Builder Sleek Top Progress Bar, Active-Skill Specialties & Title Plaque */
     .pb-sync-bar {
       position: relative;
       height: 3px;
@@ -343,92 +289,76 @@ function ensurePreBuilderDaevStyles() {
       margin-top: 6px;
       border-top: 1px solid rgba(148, 163, 184, 0.12);
     }
-    .pb-spec-pips {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      flex-wrap: wrap;
-    }
+    .pb-spec-pips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
     .pb-spec-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
-      min-width: 28px;
-      height: 24px;
-      padding: 0 6px;
-      border-radius: 6px;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(15, 23, 42, 0.72);
-      color: #cbd5e1;
-      font-family: var(--font-mono, ui-monospace, monospace);
-      font-size: 0.7rem;
-      font-weight: 800;
-      cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 28px; height: 24px;
+      padding: 0 6px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(15, 23, 42, 0.72);
+      color: #cbd5e1; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.7rem; font-weight: 800; cursor: pointer;
       transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
     }
-    .pb-spec-btn.is-unlocked:hover {
-      transform: translateY(-1px);
-      border-color: rgba(56, 189, 248, 0.75);
-      color: #e0f2fe;
-      background: rgba(56, 189, 248, 0.18);
+    .pb-spec-btn.is-unlocked:hover { transform: translateY(-1px); border-color: rgba(56, 189, 248, 0.75); color: #e0f2fe; background: rgba(56, 189, 248, 0.18); }
+    .pb-spec-btn.is-selected { border-color: rgba(251, 191, 36, 0.85); background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(217, 119, 6, 0.22)); color: #fef08a; box-shadow: 0 0 10px rgba(245, 158, 11, 0.32); }
+    .pb-spec-btn.is-selected:hover { border-color: #fde047; transform: translateY(-1px); }
+    .pb-spec-btn.is-locked { opacity: 0.44; cursor: not-allowed; border-style: dashed; border-color: rgba(100, 116, 139, 0.35); color: #64748b; }
+    .pb-spec-drawer { margin-top: 7px; padding: 7px 8px; border-radius: 7px; background: rgba(9, 14, 24, 0.78); border: 1px solid rgba(56, 189, 248, 0.22); display: flex; flex-direction: column; gap: 4px; }
+    .pb-spec-drawer-item { display: flex; align-items: center; justify-content: space-between; gap: 7px; width: 100%; padding: 5px 7px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.18); background: rgba(15, 23, 42, 0.65); color: var(--text-primary); text-align: left; cursor: pointer; transition: border-color 0.12s ease, background 0.12s ease; }
+    .pb-spec-drawer-item.is-selected { border-color: rgba(251, 191, 36, 0.68); background: rgba(245, 158, 11, 0.14); }
+    .pb-spec-drawer-item.is-unlocked:hover { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.1); }
+    .pb-spec-drawer-item.is-locked { opacity: 0.48; cursor: not-allowed; }
+    .a2-title-plaque {
+      --plaque-bg: #3e2226; --plaque-bg-end: #291418; --plaque-border: #e88b8b; --plaque-inner-border: rgba(232, 139, 139, 0.52);
+      --plaque-text: #98e05b; --plaque-glow: rgba(232, 139, 139, 0.28);
+      position: relative; display: inline-flex; align-items: center; padding: 2px; background: var(--plaque-border);
+      clip-path: polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px);
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 8px var(--plaque-glow)); vertical-align: middle; max-width: 100%;
     }
-    .pb-spec-btn.is-selected {
-      border-color: rgba(251, 191, 36, 0.85);
-      background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(217, 119, 6, 0.22));
-      color: #fef08a;
-      box-shadow: 0 0 10px rgba(245, 158, 11, 0.32);
+    .a2-title-plaque-inner {
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px;
+      background: linear-gradient(180deg, var(--plaque-bg) 0%, var(--plaque-bg-end) 100%);
+      box-shadow: inset 0 0 0 1px var(--plaque-inner-border), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
     }
-    .pb-spec-btn.is-selected:hover {
-      border-color: #fde047;
-      transform: translateY(-1px);
+    .a2-title-plaque-text {
+      font-size: 0.76rem; font-weight: 900; letter-spacing: 0.015em; line-height: 1.15; color: var(--plaque-text);
+      text-shadow: -1px -1px 0 rgba(12,6,8,0.95), 1px -1px 0 rgba(12,6,8,0.95), -1px 1px 0 rgba(12,6,8,0.95), 1px 1px 0 rgba(12,6,8,0.95), 0 2px 4px rgba(0,0,0,0.88);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .pb-spec-btn.is-locked {
-      opacity: 0.44;
-      cursor: not-allowed;
-      border-style: dashed;
-      border-color: rgba(100, 116, 139, 0.35);
-      color: #64748b;
-    }
-    .pb-spec-drawer {
-      margin-top: 7px;
-      padding: 7px 8px;
-      border-radius: 7px;
-      background: rgba(9, 14, 24, 0.78);
-      border: 1px solid rgba(56, 189, 248, 0.22);
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .pb-spec-drawer-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 7px;
-      width: 100%;
-      padding: 5px 7px;
-      border-radius: 6px;
-      border: 1px solid rgba(148, 163, 184, 0.18);
-      background: rgba(15, 23, 42, 0.65);
-      color: var(--text-primary);
-      text-align: left;
-      cursor: pointer;
-      transition: border-color 0.12s ease, background 0.12s ease;
-    }
-    .pb-spec-drawer-item.is-selected {
-      border-color: rgba(251, 191, 36, 0.68);
-      background: rgba(245, 158, 11, 0.14);
-    }
-    .pb-spec-drawer-item.is-unlocked:hover {
-      border-color: rgba(56, 189, 248, 0.55);
-      background: rgba(56, 189, 248, 0.1);
-    }
-    .pb-spec-drawer-item.is-locked {
-      opacity: 0.48;
-      cursor: not-allowed;
-    }
+    .a2-title-plaque--divine { --plaque-bg:#3e2226; --plaque-bg-end:#281317; --plaque-border:#e88b8b; --plaque-inner-border:rgba(245,165,165,0.62); --plaque-text:#98e05b; --plaque-glow:rgba(232,139,139,0.34); }
+    .a2-title-plaque--heroic { --plaque-bg:#461921; --plaque-bg-end:#290d12; --plaque-border:#f87171; --plaque-inner-border:rgba(252,165,165,0.6); --plaque-text:#fecaca; --plaque-glow:rgba(239,68,68,0.34); }
+    .a2-title-plaque--unique { --plaque-bg:#3b2a14; --plaque-bg-end:#23180b; --plaque-border:#fbbf24; --plaque-inner-border:rgba(253,224,71,0.58); --plaque-text:#fef08a; --plaque-glow:rgba(245,158,11,0.32); }
+    .a2-title-plaque--special { --plaque-bg:#152b3d; --plaque-bg-end:#0c1a27; --plaque-border:#38bdf8; --plaque-inner-border:rgba(125,211,252,0.56); --plaque-text:#bae6fd; --plaque-glow:rgba(56,189,248,0.3); }
+    .a2-title-plaque--rare { --plaque-bg:#173226; --plaque-bg-end:#0d1f17; --plaque-border:#4ade80; --plaque-inner-border:rgba(134,239,172,0.52); --plaque-text:#98e05b; --plaque-glow:rgba(52,211,153,0.28); }
+    .a2-title-plaque--common { --plaque-bg:#262d3a; --plaque-bg-end:#161b24; --plaque-border:#94a3b8; --plaque-inner-border:rgba(203,213,225,0.44); --plaque-text:#e2e8f0; --plaque-glow:rgba(148,163,184,0.22); }
   `;
   document.head.appendChild(style);
+}
+
+function resolveEffectiveLang(ctx) {
+  const fromCtx = ctx?.state?.settings?.language;
+  const fromWin = typeof window !== 'undefined' ? window.__aetherLang : '';
+  let fromLs = '';
+  try {
+    if (typeof localStorage !== 'undefined') fromLs = localStorage.getItem('aetherlog.lang') || '';
+  } catch {}
+  const fromState = getPlayNcLang();
+  const raw = String(fromCtx || fromWin || fromLs || fromState || 'de').trim().toLowerCase();
+  return raw.startsWith('en') ? 'en' : 'de';
+}
+
+function resolvePlayNcLang(ctx) {
+  return resolveEffectiveLang(ctx) === 'en' ? 'en-US' : 'de-DE';
+}
+
+function renderPbTitlePlaque(titleName, titleGrade, titlesArray) {
+  const cleanName = String(titleName || '').trim();
+  if (!cleanName) return '';
+  const matched = Array.isArray(titlesArray)
+    ? titlesArray.find((ti) => String(ti?.name || '').trim().toLowerCase() === cleanName.toLowerCase())
+    : null;
+  const grade = matched?.grade || titleGrade || 'Common';
+  const r = strictRarity(grade);
+  const tier = /divine\s*skill|himmlische\s*kunst|g[öo]ttliche/i.test(cleanName) ? 'divine' : r.key;
+  return `<span class="a2-title-plaque a2-title-plaque--${tier} is-size-compact" title="${esc(`${cleanName} (${r.label})`)}"><span class="a2-title-plaque-inner"><span class="a2-title-plaque-text">${esc(cleanName)}</span></span></span>`;
 }
 
 const AION2_CLASSES = [
@@ -1310,12 +1240,72 @@ function hasValidIconUrl(url) {
   return Boolean(url && String(url).trim() && !/UT_FWindow_Daevanion_Node_/i.test(String(url)));
 }
 
+function normalizePbSkillKey(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/\s*(?:lv\.?|stufe)\s*[+\-]?\s*\d+.*$/i, '')
+    .replace(/\s*[+\-]\s*\d+\s*$/i, '')
+    .replace(/[^a-z0-9äöüß]+/gi, ' ')
+    .trim();
+}
+
+function buildPbSkillIconLookup() {
+  const map = new Map();
+  const add = (name, url) => {
+    if (!hasValidIconUrl(url)) return;
+    const key = normalizePbSkillKey(name);
+    if (key && !map.has(key)) map.set(key, String(url).trim());
+  };
+  const ch = ui.importedChar;
+  const pools = [
+    ...(Array.isArray(ui.skills) ? ui.skills : []),
+    ...(Array.isArray(ch?.skills) ? ch.skills : []),
+    ...(Array.isArray(ch?.activeSkills) ? ch.activeSkills : []),
+    ...(Array.isArray(ch?.passiveSkills) ? ch.passiveSkills : []),
+    ...(Array.isArray(ch?.stigmas) ? ch.stigmas : [])
+  ];
+  for (const sk of pools) {
+    if (!sk) continue;
+    const url = hasValidIconUrl(sk.iconUrl) ? sk.iconUrl : (sk.icon ? cdnSkillIcon(sk.icon) : '');
+    add(sk.name || sk.skillName, url);
+    if (sk.nameEn) add(sk.nameEn, url);
+    if (sk.nameDe) add(sk.nameDe, url);
+  }
+  return map;
+}
+
+function lookupPbSkillIcon(skillLookup, rawName) {
+  if (!skillLookup || skillLookup.size === 0 || !rawName) return '';
+  const key = normalizePbSkillKey(rawName);
+  if (!key) return '';
+  if (skillLookup.has(key)) return skillLookup.get(key);
+  for (const [k, url] of skillLookup.entries()) {
+    if (k.length >= 4 && (key.includes(k) || k.includes(key))) return url;
+  }
+  return '';
+}
+
+function resolvePbDaevanionSkillIcon(node, skillLookup) {
+  const direct = getValidDaevanionIconUrl(node);
+  if (direct && /skill|sk_|ability/i.test(direct)) return direct;
+  const cands = [];
+  if (Array.isArray(node?.effects)) {
+    for (const ef of node.effects) cands.push(ef);
+  }
+  if (node?.name) cands.push(node.name);
+  for (const c of cands) {
+    const found = lookupPbSkillIcon(skillLookup, c);
+    if (found) return found;
+  }
+  return direct || '';
+}
+
 function renderDaevanionNodeGlyph(node, isOn, nr, size = 24) {
-  const iconUrl = getValidDaevanionIconUrl(node);
+  const iconUrl = resolvePbDaevanionSkillIcon(node, buildPbSkillIconLookup());
   const tier = node?._isStart || /\bstart\b/i.test(String(node?.type || node?.name || '')) ? 'start' : 'minor';
   const fallbackSvg = renderPbRuneSvg(node, tier, isOn, nr, size);
   if (iconUrl) {
-    return `<img src="${esc(iconUrl)}" referrerpolicy="no-referrer" alt="" style="width:${size}px;height:${size}px;object-fit:contain;border-radius:5px;" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"/><span style="display:none">${fallbackSvg}</span>`;
+    return `<img src="${esc(iconUrl)}" referrerpolicy="no-referrer" alt="" style="width:${size}px;height:${size}px;object-fit:cover;border-radius:5px;" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"/><span style="display:none">${fallbackSvg}</span>`;
   }
   return fallbackSvg;
 }
@@ -1767,6 +1757,8 @@ const ui = {
   // Arcanas 6-slot state + live baseline snapshot
   arcanas: [],
   liveArcanas: [],
+  selectedArcanaIdx: 0,
+  loadingAllBoards: false,
   // Meta, kisk.app Benchmark & Drafts
   metaGuide: null,
   metaLoading: false,
@@ -2000,7 +1992,7 @@ async function loadMetaGuide(container, ctx) {
     draw(container, ctx);
   }
   try {
-    const lang = getPlayNcLang();
+    const lang = resolvePlayNcLang(ctx);
     const data = ctx.api?.getPreBuilderMeta
       ? await ctx.api.getPreBuilderMeta({ className: ui.className, mode: ui.mode, level: ui.level, lang })
       : await fetchJson(`/api/prebuilder/meta?${new URLSearchParams({
@@ -2098,20 +2090,22 @@ async function loadDrafts(ctx) {
   }
 }
 
-async function loadDaevanionBoard(boardId, container, ctx) {
+async function loadDaevanionBoard(boardId, container, ctx, { silent = false } = {}) {
   const numBoardId = Number(boardId);
-  ui.activeBoardId = numBoardId;
-  ui.inspectedNodeId = null;
-  ui.needsAutoFit = true;
-  ui.boardScrollLeft = null;
-  ui.boardScrollTop = null;
+  if (!silent) {
+    ui.activeBoardId = numBoardId;
+    ui.inspectedNodeId = null;
+    ui.needsAutoFit = true;
+    ui.boardScrollLeft = null;
+    ui.boardScrollTop = null;
+  }
 
-  const lang = getPlayNcLang();
+  const lang = resolvePlayNcLang(ctx);
   const ch = ui.importedChar || ctx.state?.myCharacter?.profile;
   const cacheKey = `${ch?.id || `tpl:${ui.className}`}|${lang}|${numBoardId}`;
 
   if (ui.boardsData[numBoardId] && ui.boardsData[numBoardId]._lang === lang) {
-    draw(container, ctx);
+    if (!silent) draw(container, ctx);
     return;
   }
 
@@ -2123,13 +2117,15 @@ async function loadDaevanionBoard(boardId, container, ctx) {
     if (!ui.simulatedOpen[numBoardId]) {
       ui.simulatedOpen[numBoardId] = new Set(openIds);
     }
-    if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
+    if (!silent && container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
     return;
   }
 
   if (ch?.id) {
-    ui.boardLoading = true;
-    draw(container, ctx);
+    if (!silent) {
+      ui.boardLoading = true;
+      draw(container, ctx);
+    }
     try {
       const reg = String(ch.region || 'eu').toLowerCase();
       const detail = ctx.api?.getDaevanionBoard
@@ -2150,14 +2146,16 @@ async function loadDaevanionBoard(boardId, container, ctx) {
         if (!ui.simulatedOpen[numBoardId]) {
           ui.simulatedOpen[numBoardId] = new Set(openIds);
         }
-        ui.boardLoading = false;
-        if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
+        if (!silent) {
+          ui.boardLoading = false;
+          if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
+        }
         return;
       }
     } catch {
       // Fall through cleanly to structured 15x15 template board
     } finally {
-      ui.boardLoading = false;
+      if (!silent) ui.boardLoading = false;
     }
   }
 
@@ -2169,7 +2167,28 @@ async function loadDaevanionBoard(boardId, container, ctx) {
   if (!ui.simulatedOpen[numBoardId]) {
     ui.simulatedOpen[numBoardId] = new Set(openIds);
   }
-  if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
+  if (!silent && container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
+}
+
+async function loadAllPbDaevanionBoardsSilent(container, ctx) {
+  if (ui.loadingAllBoards) return;
+  const lang = resolvePlayNcLang(ctx);
+  const charBoards = Array.isArray(ui.importedChar?.daevanionBoards) && ui.importedChar.daevanionBoards.length > 0
+    ? ui.importedChar.daevanionBoards
+    : EMPYREAN_BOARDS;
+  const missingIds = charBoards
+    .map((b) => Number(b.id))
+    .filter((id) => id && !(ui.boardsData[id] && ui.boardsData[id]._lang === lang));
+  if (missingIds.length === 0) return;
+  ui.loadingAllBoards = true;
+  try {
+    await Promise.allSettled(missingIds.map((id) => loadDaevanionBoard(id, container, ctx, { silent: true })));
+  } finally {
+    ui.loadingAllBoards = false;
+    if (ui.activeTab === 'daevanion' && container?.querySelector?.('[data-prebuilder-root]') && !isUserTypingInPreBuilder(container)) {
+      draw(container, ctx);
+    }
+  }
 }
 
 function hydrateProfileIntoUi(profile) {
@@ -2284,7 +2303,7 @@ async function hydrateSavedCharacterSpecialties(profile, container, ctx) {
 
 async function importFromMyCharacter(container, ctx, silent = false, forceDeepRefresh = false) {
   const t = ctx.t || ((de, en) => en);
-  const lang = getPlayNcLang();
+  const lang = resolvePlayNcLang(ctx);
   let profile = ctx.state?.myCharacter?.profile;
 
   if (!profile) {
@@ -2596,7 +2615,7 @@ function classifyPbDaevNode(node, isStart, cap, nr) {
   return 'minor';
 }
 
-function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdded = false, isRemoved = false, isEn = false } = {}) {
+function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdded = false, isRemoved = false, isEn = false, skillLookup = null } = {}) {
   const cap = formatNodeCaption(node, boardTitle, isEn);
 
   const isStart = tier === 'start';
@@ -2627,12 +2646,12 @@ function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdd
   const valColor = isStart
     ? '#fef08a'
     : isHeroic
-      ? '#fed7aa'
+      ? '#ffedd5'
       : isUnique
-        ? '#e0f2fe'
+        ? '#f0f9ff'
         : isSpecialOrRare
-          ? '#d1fae5'
-          : '#f8fafc';
+          ? '#ecfdf5'
+          : '#ffffff';
 
   const statColor = isStart
     ? '#fde68a'
@@ -2642,15 +2661,18 @@ function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdd
         ? '#7dd3fc'
         : isSpecialOrRare
           ? '#6ee7b7'
-          : '#cbd5e1';
+          : '#e2e8f0';
 
   const pillBg = isHeroic
-    ? 'rgba(234, 88, 12, 0.38)'
+    ? 'rgba(154, 52, 18, 0.9)'
     : isUnique
-      ? 'rgba(14, 116, 144, 0.42)'
-      : 'rgba(245, 158, 11, 0.34)';
+      ? 'rgba(8, 51, 68, 0.92)'
+      : 'rgba(120, 53, 15, 0.88)';
 
-  const runeSvg = renderPbRuneSvg(node, tier, isOn, nr, isStart ? 46 : isHeroic ? 44 : 40);
+  const realSkillIcon = (!isStart && (cap.isSkill || tier === 'keystone'))
+    ? resolvePbDaevanionSkillIcon(node, skillLookup)
+    : '';
+  const runeSvg = realSkillIcon ? '' : renderPbRuneSvg(node, tier, isOn, nr, isStart ? 48 : isHeroic ? 46 : 42);
 
   let inTileHtml = '';
   if (isStart) {
@@ -2675,8 +2697,11 @@ function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdd
   }
 
   return `
-    <span class="daev-rune-stone" style="--tile-border:${borderCol};--tile-bg:${bgGrad};--tile-val-color:${valColor};--tile-stat-color:${statColor};--tile-pill-bg:${pillBg};">
-      <span class="daev-rune-watermark" aria-hidden="true">${runeSvg}</span>
+    <span class="daev-rune-stone${realSkillIcon ? ' has-skill-icon' : ''}" style="--tile-border:${borderCol};--tile-bg:${bgGrad};--tile-val-color:${valColor};--tile-stat-color:${statColor};--tile-pill-bg:${pillBg};">
+      ${realSkillIcon
+        ? `<img class="daev-rune-skill-bg" src="${esc(realSkillIcon)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';" />
+           <span class="daev-rune-skill-scrim" aria-hidden="true"></span>`
+        : `<span class="daev-rune-watermark" aria-hidden="true">${runeSvg}</span>`}
       <span class="daev-rune-in-body">${inTileHtml}</span>
     </span>
     ${isAdded ? '<span class="daev-rune-diff-badge is-add">+</span>' : ''}
@@ -2693,9 +2718,9 @@ function computeBoardMetrics(nodes) {
   const minC = Math.min(...activeNodes.map(n => Number(n.col || 0)));
   const maxRawC = Math.max(...activeNodes.map(n => Number(n.col || 0)));
 
-  const STRIDE_X = 78;
-  const STRIDE_Y = 78;
-  const PAD = 58;
+  const STRIDE_X = 82;
+  const STRIDE_Y = 82;
+  const PAD = 60;
 
   const normNodes = activeNodes.map(n => {
     const r = Math.max(0, Number(n.row || 0) - minR);
@@ -2841,49 +2866,52 @@ function renderConstellationBoardCanvas(nodes, simSet, baseSet, ctx, boardTitle 
             </g>
           </svg>
 
-          ${normNodes.map(node => {
-            const nid = node._nid;
-            const isOn = simSet.has(nid);
-            const wasOn = baseSet.has(nid);
-            const isAdded = isOn && !wasOn;
-            const isRemoved = !isOn && wasOn;
-            const isSel = Number(ui.inspectedNodeId) === nid;
-            const nr = strictRarity(node.grade);
-            const isEn = getPlayNcLang() === 'en';
-            const cap = formatNodeCaption(node, boardTitle, isEn);
-            const tier = classifyPbDaevNode(node, node._isStart, cap, nr);
-            const isKeystone = tier === 'keystone';
-            const isStart = tier === 'start';
+          ${(() => {
+            const isEn = resolveEffectiveLang(ctx) === 'en';
+            const skillLookup = buildPbSkillIconLookup();
+            return normNodes.map(node => {
+              const nid = node._nid;
+              const isOn = simSet.has(nid);
+              const wasOn = baseSet.has(nid);
+              const isAdded = isOn && !wasOn;
+              const isRemoved = !isOn && wasOn;
+              const isSel = Number(ui.inspectedNodeId) === nid;
+              const nr = strictRarity(node.grade);
+              const cap = formatNodeCaption(node, boardTitle, isEn);
+              const tier = classifyPbDaevNode(node, node._isStart, cap, nr);
+              const isKeystone = tier === 'keystone';
+              const isStart = tier === 'start';
 
-            const classes = [
-              'daev-rune-tile',
-              `daev-rune-${tier}`,
-              `daev-grade-${nr.key}`,
-              `daev-tier-${tier}`,
-              isOn ? 'is-active' : 'is-locked',
-              isAdded ? 'is-added' : '',
-              isRemoved ? 'is-removed' : '',
-              isKeystone ? 'is-skill is-keystone' : '',
-              isSel ? 'is-selected' : ''
-            ].filter(Boolean).join(' ');
+              const classes = [
+                'daev-rune-tile',
+                `daev-rune-${tier}`,
+                `daev-grade-${nr.key}`,
+                `daev-tier-${tier}`,
+                isOn ? 'is-active' : 'is-locked',
+                isAdded ? 'is-added' : '',
+                isRemoved ? 'is-removed' : '',
+                isKeystone ? 'is-skill is-keystone' : '',
+                isSel ? 'is-selected' : ''
+              ].filter(Boolean).join(' ');
 
-            const glowCol = isStart
-              ? 'rgba(251,191,36,0.72)'
-              : isKeystone && nr.key === 'heroic'
-                ? 'rgba(239,68,68,0.72)'
-                : isKeystone
-                  ? 'rgba(245,158,11,0.7)'
-                  : `${nr.color}aa`;
+              const glowCol = isStart
+                ? 'rgba(251,191,36,0.72)'
+                : isKeystone && nr.key === 'heroic'
+                  ? 'rgba(239,68,68,0.72)'
+                  : isKeystone
+                    ? 'rgba(245,158,11,0.7)'
+                    : `${nr.color}aa`;
 
-            return `
-              <button type="button"
-                data-pb-node="${nid}"
-                data-daev-node-id="${nid}"
-                class="${classes}"
-                style="left:${node._x}px; top:${node._y}px; --tile-glow:${glowCol}; --node-glow:${glowCol}; --node-color:${nr.color}; z-index:${isStart ? 6 : isKeystone ? 5 : (isOn ? 4 : 2)};">
-                ${renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle, { isAdded, isRemoved, isEn })}
-              </button>`;
-          }).join('')}
+              return `
+                <button type="button"
+                  data-pb-node="${nid}"
+                  data-daev-node-id="${nid}"
+                  class="${classes}"
+                  style="left:${node._x}px; top:${node._y}px; --tile-glow:${glowCol}; --node-glow:${glowCol}; --node-color:${nr.color}; z-index:${isStart ? 6 : isKeystone ? 5 : (isOn ? 4 : 2)};">
+                  ${renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle, { isAdded, isRemoved, isEn, skillLookup })}
+                </button>`;
+            }).join('');
+          })()}
         </div>
       </div>
       <div class="daev-hover-card" data-daev-hover-card style="display:none;"></div>
@@ -3079,41 +3107,77 @@ function renderDaevanionTab(bonuses, ctx) {
         : renderConstellationBoardCanvas(nodes, simSet, baseSet, ctx, detail?.boardName || '')}
     </div>
 
-    <!-- Compact 2-Column Bottom Inspector & Simulated Gains Strip -->
-    <div class="grid-2" style="gap:12px;align-items:start;">
-      <div class="card" style="padding:13px 15px;">
-        <h4 style="font-size:0.88rem;margin-bottom:8px;">🔎 ${t('Node-Inspektor', 'Node Inspector')}</h4>
-        ${renderNodeInspectorContent(inspected, simSet, baseSet, ctx)}
-      </div>
-
-      <div class="card" style="padding:13px 15px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <h4 style="font-size:0.88rem;">📈 ${t('Simulierte Gesamt-Boni', 'Simulated Total Gains')}</h4>
-          <span class="pill mono" style="font-size:0.72em;color:${bonuses.deltaNodes >= 0 ? '#4ade80' : '#f87171'};">
-            ${bonuses.deltaNodes >= 0 ? `+${bonuses.deltaNodes}` : bonuses.deltaNodes} Nodes
-          </span>
-        </div>
-        ${bonuses.daevSkillBonuses.size > 0 ? `
-          <div style="margin-bottom:9px;">
-            <div style="font-size:0.7em;text-transform:uppercase;color:#fbbf24;font-weight:700;margin-bottom:4px;">${t('Skill-Level Boni', 'Skill Level Bonuses')}</div>
-            <div style="display:flex;flex-wrap:wrap;gap:5px;">
-              ${Array.from(bonuses.daevSkillBonuses.values()).map((sb) => `
-                <span class="badge" style="background:rgba(245,158,11,0.14);color:#fbbf24;border:1px solid rgba(245,158,11,0.45);">
-                  ⚡ ${esc(sb.name)} <strong class="mono">+${sb.total}</strong>
-                </span>`).join('')}
-            </div>
-          </div>` : ''}
-        ${statSummary.length > 0 ? `
-          <div>
-            <div style="font-size:0.7em;text-transform:uppercase;color:#5eead4;font-weight:700;margin-bottom:4px;">${t('Aggregierte Stats', 'Aggregated Stats')}</div>
-            <div style="display:flex;flex-wrap:wrap;gap:5px;">
-              ${statSummary.slice(0, 18).map((st) => `
-                <span class="pill mono" style="font-size:0.73em;">${esc(st.label)} <strong style="color:#5eead4;">+${st.value}${st.unit}</strong></span>
-              `).join('')}
-            </div>
-          </div>` : `<div style="font-size:0.78em;color:var(--text-muted);">${t('Aktiviere Nodes im Board, um Live-Boni zu sehen.', 'Toggle nodes on the board to see live bonuses.')}</div>`}
-      </div>
+    <!-- Node Inspector -->
+    <div class="card" style="padding:13px 15px;margin-bottom:12px;">
+      <h4 style="font-size:0.88rem;margin-bottom:8px;">🔎 ${t('Node-Inspektor', 'Node Inspector')}</h4>
+      ${renderNodeInspectorContent(inspected, simSet, baseSet, ctx)}
     </div>
+
+    <!-- Full-Width ALL BOARDS · TOTALS Summary Card -->
+    ${(() => {
+      const skillLookup = buildPbSkillIconLookup();
+      const loadedBoardsCount = Object.keys(ui.boardsData || {}).length;
+      const totalBoards = charBoards.length || 7;
+      const daevSkillList = Array.from(bonuses.daevSkillBonuses.values())
+        .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+      return `
+        <div class="daev-all-boards-totals">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span style="font-size:0.8rem;font-weight:900;letter-spacing:0.1em;text-transform:uppercase;color:#f8fafc;">
+                💠 ${t('ALLE BOARDS · GESAMT', 'ALL BOARDS · TOTALS')}
+              </span>
+              <span class="badge mono" style="font-size:0.7rem;padding:2px 8px;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.4);">
+                ${daevSp.totalOpenAll7} ${t(`Nodes über ${totalBoards} Boards freigeschaltet`, `nodes unlocked across ${totalBoards} boards`)}
+              </span>
+              <span class="pill mono" style="font-size:0.7rem;color:${bonuses.deltaNodes >= 0 ? '#4ade80' : '#f87171'};">
+                ${bonuses.deltaNodes >= 0 ? `+${bonuses.deltaNodes}` : bonuses.deltaNodes} ${t('Vorschau-Delta', 'preview delta')}
+              </span>
+              <span class="muted mono" style="font-size:0.69rem;">(${loadedBoardsCount}/${totalBoards} ${t('Boards geladen', 'boards loaded')})</span>
+            </div>
+            ${loadedBoardsCount < totalBoards ? `
+              <button type="button" class="btn btn-xs btn-primary" data-pb-load-all-boards ${ui.loadingAllBoards ? 'disabled' : ''}>
+                ${ui.loadingAllBoards ? `⏳ ${t('Lade alle 7 Boards…', 'Loading all 7 boards…')}` : `↻ ${t('Alle 7 Boards laden', 'Load all 7 boards')}`}
+              </button>` : ''}
+          </div>
+
+          <div style="margin-bottom:14px;">
+            <div style="font-size:0.68rem;font-weight:800;letter-spacing:0.09em;text-transform:uppercase;color:#5eead4;margin-bottom:7px;">
+              ◈ ${t('STATS', 'STATS')} (${statSummary.length})
+            </div>
+            ${statSummary.length > 0
+              ? `<div class="daev-totals-stats-grid">
+                  ${statSummary.map((st) => `
+                    <div class="daev-totals-stat-pill">
+                      <span style="color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(st.label)}">${esc(st.label)}</span>
+                      <strong class="mono" style="color:${st.value >= 0 ? '#5eead4' : '#fca5a5'};flex-shrink:0;">${st.value >= 0 ? '+' : ''}${st.value}${st.unit}</strong>
+                    </div>`).join('')}
+                </div>`
+              : `<div class="muted" style="font-size:0.76rem;">${t('Aktiviere Nodes im Board oder lade alle 7 Boards, um aggregierte Stats zu sehen.', 'Toggle nodes or load all 7 boards to see aggregated stats.')}</div>`}
+          </div>
+
+          <div>
+            <div style="font-size:0.68rem;font-weight:800;letter-spacing:0.09em;text-transform:uppercase;color:#38bdf8;margin-bottom:7px;">
+              ⚡ ${t('SKILL-STUFEN', 'SKILL LEVELS')} (${daevSkillList.length})
+            </div>
+            ${daevSkillList.length > 0
+              ? `<div class="daev-totals-skills-grid">
+                  ${daevSkillList.map((sb) => {
+                    const ic = resolveSkillIconUrl(sb.name, '') || lookupPbSkillIcon(skillLookup, sb.name);
+                    return `
+                      <div class="daev-totals-skill-item" title="${esc(sb.name)} +${sb.total}">
+                        ${ic
+                          ? `<img src="${esc(ic)}" alt="" referrerpolicy="no-referrer" style="width:28px;height:28px;border-radius:6px;object-fit:cover;border:1px solid rgba(56,189,248,0.55);flex-shrink:0;" onerror="this.style.display='none';" />`
+                          : `<span style="width:28px;height:28px;border-radius:6px;display:grid;place-items:center;background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.4);color:#38bdf8;flex-shrink:0;">⚡</span>`}
+                        <span style="font-size:0.77rem;font-weight:700;color:#f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;">${esc(sb.name)}</span>
+                        <span class="mono" style="font-size:0.82rem;font-weight:900;color:#38bdf8;text-shadow:0 0 8px rgba(56,189,248,0.45);flex-shrink:0;">+${sb.total}</span>
+                      </div>`;
+                  }).join('')}
+                </div>`
+              : `<div class="muted" style="font-size:0.76rem;">${t('Keine Skill-Level Boni in den geladenen Boards aktiv.', 'No skill level bonuses active in loaded boards yet.')}</div>`}
+          </div>
+        </div>`;
+    })()}
   `;
 }
 
@@ -3251,9 +3315,126 @@ function renderArcanasTab(bonuses, ctx) {
       </div>
     </div>
 
-    <!-- 6 Interactive Arcana Slot Cards (Exact In-Game Pool & Empyrean Lord Rules) -->
-    <div class="grid-3" style="gap:11px;margin-bottom:12px;">
+    <!-- 6-Column Vertical Tarot-Style Arcana Meta Showcase (Click any card to edit rolls & stats below, or click level pips directly!) -->
+    <div class="a2-arcana-tarot-grid" style="margin-bottom:12px;">
       ${ARCANA_SLOTS.map((meta, idx) => {
+        const slot = ui.arcanas[idx] || normalizeArcanaFromSaved(null, meta);
+        const r = strictRarity(slot.rarity);
+        const stats = Array.isArray(slot.rolledStats) ? slot.rolledStats : [];
+        const subs = Array.isArray(slot.subSkills) ? slot.subSkills : [];
+        const enchant = Math.max(0, Math.min(20, Number(slot.enchantLevel || 0)));
+        const exceed = Math.max(0, Math.min(10, Number(slot.exceedLevel || 0)));
+        const slotLabel = t(meta.labelDe, meta.labelEn);
+        const cardTitle = slot.itemName || `${slotLabel} ${t('Arkana', 'Arcana')}`;
+        const primaryStat = stats[0] || null;
+        const primaryStatChip = primaryStat
+          ? `${primaryStat.name} +${Math.round((Number(primaryStat.value || 0) + Number(primaryStat.extra || 0)) * 10) / 10}${primaryStat.unit || ''}`
+          : '';
+        const metaKeySet = new Set(metaTargetSkills.map((n) => normalizePbSkillKey(n)).filter(Boolean));
+        let metaHits = 0;
+        let totalLv = 0;
+        const annotated = subs.map((ss, sIdx) => {
+          const nk = normalizePbSkillKey(ss.skillName);
+          let onMeta = false;
+          if (nk && metaKeySet.size > 0) {
+            if (metaKeySet.has(nk)) onMeta = true;
+            else {
+              for (const mk of metaKeySet) {
+                if (mk.length >= 4 && (nk.includes(mk) || mk.includes(nk))) { onMeta = true; break; }
+              }
+            }
+          }
+          if (onMeta) metaHits += 1;
+          totalLv += Number(ss.bonusLevel || 1);
+          return { ...ss, sIdx, onMeta };
+        });
+        const displayHits = Math.min(4, metaHits);
+        let verdict = 'craft';
+        let verdictIcon = '✦';
+        let verdictText = t('Neu herstellen', 'Craft a new one');
+        if (subs.length > 0 && (metaHits >= 3 || (metaHits >= 2 && totalLv >= 7))) {
+          verdict = 'meta'; verdictIcon = '✓'; verdictText = t('Auf Meta', 'On meta');
+        } else if (subs.length > 0 && (metaHits >= 2 || (metaHits >= 1 && totalLv >= 5))) {
+          verdict = 'keep'; verdictIcon = '🔒'; verdictText = t('Behalten', 'Keep');
+        }
+        const isSelected = Number(ui.selectedArcanaIdx || 0) === idx;
+        const radialCol = r.key === 'heroic' ? 'rgba(239,68,68,0.28)' : r.key === 'unique' ? 'rgba(245,158,11,0.28)' : r.key === 'special' ? 'rgba(56,189,248,0.26)' : 'rgba(148,163,184,0.18)';
+        const emptyPad = Math.max(0, 4 - annotated.length);
+
+        return `
+          <div class="a2-arcana-tarot-card${isSelected ? ' is-selected' : ''}" data-pb-select-arcana="${idx}"
+            style="--arc-border:${r.border};--arc-hover-border:${r.color};--arc-glow:${r.color}44;--arc-radial:${radialCol};cursor:pointer;"
+            title="${t('Klicken, um diesen Arkana-Slot unten interaktiv zu bearbeiten', 'Click to edit this Arcana slot interactively below')}">
+            <div class="a2-arcana-tarot-art-wrap">
+              <span class="a2-arcana-slot-corner">${esc(slotLabel)}</span>
+              ${enchant > 0 ? `<span class="a2-arcana-enchant-badge">+${enchant}</span>` : ''}
+              <div class="a2-arcana-tarot-frame">
+                <div class="a2-arcana-tarot-frame-inner">
+                  ${hasValidIconUrl(slot.iconUrl)
+                    ? `<img src="${esc(slot.iconUrl)}" alt="${esc(cardTitle)}" referrerpolicy="no-referrer"
+                        onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid';" />
+                       <span style="display:none;font-size:1.85rem;">${meta.icon}</span>`
+                    : `<span style="font-size:1.85rem;">${meta.icon}</span>`}
+                  <div class="a2-arcana-tarot-vignette"></div>
+                </div>
+              </div>
+              ${exceed > 0 ? `<div class="a2-exceed-diamonds" style="position:absolute;bottom:4px;left:50%;transform:translateX(-50%);font-size:0.55rem;z-index:3;">${Array.from({ length: Math.min(5, exceed) }, () => '<span class="a2-exceed-diamond lit">♦</span>').join('')}</div>` : ''}
+            </div>
+
+            <div class="a2-arcana-tarot-body">
+              <div class="a2-arcana-tarot-title" title="${esc(cardTitle)}">${esc(String(cardTitle).toUpperCase())}</div>
+              <div class="a2-arcana-tarot-chips">
+                ${slot.setName && slot.setName !== 'None' ? `<span class="a2-arcana-tarot-chip">✦ ${esc(slot.setName)}</span>` : ''}
+                ${primaryStatChip ? `<span class="a2-arcana-tarot-chip" style="background:rgba(56,189,248,0.1);border-color:rgba(56,189,248,0.28);color:#bae6fd;">${esc(primaryStatChip)}</span>` : ''}
+              </div>
+
+              <div class="a2-arcana-diamond-meter">
+                <span class="a2-arcana-diamonds" aria-hidden="true">
+                  ${[1, 2, 3, 4].map((d) => `<span class="${d <= displayHits ? 'is-lit' : 'is-dim'}">◆</span>`).join('')}
+                </span>
+                <span>${displayHits} ${t('von 4 Meta-Skills', 'of 4 best skills')}</span>
+              </div>
+
+              <div class="a2-arcana-skill-list">
+                ${annotated.slice(0, 5).map((ss) => {
+                  const skIcon = resolveSkillIconUrl(ss.skillName, ss.iconUrl);
+                  const lv = Math.max(1, Math.min(5, Number(ss.bonusLevel || 1)));
+                  const pips = [1, 2, 3, 4].map((p) => `<span class="a2-arcana-level-pip${p <= lv ? ' is-on' : ''}"></span>`).join('');
+                  return `
+                    <div class="a2-arcana-skill-row ${ss.onMeta ? 'is-meta' : 'is-offmeta'}" data-pb-cycle-arc-lvl="${idx}:${ss.sIdx}"
+                      title="${t('Klicken, um Roll-Stufe (+1 bis +4) schnell umzuschalten', 'Click to quick-cycle roll level (+1 to +4)')}">
+                      <div style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;">
+                        ${skIcon
+                          ? `<img src="${esc(skIcon)}" alt="" referrerpolicy="no-referrer" style="width:19px;height:19px;border-radius:4px;object-fit:cover;border:1px solid ${ss.onMeta ? 'rgba(52,211,153,0.6)' : 'rgba(148,163,184,0.3)'};flex-shrink:0;" onerror="this.style.display='none';" />`
+                          : `<span style="width:19px;height:19px;border-radius:4px;display:grid;place-items:center;font-size:0.7rem;background:rgba(15,23,42,0.8);color:${ss.onMeta ? '#34d399' : '#94a3b8'};flex-shrink:0;">⚡</span>`}
+                        <span style="font-size:0.7rem;font-weight:${ss.onMeta ? '700' : '600'};color:${ss.onMeta ? '#f8fafc' : '#cbd5e1'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ss.skillName)}</span>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                        <span class="a2-arcana-level-pips">${pips}</span>
+                        <span class="mono" style="font-size:0.68rem;font-weight:800;color:${ss.onMeta ? '#6ee7b7' : '#7dd3fc'};">+${lv}</span>
+                      </div>
+                    </div>`;
+                }).join('')}
+                ${Array.from({ length: emptyPad }, () => `
+                  <div class="a2-arcana-skill-row is-empty">
+                    <span style="font-size:0.66rem;color:var(--text-muted);">+ ${t('Roll bearbeiten', 'Edit roll')}</span>
+                  </div>`).join('')}
+              </div>
+            </div>
+
+            <div class="a2-arcana-verdict a2-arcana-verdict--${verdict}">
+              <span>${verdictIcon}</span>
+              <span>${esc(verdictText)}</span>
+            </div>
+          </div>`;
+      }).join('')}
+    </div>
+
+    <!-- Interactive Selected Arcana Slot Editor (Full Slot-Rules Editor: Zero Stigmas, Zero Duplicates, Rarity Roll Caps) -->
+    <div style="margin-bottom:12px;">
+      ${(() => {
+        const idx = Math.max(0, Math.min(ARCANA_SLOTS.length - 1, Number(ui.selectedArcanaIdx || 0)));
+        const meta = ARCANA_SLOTS[idx];
         const slot = ui.arcanas[idx] || normalizeArcanaFromSaved(null, meta);
         const r = strictRarity(slot.rarity);
         const stats = Array.isArray(slot.rolledStats) ? slot.rolledStats : [];
@@ -3282,18 +3463,37 @@ function renderArcanasTab(bonuses, ctx) {
               : '#fbbf24';
 
         return `
-          <div class="card" style="padding:12px 13px;border:1px solid ${r.border};background:linear-gradient(180deg, ${r.bg} 0%, rgba(16,22,36,0.92) 44%);display:flex;flex-direction:column;gap:9px;">
-            <!-- Header: Icon, Name, Slot #, Rarity, Reset-to-Live -->
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
-              <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+          <div class="card" style="padding:13px 15px;border:1px solid ${r.border};background:linear-gradient(180deg, ${r.bg} 0%, rgba(14,19,32,0.95) 44%);display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid rgba(148,163,184,0.14);">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span style="font-size:0.74rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#7dd3fc;">✎ ${t('Slot-Editor', 'Slot Editor')}:</span>
+                ${ARCANA_SLOTS.map((m, i) => `
+                  <button type="button" data-pb-select-arcana="${i}" class="btn btn-xs ${i === idx ? 'btn-primary' : 'btn-ghost'}" style="${i === idx ? '' : 'border:1px solid var(--border-subtle);'}padding:2px 8px;font-size:0.72rem;">
+                    ${m.icon} ${t(m.labelDe, m.labelEn)}
+                  </button>`).join('')}
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                <select class="select" data-arc-rarity="${idx}" style="width:auto;padding:3px 7px;font-size:0.74em;color:${r.text};border-color:${r.border};font-weight:700;">
+                  <option value="Heroic" ${r.label === 'Heroic' ? 'selected' : ''}>Heroic (5)</option>
+                  <option value="Unique" ${r.label === 'Unique' ? 'selected' : ''}>Unique (4)</option>
+                  <option value="Special" ${r.label === 'Special' ? 'selected' : ''}>Special (3)</option>
+                  <option value="Rare" ${r.label === 'Rare' ? 'selected' : ''}>Rare (2)</option>
+                  <option value="Common" ${r.label === 'Common' ? 'selected' : ''}>Common (1)</option>
+                </select>
+                ${hasLiveSlot ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-reset-slot="${idx}" title="${t('Diesen Slot auf Live-Charakter zurücksetzen', 'Reset this slot to live character')}" style="padding:3px 7px;border:1px solid var(--border-subtle);">↺ Live</button>` : ''}
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:9px;min-width:0;">
                 ${hasValidIconUrl(slot.iconUrl)
-                  ? `<img src="${esc(slot.iconUrl)}" referrerpolicy="no-referrer" style="width:36px;height:36px;border-radius:8px;border:1.5px solid ${r.border};background:rgba(0,0,0,0.45);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
-                  : `<div style="width:36px;height:36px;border-radius:8px;border:1.5px solid ${r.border};background:${r.bg};display:grid;place-items:center;font-size:1.15rem;flex-shrink:0;">${meta.icon}</div>`}
-                <div style="min-width:0;flex:1;">
-                  <div style="font-weight:700;font-size:0.85em;color:${r.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(cardTitle)}">
+                  ? `<img src="${esc(slot.iconUrl)}" referrerpolicy="no-referrer" style="width:38px;height:38px;border-radius:8px;border:1.5px solid ${r.border};background:rgba(0,0,0,0.45);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+                  : `<div style="width:38px;height:38px;border-radius:8px;border:1.5px solid ${r.border};background:${r.bg};display:grid;place-items:center;font-size:1.15rem;flex-shrink:0;">${meta.icon}</div>`}
+                <div style="min-width:0;">
+                  <div style="font-weight:800;font-size:0.9rem;color:${r.text};">
                     ${enchant > 0 ? `<span class="mono">+${enchant} </span>` : ''}${esc(cardTitle)}
                   </div>
-                  <div style="font-size:0.69em;color:var(--text-muted);display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:1px;">
+                  <div style="font-size:0.72em;color:var(--text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <span>${t(meta.labelDe, meta.labelEn)} #${meta.pos}</span>
                     ${slot.itemLevel > 0 ? `<span class="mono">· iLvl ${slot.itemLevel}</span>` : ''}
                     ${exceed > 0 ? `<span class="mono" style="color:#38bdf8;">· ♦+${exceed}</span>` : ''}
@@ -3301,163 +3501,131 @@ function renderArcanasTab(bonuses, ctx) {
                   </div>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-                <select class="select" data-arc-rarity="${idx}" style="width:auto;padding:2px 6px;font-size:0.72em;color:${r.text};border-color:${r.border};font-weight:700;">
-                  <option value="Heroic" ${r.label === 'Heroic' ? 'selected' : ''}>Heroic (5)</option>
-                  <option value="Unique" ${r.label === 'Unique' ? 'selected' : ''}>Unique (4)</option>
-                  <option value="Special" ${r.label === 'Special' ? 'selected' : ''}>Special (3)</option>
-                  <option value="Rare" ${r.label === 'Rare' ? 'selected' : ''}>Rare (2)</option>
-                  <option value="Common" ${r.label === 'Common' ? 'selected' : ''}>Common (1)</option>
-                </select>
-                ${hasLiveSlot ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-reset-slot="${idx}" title="${t('Diesen Slot auf Live-Charakter zurücksetzen', 'Reset this slot to live character')}" style="padding:2px 6px;">↺</button>` : ''}
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                <span class="badge" style="font-size:0.66em;padding:2px 7px;color:${poolColor};background:${poolColor}16;border:1px solid ${poolColor}48;">🎯 ${esc(poolBadgeText)}</span>
+                <span class="badge" style="font-size:0.66em;padding:2px 7px;color:#7dd3fc;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);">✦ ${esc(t(meta.lordHintDe, meta.lordHintEn))}</span>
               </div>
             </div>
 
-            <!-- In-Game Pool & Empyrean Lord Rule Badges -->
-            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-              <span class="badge" style="font-size:0.64em;padding:2px 6px;color:${poolColor};background:${poolColor}16;border:1px solid ${poolColor}48;" title="${t('Authentischer In-Game Skill-Pool dieses Slots (Stigmas ausgeschlossen)', 'Authentic in-game skill pool for this slot (Stigmas excluded)')}">
-                🎯 ${esc(poolBadgeText)}
-              </span>
-              <span class="badge" style="font-size:0.64em;padding:2px 6px;color:#7dd3fc;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);" title="${t('Erlaubte Empyrean-Lord Stats für diese Karte', 'Allowed Empyrean Lord stats for this card')}">
-                ✦ ${esc(t(meta.lordHintDe, meta.lordHintEn))}
-              </span>
-            </div>
-
-            <!-- Set, Enchant (+N) & Exceed (♦N) Controls -->
-            <div style="display:grid;grid-template-columns:1fr 66px 62px;gap:6px;align-items:end;">
+            <div style="display:grid;grid-template-columns:1fr 86px 80px;gap:8px;align-items:end;">
               <div style="min-width:0;">
                 <label style="font-size:0.66em;text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:2px;">${t('Arkana-Set', 'Arcana Set')}</label>
-                <select class="select" data-arc-set="${idx}" style="width:100%;padding:3px 6px;font-size:0.77em;">
+                <select class="select" data-arc-set="${idx}" style="width:100%;padding:4px 7px;font-size:0.79em;">
                   <option value="None" ${!slot.setName || slot.setName === 'None' ? 'selected' : ''}>${t('Kein Set', 'No Set')}</option>
                   ${allSetNames.map((sn) => `<option value="${esc(sn)}" ${slot.setName === sn ? 'selected' : ''}>${esc(sn)}</option>`).join('')}
                 </select>
               </div>
               <div>
                 <label style="font-size:0.66em;text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:2px;">${t('Verst.', 'Enchant')}</label>
-                <input type="number" class="input mono" data-arc-enchant="${idx}" min="0" max="20" value="${enchant}" style="width:100%;padding:3px 6px;font-size:0.77em;text-align:center;" />
+                <input type="number" class="input mono" data-arc-enchant="${idx}" min="0" max="20" value="${enchant}" style="width:100%;padding:4px 6px;font-size:0.79em;text-align:center;" />
               </div>
               <div>
                 <label style="font-size:0.66em;text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:2px;">Exceed</label>
-                <input type="number" class="input mono" data-arc-exceed="${idx}" min="0" max="10" value="${exceed}" style="width:100%;padding:3px 6px;font-size:0.77em;text-align:center;" />
+                <input type="number" class="input mono" data-arc-exceed="${idx}" min="0" max="10" value="${exceed}" style="width:100%;padding:4px 6px;font-size:0.79em;text-align:center;" />
               </div>
             </div>
 
-            <!-- Empyrean Lord (Slot-Restricted) & Combat Sub-Stats Editor -->
-            <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:7px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
-                <span style="font-size:0.68em;text-transform:uppercase;color:#7dd3fc;font-weight:700;">
-                  ${meta.isHalfValueLord ? t('Empyrean Lords (2× ½) & Sub-Stats', 'Empyrean Lords (2× ½) & Sub-Stats') : t('Empyrean Lord & Sub-Stats', 'Empyrean Lord & Sub-Stats')}
-                </span>
-                ${stats.length < 4 ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-add-stat="${idx}" style="font-size:0.69em;padding:1px 6px;">+ Stat</button>` : ''}
-              </div>
-              <div style="display:flex;flex-direction:column;gap:4px;">
-                ${stats.map((st, stIdx) => {
-                  const totalDisplay = Math.round((Number(st.value || 0) + Number(st.extra || 0)) * 10) / 10;
-                  const canonLord = canonicalLordStat(st.name);
-                  const isLordRow = Boolean(st.isMain || canonLord || stIdx < meta.maxLordStats);
-                  const otherUsedLords = new Set(
-                    stats
-                      .filter((_, otherIdx) => otherIdx !== stIdx)
-                      .map((other) => canonicalLordStat(other.name))
-                      .filter(Boolean)
-                  );
-                  let optionsHtml = '';
-                  let isImportedStat = false;
-
-                  if (isLordRow) {
-                    const allowedSet = new Set(meta.allowedLords);
-                    const matchedAllowed = canonLord && allowedSet.has(canonLord) ? canonLord : '';
-                    if (!matchedAllowed && st.name) {
-                      isImportedStat = true;
-                      optionsHtml += `<option value="${esc(st.name)}" selected>${esc(st.name)} (${t('In-Game Import', 'In-Game Import')})</option>`;
+            <div class="grid-2" style="gap:12px;align-items:start;">
+              <div class="panel" style="padding:9px 11px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                  <span style="font-size:0.69em;text-transform:uppercase;color:#7dd3fc;font-weight:700;">
+                    ${meta.isHalfValueLord ? t('Empyrean Lords (2× ½) & Sub-Stats', 'Empyrean Lords (2× ½) & Sub-Stats') : t('Empyrean Lord & Sub-Stats', 'Empyrean Lord & Sub-Stats')}
+                  </span>
+                  ${stats.length < 4 ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-add-stat="${idx}" style="font-size:0.7em;padding:1px 7px;">+ Stat</button>` : ''}
+                </div>
+                <div style="display:flex;flex-direction:column;gap:5px;">
+                  ${stats.map((st, stIdx) => {
+                    const totalDisplay = Math.round((Number(st.value || 0) + Number(st.extra || 0)) * 10) / 10;
+                    const canonLord = canonicalLordStat(st.name);
+                    const isLordRow = Boolean(st.isMain || canonLord || stIdx < meta.maxLordStats);
+                    const otherUsedLords = new Set(
+                      stats.filter((_, otherIdx) => otherIdx !== stIdx).map((other) => canonicalLordStat(other.name)).filter(Boolean)
+                    );
+                    let optionsHtml = '';
+                    let isImportedStat = false;
+                    if (isLordRow) {
+                      const allowedSet = new Set(meta.allowedLords);
+                      const matchedAllowed = canonLord && allowedSet.has(canonLord) ? canonLord : '';
+                      if (!matchedAllowed && st.name) {
+                        isImportedStat = true;
+                        optionsHtml += `<option value="${esc(st.name)}" selected>${esc(st.name)} (${t('In-Game Import', 'In-Game Import')})</option>`;
+                      }
+                      optionsHtml += meta.allowedLords.map((lordOpt) => {
+                        const isSelectedOpt = matchedAllowed ? (matchedAllowed === lordOpt) : (st.name === lordOpt);
+                        const isDup = !isSelectedOpt && otherUsedLords.has(lordOpt);
+                        const suffix = meta.isHalfValueLord ? ' (½)' : '';
+                        return `<option value="${esc(lordOpt)}" ${isSelectedOpt ? 'selected' : ''} ${isDup ? 'disabled' : ''}>${esc(lordOpt)}${suffix}${isDup ? ` · ${t('belegt', 'used')}` : ''}</option>`;
+                      }).join('');
+                    } else {
+                      const inSubPresets = ARCANA_SUBSTAT_PRESETS.includes(st.name);
+                      if (!inSubPresets && st.name) {
+                        isImportedStat = true;
+                        optionsHtml += `<option value="${esc(st.name)}" selected>${esc(st.name)} (${t('In-Game Import', 'In-Game Import')})</option>`;
+                      }
+                      optionsHtml += ARCANA_SUBSTAT_PRESETS.map((opt) =>
+                        `<option value="${esc(opt)}" ${st.name === opt ? 'selected' : ''}>${esc(opt)}</option>`
+                      ).join('');
                     }
-                    optionsHtml += meta.allowedLords.map((lordOpt) => {
-                      const isSelected = matchedAllowed ? (matchedAllowed === lordOpt) : (st.name === lordOpt);
-                      const isDup = !isSelected && otherUsedLords.has(lordOpt);
-                      const suffix = meta.isHalfValueLord ? ' (½)' : '';
-                      return `<option value="${esc(lordOpt)}" ${isSelected ? 'selected' : ''} ${isDup ? 'disabled' : ''}>${esc(lordOpt)}${suffix}${isDup ? ` · ${t('belegt', 'used')}` : ''}</option>`;
-                    }).join('');
-                  } else {
-                    const inSubPresets = ARCANA_SUBSTAT_PRESETS.includes(st.name);
-                    if (!inSubPresets && st.name) {
-                      isImportedStat = true;
-                      optionsHtml += `<option value="${esc(st.name)}" selected>${esc(st.name)} (${t('In-Game Import', 'In-Game Import')})</option>`;
-                    }
-                    optionsHtml += ARCANA_SUBSTAT_PRESETS.map((opt) =>
-                      `<option value="${esc(opt)}" ${st.name === opt ? 'selected' : ''}>${esc(opt)}</option>`
-                    ).join('');
-                  }
-
-                  return `
-                    <div style="display:flex;align-items:center;gap:4px;">
-                      <select class="select" data-arc-stat-name="${idx}:${stIdx}" style="flex:1;min-width:0;padding:3px 5px;font-size:0.74em;${isLordRow ? 'border-color:rgba(56,189,248,0.42);' : ''}">
-                        ${optionsHtml}
-                      </select>
-                      ${isImportedStat ? `<span class="badge" style="font-size:0.6em;padding:1px 4px;color:#fbbf24;background:rgba(251,191,36,0.12);border-color:rgba(251,191,36,0.38);flex-shrink:0;" title="${t('Direkt aus PlayNC-Charakter importiert', 'Imported directly from PlayNC character')}">Import</span>` : ''}
-                      <input type="number" step="any" class="input mono" data-arc-stat-val="${idx}:${stIdx}" value="${totalDisplay}"
-                        title="${st.extra > 0 ? t(`Basis ${st.value} + Enchant ${st.extra}`, `Base ${st.value} + Enchant ${st.extra}`) : t('Stat-Wert', 'Stat value')}"
-                        style="width:56px;padding:3px 5px;font-size:0.74em;text-align:right;color:#7dd3fc;font-weight:700;" />
-                      <select class="select mono" data-arc-stat-unit="${idx}:${stIdx}" style="width:42px;padding:3px 2px;font-size:0.72em;">
-                        <option value="" ${st.unit !== '%' ? 'selected' : ''}>#</option>
-                        <option value="%" ${st.unit === '%' ? 'selected' : ''}>%</option>
-                      </select>
-                      <button type="button" class="btn btn-ghost btn-xs" data-arc-rem-stat="${idx}:${stIdx}" style="padding:2px 5px;color:#f87171;">✕</button>
-                    </div>`;
-                }).join('')}
-                ${stats.length === 0 ? `<div style="font-size:0.73em;color:var(--text-muted);">${t('Klicke "+ Stat" für Empyrean-/Sub-Stat', 'Click "+ Stat" to add Empyrean/sub-stat')}</div>` : ''}
+                    return `
+                      <div style="display:flex;align-items:center;gap:4px;">
+                        <select class="select" data-arc-stat-name="${idx}:${stIdx}" style="flex:1;min-width:0;padding:3px 5px;font-size:0.75em;${isLordRow ? 'border-color:rgba(56,189,248,0.42);' : ''}">
+                          ${optionsHtml}
+                        </select>
+                        ${isImportedStat ? `<span class="badge" style="font-size:0.6em;padding:1px 4px;color:#fbbf24;background:rgba(251,191,36,0.12);border-color:rgba(251,191,36,0.38);flex-shrink:0;">Import</span>` : ''}
+                        <input type="number" step="any" class="input mono" data-arc-stat-val="${idx}:${stIdx}" value="${totalDisplay}"
+                          style="width:58px;padding:3px 5px;font-size:0.75em;text-align:right;color:#7dd3fc;font-weight:700;" />
+                        <select class="select mono" data-arc-stat-unit="${idx}:${stIdx}" style="width:42px;padding:3px 2px;font-size:0.73em;">
+                          <option value="" ${st.unit !== '%' ? 'selected' : ''}>#</option>
+                          <option value="%" ${st.unit === '%' ? 'selected' : ''}>%</option>
+                        </select>
+                        <button type="button" class="btn btn-ghost btn-xs" data-arc-rem-stat="${idx}:${stIdx}" style="padding:2px 5px;color:#f87171;">✕</button>
+                      </div>`;
+                  }).join('')}
+                  ${stats.length === 0 ? `<div style="font-size:0.73em;color:var(--text-muted);">${t('Klicke "+ Stat" für Empyrean-/Sub-Stat', 'Click "+ Stat" to add Empyrean/sub-stat')}</div>` : ''}
+                </div>
               </div>
-            </div>
 
-            <!-- Rolled Skill Level Bonuses Editor (Strict Per-Card Pool + No Stigmas + No Duplicates + Grade Cap) -->
-            <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:7px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;gap:6px;">
-                <span style="font-size:0.68em;text-transform:uppercase;color:#86efac;font-weight:700;">${t('Skill-Level Rolls', 'Skill Level Rolls')} (${subs.length}/${maxRolls})</span>
-                ${canAddRoll
-                  ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-add-skill="${idx}" style="font-size:0.69em;padding:1px 6px;">+ Roll</button>`
-                  : `<span class="mono muted" style="font-size:0.65em;">${subs.length >= maxRolls ? `Max ${maxRolls} (${r.label})` : t('Pool voll', 'Pool full')}</span>`}
-              </div>
-              <div style="display:flex;flex-direction:column;gap:4px;">
-                ${subs.map((ss, sIdx) => {
-                  const skIcon = resolveSkillIconUrl(ss.skillName, ss.iconUrl);
-                  const curLow = String(ss.skillName || '').toLowerCase();
-                  const isInSlotPool = curLow && slotPoolLower.has(curLow);
-                  const usedOnOtherRows = new Set(
-                    subs
-                      .filter((_, otherIdx) => otherIdx !== sIdx)
-                      .map((other) => String(other.skillName || '').toLowerCase())
-                      .filter(Boolean)
-                  );
-
-                  return `
-                    <div style="display:flex;align-items:center;gap:4px;">
-                      ${skIcon
-                        ? `<img src="${esc(skIcon)}" referrerpolicy="no-referrer" style="width:20px;height:20px;border-radius:4px;border:1px solid rgba(74,222,128,0.4);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
-                        : `<span style="width:20px;height:20px;display:grid;place-items:center;font-size:0.75em;color:#4ade80;flex-shrink:0;">⚡</span>`}
-                      <select class="select" data-arc-skill-name="${idx}:${sIdx}" style="flex:1;min-width:0;padding:3px 5px;font-size:0.74em;">
-                        ${!isInSlotPool && ss.skillName
-                          ? `<option value="${esc(ss.skillName)}" selected>${esc(ss.skillName)} (${t('In-Game Import', 'In-Game Import')})</option>`
-                          : ''}
-                        ${slotPoolNames.map((n) => {
-                          const lowN = n.toLowerCase();
-                          const isSelected = lowN === curLow;
-                          const isDup = !isSelected && usedOnOtherRows.has(lowN);
-                          return `<option value="${esc(n)}" ${isSelected ? 'selected' : ''} ${isDup ? 'disabled' : ''}>${esc(n)}${isDup ? ` · ${t('bereits gerollt', 'already rolled')}` : ''}</option>`;
-                        }).join('')}
-                      </select>
-                      ${!isInSlotPool && ss.skillName
-                        ? `<span class="badge" style="font-size:0.59em;padding:1px 4px;color:#fbbf24;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.4);flex-shrink:0;" title="${t('Außerhalb des Standard-Pools — direkt aus PlayNC importiert', 'Out-of-pool skill safely preserved from PlayNC import')}">In-Game Import</span>`
-                        : ''}
-                      <select class="select mono" data-arc-skill-lvl="${idx}:${sIdx}" style="width:52px;padding:3px 4px;font-size:0.74em;color:#4ade80;font-weight:700;">
-                        ${[1, 2, 3, 4, 5].map((lv) => `<option value="${lv}" ${Number(ss.bonusLevel) === lv ? 'selected' : ''}>+${lv}</option>`).join('')}
-                      </select>
-                      <button type="button" class="btn btn-ghost btn-xs" data-arc-rem-skill="${idx}:${sIdx}" style="padding:2px 5px;color:#f87171;">✕</button>
-                    </div>`;
-                }).join('')}
-                ${subs.length === 0 ? `<div style="font-size:0.73em;color:var(--text-muted);">${t('Klicke "+ Roll" für Skill-Bonus', 'Click "+ Roll" to add skill bonus')}</div>` : ''}
+              <div class="panel" style="padding:9px 11px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:6px;">
+                  <span style="font-size:0.69em;text-transform:uppercase;color:#86efac;font-weight:700;">${t('Skill-Level Rolls', 'Skill Level Rolls')} (${subs.length}/${maxRolls})</span>
+                  ${canAddRoll
+                    ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-add-skill="${idx}" style="font-size:0.7em;padding:1px 7px;">+ Roll</button>`
+                    : `<span class="mono muted" style="font-size:0.65em;">${subs.length >= maxRolls ? `Max ${maxRolls} (${r.label})` : t('Pool voll', 'Pool full')}</span>`}
+                </div>
+                <div style="display:flex;flex-direction:column;gap:5px;">
+                  ${subs.map((ss, sIdx) => {
+                    const skIcon = resolveSkillIconUrl(ss.skillName, ss.iconUrl);
+                    const curLow = String(ss.skillName || '').toLowerCase();
+                    const isInSlotPool = curLow && slotPoolLower.has(curLow);
+                    const usedOnOtherRows = new Set(
+                      subs.filter((_, otherIdx) => otherIdx !== sIdx).map((other) => String(other.skillName || '').toLowerCase()).filter(Boolean)
+                    );
+                    return `
+                      <div style="display:flex;align-items:center;gap:4px;">
+                        ${skIcon
+                          ? `<img src="${esc(skIcon)}" referrerpolicy="no-referrer" style="width:20px;height:20px;border-radius:4px;border:1px solid rgba(74,222,128,0.4);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+                          : `<span style="width:20px;height:20px;display:grid;place-items:center;font-size:0.75em;color:#4ade80;flex-shrink:0;">⚡</span>`}
+                        <select class="select" data-arc-skill-name="${idx}:${sIdx}" style="flex:1;min-width:0;padding:3px 5px;font-size:0.75em;">
+                          ${!isInSlotPool && ss.skillName ? `<option value="${esc(ss.skillName)}" selected>${esc(ss.skillName)} (${t('In-Game Import', 'In-Game Import')})</option>` : ''}
+                          ${slotPoolNames.map((n) => {
+                            const lowN = n.toLowerCase();
+                            const isSelectedOpt = lowN === curLow;
+                            const isDup = !isSelectedOpt && usedOnOtherRows.has(lowN);
+                            return `<option value="${esc(n)}" ${isSelectedOpt ? 'selected' : ''} ${isDup ? 'disabled' : ''}>${esc(n)}${isDup ? ` · ${t('bereits gerollt', 'already rolled')}` : ''}</option>`;
+                          }).join('')}
+                        </select>
+                        <select class="select mono" data-arc-skill-lvl="${idx}:${sIdx}" style="width:54px;padding:3px 4px;font-size:0.75em;color:#4ade80;font-weight:700;">
+                          ${[1, 2, 3, 4, 5].map((lv) => `<option value="${lv}" ${Number(ss.bonusLevel) === lv ? 'selected' : ''}>+${lv}</option>`).join('')}
+                        </select>
+                        <button type="button" class="btn btn-ghost btn-xs" data-arc-rem-skill="${idx}:${sIdx}" style="padding:2px 5px;color:#f87171;">✕</button>
+                      </div>`;
+                  }).join('')}
+                  ${subs.length === 0 ? `<div style="font-size:0.73em;color:var(--text-muted);">${t('Klicke "+ Roll" für Skill-Bonus', 'Click "+ Roll" to add skill bonus')}</div>` : ''}
+                </div>
               </div>
             </div>
           </div>`;
-      }).join('')}
+      })()}
     </div>
 
     <div class="card" style="padding:14px 16px;">
@@ -4011,6 +4179,7 @@ function draw(container, ctx) {
           <p class="view-subtitle">${t('Teste interaktive Daevanion-Konstellationen, Skillpunkte, Aktive Spezialitäten, 6-Slot Arkanas & Soul Binding Rerolls — bevor du Kinah ausgibst.', 'Simulate interactive Daevanion constellations, Skill Points, Active Specialties, 6-slot Arcanas & Soul Binding rerolls before spending Kinah.')}</p>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${ui.importedChar?.title ? renderPbTitlePlaque(ui.importedChar.title, ui.importedChar.titleGrade, ui.importedChar.titles) : ''}
           ${isBusy ? `<span class="pill mono" style="font-size:0.74em;color:#7dd3fc;border-color:rgba(56,189,248,0.4);">↻ ${t('Aktualisiere Live…', 'Refreshing live…')}</span>` : ''}
           <button type="button" class="btn btn-primary btn-cta" data-pb-import-me>
             ✨ ${myName ? t(`Von ${myName} importieren`, `Import from ${myName}`) : t('Meinen Charakter importieren', 'Import My Character')}
@@ -5051,6 +5220,33 @@ function bindEvents(container, ctx) {
     });
   });
 
+  container.querySelector('[data-pb-load-all-boards]')?.addEventListener('click', () => {
+    loadAllPbDaevanionBoardsSilent(container, ctx);
+  });
+
+  container.querySelectorAll('[data-pb-select-arcana]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.getAttribute('data-pb-select-arcana') || 0);
+      if (idx !== ui.selectedArcanaIdx) {
+        ui.selectedArcanaIdx = idx;
+        draw(container, ctx);
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-pb-cycle-arc-lvl]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const [idx, sIdx] = String(el.getAttribute('data-pb-cycle-arc-lvl') || '').split(':').map(Number);
+      if (ui.arcanas[idx]?.subSkills?.[sIdx]) {
+        const cur = Number(ui.arcanas[idx].subSkills[sIdx].bonusLevel || 1);
+        ui.arcanas[idx].subSkills[sIdx].bonusLevel = cur >= 4 ? 1 : cur + 1;
+        ui.selectedArcanaIdx = idx;
+        draw(container, ctx);
+      }
+    });
+  });
+
   container.querySelectorAll('[data-arc-skill-lvl]').forEach((sel) => {
     sel.addEventListener('change', (e) => {
       const [idx, sIdx] = sel.getAttribute('data-arc-skill-lvl').split(':').map(Number);
@@ -5075,7 +5271,7 @@ export async function renderPreBuilder(container, ctx) {
   ensurePreBuilderDaevStyles();
 
   const langRev = ctx.state?.languageRevision || 0;
-  const curLang = getPlayNcLang();
+  const curLang = resolvePlayNcLang(ctx);
   const langChanged = ui.initialized && (ui.lastLangRev !== langRev || ui.lastLang !== curLang);
 
   if (ctx.state?.prebuilderInitialTab) {

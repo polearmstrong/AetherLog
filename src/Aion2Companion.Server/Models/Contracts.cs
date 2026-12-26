@@ -172,7 +172,7 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.16.0";
+    public string AppVersion { get; set; } = "7.17.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();

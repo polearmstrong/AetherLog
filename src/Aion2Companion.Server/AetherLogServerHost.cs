@@ -46,7 +46,7 @@ public sealed class SetAutostartRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.16.0";
+    public const string AppVersion = "7.17.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -154,8 +154,10 @@ public static class AetherLogServerHost
         builder.Services.AddSingleton<PvpTrackerService>();
         builder.Services.AddSingleton<InventoryShopService>();
         builder.Services.AddSingleton<ShopTrackerService>();
+        builder.Services.AddSingleton<ShopRotationService>();
         builder.Services.AddSingleton<DatabaseCatalogService>();
         builder.Services.AddSingleton<KiskApiService>();
+        builder.Services.AddSingleton<Aion2IndexService>();
         builder.Services.AddSingleton<SpecialtyTrackerService>();
         builder.Services.AddSingleton<CommunityStatsService>();
         builder.Services.AddSingleton<OverlayLayoutService>();
@@ -201,6 +203,7 @@ public static class AetherLogServerHost
         var timers = app.Services.GetRequiredService<TimerChecklistService>();
         var me = app.Services.GetRequiredService<CharacterSyncService>();
         var legion = app.Services.GetRequiredService<LegionService>();
+        var aion2Index = app.Services.GetRequiredService<Aion2IndexService>();
         var specialties = app.Services.GetRequiredService<SpecialtyTrackerService>();
         _ = app.Services.GetRequiredService<CommunityStatsService>();
         var pvp = app.Services.GetRequiredService<PvpTrackerService>();
@@ -305,6 +308,7 @@ public static class AetherLogServerHost
             if (updated.Profile is not null)
             {
                 try { legion.RecordCharacterProfile(updated.Profile, "Armory", overwriteSource: false); } catch { }
+                try { aion2Index.RecordLocalSnapshot(updated.Profile); } catch { }
             }
         };
 
@@ -436,7 +440,7 @@ public static class AetherLogServerHost
             }
         };
 
-        // Auto-record every Armory profile inspection into the persistent Legion DB
+        // Auto-record every Armory profile inspection into the persistent Legion DB & local progression history
         armory.CharacterProfileFetched += detail =>
         {
             try
@@ -446,6 +450,14 @@ public static class AetherLogServerHost
             catch
             {
                 // Non-fatal Legion DB auto-record
+            }
+            try
+            {
+                aion2Index.RecordLocalSnapshot(detail);
+            }
+            catch
+            {
+                // Non-fatal local progression history snapshot
             }
         };
 
@@ -721,7 +733,17 @@ public static class AetherLogServerHost
             Results.Ok(me.GetCurrent()));
 
         app.MapGet("/api/me/roster", (AccountRosterService roster) =>
-            Results.Ok(roster.GetRoster()));
+            Results.Ok(roster.GetRosterDtos()));
+
+        app.MapPost("/api/me/roster/resources", (UpdateRosterCharacterResourcesRequest? req, AccountRosterService roster) =>
+        {
+            if (req is null)
+                return Results.BadRequest(new { error = "Resource update payload is required." });
+            var updated = roster.UpdateCharacterResources(req);
+            return updated is null
+                ? Results.NotFound(new { error = "Character not found in roster." })
+                : Results.Ok(updated);
+        });
 
         app.MapPost("/api/me/switch", async (string? lang, SwitchMyCharacterRequest req, AccountRosterService roster, CharacterSyncService me, CancellationToken ct) =>
         {
@@ -776,7 +798,7 @@ public static class AetherLogServerHost
         app.MapGet("/api/settings", (ConfigStore store) => Results.Ok(store.GetSettings()));
 
         app.MapPut("/api/settings", async (
-            UserSettings settings,
+            HttpRequest req,
             ConfigStore store,
             PlayNcArmoryService armory,
             CharacterSyncService me,
@@ -784,7 +806,33 @@ public static class AetherLogServerHost
             CancellationToken ct) =>
         {
             var prev = store.GetSettings();
-            var prevLang = (prev.Language ?? "de").Trim();
+            var prevLang = NormalizeApiLanguage(prev.Language, "de");
+
+            UserSettings? settings;
+            string? explicitLang = null;
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    return Results.BadRequest(new { error = "Invalid settings JSON payload." });
+
+                if (TryGetString(doc.RootElement, "language", out var rawLang) && !string.IsNullOrWhiteSpace(rawLang))
+                {
+                    explicitLang = NormalizeApiLanguage(rawLang, prevLang);
+                }
+
+                settings = doc.RootElement.Deserialize<UserSettings>(sseJsonOptions);
+            }
+            catch
+            {
+                return Results.BadRequest(new { error = "Invalid settings JSON payload." });
+            }
+
+            if (settings is null)
+                return Results.BadRequest(new { error = "Settings payload is required." });
+
+            // Never allow a partial/blank payload to silently revert language back to default "de"
+            settings.Language = explicitLang ?? prevLang;
             settings.Atmosphere = NormalizeAtmosphere(settings.Atmosphere);
             settings.Overlay ??= prev.Overlay ?? new OverlaySettings();
             settings.Overlay.AutoHideMode = NormalizeAutoHideMode(settings.Overlay.AutoHideMode);
@@ -810,20 +858,23 @@ public static class AetherLogServerHost
             }
 
             var saved = store.SaveSettings(settings);
-            var nextLang = (saved.Language ?? "de").Trim();
+            var nextLang = NormalizeApiLanguage(saved.Language, prevLang);
 
             if (!string.Equals(prevLang, nextLang, StringComparison.OrdinalIgnoreCase))
             {
                 armory.ClearLanguageCaches();
                 _ = timers.GetChecklists(nextLang);
-                try
+                _ = Task.Run(async () =>
                 {
-                    await me.RefreshForLanguageAsync(nextLang, ct);
-                }
-                catch
-                {
-                    // Non-fatal: active character will re-sync on next refresh if offline
-                }
+                    try
+                    {
+                        await me.RefreshForLanguageAsync(nextLang, app.Lifetime.ApplicationStopping);
+                    }
+                    catch
+                    {
+                        // Non-fatal: active character will re-sync on next refresh if offline
+                    }
+                });
             }
 
             return Results.Ok(saved);
@@ -849,6 +900,7 @@ public static class AetherLogServerHost
             if (bundle.Settings is not null)
             {
                 var prev = store.GetSettings();
+                bundle.Settings.Language = NormalizeApiLanguage(bundle.Settings.Language, prev.Language);
                 bundle.Settings.Atmosphere = NormalizeAtmosphere(bundle.Settings.Atmosphere);
                 bundle.Settings.Overlay ??= prev.Overlay ?? new OverlaySettings();
                 bundle.Settings.Overlay.AutoHideMode = NormalizeAutoHideMode(bundle.Settings.Overlay.AutoHideMode);
@@ -1145,6 +1197,69 @@ public static class AetherLogServerHost
 
         app.MapDelete("/api/armory/pinned/{id}", (string id, PlayNcArmoryService armory) =>
             Results.Ok(armory.UnpinCharacter(id)));
+
+        // ==================== AION2INDEX RANKINGS, PROGRESSION HISTORY & GENUS INSIGHT (v7.17) ====================
+
+        app.MapGet("/api/rankings", async (
+            string? region,
+            string? server,
+            string? classKey,
+            string? faction,
+            string? mode,
+            int? page,
+            int? limit,
+            HttpContext httpCtx,
+            Aion2IndexService aion2Index,
+            CancellationToken ct) =>
+        {
+            var effectiveClass = httpCtx.Request.Query["class"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(effectiveClass))
+                effectiveClass = classKey;
+
+            var res = await aion2Index.GetRankingsAsync(
+                region,
+                server,
+                effectiveClass,
+                faction,
+                mode,
+                page ?? 1,
+                limit ?? 50,
+                ct);
+            return Results.Ok(res);
+        });
+
+        app.MapGet("/api/armory/history", async (
+            string? region,
+            string? server,
+            string? name,
+            string? days,
+            Aion2IndexService aion2Index,
+            CancellationToken ct) =>
+        {
+            int parsedDays = 30;
+            if (!string.IsNullOrWhiteSpace(days))
+            {
+                var trimmed = days.Trim();
+                if (string.Equals(trimmed, "all", StringComparison.OrdinalIgnoreCase))
+                    parsedDays = 0;
+                else if (int.TryParse(trimmed, out var d))
+                    parsedDays = d;
+            }
+
+            var res = await aion2Index.GetCharacterHistoryAsync(region, server, name, parsedDays, ct);
+            return Results.Ok(res);
+        });
+
+        app.MapGet("/api/armory/genus", async (
+            string? region,
+            string? server,
+            string? name,
+            Aion2IndexService aion2Index,
+            CancellationToken ct) =>
+        {
+            var res = await aion2Index.GetGenusInsightAsync(region, server, name, ct);
+            return Results.Ok(res);
+        });
 
         // ==================== LEGION DATABASE & ROSTER ====================
 
@@ -1490,7 +1605,9 @@ public static class AetherLogServerHost
             {
                 try
                 {
-                    var json = JsonSerializer.Serialize(updated, sseJsonOptions);
+                    var current = store.GetSettings();
+                    current.Language = NormalizeApiLanguage(current.Language, "de");
+                    var json = JsonSerializer.Serialize(current, sseJsonOptions);
                     var prevJson = Interlocked.Exchange(ref lastPushedSettingsJson, json);
                     if (string.Equals(prevJson, json, StringComparison.Ordinal))
                         return;
@@ -2085,6 +2202,42 @@ public static class AetherLogServerHost
             if (req is null)
                 return Results.BadRequest(new { error = "Custom shop item payload is required." });
             return Results.Ok(EnrichShopTrackerResponse(shop.UpsertOrDeleteCustomItem(req, !string.IsNullOrWhiteSpace(lang) ? lang : req.Lang)));
+        });
+
+        app.MapPost("/api/shop-tracker/category-complete", (
+            string? lang,
+            ShopTrackerCategoryCompleteRequest? req,
+            ShopTrackerService shop,
+            ConfigStore store) =>
+        {
+            if (req is null || string.IsNullOrWhiteSpace(req.Category))
+                return Results.BadRequest(new { error = "Category is required." });
+            var effectiveLang = NormalizeApiLanguage(!string.IsNullOrWhiteSpace(lang) ? lang : req.Lang, store.GetSettings().Language);
+            return Results.Ok(EnrichShopTrackerResponse(shop.MarkCategoryComplete(req, effectiveLang)));
+        });
+
+        // ==================== SHOP ROTATION SHOWCASE (v7.17) ====================
+
+        app.MapGet("/api/shop-rotation", (
+            string? category,
+            string? lang,
+            ShopRotationService shopRotation,
+            ConfigStore store) =>
+        {
+            var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
+            return Results.Ok(shopRotation.GetRotationSnapshot(category, effectiveLang));
+        });
+
+        app.MapPost("/api/shop-rotation/toggle", (
+            string? lang,
+            ShopRotationToggleRequest? req,
+            ShopRotationService shopRotation,
+            ConfigStore store) =>
+        {
+            if (req is null || string.IsNullOrWhiteSpace(req.ItemId))
+                return Results.BadRequest(new { error = "itemId is required." });
+            var effectiveLang = NormalizeApiLanguage(!string.IsNullOrWhiteSpace(lang) ? lang : req.Lang, store.GetSettings().Language);
+            return Results.Ok(shopRotation.ToggleItemStatus(req.ItemId, req.Status, effectiveLang));
         });
 
         // ==================== TIMERS ====================

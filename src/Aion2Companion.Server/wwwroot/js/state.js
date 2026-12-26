@@ -173,40 +173,40 @@ export const ATMOSPHERE_PRESETS = [
     nameDe: 'Clean (Standard)',
     nameEn: 'Clean (Default)',
     descDe: 'Klare, ruhige Obsidian-Fläche ohne Muster',
-    descEn: 'Crisp, distraction-free dark surface',
-    swatchBg: 'linear-gradient(135deg, #090d16 0%, #111827 100%)'
+    descEn: 'Crisp, distraction-free dark obsidian surface',
+    swatchBg: 'linear-gradient(145deg, #070a12 0%, #111827 100%)'
   },
   {
     id: 'atreia-mist',
     nameDe: 'Atreia Mist',
     nameEn: 'Atreia Mist',
-    descDe: 'Sanfter, ätherischer Aether-Schleier im Hintergrund',
-    descEn: 'Soft ethereal Aether mist horizon glow',
-    swatchBg: 'radial-gradient(circle at 25% 25%, rgba(56,189,248,0.28), transparent 60%), radial-gradient(circle at 80% 75%, rgba(129,140,248,0.26), transparent 60%), #090e18'
+    descDe: 'Geschichteter ätherischer Cyan- & Indigo-Schleier',
+    descEn: 'Layered ethereal cyan & indigo Aether mist glow',
+    swatchBg: 'radial-gradient(circle at 22% 24%, rgba(56,189,248,0.44), transparent 56%), radial-gradient(circle at 82% 72%, rgba(129,140,248,0.42), transparent 58%), radial-gradient(circle at 50% 96%, rgba(45,212,191,0.30), transparent 55%), #070c17'
   },
   {
     id: 'abyssal-nebula',
     nameDe: 'Abyssal Nebula',
     nameEn: 'Abyssal Nebula',
-    descDe: 'Dezenter Tiefen-Nebel & feine Sternenpunkte',
-    descEn: 'Subtle deep-space nebula & faint starlight',
-    swatchBg: 'radial-gradient(circle at 20% 30%, rgba(168,85,247,0.28), transparent 58%), radial-gradient(circle at 78% 70%, rgba(244,63,94,0.22), transparent 58%), #0b0814'
+    descDe: 'Tiefer Sternennebel mit funkelnden Sternenpunkten',
+    descEn: 'Rich deep-space nebula & drifting celestial starlight',
+    swatchBg: 'radial-gradient(rgba(255,255,255,0.55) 1px, transparent 1px), radial-gradient(circle at 22% 28%, rgba(168,85,247,0.46), transparent 54%), radial-gradient(circle at 78% 72%, rgba(244,63,94,0.34), transparent 56%), #090613'
   },
   {
     id: 'sanctum-ember',
     nameDe: 'Sanctum Ember',
     nameEn: 'Sanctum Ember',
-    descDe: 'Warmer Gold-Bernstein-Schimmer am Horizont',
-    descEn: 'Warm celestial amber & golden light veil',
-    swatchBg: 'radial-gradient(circle at 25% 20%, rgba(245,158,11,0.28), transparent 60%), radial-gradient(circle at 80% 80%, rgba(234,88,12,0.2), transparent 60%), #120e0a'
+    descDe: 'Warmer goldener Horizont-Schimmer & Bernstein-Licht',
+    descEn: 'Warm celestial gold horizon & molten amber veil',
+    swatchBg: 'radial-gradient(circle at 22% 18%, rgba(251,191,36,0.46), transparent 56%), radial-gradient(circle at 80% 82%, rgba(234,88,12,0.34), transparent 56%), linear-gradient(130deg, rgba(254,240,138,0.14), transparent 55%), #120d08'
   },
   {
     id: 'empyrean-grid',
     nameDe: 'Empyrean Grid',
     nameEn: 'Empyrean Grid',
-    descDe: 'Ultrafeines geometrisches Sternenraster',
-    descEn: 'Ultra-subtle geometric celestial grid',
-    swatchBg: 'linear-gradient(rgba(129,140,248,0.16) 1px, transparent 1px), linear-gradient(90deg, rgba(129,140,248,0.16) 1px, transparent 1px), #090d16'
+    descDe: 'Präzises architektonisches Sternenraster mit Aether-Glow',
+    descEn: 'Precision architectural Empyrean grid with Aether aura',
+    swatchBg: 'linear-gradient(rgba(129,140,248,0.28) 1px, transparent 1px), linear-gradient(90deg, rgba(129,140,248,0.28) 1px, transparent 1px), radial-gradient(circle at 50% 35%, rgba(56,189,248,0.28), transparent 65%), #070b14'
   }
 ];
 
@@ -865,9 +865,30 @@ export function speakAlert(text, opts = {}) {
 // Backward-compatible export alias
 export const speakVoiceAlert = speakAlert;
 
+// ==================== PERSISTENT LANGUAGE GUARD (FIXES EN -> DE REVERT BUG) ====================
+
+const LANG_STORAGE_KEY = 'aetherlog.lang';
+let _langLockTarget = '';
+let _langLockAtMs = 0;
+
+function readStoredLanguage() {
+  try {
+    if (typeof window !== 'undefined') {
+      const w = String(window.__aetherLang || '').trim().toLowerCase();
+      if (w === 'en' || w === 'de') return w;
+      const stored = String(window.localStorage?.getItem(LANG_STORAGE_KEY) || '').trim().toLowerCase();
+      if (stored === 'en' || stored === 'de') return stored;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return '';
+}
+
 export function createDefaultSettings() {
+  const initialLang = readStoredLanguage() || 'de';
   return {
-    language: 'de',
+    language: initialLang,
     preferredVoice: '',
     voiceVolume: 0.85,
     theme: 'abyss-violet',
@@ -952,7 +973,7 @@ export const state = {
   },
   health: {
     status: 'connecting',
-    version: '7.16.0',
+    version: '7.17.0',
     edition: 'user',
     isAdminClient: false,
     npcapAvailable: false,
@@ -1007,12 +1028,54 @@ export const state = {
   firedAlerts: new Set()
 };
 
+export function setActiveLanguage(lang, { markUserIntent = false } = {}) {
+  const normalized = String(lang || '').trim().toLowerCase().startsWith('en') ? 'en' : 'de';
+  if (state.settings) {
+    state.settings.language = normalized;
+  }
+  if (typeof window !== 'undefined') {
+    window.__aetherLang = normalized;
+    try {
+      window.localStorage?.setItem(LANG_STORAGE_KEY, normalized);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = normalized;
+  }
+  if (markUserIntent) {
+    _langLockTarget = normalized;
+    _langLockAtMs = Date.now();
+  }
+  return normalized;
+}
+
+export function isWithinLanguageLockWindow(windowMs = 5000) {
+  return Boolean(_langLockTarget && _langLockAtMs > 0 && (Date.now() - _langLockAtMs) < windowMs);
+}
+
+export function getLanguageLockTarget() {
+  return _langLockTarget;
+}
+
+export function getActiveLanguage() {
+  if (isWithinLanguageLockWindow(5000) && _langLockTarget) {
+    return _langLockTarget;
+  }
+  const fromSettings = String(state.settings?.language || '').trim().toLowerCase();
+  if (fromSettings === 'en' || fromSettings === 'de') return fromSettings;
+  const fromStored = readStoredLanguage();
+  if (fromStored) return fromStored;
+  return 'de';
+}
+
 export function getShortLang() {
-  return state.settings?.language === 'en' ? 'en' : 'de';
+  return getActiveLanguage();
 }
 
 export function getPlayNcLang() {
-  return state.settings?.language === 'en' ? 'en-US' : 'de-DE';
+  return getActiveLanguage() === 'en' ? 'en-US' : 'de-DE';
 }
 
 export function hexToRgbString(hex) {
@@ -1041,10 +1104,14 @@ export function applyTheme(settings) {
   const glassOpacity = Math.min(0.98, Math.max(0.35, Number(s.glassOpacity) || 0.92));
   const accent = s.accentColor || '#818cf8';
 
+  const effectiveLang = (s.language === 'en' || s.language === 'de') ? s.language : getActiveLanguage();
   root.setAttribute('data-theme', theme);
   root.setAttribute('data-atmosphere', atmosphere);
   root.setAttribute('data-density', density);
-  root.lang = s.language === 'en' ? 'en' : 'de';
+  root.lang = effectiveLang;
+  if (typeof window !== 'undefined') {
+    window.__aetherLang = effectiveLang;
+  }
 
   root.style.setProperty('--accent', accent);
   root.style.setProperty('--accent-rgb', hexToRgbString(accent));
@@ -1058,7 +1125,7 @@ export function applyTheme(settings) {
 }
 
 export function t(de, en) {
-  return state.settings?.language === 'en' ? en : de;
+  return getActiveLanguage() === 'en' ? en : de;
 }
 
 export function escapeHtml(val) {
@@ -1077,7 +1144,7 @@ export function formatNumber(n) {
   if (abs >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
   if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
   if (abs >= 10_000) return `${(num / 1_000).toFixed(1)}K`;
-  return Math.round(num).toLocaleString(state.settings?.language === 'en' ? 'en-US' : 'de-DE');
+  return Math.round(num).toLocaleString(getActiveLanguage() === 'en' ? 'en-US' : 'de-DE');
 }
 
 export function formatDuration(sec) {
@@ -1283,8 +1350,9 @@ export function applyPresetToSettings(settings, presetId) {
   return next;
 }
 
-// Expose global helpers so every view (including overlayEditor, dps, pvp, timers) can use them directly
+// Expose global helpers so every view (including overlayEditor, dps, pvp, timers, armory, rankings) can use them directly
 if (typeof window !== 'undefined') {
+  window.__aetherLang = getActiveLanguage();
   window.getClassIconUrl = getClassIconUrl;
   window.renderClassIcon = renderClassIcon;
   window.speakAlert = speakAlert;

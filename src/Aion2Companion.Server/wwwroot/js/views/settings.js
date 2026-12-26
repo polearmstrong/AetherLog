@@ -1,4 +1,4 @@
-// AetherLog v7.16 — Streamlined Compact Settings Studio (Themes, Optional Atmospheres, Class Colors, Windows Autostart & UAC Admin Status, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
+// AetherLog v7.17 — Modern Settings Studio (Themes, Richer Optional Atmospheres, Class Colors, Windows Autostart & UAC Admin Status, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
 
 import {
   AION2_CLASSES,
@@ -68,7 +68,9 @@ function renderDesignTab(s, ctx) {
         <div class="atmosphere-cards-grid">
           ${ATMOSPHERE_PRESETS.map(at => `
             <button type="button" class="theme-card atmosphere-card ${activeAtmosphere === at.id ? 'active' : ''}" data-action="pick-atmosphere" data-atmosphere-id="${at.id}">
-              <div class="theme-swatch atmosphere-swatch atmosphere-swatch--${at.id}" style="background:${at.swatchBg};"></div>
+              <div class="theme-swatch atmosphere-swatch atmosphere-swatch--${at.id}" style="background:${at.swatchBg};">
+                ${activeAtmosphere === at.id ? `<span class="atmosphere-active-check" aria-hidden="true">✓</span>` : ''}
+              </div>
               <div style="font-weight:700;font-size:0.84rem;">${ctx.t(at.nameDe, at.nameEn)}</div>
               <div class="muted" style="font-size:0.71rem;margin-top:2px;">${ctx.t(at.descDe, at.descEn)}</div>
             </button>
@@ -478,7 +480,7 @@ function renderWidgetsTab(s, ctx) {
 function renderProfileTab(ctx) {
   const s = ctx.state.settings || {};
   const u = ctx.state.updateStatus || {};
-  const curVer = u.currentVersion || ctx.state?.health?.version || '7.16.0';
+  const curVer = u.currentVersion || ctx.state?.health?.version || '7.17.0';
   const latestVer = u.latestVersion || curVer;
   const st = u.state || 'idle';
   const isBusy = st === 'checking' || st === 'downloading' || st === 'installing';
@@ -1183,7 +1185,7 @@ function bindSettingsEvents(container, ctx) {
       } else if (res?.state === 'error') {
         ctx.notify(res.error || res.lastError || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
       } else {
-        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.16.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.16.0'} is up to date.`), 'success');
+        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.17.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.17.0'} is up to date.`), 'success');
       }
     } catch (err) {
       ctx.notify(err?.message || String(err), 'error');

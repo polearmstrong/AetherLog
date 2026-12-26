@@ -1,7 +1,7 @@
-// AetherLog v7.0 — 1:1 QuestLog Interactive Visual Overlay Editor
-// True Responsive Box Resize (NW/NE/SW/SE corners + N/S/E/W edges) with Independent Readable Font Scale,
-// Single stageScale projection (1920x1080), ALL 35 QuestLog Widgets with v7 Graphical MMO HUD Previews,
-// 4-Category Picker, Per-Widget Inspector, 8 2-Column Style Preview Cards, Layouts & A2OV- Share Codes (EN & DE).
+// AetherLog v7.17 — Precision Visual Overlay Editor & Unified Layouts Studio
+// Full Dark Precision Grid (#070a11), True Responsive 8-Way Box Resize, Independent Font Scale,
+// Single stageScale projection (1920x1080), ALL 35 Widgets with Realistic Live-Styled MMO HUD Previews,
+// 4-Category Picker, Per-Widget Inspector, 8 Visual Mini-Preview Style Cards, Layouts & A2OV-/A2WL- Share Codes (EN & DE).
 
 import { AION2_CLASS_ABBR, DEFAULT_CLASS_COLORS, getClassIconUrl, hexToRgbString, escapeHtml, computeNextOccurrence, rarityInfo } from '../state.js';
 
@@ -1097,18 +1097,21 @@ function renderWidgetBody(w, def, s, preset, ctx) {
       const ccName = newLoc?.name || cur?.skillName || 'Stunned';
       const secLeft = newLoc?.remainingSeconds !== undefined
         ? Number(newLoc.remainingSeconds).toFixed(1)
-        : (cur?.durationMs ? (cur.durationMs / 1000).toFixed(1) : '0.4');
+        : (cur?.durationMs ? (cur.durationMs / 1000).toFixed(1) : '1.8');
       const pct = newLoc?.totalSeconds > 0
         ? clamp(Math.round((Number(newLoc.remainingSeconds) / Number(newLoc.totalSeconds)) * 100), 10, 100)
-        : (cur?.durationMs ? clamp(Math.round((cur.durationMs / 3000) * 100), 15, 100) : 34);
+        : (cur?.durationMs ? clamp(Math.round((cur.durationMs / 3000) * 100), 15, 100) : 62);
       return `
-        <div class="ql-widget-body ${flash ? 'ov-cc-flash' : ''}" style="padding:${pad};justify-content:center;gap:5px;height:100%;background:rgba(127,29,29,0.28);">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${fsPx(12)};">
-            <strong style="color:#fca5a5;letter-spacing:0.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⛓ ${esc(ccName.toUpperCase())}</strong>
-            <span class="mono" style="color:#fde68a;font-weight:900;font-size:${fsPx(13)};flex-shrink:0;">${secLeft}s</span>
-          </div>
-          <div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;">
-            <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#ef4444,#f59e0b);"></div>
+        <div class="ql-widget-body ${flash ? 'ov-cc-flash' : ''}" style="padding:${pad};flex-direction:row;align-items:center;gap:9px;height:100%;background:linear-gradient(90deg,rgba(185,28,28,0.42),rgba(127,29,29,0.22) 60%,rgba(15,23,42,0.55));">
+          <div class="ql-xs-hide" style="width:32px;height:32px;border-radius:8px;background:rgba(239,68,68,0.24);border:1.5px solid rgba(248,113,113,0.75);box-shadow:0 0 12px rgba(239,68,68,0.45);display:grid;place-items:center;font-size:${fsPx(15)};flex-shrink:0;">⛓</div>
+          <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${fsPx(12)};">
+              <strong style="color:#fecaca;letter-spacing:0.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ccName.toUpperCase())}</strong>
+              <span class="mono" style="color:#fde047;font-weight:900;font-size:${fsPx(13.5)};text-shadow:0 0 8px rgba(250,204,21,0.5);flex-shrink:0;">${secLeft}s</span>
+            </div>
+            <div style="height:6px;border-radius:99px;background:rgba(0,0,0,0.42);border:1px solid rgba(248,113,113,0.35);overflow:hidden;">
+              <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#ef4444,#f97316,#facc15);box-shadow:0 0 8px rgba(239,68,68,0.65);"></div>
+            </div>
           </div>
         </div>`;
     }
@@ -1422,21 +1425,24 @@ function renderWidgetBody(w, def, s, preset, ctx) {
       const arenaOpp = pvp.activeArenaMatch;
       const tName = tp?.name || arenaOpp?.opponentName || 'AegisVanguard';
       const tClass = tp?.className || arenaOpp?.opponentClass || 'Templar';
+      const tCol = s.classColors?.[tClass] || DEFAULT_CLASS_COLORS[tClass] || '#38bdf8';
       const tCp = tp?.combatPower > 0 ? fmtNum(ctx, tp.combatPower) : '3.4M';
       const tGs = '1,605';
+      const tHpPct = Number.isFinite(Number(tp?.hpPercent)) ? clamp(Number(tp.hpPercent), 0, 100) : 78;
       return `
-        <div class="ql-widget-body" style="padding:${pad};flex-direction:row;align-items:center;gap:8px;height:100%;">
-          ${showIcon ? renderClassImg(tClass, 28) : ''}
+        <div class="ql-widget-body" style="padding:${pad};flex-direction:row;align-items:center;gap:9px;height:100%;background:linear-gradient(90deg,${tCol}18,transparent 65%);">
+          ${showIcon ? `<div style="width:36px;height:36px;border-radius:8px;border:1.5px solid ${tCol}99;background:rgba(7,10,18,0.85);box-shadow:0 0 12px ${tCol}35;display:grid;place-items:center;flex-shrink:0;">${renderClassImg(tClass, 26)}</div>` : ''}
           <div style="flex:1;min-width:0;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${fsPx(12)};">
               <strong style="color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(tName)}</strong>
-              <span class="ql-sec-badge" style="font-size:${fsPx(10)};color:#38bdf8;font-weight:800;flex-shrink:0;">${esc(tClass)}</span>
+              <span class="ql-sec-badge" style="padding:1px 6px;border-radius:999px;background:${tCol}22;border:1px solid ${tCol}66;font-size:${fsPx(9.5)};color:${tCol};font-weight:800;flex-shrink:0;">${esc(tClass)}</span>
             </div>
-            <div class="mono" style="font-size:${fsPx(10.5)};color:#cbd5e1;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-              <span class="ql-sec-col">${esc(tClass)} · </span>${showCp ? `CP <strong style="color:#facc15;">${esc(tCp)}</strong>` : ''}${showGs ? `<span class="ql-sec-col"> · GS <strong style="color:#38bdf8;">${tGs}</strong></span>` : ''}
+            <div class="mono" style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:${fsPx(10)};color:#cbd5e1;margin-top:2px;white-space:nowrap;">
+              <span style="overflow:hidden;text-overflow:ellipsis;">${showCp ? `CP <strong style="color:#facc15;">${esc(tCp)}</strong>` : ''}${showGs ? `<span class="ql-sec-col"> · GS <strong style="color:#38bdf8;">${tGs}</strong></span>` : ''}</span>
+              <span style="color:#fca5a5;font-weight:800;flex-shrink:0;">${tHpPct}%</span>
             </div>
-            <div style="height:4px;border-radius:99px;background:rgba(255,255,255,0.12);margin-top:4px;overflow:hidden;">
-              <div style="width:78%;height:100%;background:linear-gradient(90deg,#ef4444,#f87171);"></div>
+            <div style="height:5px;border-radius:99px;background:rgba(255,255,255,0.12);margin-top:4px;overflow:hidden;">
+              <div style="width:${tHpPct}%;height:100%;background:linear-gradient(90deg,#dc2626,#ef4444,#fb7185);box-shadow:0 0 8px rgba(239,68,68,0.5);"></div>
             </div>
           </div>
         </div>`;
@@ -1451,16 +1457,24 @@ function renderWidgetBody(w, def, s, preset, ctx) {
         .sort((a, b) => (a.occ.isActive !== b.occ.isActive ? (a.occ.isActive ? -1 : 1) : a.occ.secondsRemaining - b.occ.secondsRemaining));
       const next = sorted.find((x) => String(x.tm.category || '').toLowerCase().startsWith('event')) || sorted[0];
       const evName = next ? next.tm.name : 'Shugo Festival';
-      const cd = next ? (next.occ.isActive ? `LIVE · ${next.occ.formattedCountdown}` : next.occ.formattedCountdown) : '04:55';
+      const evZone = next?.tm?.zone || next?.tm?.serverName || 'Atreia';
+      const isLive = Boolean(next?.occ?.isActive);
+      const cd = next ? (isLive ? `LIVE · ${next.occ.formattedCountdown}` : next.occ.formattedCountdown) : '04:55';
       const pct = next ? Math.round(next.occ.progressPercent || 78) : 78;
       return `
-        <div class="ql-widget-body" style="padding:${pad};justify-content:center;gap:4px;height:100%;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${fsPx(10.5)};">
-            <span style="color:#facc15;font-weight:800;white-space:nowrap;">🔔 ${t('EVENT', 'EVENT')}</span>
-            <span class="mono" style="color:${next?.occ?.isActive ? '#4ade80' : '#f8fafc'};font-weight:800;font-size:${fsPx(12)};flex-shrink:0;">${esc(cd)}</span>
+        <div class="ql-widget-body" style="padding:${pad};justify-content:center;gap:4px;height:100%;background:linear-gradient(90deg,${isLive ? 'rgba(34,197,94,0.16)' : 'rgba(245,158,11,0.16)'},transparent 70%);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${fsPx(10)};">
+            <span style="display:inline-flex;align-items:center;gap:5px;color:${isLive ? '#4ade80' : '#fbbf24'};font-weight:800;letter-spacing:0.06em;white-space:nowrap;">
+              <span style="width:7px;height:7px;border-radius:50%;background:${isLive ? '#22c55e' : '#f59e0b'};box-shadow:0 0 8px ${isLive ? '#22c55e' : '#f59e0b'};"></span>
+              🔔 ${t('EVENT-ALERT', 'EVENT ALERT')}
+            </span>
+            <span class="mono" style="padding:1px 6px;border-radius:999px;background:rgba(0,0,0,0.42);border:1px solid ${isLive ? 'rgba(74,222,128,0.5)' : 'rgba(251,191,36,0.45)'};color:${isLive ? '#86efac' : '#fde68a'};font-weight:900;font-size:${fsPx(11)};flex-shrink:0;">${esc(cd)}</span>
           </div>
-          <div style="font-size:${fsPx(12.5)};font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(evName)}</div>
-          ${showProg ? `<div style="height:4px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;"><div style="width:${clamp(pct, 8, 100)}%;height:100%;background:linear-gradient(90deg,#f59e0b,#4ade80);"></div></div>` : ''}
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;">
+            <div style="font-size:${fsPx(12.5)};font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(evName)}</div>
+            <span class="ql-sec-badge" style="font-size:${fsPx(9.5)};color:#94a3b8;flex-shrink:0;">${esc(evZone)}</span>
+          </div>
+          ${showProg ? `<div style="height:4.5px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;"><div style="width:${clamp(pct, 8, 100)}%;height:100%;background:linear-gradient(90deg,#f59e0b,#38bdf8,#4ade80);"></div></div>` : ''}
         </div>`;
     }
 
@@ -1889,7 +1903,8 @@ function computeAndApplyStageScale(container, ctx) {
   canvas.style.height = `${Math.round(VIRTUAL_H * stageScale)}px`;
 
   const gridPx = Math.max(8, SNAP_STEP * stageScale);
-  canvas.style.backgroundSize = `${gridPx.toFixed(2)}px ${gridPx.toFixed(2)}px`;
+  const majorPx = gridPx * 5;
+  canvas.style.backgroundSize = `${gridPx.toFixed(2)}px ${gridPx.toFixed(2)}px, ${gridPx.toFixed(2)}px ${gridPx.toFixed(2)}px, ${majorPx.toFixed(2)}px ${majorPx.toFixed(2)}px, ${majorPx.toFixed(2)}px ${majorPx.toFixed(2)}px`;
 
   const settings = ctx.state?.settings || {};
   const widgets = ensureWidgetsMap(settings);
@@ -2438,17 +2453,21 @@ function renderRightOverlaysTabHtml(s, widgets, ctx) {
           const isAct = activeStyle.toLowerCase() === st.id.toLowerCase();
           return `
             <button type="button" class="ql-style-preview-card ${isAct ? 'active' : ''}" data-ov-style="${esc(st.id)}">
-              <div class="ql-style-mini-hud" style="background:${st.bg};border-color:${st.border};border-radius:${Math.min(8, Math.round(st.radius * 0.65))}px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span style="width:40%;height:3px;border-radius:2px;background:${st.accent};opacity:0.9;"></span>
-                  <span style="width:18%;height:3px;border-radius:2px;background:rgba(255,255,255,0.35);"></span>
+              <div class="ql-style-mini-hud" style="background:${st.bg};border-color:${st.border};border-radius:${Math.min(8, Math.round(st.radius * 0.65))}px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.08), 0 4px 12px rgba(0,0,0,0.4);">
+                <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:3px;border-bottom:1px solid ${st.border}44;">
+                  <span style="display:inline-flex;align-items:center;gap:3px;">
+                    <span style="width:5px;height:5px;border-radius:50%;background:${st.accent};box-shadow:0 0 5px ${st.accent};"></span>
+                    <span style="width:32px;height:3px;border-radius:2px;background:${st.accent};opacity:0.92;"></span>
+                  </span>
+                  <span style="width:16px;height:3px;border-radius:2px;background:rgba(255,255,255,0.4);"></span>
                 </div>
-                <div class="ql-style-mini-bar" style="width:82%;background:linear-gradient(90deg,${st.bar1},${st.bar2}55);"></div>
-                <div class="ql-style-mini-bar" style="width:58%;background:linear-gradient(90deg,${st.bar2}cc,${st.bar1}33);"></div>
+                <div class="ql-style-mini-bar" style="width:88%;background:linear-gradient(90deg,${st.bar1},${st.bar2}66);"></div>
+                <div class="ql-style-mini-bar" style="width:64%;background:linear-gradient(90deg,${st.bar2}dd,${st.bar1}44);"></div>
+                <div class="ql-style-mini-bar" style="width:42%;background:linear-gradient(90deg,${st.accent}99,transparent);"></div>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;padding:0 2px;">
-                <span>${esc(st.name)}</span>
-                ${isAct ? `<span style="color:#60a5fa;font-size:0.7rem;">●</span>` : ''}
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 2px 0;">
+                <span style="font-weight:700;">${esc(st.name)}</span>
+                ${isAct ? `<span style="color:${st.accent};font-size:0.72rem;font-weight:800;">✓</span>` : `<span style="width:6px;height:6px;border-radius:50%;background:${st.border};opacity:0.65;"></span>`}
               </div>
             </button>`;
         }).join('')}
@@ -2762,6 +2781,7 @@ function draw(container, ctx) {
         <div class="ql-stage-card ${overlayMasterOn ? '' : 'is-overlay-off'}">
           <div id="ql-stage" class="ql-stage">
             <div id="ql-canvas" class="ql-canvas" style="${overlayMasterOn ? '' : 'opacity:0.42;filter:grayscale(0.45);'}">
+              <div class="ql-canvas-crosshair" aria-hidden="true"></div>
               ${renderCanvasWidgetsHtml(s, ctx)}
               ${showGameButton ? `
                 <div style="position:absolute;right:12px;bottom:12px;z-index:45;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.58);font-size:10.5px;font-family:var(--font-mono);color:#7dd3fc;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,0.5);">
