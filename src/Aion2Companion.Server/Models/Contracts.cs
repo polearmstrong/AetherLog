@@ -33,6 +33,7 @@ public class UserSettings
     public bool AutoCheckUpdates { get; set; } = true;
     public bool AutoInstallUpdates { get; set; } = true;
     public bool OnboardingCompleted { get; set; } = false;
+    public string KiskApiToken { get; set; } = "";
 
     public static List<DashboardWidgetConfig> CreateDefaultWidgets() => new()
     {
@@ -147,7 +148,7 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.10.0";
+    public string AppVersion { get; set; } = "7.12.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();
@@ -165,9 +166,12 @@ public class UpdateStatusDto
     public string ReleaseNotes { get; set; } = "";
     public string PublishedAtUtc { get; set; } = "";
     public string AssetName { get; set; } = "";
+    public string InstallerAssetName { get; set; } = "";
+    public string PortableAssetName { get; set; } = "";
     public string DownloadUrl { get; set; } = "";
     public long AssetSizeBytes { get; set; }
     public bool IsInstallerAsset { get; set; }
+    public bool IsPortableInstall { get; set; }
     public bool UpdateAvailable { get; set; }
     public string State { get; set; } = "idle"; // idle | checking | up-to-date | available | downloading | ready | installing | error
     public int DownloadProgress { get; set; }
@@ -177,6 +181,7 @@ public class UpdateStatusDto
     public bool OnboardingCompleted { get; set; } = false;
     public string LastCheckedUtc { get; set; } = "";
     public string Error { get; set; } = "";
+    public string LastError { get; set; } = "";
 }
 
 // ==================== ARMORY & SERVERS ====================
@@ -441,7 +446,7 @@ public class CharacterSkillDto
     public bool Equipped { get; set; }
     public string IconUrl { get; set; } = "";
     public List<SkillSpecialtyDto> Specialties { get; set; } = new();
-    public string SpecialtySource { get; set; } = ""; // "plaync" | "local-saved" | "unlock-milestones"
+    public string SpecialtySource { get; set; } = ""; // "plaync" | "local-saved" | "observed-live" | "unlock-milestones"
     public int UnlockedSpecialtySlots { get; set; }
     public string SpecialtyNote { get; set; } = "";
 }

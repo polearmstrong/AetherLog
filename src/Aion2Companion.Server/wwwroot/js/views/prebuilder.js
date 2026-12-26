@@ -1,6 +1,7 @@
-// AetherLog v7.5 — Soul Binding Rate & Character Pre-Builder
+// AetherLog v7.12 — Soul Binding Rate & Character Pre-Builder
 // In-Game-Accurate Interactive Constellation Daevanion Board (Instant Auto-Fit, Dual-Layer Cyan/Indigo Roads, PlayNC CDN icons, Live vs Pre-Build diff),
-// Skill Points Budget, Full 6-Slot Arcana Configurator (Live PlayNC Sync, Stats & Skill Rolls), Aion 2 Rarity Tiers & 100% EN/DE Localization
+// Skill Points Budget, Exact In-Game 6-Slot Arcana Deck Planner (Per-Card Skill Pools, No Stigmas, Slot Empyrean Lords, Rarity Roll Caps),
+// kisk.app Class Meta & Observed Skill Specialties Benchmark Bar, Aion 2 Rarity Tiers & 100% EN/DE Localization
 
 import {
   rarityInfo,
@@ -31,26 +32,20 @@ const EMPYREAN_BOARDS = [
   { id: 17, name: 'Marchutan', roleDe: 'Schicksal & Aether', roleEn: 'Fate & Aether', color: '#2dd4bf' }
 ];
 
-const ARCANA_SLOTS = [
-  { idx: 0, pos: 41, key: 'Chalice', labelDe: 'Kelch', labelEn: 'Chalice', icon: '🏆', defaultStat: { name: 'Space [Israphel]', value: 20, extra: 10, unit: '' } },
-  { idx: 1, pos: 42, key: 'Parchment', labelDe: 'Pergament', labelEn: 'Parchment', icon: '📜', defaultStat: { name: 'Destiny [Marchutan]', value: 20, extra: 10, unit: '' } },
-  { idx: 2, pos: 43, key: 'Compass', labelDe: 'Kompass', labelEn: 'Compass', icon: '🧭', defaultStat: { name: 'Death [Triniel]', value: 20, extra: 5, unit: '' } },
-  { idx: 3, pos: 44, key: 'Bell', labelDe: 'Glocke', labelEn: 'Bell', icon: '🔔', defaultStat: { name: 'Destruction [Zikel]', value: 20, extra: 10, unit: '' } },
-  { idx: 4, pos: 45, key: 'Mirror', labelDe: 'Spiegel', labelEn: 'Mirror', icon: '🪞', defaultStat: { name: 'Wisdom [Lumiel]', value: 20, extra: 5, unit: '' } },
-  { idx: 5, pos: 46, key: 'Scales', labelDe: 'Waage', labelEn: 'Scales', icon: '⚖', defaultStat: { name: 'Destruction [Zikel]', value: 15, extra: 5, unit: '' } }
+const EMPYREAN_LORD_STATS = [
+  'Time [Siel]',
+  'Space [Israphel]',
+  'Life [Yustiel]',
+  'Destiny [Marchutan]',
+  'Freedom [Vaizel]',
+  'Death [Triniel]',
+  'Justice [Nezekan]',
+  'Destruction [Zikel]',
+  'Illusion [Kaisinel]',
+  'Wisdom [Lumiel]'
 ];
 
-const ARCANA_STAT_PRESETS = [
-  'Destruction [Zikel]',
-  'Destiny [Marchutan]',
-  'Death [Triniel]',
-  'Wisdom [Lumiel]',
-  'Space [Israphel]',
-  'Time [Siel]',
-  'Justice [Nezekan]',
-  'Freedom [Vaizel]',
-  'Illusion [Kaisinel]',
-  'Life [Yustiel]',
+const ARCANA_SUBSTAT_PRESETS = [
   'Attack',
   'Damage Boost',
   'Boss Damage Boost',
@@ -64,6 +59,195 @@ const ARCANA_STAT_PRESETS = [
   'PvP Attack',
   'PvP Defense'
 ];
+
+const ARCANA_MAX_ROLLS_BY_RARITY = {
+  common: 1,
+  rare: 2,
+  special: 3,
+  unique: 4,
+  heroic: 5
+};
+
+const ARCANA_SLOTS = [
+  {
+    idx: 0, pos: 41, key: 'Chalice', labelDe: 'Kelch', labelEn: 'Chalice', icon: '🏆',
+    poolType: 'all',
+    poolBadgeDe: 'Alle regulären Skills · Keine Stigmas',
+    poolBadgeEn: 'All Regular Skills · No Stigmas',
+    lordHintDe: 'Zeit / Raum',
+    lordHintEn: 'Time / Space',
+    maxLordStats: 1,
+    isHalfValueLord: false,
+    allowedLords: ['Time [Siel]', 'Space [Israphel]'],
+    defaultStat: { name: 'Space [Israphel]', value: 20, extra: 10, unit: '' }
+  },
+  {
+    idx: 1, pos: 42, key: 'Parchment', labelDe: 'Pergament', labelEn: 'Parchment', icon: '📜',
+    poolType: 'activeA',
+    poolBadgeDe: 'Aktiv-Pool A',
+    poolBadgeEn: 'Active Pool A',
+    lordHintDe: 'Leben / Schicksal',
+    lordHintEn: 'Life / Destiny',
+    maxLordStats: 1,
+    isHalfValueLord: false,
+    allowedLords: ['Life [Yustiel]', 'Destiny [Marchutan]'],
+    defaultStat: { name: 'Destiny [Marchutan]', value: 20, extra: 10, unit: '' }
+  },
+  {
+    idx: 2, pos: 43, key: 'Compass', labelDe: 'Kompass', labelEn: 'Compass', icon: '🧭',
+    poolType: 'activeB',
+    poolBadgeDe: 'Aktiv-Pool B',
+    poolBadgeEn: 'Active Pool B',
+    lordHintDe: 'Freiheit / Tod',
+    lordHintEn: 'Freedom / Death',
+    maxLordStats: 1,
+    isHalfValueLord: false,
+    allowedLords: ['Freedom [Vaizel]', 'Death [Triniel]'],
+    defaultStat: { name: 'Death [Triniel]', value: 20, extra: 5, unit: '' }
+  },
+  {
+    idx: 3, pos: 44, key: 'Bell', labelDe: 'Glocke', labelEn: 'Bell', icon: '🔔',
+    poolType: 'passiveA',
+    poolBadgeDe: 'Passiv-Pool A',
+    poolBadgeEn: 'Passive Pool A',
+    lordHintDe: 'Gerechtigkeit / Zerstörung',
+    lordHintEn: 'Justice / Destruction',
+    maxLordStats: 1,
+    isHalfValueLord: false,
+    allowedLords: ['Justice [Nezekan]', 'Destruction [Zikel]'],
+    defaultStat: { name: 'Destruction [Zikel]', value: 20, extra: 10, unit: '' }
+  },
+  {
+    idx: 4, pos: 45, key: 'Mirror', labelDe: 'Spiegel', labelEn: 'Mirror', icon: '🪞',
+    poolType: 'passiveB',
+    poolBadgeDe: 'Passiv-Pool B',
+    poolBadgeEn: 'Passive Pool B',
+    lordHintDe: 'Illusion / Weisheit',
+    lordHintEn: 'Illusion / Wisdom',
+    maxLordStats: 1,
+    isHalfValueLord: false,
+    allowedLords: ['Illusion [Kaisinel]', 'Wisdom [Lumiel]'],
+    defaultStat: { name: 'Wisdom [Lumiel]', value: 20, extra: 5, unit: '' }
+  },
+  {
+    idx: 5, pos: 46, key: 'Scales', labelDe: 'Waage', labelEn: 'Scales', icon: '⚖',
+    poolType: 'scalesHybrid',
+    poolBadgeDe: 'S2 Hybrid-Pool · Keine Stigmas',
+    poolBadgeEn: 'S2 Hybrid Pool · No Stigmas',
+    lordHintDe: 'Beliebige 2× ½ Lord',
+    lordHintEn: 'Any 2× ½ Lord',
+    maxLordStats: 2,
+    isHalfValueLord: true,
+    allowedLords: EMPYREAN_LORD_STATS,
+    defaultStat: { name: 'Destruction [Zikel]', value: 10, extra: 5, unit: '' },
+    defaultSecondStat: { name: 'Death [Triniel]', value: 10, extra: 5, unit: '' }
+  }
+];
+
+const ARCANA_STAT_PRESETS = [
+  ...EMPYREAN_LORD_STATS,
+  ...ARCANA_SUBSTAT_PRESETS
+];
+
+// Authentic in-game Aion 2 per-slot Arcana skill pool overrides across all 9 classes
+// Chalice (#41) = All Regular (Active + Passive, no Stigmas)
+// Parchment (#42) = Active Pool A (6 core Active skills)
+// Compass (#43) = Active Pool B (remaining 6 Active skills)
+// Bell (#44) = Passive Pool A (first 5 Passive skills)
+// Mirror (#45) = Passive Pool B (remaining 5 Passive skills)
+// Scales (#46) = Season 2 Hybrid Regular Pool (Active + Passive, no Stigmas; 2 half-value Empyrean Lord stats)
+const CLASS_ARCANA_POOLS = {
+  Gladiator: {
+    parchment: ['Overhead Slam', 'Ankle Slice', 'Aerial Snare', 'Ruinous Blow', 'Severe Precision Cut', 'Body Smash'],
+    parchmentIds: [11170000, 11200000, 11300000, 11100000, 11020000, 11420000],
+    compass: ['Rush Strike', 'Rending Blow', 'Sword Aura Rampage', 'Crushing Wave', 'Mocking Blade', 'Wave Armor'],
+    compassIds: [11360000, 11010000, 11280000, 11050000, 11290000, 11410000],
+    bell: ['Attack Preparation', 'Survival Stance', 'Blood Absorption', 'Survival Willpower', 'Fury', 'Protection Armor'],
+    bellIds: [11750000, 11710000, 11730000, 11790000, 11720000],
+    mirror: ['Identify Weakness', 'Murderous Burst', 'Experienced Counterstrike', 'Impact Hit', 'Destructive Impulse'],
+    mirrorIds: [11740000, 11800000, 11780000, 11760000, 11770000]
+  },
+  Templar: {
+    parchment: ['Judgment', 'Punishing Strike', 'Shield Smite', 'Debilitating Smash', 'Punishment', 'Vicious Strike'],
+    parchmentIds: [12240000, 12060000, 12100000, 12270000, 12090000, 12010000],
+    compass: ['Shield Rush', 'Executing Blade', 'Blade Storm', 'Comrade in Arms', 'Warding Strike', 'Flash Rampage'],
+    compassIds: [12430000, 12410000, 12420000, 12250000, 12350000, 12340000],
+    bell: ['Enhance Health', 'Warding Shield', 'Punishing Benediction', 'Ironclad Defense', 'Guarding Seal'],
+    bellIds: [12710000, 12720000, 12730000, 12740000, 12750000],
+    mirror: ['Impact Hit', 'Insulting Roar', 'Fury', 'Survival Willpower', 'Block Pain'],
+    mirrorIds: [12760000, 12770000, 12780000, 12790000, 12800000]
+  },
+  Assassin: {
+    parchment: ['Heart Gore', 'Ambush', 'Shadowstrike', 'Savage Fang', 'Insignia Explosion', 'Quick Slice'],
+    parchmentIds: [13350000, 13060000, 13070000, 13270000, 13130000, 13010000],
+    compass: ['Spiral Slice', 'Storm Slice', 'Storm Rampage', 'Dark Strike', 'Shadowstep', 'Whirlwind Slice'],
+    compassIds: [13280000, 13330000, 13340000, 13380000, 13140000, 13210000],
+    bell: ['Heightened Sixth Sense', 'Exploit Weakness', 'Apply Poison', 'Rear Smite', 'Assault Stance'],
+    bellIds: [13710000, 13720000, 13730000, 13740000, 13750000],
+    mirror: ['Impact Hit', 'Ambush Stance', 'Defense Break', 'Revitalization Contract', 'Determination'],
+    mirrorIds: [13760000, 13770000, 13780000, 13790000, 13800000]
+  },
+  Ranger: {
+    parchment: ['Snipe', 'Rapid Fire', 'Spiral Arrow', 'Drill Dart', 'Griffon Arrow', 'Marking Shot'],
+    parchmentIds: [14020000, 14030000, 14040000, 14050000, 14060000, 14090000],
+    compass: ['Deadshot', 'Gale Arrow', 'Tempest Arrow', 'Burst Arrow', 'Arrow Storm', 'Explosive Arrow'],
+    compassIds: [14010000, 14110000, 14100000, 14080000, 14270000, 14230000],
+    bell: ['Vigilant Eye', 'Concentrated Fire', 'Wind Vigor', 'Focused Eye', "Hunter's Resolve"],
+    bellIds: [14710000, 14720000, 14730000, 14740000, 14750000],
+    mirror: ['Unyielding Resolve', 'Rooting Eye', 'Melee Fire', 'Revitalization Contract', "Hunter's Soul"],
+    mirrorIds: [14760000, 14770000, 14780000, 14790000, 14800000]
+  },
+  Sorcerer: {
+    parchment: ['Firestorm', 'Blaze', 'Wish of Concentration', 'Hellfire', 'Firebomb', 'Flame Arrow'],
+    parchmentIds: [15040000, 15050000, 15310000, 15060000, 15020000, 15210000],
+    compass: ['Glacial Smite', 'Cold Wave', 'Ice Chain', 'Cold Storm', 'Pyroclasm', 'Delayed Explosion'],
+    compassIds: [15120000, 15100000, 15090000, 15200000, 15250000, 15320000],
+    bell: ['Fire Mark', 'Robe of Earth', 'Cold Snap', 'Robe of Flame', 'Robe of Cold'],
+    bellIds: [15710000, 15720000, 15730000, 15740000, 15750000],
+    mirror: ['Absorb Essence', 'Grace of Resistance', 'Grace of Enhancement', 'Revitalization Contract', 'Vitality Evaporation'],
+    mirrorIds: [15760000, 15770000, 15780000, 15790000, 15800000]
+  },
+  Spiritmaster: {
+    parchment: ['Cold Shock', 'Vacuum Explosion', 'Earth Tremor', 'Combustion', 'Ashy Call', 'Siphon'],
+    parchmentIds: [16010000, 16020000, 16030000, 16040000, 16050000, 16060000],
+    compass: ["Soul's Cry", 'Curse of Despair', 'Cursed Cloud', 'Jointstrike: Corrode', 'Elemental Fusion', 'Rapid Scattershot'],
+    compassIds: [16070000, 16210000, 16220000, 16150000, 16300000, 16340000],
+    bell: ['Spirit Strike', 'Spirit Protection', "Spirit's Descent", 'Corrode', 'Spirit Revitalization'],
+    bellIds: [16710000, 16720000, 16730000, 16740000, 16750000],
+    mirror: ['Mental Focus', 'Spirit Communion', 'Element Unification', 'Revitalization Contract', 'Consecutive Countercurrent'],
+    mirrorIds: [16760000, 16770000, 16780000, 16790000, 16800000]
+  },
+  Cleric: {
+    parchment: ['Radiant Recovery', 'Condemnation', "Earth's Retribution", 'Healing Light', 'Chain of Torment', 'Divine Punishment'],
+    parchmentIds: [17120000, 17350000, 17010000, 17100000, 17070000, 17050000],
+    compass: ['Judgment Thunder', 'Divine Aura', 'Light of Regeneration', 'Thunder and Lightning', 'Discharge', 'Power Burst'],
+    compassIds: [17040000, 17150000, 17090000, 17020000, 17030000, 17280000],
+    bell: ['Warm Benediction', "Empyrean Lords' Benediction", "Empyrean Lord's Grace", 'Healing Enhancement', 'Immortal Veil'],
+    bellIds: [17710000, 17720000, 17730000, 17740000, 17750000],
+    mirror: ['Heal Block', 'Prayer of Concentration', "Earth's Grace", 'Survival Willpower', 'Radiant Benediction'],
+    mirrorIds: [17760000, 17770000, 17780000, 17790000, 17800000]
+  },
+  Chanter: {
+    parchment: ['Dark Crush', 'Resonance Crush', 'Bolt Crush', 'Incandescent Blow', 'Bursting Blow', 'Impactful Crush'],
+    parchmentIds: [18100000, 18020000, 18030000, 18040000, 18050000, 18060000],
+    compass: ['Crushing Blow', 'Wave Blow', 'Rushing Smash', 'Power of the Storm', 'Gust Rampage', 'Spinning Strike'],
+    compassIds: [18070000, 18080000, 18090000, 18250000, 18300000, 18290000],
+    bell: ['Blessing of Life', 'Crossguard', 'Protection Circle', 'Inspiring Spell', 'Attack Preparation'],
+    bellIds: [18710000, 18720000, 18730000, 18740000, 18750000],
+    mirror: ['Impact Hit', 'Raging Spell', "Earth's Promise", 'Survival Willpower', "Wind's Promise"],
+    mirrorIds: [18760000, 18770000, 18780000, 18790000, 18800000]
+  },
+  Brawler: {
+    parchment: ['Flurry', 'Torrent', 'Beatdown', 'Roundhouse', 'Cross Hook', 'Haymaker'],
+    parchmentIds: [19010000, 19020000, 19030000, 19040000, 19050000, 19060000],
+    compass: ['Whirlwind', 'Ground Smash', 'Relentless Kick', 'Ascending Blow', 'Exploding Fist', 'Typhoon Flurry'],
+    compassIds: [19070000, 19090000, 19110000, 19160000, 19200000, 19250000],
+    bell: ['Hold the Line', 'Shatter Frontline', 'Mental Conversion', 'Dominance', 'Rampage Boost'],
+    bellIds: [19710000, 19720000, 19730000, 19740000, 19750000],
+    mirror: ['Impact Hit', 'Massive Rage', 'Impact Blow', 'Revitalization Contract', 'Lightweight'],
+    mirrorIds: [19760000, 19770000, 19780000, 19790000, 19800000]
+  }
+};
 
 const ARCANA_SETS = {
   'Punishing Overture': {
@@ -103,96 +287,393 @@ const ARCANA_SETS = {
   }
 };
 
+// Authentic Aion 2 skill lists per class (12 Active + 10 Passive + Stigma skills)
 const CLASS_DEFAULT_SKILLS = {
   Gladiator: [
-    { name: 'Rending Blow', category: 'Active', base: 14, icon: 'ICON_GL_SKILL_001' },
-    { name: 'Impact Hit', category: 'Active', base: 14, icon: 'ICON_GL_SKILL_002' },
-    { name: 'Cleave Wave', category: 'Active', base: 12, icon: 'ICON_GL_SKILL_003' },
-    { name: 'Seismic Slam', category: 'Active', base: 12, icon: 'ICON_GL_SKILL_004' },
-    { name: 'Whirlwind Strike', category: 'Active', base: 10, icon: 'ICON_GL_SKILL_005' },
-    { name: 'Berserking Surge', category: 'Active', base: 10, icon: 'ICON_GL_SKILL_006' },
-    { name: 'Polearm Mastery', category: 'Passive', base: 15, icon: 'ICON_GL_SKILL_Passive_001' },
-    { name: 'Battlefield Momentum', category: 'Passive', base: 12, icon: 'ICON_GL_SKILL_Passive_002' },
-    { name: 'Unstoppable Force', category: 'Passive', base: 10, icon: 'ICON_GL_SKILL_Passive_003' },
-    { name: 'Lunge Stance', category: 'Stigma', base: 20, icon: 'ICON_GL_SKILL_010' },
-    { name: 'Draining Blow', category: 'Stigma', base: 18, icon: 'ICON_GL_SKILL_011' },
-    { name: 'Unwavering Devotion', category: 'Stigma', base: 16, icon: 'ICON_GL_SKILL_012' }
+    // Active Pool A (Parchment #42)
+    { id: 11170000, name: 'Overhead Slam', category: 'Active', base: 14, icon: 'ICON_GL_SKILL_001' },
+    { id: 11200000, name: 'Ankle Slice', category: 'Active', base: 12, icon: 'ICON_GL_SKILL_002' },
+    { id: 11300000, name: 'Aerial Snare', category: 'Active', base: 12, icon: 'ICON_GL_SKILL_003' },
+    { id: 11100000, name: 'Ruinous Blow', category: 'Active', base: 14, icon: 'ICON_GL_SKILL_004' },
+    { id: 11020000, name: 'Severe Precision Cut', category: 'Active', base: 12, icon: 'ICON_GL_SKILL_005' },
+    { id: 11420000, name: 'Body Smash', category: 'Active', base: 11, icon: 'ICON_GL_SKILL_006' },
+    // Active Pool B (Compass #43)
+    { id: 11360000, name: 'Rush Strike', category: 'Active', base: 13, icon: 'ICON_GL_SKILL_007' },
+    { id: 11010000, name: 'Rending Blow', category: 'Active', base: 15, icon: 'ICON_GL_SKILL_008' },
+    { id: 11280000, name: 'Sword Aura Rampage', category: 'Active', base: 12, icon: 'ICON_GL_SKILL_009' },
+    { id: 11050000, name: 'Crushing Wave', category: 'Active', base: 12, icon: 'ICON_GL_SKILL_010' },
+    { id: 11290000, name: 'Mocking Blade', category: 'Active', base: 10, icon: 'ICON_GL_SKILL_011' },
+    { id: 11410000, name: 'Wave Armor', category: 'Active', base: 10, icon: 'ICON_GL_SKILL_012' },
+    // Passive Pool A (Bell #44)
+    { id: 11750000, name: 'Attack Preparation', category: 'Passive', base: 14, icon: 'ICON_GL_SKILL_Passive_001' },
+    { id: 11710000, name: 'Survival Stance', category: 'Passive', base: 12, icon: 'ICON_GL_SKILL_Passive_002' },
+    { id: 11730000, name: 'Blood Absorption', category: 'Passive', base: 12, icon: 'ICON_GL_SKILL_Passive_003' },
+    { id: 11790000, name: 'Survival Willpower', category: 'Passive', base: 12, icon: 'ICON_GL_SKILL_Passive_004' },
+    { id: 11720000, name: 'Fury', category: 'Passive', base: 13, icon: 'ICON_GL_SKILL_Passive_005' },
+    // Passive Pool B (Mirror #45)
+    { id: 11740000, name: 'Identify Weakness', category: 'Passive', base: 14, icon: 'ICON_GL_SKILL_Passive_006' },
+    { id: 11800000, name: 'Murderous Burst', category: 'Passive', base: 13, icon: 'ICON_GL_SKILL_Passive_007' },
+    { id: 11780000, name: 'Experienced Counterstrike', category: 'Passive', base: 12, icon: 'ICON_GL_SKILL_Passive_008' },
+    { id: 11760000, name: 'Impact Hit', category: 'Passive', base: 15, icon: 'ICON_GL_SKILL_Passive_009' },
+    { id: 11770000, name: 'Destructive Impulse', category: 'Passive', base: 14, icon: 'ICON_GL_SKILL_Passive_010' },
+    // Stigmas (NEVER roll on Arcanas)
+    { id: 11400000, name: 'Lunge Stance', category: 'Stigma', base: 20, icon: 'ICON_GL_SKILL_010' },
+    { id: 11250000, name: "Zikel's Blessing", category: 'Stigma', base: 18, icon: 'ICON_GL_SKILL_011' },
+    { id: 11310000, name: 'Doom Advent', category: 'Stigma', base: 16, icon: 'ICON_GL_SKILL_012' }
   ],
   Templar: [
-    { name: 'Shield Bash', category: 'Active', base: 14, icon: 'ICON_TE_SKILL_001' },
-    { name: 'Punishing Thrust', category: 'Active', base: 14, icon: 'ICON_TE_SKILL_002' },
-    { name: 'Divine Fury', category: 'Active', base: 12, icon: 'ICON_TE_SKILL_003' },
-    { name: 'Provoking Roar', category: 'Active', base: 10, icon: 'ICON_TE_SKILL_004' },
-    { name: 'Aegis Wall', category: 'Passive', base: 15, icon: 'ICON_TE_SKILL_Passive_001' },
-    { name: 'Iron Skin', category: 'Passive', base: 12, icon: 'ICON_TE_SKILL_Passive_002' },
-    { name: 'Empyrean Armor', category: 'Stigma', base: 20, icon: 'ICON_TE_SKILL_010' },
-    { name: 'Break Power', category: 'Stigma', base: 18, icon: 'ICON_TE_SKILL_011' }
+    { id: 12240000, name: 'Judgment', category: 'Active', base: 14, icon: 'ICON_TE_SKILL_001' },
+    { id: 12060000, name: 'Punishing Strike', category: 'Active', base: 14, icon: 'ICON_TE_SKILL_002' },
+    { id: 12100000, name: 'Shield Smite', category: 'Active', base: 13, icon: 'ICON_TE_SKILL_003' },
+    { id: 12270000, name: 'Debilitating Smash', category: 'Active', base: 12, icon: 'ICON_TE_SKILL_004' },
+    { id: 12090000, name: 'Punishment', category: 'Active', base: 12, icon: 'ICON_TE_SKILL_005' },
+    { id: 12010000, name: 'Vicious Strike', category: 'Active', base: 11, icon: 'ICON_TE_SKILL_006' },
+    { id: 12430000, name: 'Shield Rush', category: 'Active', base: 13, icon: 'ICON_TE_SKILL_007' },
+    { id: 12410000, name: 'Executing Blade', category: 'Active', base: 13, icon: 'ICON_TE_SKILL_008' },
+    { id: 12420000, name: 'Blade Storm', category: 'Active', base: 12, icon: 'ICON_TE_SKILL_009' },
+    { id: 12250000, name: 'Comrade in Arms', category: 'Active', base: 12, icon: 'ICON_TE_SKILL_010' },
+    { id: 12350000, name: 'Warding Strike', category: 'Active', base: 11, icon: 'ICON_TE_SKILL_011' },
+    { id: 12340000, name: 'Flash Rampage', category: 'Active', base: 10, icon: 'ICON_TE_SKILL_012' },
+    { id: 12710000, name: 'Enhance Health', category: 'Passive', base: 14, icon: 'ICON_TE_SKILL_Passive_001' },
+    { id: 12720000, name: 'Warding Shield', category: 'Passive', base: 13, icon: 'ICON_TE_SKILL_Passive_002' },
+    { id: 12730000, name: 'Punishing Benediction', category: 'Passive', base: 12, icon: 'ICON_TE_SKILL_Passive_003' },
+    { id: 12740000, name: 'Ironclad Defense', category: 'Passive', base: 13, icon: 'ICON_TE_SKILL_Passive_004' },
+    { id: 12750000, name: 'Guarding Seal', category: 'Passive', base: 12, icon: 'ICON_TE_SKILL_Passive_005' },
+    { id: 12760000, name: 'Impact Hit', category: 'Passive', base: 14, icon: 'ICON_TE_SKILL_Passive_006' },
+    { id: 12770000, name: 'Insulting Roar', category: 'Passive', base: 11, icon: 'ICON_TE_SKILL_Passive_007' },
+    { id: 12780000, name: 'Fury', category: 'Passive', base: 13, icon: 'ICON_TE_SKILL_Passive_008' },
+    { id: 12790000, name: 'Survival Willpower', category: 'Passive', base: 12, icon: 'ICON_TE_SKILL_Passive_009' },
+    { id: 12800000, name: 'Block Pain', category: 'Passive', base: 12, icon: 'ICON_TE_SKILL_Passive_010' },
+    { id: 12320000, name: "Nezekan's Shield", category: 'Stigma', base: 20, icon: 'ICON_TE_SKILL_010' },
+    { id: 12310000, name: "Empyrean Lord's Punishment", category: 'Stigma', base: 18, icon: 'ICON_TE_SKILL_011' }
   ],
   Assassin: [
-    { name: 'Swift Edge', category: 'Active', base: 15, icon: 'ICON_AS_SKILL_001' },
-    { name: 'Fang Strike', category: 'Active', base: 14, icon: 'ICON_AS_SKILL_002' },
-    { name: 'Rune Carve', category: 'Active', base: 13, icon: 'ICON_AS_SKILL_003' },
-    { name: 'Shadowburst', category: 'Active', base: 12, icon: 'ICON_AS_SKILL_004' },
-    { name: 'Dual Wield Mastery', category: 'Passive', base: 15, icon: 'ICON_AS_SKILL_Passive_001' },
-    { name: 'Lethal Precision', category: 'Passive', base: 12, icon: 'ICON_AS_SKILL_Passive_002' },
-    { name: 'Shadow Walk', category: 'Stigma', base: 20, icon: 'ICON_AS_SKILL_010' },
-    { name: 'Assassination', category: 'Stigma', base: 18, icon: 'ICON_AS_SKILL_011' }
+    { id: 13350000, name: 'Heart Gore', category: 'Active', base: 15, icon: 'ICON_AS_SKILL_001' },
+    { id: 13060000, name: 'Ambush', category: 'Active', base: 14, icon: 'ICON_AS_SKILL_002' },
+    { id: 13070000, name: 'Shadowstrike', category: 'Active', base: 14, icon: 'ICON_AS_SKILL_003' },
+    { id: 13270000, name: 'Savage Fang', category: 'Active', base: 13, icon: 'ICON_AS_SKILL_004' },
+    { id: 13130000, name: 'Insignia Explosion', category: 'Active', base: 13, icon: 'ICON_AS_SKILL_005' },
+    { id: 13010000, name: 'Quick Slice', category: 'Active', base: 12, icon: 'ICON_AS_SKILL_006' },
+    { id: 13280000, name: 'Spiral Slice', category: 'Active', base: 13, icon: 'ICON_AS_SKILL_007' },
+    { id: 13330000, name: 'Storm Slice', category: 'Active', base: 13, icon: 'ICON_AS_SKILL_008' },
+    { id: 13340000, name: 'Storm Rampage', category: 'Active', base: 12, icon: 'ICON_AS_SKILL_009' },
+    { id: 13380000, name: 'Dark Strike', category: 'Active', base: 12, icon: 'ICON_AS_SKILL_010' },
+    { id: 13140000, name: 'Shadowstep', category: 'Active', base: 11, icon: 'ICON_AS_SKILL_011' },
+    { id: 13210000, name: 'Whirlwind Slice', category: 'Active', base: 11, icon: 'ICON_AS_SKILL_012' },
+    { id: 13710000, name: 'Heightened Sixth Sense', category: 'Passive', base: 14, icon: 'ICON_AS_SKILL_Passive_001' },
+    { id: 13720000, name: 'Exploit Weakness', category: 'Passive', base: 14, icon: 'ICON_AS_SKILL_Passive_002' },
+    { id: 13730000, name: 'Apply Poison', category: 'Passive', base: 13, icon: 'ICON_AS_SKILL_Passive_003' },
+    { id: 13740000, name: 'Rear Smite', category: 'Passive', base: 14, icon: 'ICON_AS_SKILL_Passive_004' },
+    { id: 13750000, name: 'Assault Stance', category: 'Passive', base: 13, icon: 'ICON_AS_SKILL_Passive_005' },
+    { id: 13760000, name: 'Impact Hit', category: 'Passive', base: 14, icon: 'ICON_AS_SKILL_Passive_006' },
+    { id: 13770000, name: 'Ambush Stance', category: 'Passive', base: 13, icon: 'ICON_AS_SKILL_Passive_007' },
+    { id: 13780000, name: 'Defense Break', category: 'Passive', base: 13, icon: 'ICON_AS_SKILL_Passive_008' },
+    { id: 13790000, name: 'Revitalization Contract', category: 'Passive', base: 11, icon: 'ICON_AS_SKILL_Passive_009' },
+    { id: 13800000, name: 'Determination', category: 'Passive', base: 12, icon: 'ICON_AS_SKILL_Passive_010' },
+    { id: 13180000, name: 'Shadow Walk', category: 'Stigma', base: 20, icon: 'ICON_AS_SKILL_010' },
+    { id: 13300000, name: "Triniel's Dagger", category: 'Stigma', base: 18, icon: 'ICON_AS_SKILL_011' }
   ],
   Ranger: [
-    { name: 'Stunning Shot', category: 'Active', base: 14, icon: 'ICON_RA_SKILL_001' },
-    { name: 'Rupture Arrow', category: 'Active', base: 14, icon: 'ICON_RA_SKILL_002' },
-    { name: 'Gale Arrow', category: 'Active', base: 13, icon: 'ICON_RA_SKILL_003' },
-    { name: 'Arrow Storm', category: 'Active', base: 11, icon: 'ICON_RA_SKILL_004' },
-    { name: 'Bow Mastery', category: 'Passive', base: 15, icon: 'ICON_RA_SKILL_Passive_001' },
-    { name: 'Eagle Eye', category: 'Passive', base: 12, icon: 'ICON_RA_SKILL_Passive_002' },
-    { name: 'Bestial Fury', category: 'Stigma', base: 20, icon: 'ICON_RA_SKILL_010' },
-    { name: 'Focused Shots', category: 'Stigma', base: 18, icon: 'ICON_RA_SKILL_011' }
+    { id: 14020000, name: 'Snipe', category: 'Active', base: 14, icon: 'ICON_RA_SKILL_001' },
+    { id: 14030000, name: 'Rapid Fire', category: 'Active', base: 14, icon: 'ICON_RA_SKILL_002' },
+    { id: 14040000, name: 'Spiral Arrow', category: 'Active', base: 13, icon: 'ICON_RA_SKILL_003' },
+    { id: 14050000, name: 'Drill Dart', category: 'Active', base: 12, icon: 'ICON_RA_SKILL_004' },
+    { id: 14060000, name: 'Griffon Arrow', category: 'Active', base: 13, icon: 'ICON_RA_SKILL_005' },
+    { id: 14090000, name: 'Marking Shot', category: 'Active', base: 12, icon: 'ICON_RA_SKILL_006' },
+    { id: 14010000, name: 'Deadshot', category: 'Active', base: 15, icon: 'ICON_RA_SKILL_007' },
+    { id: 14110000, name: 'Gale Arrow', category: 'Active', base: 14, icon: 'ICON_RA_SKILL_008' },
+    { id: 14100000, name: 'Tempest Arrow', category: 'Active', base: 13, icon: 'ICON_RA_SKILL_009' },
+    { id: 14080000, name: 'Burst Arrow', category: 'Active', base: 12, icon: 'ICON_RA_SKILL_010' },
+    { id: 14270000, name: 'Arrow Storm', category: 'Active', base: 13, icon: 'ICON_RA_SKILL_011' },
+    { id: 14230000, name: 'Explosive Arrow', category: 'Active', base: 12, icon: 'ICON_RA_SKILL_012' },
+    { id: 14710000, name: 'Vigilant Eye', category: 'Passive', base: 14, icon: 'ICON_RA_SKILL_Passive_001' },
+    { id: 14720000, name: 'Concentrated Fire', category: 'Passive', base: 14, icon: 'ICON_RA_SKILL_Passive_002' },
+    { id: 14730000, name: 'Wind Vigor', category: 'Passive', base: 13, icon: 'ICON_RA_SKILL_Passive_003' },
+    { id: 14740000, name: 'Focused Eye', category: 'Passive', base: 13, icon: 'ICON_RA_SKILL_Passive_004' },
+    { id: 14750000, name: "Hunter's Resolve", category: 'Passive', base: 13, icon: 'ICON_RA_SKILL_Passive_005' },
+    { id: 14760000, name: 'Unyielding Resolve', category: 'Passive', base: 12, icon: 'ICON_RA_SKILL_Passive_006' },
+    { id: 14770000, name: 'Rooting Eye', category: 'Passive', base: 12, icon: 'ICON_RA_SKILL_Passive_007' },
+    { id: 14780000, name: 'Melee Fire', category: 'Passive', base: 11, icon: 'ICON_RA_SKILL_Passive_008' },
+    { id: 14790000, name: 'Revitalization Contract', category: 'Passive', base: 11, icon: 'ICON_RA_SKILL_Passive_009' },
+    { id: 14800000, name: "Hunter's Soul", category: 'Passive', base: 14, icon: 'ICON_RA_SKILL_Passive_010' },
+    { id: 14310000, name: "Vaizel's Authority", category: 'Stigma', base: 20, icon: 'ICON_RA_SKILL_010' },
+    { id: 14290000, name: 'Arrow of Space-time', category: 'Stigma', base: 18, icon: 'ICON_RA_SKILL_011' }
   ],
   Sorcerer: [
-    { name: 'Flame Bolt', category: 'Active', base: 15, icon: 'ICON_SO_SKILL_001' },
-    { name: 'Inferno', category: 'Active', base: 14, icon: 'ICON_SO_SKILL_002' },
-    { name: 'Glacial Shard', category: 'Active', base: 13, icon: 'ICON_SO_SKILL_003' },
-    { name: 'Arcane Tempest', category: 'Active', base: 12, icon: 'ICON_SO_SKILL_004' },
-    { name: 'Aether Mastery', category: 'Passive', base: 15, icon: 'ICON_SO_SKILL_Passive_001' },
-    { name: 'Spell Weaving', category: 'Passive', base: 12, icon: 'ICON_SO_SKILL_Passive_002' },
-    { name: 'Boon of Quickness', category: 'Stigma', base: 20, icon: 'ICON_SO_SKILL_010' },
-    { name: 'Storm Strike', category: 'Stigma', base: 18, icon: 'ICON_SO_SKILL_011' }
+    { id: 15040000, name: 'Firestorm', category: 'Active', base: 15, icon: 'ICON_SO_SKILL_001' },
+    { id: 15050000, name: 'Blaze', category: 'Active', base: 14, icon: 'ICON_SO_SKILL_002' },
+    { id: 15310000, name: 'Wish of Concentration', category: 'Active', base: 14, icon: 'ICON_SO_SKILL_003' },
+    { id: 15060000, name: 'Hellfire', category: 'Active', base: 14, icon: 'ICON_SO_SKILL_004' },
+    { id: 15020000, name: 'Firebomb', category: 'Active', base: 13, icon: 'ICON_SO_SKILL_005' },
+    { id: 15210000, name: 'Flame Arrow', category: 'Active', base: 12, icon: 'ICON_SO_SKILL_006' },
+    { id: 15120000, name: 'Glacial Smite', category: 'Active', base: 14, icon: 'ICON_SO_SKILL_007' },
+    { id: 15100000, name: 'Cold Wave', category: 'Active', base: 13, icon: 'ICON_SO_SKILL_008' },
+    { id: 15090000, name: 'Ice Chain', category: 'Active', base: 12, icon: 'ICON_SO_SKILL_009' },
+    { id: 15200000, name: 'Cold Storm', category: 'Active', base: 13, icon: 'ICON_SO_SKILL_010' },
+    { id: 15250000, name: 'Pyroclasm', category: 'Active', base: 14, icon: 'ICON_SO_SKILL_011' },
+    { id: 15320000, name: 'Delayed Explosion', category: 'Active', base: 12, icon: 'ICON_SO_SKILL_012' },
+    { id: 15710000, name: 'Fire Mark', category: 'Passive', base: 14, icon: 'ICON_SO_SKILL_Passive_001' },
+    { id: 15720000, name: 'Robe of Earth', category: 'Passive', base: 12, icon: 'ICON_SO_SKILL_Passive_002' },
+    { id: 15730000, name: 'Cold Snap', category: 'Passive', base: 13, icon: 'ICON_SO_SKILL_Passive_003' },
+    { id: 15740000, name: 'Robe of Flame', category: 'Passive', base: 14, icon: 'ICON_SO_SKILL_Passive_004' },
+    { id: 15750000, name: 'Robe of Cold', category: 'Passive', base: 12, icon: 'ICON_SO_SKILL_Passive_005' },
+    { id: 15760000, name: 'Absorb Essence', category: 'Passive', base: 12, icon: 'ICON_SO_SKILL_Passive_006' },
+    { id: 15770000, name: 'Grace of Resistance', category: 'Passive', base: 11, icon: 'ICON_SO_SKILL_Passive_007' },
+    { id: 15780000, name: 'Grace of Enhancement', category: 'Passive', base: 14, icon: 'ICON_SO_SKILL_Passive_008' },
+    { id: 15790000, name: 'Revitalization Contract', category: 'Passive', base: 11, icon: 'ICON_SO_SKILL_Passive_009' },
+    { id: 15800000, name: 'Vitality Evaporation', category: 'Passive', base: 13, icon: 'ICON_SO_SKILL_Passive_010' },
+    { id: 15180000, name: "Vaizel's Wisdom", category: 'Stigma', base: 20, icon: 'ICON_SO_SKILL_010' },
+    { id: 15380000, name: "Lumiel's Authority", category: 'Stigma', base: 18, icon: 'ICON_SO_SKILL_011' }
   ],
   Spiritmaster: [
-    { name: 'Erosion', category: 'Active', base: 14, icon: 'ICON_EL_SKILL_001' },
-    { name: 'Sandblaster', category: 'Active', base: 14, icon: 'ICON_EL_SKILL_002' },
-    { name: 'Cyclone of Wrath', category: 'Active', base: 12, icon: 'ICON_EL_SKILL_003' },
-    { name: 'Spirit Ruinous Offensive', category: 'Active', base: 12, icon: 'ICON_EL_SKILL_004' },
-    { name: 'Elemental Bond', category: 'Passive', base: 15, icon: 'ICON_EL_SKILL_Passive_001' },
-    { name: 'Fear Shriek', category: 'Stigma', base: 20, icon: 'ICON_EL_SKILL_010' },
-    { name: 'Infernal Blight', category: 'Stigma', base: 18, icon: 'ICON_EL_SKILL_011' }
+    { id: 16010000, name: 'Cold Shock', category: 'Active', base: 14, icon: 'ICON_EL_SKILL_001' },
+    { id: 16020000, name: 'Vacuum Explosion', category: 'Active', base: 14, icon: 'ICON_EL_SKILL_002' },
+    { id: 16030000, name: 'Earth Tremor', category: 'Active', base: 13, icon: 'ICON_EL_SKILL_003' },
+    { id: 16040000, name: 'Combustion', category: 'Active', base: 13, icon: 'ICON_EL_SKILL_004' },
+    { id: 16050000, name: 'Ashy Call', category: 'Active', base: 12, icon: 'ICON_EL_SKILL_005' },
+    { id: 16060000, name: 'Siphon', category: 'Active', base: 12, icon: 'ICON_EL_SKILL_006' },
+    { id: 16070000, name: "Soul's Cry", category: 'Active', base: 13, icon: 'ICON_EL_SKILL_007' },
+    { id: 16210000, name: 'Curse of Despair', category: 'Active', base: 13, icon: 'ICON_EL_SKILL_008' },
+    { id: 16220000, name: 'Cursed Cloud', category: 'Active', base: 14, icon: 'ICON_EL_SKILL_009' },
+    { id: 16150000, name: 'Jointstrike: Corrode', category: 'Active', base: 13, icon: 'ICON_EL_SKILL_010' },
+    { id: 16300000, name: 'Elemental Fusion', category: 'Active', base: 14, icon: 'ICON_EL_SKILL_011' },
+    { id: 16340000, name: 'Rapid Scattershot', category: 'Active', base: 12, icon: 'ICON_EL_SKILL_012' },
+    { id: 16710000, name: 'Spirit Strike', category: 'Passive', base: 14, icon: 'ICON_EL_SKILL_Passive_001' },
+    { id: 16720000, name: 'Spirit Protection', category: 'Passive', base: 12, icon: 'ICON_EL_SKILL_Passive_002' },
+    { id: 16730000, name: "Spirit's Descent", category: 'Passive', base: 13, icon: 'ICON_EL_SKILL_Passive_003' },
+    { id: 16740000, name: 'Corrode', category: 'Passive', base: 14, icon: 'ICON_EL_SKILL_Passive_004' },
+    { id: 16750000, name: 'Spirit Revitalization', category: 'Passive', base: 12, icon: 'ICON_EL_SKILL_Passive_005' },
+    { id: 16760000, name: 'Mental Focus', category: 'Passive', base: 13, icon: 'ICON_EL_SKILL_Passive_006' },
+    { id: 16770000, name: 'Spirit Communion', category: 'Passive', base: 13, icon: 'ICON_EL_SKILL_Passive_007' },
+    { id: 16780000, name: 'Element Unification', category: 'Passive', base: 14, icon: 'ICON_EL_SKILL_Passive_008' },
+    { id: 16790000, name: 'Revitalization Contract', category: 'Passive', base: 11, icon: 'ICON_EL_SKILL_Passive_009' },
+    { id: 16800000, name: 'Consecutive Countercurrent', category: 'Passive', base: 12, icon: 'ICON_EL_SKILL_Passive_010' },
+    { id: 16080000, name: 'Cry of Terror', category: 'Stigma', base: 20, icon: 'ICON_EL_SKILL_010' },
+    { id: 16360000, name: "Kaisinel's Power", category: 'Stigma', base: 18, icon: 'ICON_EL_SKILL_011' }
   ],
   Cleric: [
-    { name: 'Smite', category: 'Active', base: 12, icon: 'ICON_CL_SKILL_001' },
-    { name: 'Healing Light', category: 'Active', base: 15, icon: 'ICON_CL_SKILL_002' },
-    { name: 'Radiant Cure', category: 'Active', base: 14, icon: 'ICON_CL_SKILL_003' },
-    { name: 'Thunderbolt', category: 'Active', base: 12, icon: 'ICON_CL_SKILL_004' },
-    { name: 'Divine Grace', category: 'Passive', base: 15, icon: 'ICON_CL_SKILL_Passive_001' },
-    { name: 'Benevolence', category: 'Stigma', base: 20, icon: 'ICON_CL_SKILL_010' },
-    { name: 'Splendor of Rebirth', category: 'Stigma', base: 18, icon: 'ICON_CL_SKILL_011' }
+    { id: 17120000, name: 'Radiant Recovery', category: 'Active', base: 15, icon: 'ICON_CL_SKILL_001' },
+    { id: 17350000, name: 'Condemnation', category: 'Active', base: 14, icon: 'ICON_CL_SKILL_002' },
+    { id: 17010000, name: "Earth's Retribution", category: 'Active', base: 13, icon: 'ICON_CL_SKILL_003' },
+    { id: 17100000, name: 'Healing Light', category: 'Active', base: 15, icon: 'ICON_CL_SKILL_004' },
+    { id: 17070000, name: 'Chain of Torment', category: 'Active', base: 12, icon: 'ICON_CL_SKILL_005' },
+    { id: 17050000, name: 'Divine Punishment', category: 'Active', base: 13, icon: 'ICON_CL_SKILL_006' },
+    { id: 17040000, name: 'Judgment Thunder', category: 'Active', base: 14, icon: 'ICON_CL_SKILL_007' },
+    { id: 17150000, name: 'Divine Aura', category: 'Active', base: 14, icon: 'ICON_CL_SKILL_008' },
+    { id: 17090000, name: 'Light of Regeneration', category: 'Active', base: 14, icon: 'ICON_CL_SKILL_009' },
+    { id: 17020000, name: 'Thunder and Lightning', category: 'Active', base: 13, icon: 'ICON_CL_SKILL_010' },
+    { id: 17030000, name: 'Discharge', category: 'Active', base: 12, icon: 'ICON_CL_SKILL_011' },
+    { id: 17280000, name: 'Power Burst', category: 'Active', base: 12, icon: 'ICON_CL_SKILL_012' },
+    { id: 17710000, name: 'Warm Benediction', category: 'Passive', base: 14, icon: 'ICON_CL_SKILL_Passive_001' },
+    { id: 17720000, name: "Empyrean Lords' Benediction", category: 'Passive', base: 14, icon: 'ICON_CL_SKILL_Passive_002' },
+    { id: 17730000, name: "Empyrean Lord's Grace", category: 'Passive', base: 13, icon: 'ICON_CL_SKILL_Passive_003' },
+    { id: 17740000, name: 'Healing Enhancement', category: 'Passive', base: 15, icon: 'ICON_CL_SKILL_Passive_004' },
+    { id: 17750000, name: 'Immortal Veil', category: 'Passive', base: 12, icon: 'ICON_CL_SKILL_Passive_005' },
+    { id: 17760000, name: 'Heal Block', category: 'Passive', base: 11, icon: 'ICON_CL_SKILL_Passive_006' },
+    { id: 17770000, name: 'Prayer of Concentration', category: 'Passive', base: 13, icon: 'ICON_CL_SKILL_Passive_007' },
+    { id: 17780000, name: "Earth's Grace", category: 'Passive', base: 13, icon: 'ICON_CL_SKILL_Passive_008' },
+    { id: 17790000, name: 'Survival Willpower', category: 'Passive', base: 12, icon: 'ICON_CL_SKILL_Passive_009' },
+    { id: 17800000, name: 'Radiant Benediction', category: 'Passive', base: 14, icon: 'ICON_CL_SKILL_Passive_010' },
+    { id: 17160000, name: 'Benevolence', category: 'Stigma', base: 20, icon: 'ICON_CL_SKILL_010' },
+    { id: 17420000, name: "Yustiel's Power", category: 'Stigma', base: 18, icon: 'ICON_CL_SKILL_011' }
   ],
   Chanter: [
-    { name: 'Meteor Strike', category: 'Active', base: 14, icon: 'ICON_CH_SKILL_001' },
-    { name: 'Hallowed Strike', category: 'Active', base: 14, icon: 'ICON_CH_SKILL_002' },
-    { name: 'Word of Inspiration', category: 'Active', base: 15, icon: 'ICON_CH_SKILL_003' },
-    { name: 'Staff Mastery', category: 'Passive', base: 15, icon: 'ICON_CH_SKILL_Passive_001' },
-    { name: 'Invincibility Mantra', category: 'Stigma', base: 20, icon: 'ICON_CH_SKILL_010' },
-    { name: 'Word of Quickness', category: 'Stigma', base: 18, icon: 'ICON_CH_SKILL_011' }
+    { id: 18100000, name: 'Dark Crush', category: 'Active', base: 15, icon: 'ICON_CH_SKILL_001' },
+    { id: 18020000, name: 'Resonance Crush', category: 'Active', base: 14, icon: 'ICON_CH_SKILL_002' },
+    { id: 18030000, name: 'Bolt Crush', category: 'Active', base: 13, icon: 'ICON_CH_SKILL_003' },
+    { id: 18040000, name: 'Incandescent Blow', category: 'Active', base: 13, icon: 'ICON_CH_SKILL_004' },
+    { id: 18050000, name: 'Bursting Blow', category: 'Active', base: 12, icon: 'ICON_CH_SKILL_005' },
+    { id: 18060000, name: 'Impactful Crush', category: 'Active', base: 13, icon: 'ICON_CH_SKILL_006' },
+    { id: 18070000, name: 'Crushing Blow', category: 'Active', base: 14, icon: 'ICON_CH_SKILL_007' },
+    { id: 18080000, name: 'Wave Blow', category: 'Active', base: 13, icon: 'ICON_CH_SKILL_008' },
+    { id: 18090000, name: 'Rushing Smash', category: 'Active', base: 12, icon: 'ICON_CH_SKILL_009' },
+    { id: 18250000, name: 'Power of the Storm', category: 'Active', base: 14, icon: 'ICON_CH_SKILL_010' },
+    { id: 18300000, name: 'Gust Rampage', category: 'Active', base: 13, icon: 'ICON_CH_SKILL_011' },
+    { id: 18290000, name: 'Spinning Strike', category: 'Active', base: 12, icon: 'ICON_CH_SKILL_012' },
+    { id: 18710000, name: 'Blessing of Life', category: 'Passive', base: 14, icon: 'ICON_CH_SKILL_Passive_001' },
+    { id: 18720000, name: 'Crossguard', category: 'Passive', base: 12, icon: 'ICON_CH_SKILL_Passive_002' },
+    { id: 18730000, name: 'Protection Circle', category: 'Passive', base: 13, icon: 'ICON_CH_SKILL_Passive_003' },
+    { id: 18740000, name: 'Inspiring Spell', category: 'Passive', base: 14, icon: 'ICON_CH_SKILL_Passive_004' },
+    { id: 18750000, name: 'Attack Preparation', category: 'Passive', base: 14, icon: 'ICON_CH_SKILL_Passive_005' },
+    { id: 18760000, name: 'Impact Hit', category: 'Passive', base: 14, icon: 'ICON_CH_SKILL_Passive_006' },
+    { id: 18770000, name: 'Raging Spell', category: 'Passive', base: 13, icon: 'ICON_CH_SKILL_Passive_007' },
+    { id: 18780000, name: "Earth's Promise", category: 'Passive', base: 12, icon: 'ICON_CH_SKILL_Passive_008' },
+    { id: 18790000, name: 'Survival Willpower', category: 'Passive', base: 12, icon: 'ICON_CH_SKILL_Passive_009' },
+    { id: 18800000, name: "Wind's Promise", category: 'Passive', base: 13, icon: 'ICON_CH_SKILL_Passive_010' },
+    { id: 18330000, name: "Marchutan's Wrath", category: 'Stigma', base: 20, icon: 'ICON_CH_SKILL_010' },
+    { id: 18190000, name: 'Undefeated Mantra', category: 'Stigma', base: 18, icon: 'ICON_CH_SKILL_011' }
   ],
   Brawler: [
-    { name: 'Aether Knuckle', category: 'Active', base: 14, icon: 'ICON_GT_SKILL_001' },
-    { name: 'Dragon Kick', category: 'Active', base: 14, icon: 'ICON_GT_SKILL_002' },
-    { name: 'Fist of Ruin', category: 'Active', base: 13, icon: 'ICON_GT_SKILL_003' },
-    { name: 'Iron Stance', category: 'Passive', base: 15, icon: 'ICON_GT_SKILL_Passive_001' },
-    { name: 'Chi Burst', category: 'Stigma', base: 20, icon: 'ICON_GT_SKILL_010' },
-    { name: 'Titan Breaker', category: 'Stigma', base: 18, icon: 'ICON_GT_SKILL_011' }
+    { id: 19010000, name: 'Flurry', category: 'Active', base: 15, icon: 'ICON_GT_SKILL_001' },
+    { id: 19020000, name: 'Torrent', category: 'Active', base: 14, icon: 'ICON_GT_SKILL_002' },
+    { id: 19030000, name: 'Beatdown', category: 'Active', base: 14, icon: 'ICON_GT_SKILL_003' },
+    { id: 19040000, name: 'Roundhouse', category: 'Active', base: 13, icon: 'ICON_GT_SKILL_004' },
+    { id: 19050000, name: 'Cross Hook', category: 'Active', base: 13, icon: 'ICON_GT_SKILL_005' },
+    { id: 19060000, name: 'Haymaker', category: 'Active', base: 14, icon: 'ICON_GT_SKILL_006' },
+    { id: 19070000, name: 'Whirlwind', category: 'Active', base: 13, icon: 'ICON_GT_SKILL_007' },
+    { id: 19090000, name: 'Ground Smash', category: 'Active', base: 13, icon: 'ICON_GT_SKILL_008' },
+    { id: 19110000, name: 'Relentless Kick', category: 'Active', base: 13, icon: 'ICON_GT_SKILL_009' },
+    { id: 19160000, name: 'Ascending Blow', category: 'Active', base: 12, icon: 'ICON_GT_SKILL_010' },
+    { id: 19200000, name: 'Exploding Fist', category: 'Active', base: 14, icon: 'ICON_GT_SKILL_011' },
+    { id: 19250000, name: 'Typhoon Flurry', category: 'Active', base: 14, icon: 'ICON_GT_SKILL_012' },
+    { id: 19710000, name: 'Hold the Line', category: 'Passive', base: 13, icon: 'ICON_GT_SKILL_Passive_001' },
+    { id: 19720000, name: 'Shatter Frontline', category: 'Passive', base: 14, icon: 'ICON_GT_SKILL_Passive_002' },
+    { id: 19730000, name: 'Mental Conversion', category: 'Passive', base: 12, icon: 'ICON_GT_SKILL_Passive_003' },
+    { id: 19740000, name: 'Dominance', category: 'Passive', base: 14, icon: 'ICON_GT_SKILL_Passive_004' },
+    { id: 19750000, name: 'Rampage Boost', category: 'Passive', base: 14, icon: 'ICON_GT_SKILL_Passive_005' },
+    { id: 19760000, name: 'Impact Hit', category: 'Passive', base: 14, icon: 'ICON_GT_SKILL_Passive_006' },
+    { id: 19770000, name: 'Massive Rage', category: 'Passive', base: 13, icon: 'ICON_GT_SKILL_Passive_007' },
+    { id: 19780000, name: 'Impact Blow', category: 'Passive', base: 13, icon: 'ICON_GT_SKILL_Passive_008' },
+    { id: 19790000, name: 'Revitalization Contract', category: 'Passive', base: 11, icon: 'ICON_GT_SKILL_Passive_009' },
+    { id: 19800000, name: 'Lightweight', category: 'Passive', base: 12, icon: 'ICON_GT_SKILL_Passive_010' },
+    { id: 19360000, name: 'Unstoppable', category: 'Stigma', base: 20, icon: 'ICON_GT_SKILL_010' },
+    { id: 19370000, name: 'Full Force', category: 'Stigma', base: 18, icon: 'ICON_GT_SKILL_011' }
   ]
 };
+
+const KNOWN_STIGMA_NAMES = new Set(
+  Object.values(CLASS_DEFAULT_SKILLS)
+    .flat()
+    .filter((s) => s.category === 'Stigma')
+    .map((s) => s.name.toLowerCase())
+);
+
+function getArcanaMaxSkillRolls(rarity) {
+  const key = strictRarity(rarity).key;
+  return ARCANA_MAX_ROLLS_BY_RARITY[key] || 4;
+}
+
+function canonicalLordStat(rawName) {
+  const s = String(rawName || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.includes('siel') || s.startsWith('time') || s.startsWith('zeit')) return 'Time [Siel]';
+  if (s.includes('israphel') || s.startsWith('space') || s.startsWith('raum')) return 'Space [Israphel]';
+  if (s.includes('yustiel') || s.startsWith('life') || s.startsWith('leben')) return 'Life [Yustiel]';
+  if (s.includes('marchutan') || s.startsWith('destiny') || s.startsWith('schicksal')) return 'Destiny [Marchutan]';
+  if (s.includes('vaizel') || s.startsWith('freedom') || s.startsWith('freiheit')) return 'Freedom [Vaizel]';
+  if (s.includes('triniel') || s.startsWith('death') || s === 'tod' || s.startsWith('tod [')) return 'Death [Triniel]';
+  if (s.includes('nezekan') || s.startsWith('justice') || s.startsWith('gerechtigkeit')) return 'Justice [Nezekan]';
+  if (s.includes('zikel') || s.startsWith('destruction') || s.startsWith('zerstörung') || s.startsWith('zerstoerung')) return 'Destruction [Zikel]';
+  if (s.includes('kaisinel') || s.startsWith('illusion')) return 'Illusion [Kaisinel]';
+  if (s.includes('lumiel') || s.startsWith('wisdom') || s.startsWith('weisheit')) return 'Wisdom [Lumiel]';
+  return '';
+}
+
+function isEmpyreanLordStatName(rawName) {
+  return Boolean(canonicalLordStat(rawName));
+}
+
+function isStigmaOrDpSkill(sk, importedChar = null) {
+  if (!sk) return true;
+  const cat = String(sk.category || '').trim().toLowerCase();
+  if (cat === 'stigma' || cat === 'dp' || cat.includes('stigma')) return true;
+  const lowName = String(sk.name || '').trim().toLowerCase();
+  if (!lowName) return true;
+  const importedStigmas = Array.isArray(importedChar?.stigmaSkills) ? importedChar.stigmaSkills : [];
+  if (importedStigmas.some((st) => String(st?.name || '').trim().toLowerCase() === lowName)) return true;
+  // When using synthetic/draft skill lists without explicit live PlayNC category, guard known Stigma names
+  if (!importedChar && KNOWN_STIGMA_NAMES.has(lowName)) return true;
+  return false;
+}
+
+function sortSkillsDeterministically(list) {
+  return [...list].sort((a, b) => {
+    const na = Number(a?.id);
+    const nb = Number(b?.id);
+    const aNum = Number.isFinite(na) && na > 0;
+    const bNum = Number.isFinite(nb) && nb > 0;
+    if (aNum && bNum && na !== nb) return na - nb;
+    return 0;
+  });
+}
+
+function partitionByCuratedAndFallback(items, poolANames, poolAIds, poolBNames, poolBIds, targetACount) {
+  const setANames = new Set((poolANames || []).map((n) => n.toLowerCase()));
+  const setAIds = new Set((poolAIds || []).map(Number));
+  const setBNames = new Set((poolBNames || []).map((n) => n.toLowerCase()));
+  const setBIds = new Set((poolBIds || []).map(Number));
+
+  const poolA = [];
+  const poolB = [];
+  const unmatched = [];
+  const seen = new Set();
+
+  for (const sk of sortSkillsDeterministically(items)) {
+    const low = String(sk?.name || '').trim().toLowerCase();
+    if (!low || seen.has(low)) continue;
+    seen.add(low);
+    const numId = Number(sk?.id || 0);
+    if (setANames.has(low) || (numId > 0 && setAIds.has(numId))) {
+      poolA.push(sk);
+    } else if (setBNames.has(low) || (numId > 0 && setBIds.has(numId))) {
+      poolB.push(sk);
+    } else {
+      unmatched.push(sk);
+    }
+  }
+
+  const desiredA = Math.min(targetACount, Math.ceil((poolA.length + poolB.length + unmatched.length) / 2));
+  for (const sk of unmatched) {
+    if (poolA.length < desiredA) poolA.push(sk);
+    else poolB.push(sk);
+  }
+
+  return { poolA, poolB };
+}
+
+// Compute exact in-game Arcana skill pool for any of the 6 slots (strictly excludes Stigma/DP skills!)
+function getArcanaSlotSkillPool(slotKey, className, skills, importedChar = null) {
+  const src = Array.isArray(skills) && skills.length > 0 ? skills : buildDefaultSkillsList(className);
+  const regular = src.filter((sk) => !isStigmaOrDpSkill(sk, importedChar));
+
+  const actives = regular.filter((sk) => String(sk.category || 'Active').toLowerCase() !== 'passive');
+  const passives = regular.filter((sk) => String(sk.category || '').toLowerCase() === 'passive');
+
+  const curated = CLASS_ARCANA_POOLS[className] || {};
+  const activeSplit = partitionByCuratedAndFallback(
+    actives,
+    curated.parchment,
+    curated.parchmentIds,
+    curated.compass,
+    curated.compassIds,
+    6
+  );
+  const passiveSplit = partitionByCuratedAndFallback(
+    passives,
+    curated.bell,
+    curated.bellIds,
+    curated.mirror,
+    curated.mirrorIds,
+    5
+  );
+
+  switch (slotKey) {
+    case 'Chalice':
+      return [...activeSplit.poolA, ...activeSplit.poolB, ...passiveSplit.poolA, ...passiveSplit.poolB];
+    case 'Parchment':
+      return activeSplit.poolA;
+    case 'Compass':
+      return activeSplit.poolB;
+    case 'Bell':
+      return passiveSplit.poolA;
+    case 'Mirror':
+      return passiveSplit.poolB;
+    case 'Scales':
+      return [...activeSplit.poolA, ...activeSplit.poolB, ...passiveSplit.poolA, ...passiveSplit.poolB];
+    default:
+      return regular;
+  }
+}
+
+function getArcanaPoolBadgeText(meta, poolCount, t) {
+  if (meta.poolType === 'all') {
+    return `${t(meta.poolBadgeDe, meta.poolBadgeEn)} (${poolCount})`;
+  }
+  if (meta.poolType === 'scalesHybrid') {
+    return `${t(meta.poolBadgeDe, meta.poolBadgeEn)} (${poolCount})`;
+  }
+  return `${t(meta.poolBadgeDe, meta.poolBadgeEn)} (${poolCount})`;
+}
 
 function strictRarity(raw) {
   const info = rarityInfo(raw);
@@ -473,6 +954,10 @@ function normalizeArcanaSlotFromPlayNc(found, slot) {
 }
 
 function normalizeArcanaFromSaved(parsed, meta) {
+  const defaultRolled = meta.defaultSecondStat
+    ? [{ ...meta.defaultStat, isMain: true }, { ...meta.defaultSecondStat, isMain: true }]
+    : [{ ...meta.defaultStat, isMain: true }];
+
   if (!parsed || typeof parsed !== 'object') {
     return {
       slotPos: meta.pos,
@@ -486,7 +971,7 @@ function normalizeArcanaFromSaved(parsed, meta) {
       setName: 'Punishing Overture',
       setBonuses: [],
       rarity: 'Unique',
-      rolledStats: [{ ...meta.defaultStat, isMain: true }],
+      rolledStats: defaultRolled,
       subSkills: []
     };
   }
@@ -503,7 +988,7 @@ function normalizeArcanaFromSaved(parsed, meta) {
     if (p) rolledStats = [{ ...p, isMain: true }];
   }
   if (rolledStats.length === 0 && meta.defaultStat) {
-    rolledStats = [{ ...meta.defaultStat, isMain: true }];
+    rolledStats = defaultRolled;
   }
 
   return {
@@ -529,36 +1014,43 @@ function normalizeArcanaFromSaved(parsed, meta) {
 }
 
 function defaultArcanasForClass(className, skills) {
-  const active = (skills || []).filter((s) => s.category === 'Active');
-  const passive = (skills || []).filter((s) => s.category === 'Passive');
-  const s0 = active[0]?.name || 'Rending Blow';
-  const s1 = active[1]?.name || 'Impact Hit';
-  const s2 = passive[0]?.name || active[2]?.name || 'Cleave Wave';
-  const isCaster = ['Sorcerer', 'Spiritmaster', 'Cleric'].includes(className);
-  const secondSet = isCaster ? 'Magic Armor' : 'Magic Armor';
-  return ARCANA_SLOTS.map((slot, i) => ({
-    slotPos: slot.pos,
-    slotKey: slot.key,
-    itemName: `${slot.labelEn} of ${i < 4 ? 'Punishment' : 'Magic'}`,
-    iconUrl: '',
-    enchantLevel: 5,
-    exceedLevel: 0,
-    itemLevel: i < 4 ? 90 : 80,
-    soulBindRate: 100,
-    setName: i < 4 ? 'Punishing Overture' : secondSet,
-    setBonuses: [],
-    rarity: i < 2 ? 'Heroic' : 'Unique',
-    rolledStats: [{ ...slot.defaultStat, isMain: true }],
-    subSkills: [
-      { skillName: i % 3 === 0 ? s0 : i % 3 === 1 ? s1 : s2, bonusLevel: i < 2 ? 3 : 2, iconUrl: '' }
-    ]
-  }));
+  const secondSet = 'Magic Armor';
+  return ARCANA_SLOTS.map((slot, i) => {
+    const pool = getArcanaSlotSkillPool(slot.key, className, skills, ui.importedChar);
+    const pick1 = pool[0];
+    const pick2 = pool[1];
+    const rolledStats = slot.defaultSecondStat
+      ? [{ ...slot.defaultStat, isMain: true }, { ...slot.defaultSecondStat, isMain: true }]
+      : [{ ...slot.defaultStat, isMain: true }];
+    const subSkills = [];
+    if (pick1?.name) {
+      subSkills.push({ skillName: pick1.name, bonusLevel: i < 2 ? 3 : 2, iconUrl: pick1.iconUrl || '' });
+    }
+    if (pick2?.name && pick2.name.toLowerCase() !== pick1?.name?.toLowerCase()) {
+      subSkills.push({ skillName: pick2.name, bonusLevel: 2, iconUrl: pick2.iconUrl || '' });
+    }
+    return {
+      slotPos: slot.pos,
+      slotKey: slot.key,
+      itemName: `${slot.labelEn} of ${i < 4 ? 'Punishment' : 'Magic'}`,
+      iconUrl: '',
+      enchantLevel: 5,
+      exceedLevel: 0,
+      itemLevel: i < 4 ? 90 : 80,
+      soulBindRate: 100,
+      setName: i < 4 ? 'Punishing Overture' : secondSet,
+      setBonuses: [],
+      rarity: i < 2 ? 'Heroic' : 'Unique',
+      rolledStats,
+      subSkills
+    };
+  });
 }
 
 function buildDefaultSkillsList(className) {
   const list = CLASS_DEFAULT_SKILLS[className] || CLASS_DEFAULT_SKILLS.Gladiator;
   return list.map((s, idx) => ({
-    id: `${className}-${idx}`,
+    id: s.id || `${className}-${idx}`,
     name: s.name,
     category: s.category,
     skillLevel: s.base,
@@ -596,9 +1088,15 @@ const ui = {
   // Arcanas 6-slot state + live baseline snapshot
   arcanas: [],
   liveArcanas: [],
-  // Meta & Drafts
+  // Meta, kisk.app Benchmark & Drafts
   metaGuide: null,
   metaLoading: false,
+  kiskMeta: null,
+  kiskMetaRegion: '',
+  kiskLoading: false,
+  specialtyMeta: null,
+  specialtyMetaClass: '',
+  specialtyLoading: false,
   drafts: [],
   draftName: '',
   selectedDraftId: ''
@@ -798,6 +1296,72 @@ async function loadMetaGuide(container, ctx) {
   }
 }
 
+function isUserTypingInPreBuilder(container) {
+  const ae = document.activeElement;
+  if (!ae || !container.contains(ae)) return false;
+  const tag = String(ae.tagName || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+async function loadKiskBenchmark(container, ctx, force = false) {
+  const region = String(ui.importedChar?.region || ctx.state?.settings?.defaultRegion || 'eu').toLowerCase();
+  const cls = ui.className || 'Gladiator';
+  const needKisk = force || !ui.kiskMeta || ui.kiskMetaRegion !== region;
+  const needSpec = force || ui.specialtyMetaClass !== cls;
+  if (!needKisk && !needSpec) return;
+
+  if (needKisk) ui.kiskLoading = true;
+  if (needSpec) ui.specialtyLoading = true;
+
+  const jobs = [];
+  if (needKisk) {
+    jobs.push(
+      (ctx.api?.getKiskMeta
+        ? ctx.api.getKiskMeta(region, '')
+        : fetchJson(`/api/kisk/meta?${new URLSearchParams({ region }).toString()}`)
+      )
+        .then((res) => {
+          ui.kiskMeta = res || null;
+          ui.kiskMetaRegion = region;
+        })
+        .catch(() => {
+          ui.kiskMetaRegion = region;
+        })
+        .finally(() => {
+          ui.kiskLoading = false;
+        })
+    );
+  }
+  if (needSpec) {
+    jobs.push(
+      (ctx.api?.getSpecialtyMeta
+        ? ctx.api.getSpecialtyMeta(cls)
+        : fetchJson(`/api/specialties/meta?${new URLSearchParams({ className: cls }).toString()}`)
+      )
+        .then((res) => {
+          if (ui.className === cls) {
+            ui.specialtyMeta = res || null;
+            ui.specialtyMetaClass = cls;
+          }
+        })
+        .catch(() => {
+          if (ui.className === cls) {
+            ui.specialtyMeta = null;
+            ui.specialtyMetaClass = cls;
+          }
+        })
+        .finally(() => {
+          ui.specialtyLoading = false;
+        })
+    );
+  }
+
+  await Promise.allSettled(jobs);
+  if (container.querySelector('[data-prebuilder-root]') && !isUserTypingInPreBuilder(container)) {
+    draw(container, ctx);
+  }
+}
+
 async function loadDrafts(ctx) {
   try {
     const data = ctx.api?.getPreBuilderDrafts
@@ -956,6 +1520,7 @@ async function importFromMyCharacter(container, ctx, silent = false) {
   ui.activeBoardId = Number(firstBoardId);
 
   await Promise.all([loadMetaGuide(container, ctx), loadDaevanionBoard(ui.activeBoardId, container, ctx)]);
+  loadKiskBenchmark(container, ctx, false);
   if (!silent) {
     ctx.notify?.(t(`✨ ${profile.name} (${profile.className} Lv.${profile.level}) erfolgreich in den Pre-Builder importiert!`, `✨ Imported ${profile.name} (${profile.className} Lv.${profile.level}) into Pre-Builder!`), 'success', 3000);
   }
@@ -1479,10 +2044,9 @@ function resolveSkillIconUrl(skillName, fallbackUrl = '') {
 
 function renderArcanasTab(bonuses, ctx) {
   const t = ctx.t || ((de, en) => en);
-  const skillNames = Array.from(new Set([
-    ...ui.skills.map((s) => s.name),
-    ...ui.arcanas.flatMap((a) => (a?.subSkills || []).map((ss) => ss.skillName))
-  ].filter(Boolean)));
+  const regularSkillNames = Array.from(new Set(
+    ui.skills.filter((s) => !isStigmaOrDpSkill(s, ui.importedChar)).map((s) => s.name).filter(Boolean)
+  ));
 
   const allSetNames = Array.from(new Set([
     ...Object.keys(ARCANA_SETS),
@@ -1510,7 +2074,14 @@ function renderArcanasTab(bonuses, ctx) {
     '4pc Punishing Overture + 2pc Vigor (Melee/Physical PvE)',
     '4pc Punishing Overture + 2pc Protected Soul (Abyss PvP)'
   ];
-  const metaTargetSkills = Array.isArray(ui.metaGuide?.targetArcanaSkills) ? ui.metaGuide.targetArcanaSkills : skillNames.slice(0, 4);
+  const rawMetaTargets = Array.isArray(ui.metaGuide?.targetArcanaSkills) ? ui.metaGuide.targetArcanaSkills : regularSkillNames.slice(0, 5);
+  const metaTargetSkills = rawMetaTargets.filter((name) => {
+    const low = String(name || '').trim().toLowerCase();
+    if (!low) return false;
+    const match = ui.skills.find((s) => String(s.name || '').trim().toLowerCase() === low);
+    if (match) return !isStigmaOrDpSkill(match, ui.importedChar);
+    return !KNOWN_STIGMA_NAMES.has(low);
+  });
 
   return `
     <!-- Combined Arcana Summary: Set Bonuses + Total Empyrean/Sub-Stats + Total Skill Level Bonuses -->
@@ -1520,8 +2091,8 @@ function renderArcanasTab(bonuses, ctx) {
           <h4 style="font-size:0.95rem;margin-bottom:4px;">🃏 ${t('6-Slot Arkana Deck & Gesamt-Boni', '6-Slot Arcana Deck & Combined Totals')}</h4>
           <div style="font-size:0.75em;color:var(--text-muted);">
             ${t(
-              'Konfiguriere Set, Seltenheit, Verstärkung (+N), Empyrean-/Sub-Stats und Skill-Rolls pro Slot — alle Summen fließen direkt in den Pre-Builder ein.',
-              'Configure set, rarity, enchant (+N), Empyrean/sub-stats, and skill rolls per slot — all totals immediately feed into the Pre-Builder.'
+              'Exakte In-Game Skill-Pools pro Slot (keine Stigmas, keine Duplikate pro Karte, Seltenheits-Limit 1–5 Rolls, echte Empyrean-Lord Stats).',
+              'Authentic in-game skill pools per slot (no Stigmas, no duplicates per card, rarity-capped 1–5 rolls, authentic Empyrean Lord stats).'
             )}
           </div>
         </div>
@@ -1597,7 +2168,7 @@ function renderArcanasTab(bonuses, ctx) {
       </div>
     </div>
 
-    <!-- 6 Interactive Arcana Slot Cards -->
+    <!-- 6 Interactive Arcana Slot Cards (Exact In-Game Pool & Empyrean Lord Rules) -->
     <div class="grid-3" style="gap:11px;margin-bottom:12px;">
       ${ARCANA_SLOTS.map((meta, idx) => {
         const slot = ui.arcanas[idx] || normalizeArcanaFromSaved(null, meta);
@@ -1609,6 +2180,23 @@ function renderArcanasTab(bonuses, ctx) {
         const exceed = Math.max(0, Math.min(10, Number(slot.exceedLevel || 0)));
         const cardTitle = slot.itemName || `${t(meta.labelDe, meta.labelEn)} Arcana`;
         const slotSkillSum = subs.reduce((acc, s) => acc + Number(s.bonusLevel || 0), 0);
+
+        const slotPool = getArcanaSlotSkillPool(meta.key, ui.className, ui.skills, ui.importedChar);
+        const slotPoolNames = slotPool.map((sk) => sk.name);
+        const slotPoolLower = new Set(slotPoolNames.map((n) => n.toLowerCase()));
+        const maxRolls = getArcanaMaxSkillRolls(slot.rarity);
+        const usedSkillLower = new Set(subs.map((s) => String(s.skillName || '').toLowerCase()).filter(Boolean));
+        const hasUnusedPoolSkill = slotPool.some((sk) => !usedSkillLower.has(sk.name.toLowerCase()));
+        const canAddRoll = subs.length < maxRolls && hasUnusedPoolSkill;
+        const poolBadgeText = getArcanaPoolBadgeText(meta, slotPool.length, t);
+
+        const poolColor = meta.poolType === 'activeA' || meta.poolType === 'activeB'
+          ? '#60a5fa'
+          : meta.poolType === 'passiveA' || meta.poolType === 'passiveB'
+            ? '#38bdf8'
+            : meta.poolType === 'scalesHybrid'
+              ? '#c084fc'
+              : '#fbbf24';
 
         return `
           <div class="card" style="padding:12px 13px;border:1px solid ${r.border};background:linear-gradient(180deg, ${r.bg} 0%, rgba(16,22,36,0.92) 44%);display:flex;flex-direction:column;gap:9px;">
@@ -1632,14 +2220,24 @@ function renderArcanasTab(bonuses, ctx) {
               </div>
               <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                 <select class="select" data-arc-rarity="${idx}" style="width:auto;padding:2px 6px;font-size:0.72em;color:${r.text};border-color:${r.border};font-weight:700;">
-                  <option value="Heroic" ${r.label === 'Heroic' ? 'selected' : ''}>Heroic</option>
-                  <option value="Unique" ${r.label === 'Unique' ? 'selected' : ''}>Unique</option>
-                  <option value="Special" ${r.label === 'Special' ? 'selected' : ''}>Special</option>
-                  <option value="Rare" ${r.label === 'Rare' ? 'selected' : ''}>Rare</option>
-                  <option value="Common" ${r.label === 'Common' ? 'selected' : ''}>Common</option>
+                  <option value="Heroic" ${r.label === 'Heroic' ? 'selected' : ''}>Heroic (5)</option>
+                  <option value="Unique" ${r.label === 'Unique' ? 'selected' : ''}>Unique (4)</option>
+                  <option value="Special" ${r.label === 'Special' ? 'selected' : ''}>Special (3)</option>
+                  <option value="Rare" ${r.label === 'Rare' ? 'selected' : ''}>Rare (2)</option>
+                  <option value="Common" ${r.label === 'Common' ? 'selected' : ''}>Common (1)</option>
                 </select>
                 ${hasLiveSlot ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-reset-slot="${idx}" title="${t('Diesen Slot auf Live-Charakter zurücksetzen', 'Reset this slot to live character')}" style="padding:2px 6px;">↺</button>` : ''}
               </div>
+            </div>
+
+            <!-- In-Game Pool & Empyrean Lord Rule Badges -->
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <span class="badge" style="font-size:0.64em;padding:2px 6px;color:${poolColor};background:${poolColor}16;border:1px solid ${poolColor}48;" title="${t('Authentischer In-Game Skill-Pool dieses Slots (Stigmas ausgeschlossen)', 'Authentic in-game skill pool for this slot (Stigmas excluded)')}">
+                🎯 ${esc(poolBadgeText)}
+              </span>
+              <span class="badge" style="font-size:0.64em;padding:2px 6px;color:#7dd3fc;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);" title="${t('Erlaubte Empyrean-Lord Stats für diese Karte', 'Allowed Empyrean Lord stats for this card')}">
+                ✦ ${esc(t(meta.lordHintDe, meta.lordHintEn))}
+              </span>
             </div>
 
             <!-- Set, Enchant (+N) & Exceed (♦N) Controls -->
@@ -1661,24 +2259,61 @@ function renderArcanasTab(bonuses, ctx) {
               </div>
             </div>
 
-            <!-- Empyrean & Rolled Sub-Stats Editor -->
+            <!-- Empyrean Lord (Slot-Restricted) & Combat Sub-Stats Editor -->
             <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:7px;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
-                <span style="font-size:0.68em;text-transform:uppercase;color:#7dd3fc;font-weight:700;">${t('Empyrean- & Sub-Stats', 'Empyrean & Sub-Stats')}</span>
+                <span style="font-size:0.68em;text-transform:uppercase;color:#7dd3fc;font-weight:700;">
+                  ${meta.isHalfValueLord ? t('Empyrean Lords (2× ½) & Sub-Stats', 'Empyrean Lords (2× ½) & Sub-Stats') : t('Empyrean Lord & Sub-Stats', 'Empyrean Lord & Sub-Stats')}
+                </span>
                 ${stats.length < 4 ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-add-stat="${idx}" style="font-size:0.69em;padding:1px 6px;">+ Stat</button>` : ''}
               </div>
               <div style="display:flex;flex-direction:column;gap:4px;">
                 ${stats.map((st, stIdx) => {
                   const totalDisplay = Math.round((Number(st.value || 0) + Number(st.extra || 0)) * 10) / 10;
-                  const statOptions = ARCANA_STAT_PRESETS.includes(st.name) ? ARCANA_STAT_PRESETS : [st.name, ...ARCANA_STAT_PRESETS];
+                  const canonLord = canonicalLordStat(st.name);
+                  const isLordRow = Boolean(st.isMain || canonLord || stIdx < meta.maxLordStats);
+                  const otherUsedLords = new Set(
+                    stats
+                      .filter((_, otherIdx) => otherIdx !== stIdx)
+                      .map((other) => canonicalLordStat(other.name))
+                      .filter(Boolean)
+                  );
+                  let optionsHtml = '';
+                  let isImportedStat = false;
+
+                  if (isLordRow) {
+                    const allowedSet = new Set(meta.allowedLords);
+                    const matchedAllowed = canonLord && allowedSet.has(canonLord) ? canonLord : '';
+                    if (!matchedAllowed && st.name) {
+                      isImportedStat = true;
+                      optionsHtml += `<option value="${esc(st.name)}" selected>${esc(st.name)} (${t('In-Game Import', 'In-Game Import')})</option>`;
+                    }
+                    optionsHtml += meta.allowedLords.map((lordOpt) => {
+                      const isSelected = matchedAllowed ? (matchedAllowed === lordOpt) : (st.name === lordOpt);
+                      const isDup = !isSelected && otherUsedLords.has(lordOpt);
+                      const suffix = meta.isHalfValueLord ? ' (½)' : '';
+                      return `<option value="${esc(lordOpt)}" ${isSelected ? 'selected' : ''} ${isDup ? 'disabled' : ''}>${esc(lordOpt)}${suffix}${isDup ? ` · ${t('belegt', 'used')}` : ''}</option>`;
+                    }).join('');
+                  } else {
+                    const inSubPresets = ARCANA_SUBSTAT_PRESETS.includes(st.name);
+                    if (!inSubPresets && st.name) {
+                      isImportedStat = true;
+                      optionsHtml += `<option value="${esc(st.name)}" selected>${esc(st.name)} (${t('In-Game Import', 'In-Game Import')})</option>`;
+                    }
+                    optionsHtml += ARCANA_SUBSTAT_PRESETS.map((opt) =>
+                      `<option value="${esc(opt)}" ${st.name === opt ? 'selected' : ''}>${esc(opt)}</option>`
+                    ).join('');
+                  }
+
                   return `
                     <div style="display:flex;align-items:center;gap:4px;">
-                      <select class="select" data-arc-stat-name="${idx}:${stIdx}" style="flex:1;min-width:0;padding:3px 5px;font-size:0.74em;">
-                        ${statOptions.map((opt) => `<option value="${esc(opt)}" ${st.name === opt ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
+                      <select class="select" data-arc-stat-name="${idx}:${stIdx}" style="flex:1;min-width:0;padding:3px 5px;font-size:0.74em;${isLordRow ? 'border-color:rgba(56,189,248,0.42);' : ''}">
+                        ${optionsHtml}
                       </select>
+                      ${isImportedStat ? `<span class="badge" style="font-size:0.6em;padding:1px 4px;color:#fbbf24;background:rgba(251,191,36,0.12);border-color:rgba(251,191,36,0.38);flex-shrink:0;" title="${t('Direkt aus PlayNC-Charakter importiert', 'Imported directly from PlayNC character')}">Import</span>` : ''}
                       <input type="number" step="any" class="input mono" data-arc-stat-val="${idx}:${stIdx}" value="${totalDisplay}"
                         title="${st.extra > 0 ? t(`Basis ${st.value} + Enchant ${st.extra}`, `Base ${st.value} + Enchant ${st.extra}`) : t('Stat-Wert', 'Stat value')}"
-                        style="width:58px;padding:3px 5px;font-size:0.74em;text-align:right;color:#7dd3fc;font-weight:700;" />
+                        style="width:56px;padding:3px 5px;font-size:0.74em;text-align:right;color:#7dd3fc;font-weight:700;" />
                       <select class="select mono" data-arc-stat-unit="${idx}:${stIdx}" style="width:42px;padding:3px 2px;font-size:0.72em;">
                         <option value="" ${st.unit !== '%' ? 'selected' : ''}>#</option>
                         <option value="%" ${st.unit === '%' ? 'selected' : ''}>%</option>
@@ -1690,25 +2325,46 @@ function renderArcanasTab(bonuses, ctx) {
               </div>
             </div>
 
-            <!-- Rolled Skill Level Bonuses Editor (up to 5 lines — supports full 4-line Unique/Heroic PlayNC Arcanas!) -->
+            <!-- Rolled Skill Level Bonuses Editor (Strict Per-Card Pool + No Stigmas + No Duplicates + Grade Cap) -->
             <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:7px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
-                <span style="font-size:0.68em;text-transform:uppercase;color:#86efac;font-weight:700;">${t('Skill-Level Rolls', 'Skill Level Rolls')} (${subs.length}/5)</span>
-                ${subs.length < 5 ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-add-skill="${idx}" style="font-size:0.69em;padding:1px 6px;">+ Roll</button>` : ''}
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;gap:6px;">
+                <span style="font-size:0.68em;text-transform:uppercase;color:#86efac;font-weight:700;">${t('Skill-Level Rolls', 'Skill Level Rolls')} (${subs.length}/${maxRolls})</span>
+                ${canAddRoll
+                  ? `<button type="button" class="btn btn-ghost btn-xs" data-arc-add-skill="${idx}" style="font-size:0.69em;padding:1px 6px;">+ Roll</button>`
+                  : `<span class="mono muted" style="font-size:0.65em;">${subs.length >= maxRolls ? `Max ${maxRolls} (${r.label})` : t('Pool voll', 'Pool full')}</span>`}
               </div>
               <div style="display:flex;flex-direction:column;gap:4px;">
                 ${subs.map((ss, sIdx) => {
                   const skIcon = resolveSkillIconUrl(ss.skillName, ss.iconUrl);
+                  const curLow = String(ss.skillName || '').toLowerCase();
+                  const isInSlotPool = curLow && slotPoolLower.has(curLow);
+                  const usedOnOtherRows = new Set(
+                    subs
+                      .filter((_, otherIdx) => otherIdx !== sIdx)
+                      .map((other) => String(other.skillName || '').toLowerCase())
+                      .filter(Boolean)
+                  );
+
                   return `
                     <div style="display:flex;align-items:center;gap:4px;">
                       ${skIcon
                         ? `<img src="${esc(skIcon)}" referrerpolicy="no-referrer" style="width:20px;height:20px;border-radius:4px;border:1px solid rgba(74,222,128,0.4);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
                         : `<span style="width:20px;height:20px;display:grid;place-items:center;font-size:0.75em;color:#4ade80;flex-shrink:0;">⚡</span>`}
                       <select class="select" data-arc-skill-name="${idx}:${sIdx}" style="flex:1;min-width:0;padding:3px 5px;font-size:0.74em;">
-                        ${skillNames.map((n) => `<option value="${esc(n)}" ${ss.skillName === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
-                        ${!skillNames.includes(ss.skillName) && ss.skillName ? `<option value="${esc(ss.skillName)}" selected>${esc(ss.skillName)}</option>` : ''}
+                        ${!isInSlotPool && ss.skillName
+                          ? `<option value="${esc(ss.skillName)}" selected>${esc(ss.skillName)} (${t('In-Game Import', 'In-Game Import')})</option>`
+                          : ''}
+                        ${slotPoolNames.map((n) => {
+                          const lowN = n.toLowerCase();
+                          const isSelected = lowN === curLow;
+                          const isDup = !isSelected && usedOnOtherRows.has(lowN);
+                          return `<option value="${esc(n)}" ${isSelected ? 'selected' : ''} ${isDup ? 'disabled' : ''}>${esc(n)}${isDup ? ` · ${t('bereits gerollt', 'already rolled')}` : ''}</option>`;
+                        }).join('')}
                       </select>
-                      <select class="select mono" data-arc-skill-lvl="${idx}:${sIdx}" style="width:54px;padding:3px 4px;font-size:0.74em;color:#4ade80;font-weight:700;">
+                      ${!isInSlotPool && ss.skillName
+                        ? `<span class="badge" style="font-size:0.59em;padding:1px 4px;color:#fbbf24;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.4);flex-shrink:0;" title="${t('Außerhalb des Standard-Pools — direkt aus PlayNC importiert', 'Out-of-pool skill safely preserved from PlayNC import')}">In-Game Import</span>`
+                        : ''}
+                      <select class="select mono" data-arc-skill-lvl="${idx}:${sIdx}" style="width:52px;padding:3px 4px;font-size:0.74em;color:#4ade80;font-weight:700;">
                         ${[1, 2, 3, 4, 5].map((lv) => `<option value="${lv}" ${Number(ss.bonusLevel) === lv ? 'selected' : ''}>+${lv}</option>`).join('')}
                       </select>
                       <button type="button" class="btn btn-ghost btn-xs" data-arc-rem-skill="${idx}:${sIdx}" style="padding:2px 5px;color:#f87171;">✕</button>
@@ -1731,9 +2387,9 @@ function renderArcanasTab(bonuses, ctx) {
           </div>
         </div>
         <div class="panel" style="padding:10px 12px;">
-          <div style="font-size:0.72em;text-transform:uppercase;color:#4ade80;font-weight:700;margin-bottom:5px;">${t('Prioritäts-Skills zum Rollen (+2 / +3)', 'Priority Skills to Roll (+2 / +3)')}</div>
+          <div style="font-size:0.72em;text-transform:uppercase;color:#4ade80;font-weight:700;margin-bottom:5px;">${t('Prioritäts-Skills zum Rollen (+2 / +3 · Nur reguläre Skills)', 'Priority Skills to Roll (+2 / +3 · Regular Skills Only)')}</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            ${metaTargetSkills.map((sk, i) => `
+            ${(metaTargetSkills.length > 0 ? metaTargetSkills : regularSkillNames.slice(0, 5)).map((sk, i) => `
               <span class="badge" style="background:rgba(74,222,128,0.14);color:#86efac;border:1px solid rgba(74,222,128,0.4);">
                 #${i + 1} ${esc(sk)}
               </span>`).join('')}
@@ -2061,6 +2717,133 @@ function renderMetaTab(ctx) {
   `;
 }
 
+// ==================== KISK.APP CLASS META BENCHMARK BAR ====================
+
+function extractKiskClassCensusEntry(kiskMeta, className) {
+  const list = kiskMeta?.classes || kiskMeta?.classCensus || kiskMeta?.census || [];
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const target = String(className || '').trim().toLowerCase();
+  const aliases = target === 'spiritmaster' ? ['spiritmaster', 'elementalist'] : [target];
+  return list.find((c) => {
+    const nm = String(c?.className || c?.name || c?.class || '').trim().toLowerCase();
+    return aliases.includes(nm);
+  }) || null;
+}
+
+function extractKiskClassMetaProfile(kiskMeta, className) {
+  const list = kiskMeta?.topClassMeta || [];
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const target = String(className || '').trim().toLowerCase();
+  const aliases = target === 'spiritmaster' ? ['spiritmaster', 'elementalist'] : [target];
+  return list.find((c) => aliases.includes(String(c?.className || '').trim().toLowerCase())) || null;
+}
+
+function extractTopObservedSpecialties(specMeta, kiskMeta, className) {
+  const raw = Array.isArray(specMeta)
+    ? specMeta
+    : (specMeta?.picks || specMeta?.topPicks || specMeta?.specialties || specMeta?.entries || specMeta?.skills || []);
+  const fallbackKisk = Array.isArray(kiskMeta?.metaSkillPicks) ? kiskMeta.metaSkillPicks : [];
+  const sourceList = (Array.isArray(raw) && raw.length > 0) ? raw : fallbackKisk;
+  if (!Array.isArray(sourceList)) return [];
+
+  const target = String(className || '').trim().toLowerCase();
+  return sourceList
+    .filter((item) => {
+      if (!item) return false;
+      const itemCls = String(item.className || item.class || '').trim().toLowerCase();
+      if (!itemCls || !target) return true;
+      return itemCls === target || (target === 'spiritmaster' && itemCls === 'elementalist');
+    })
+    .slice(0, 5)
+    .map((item) => {
+      const skillName = item.skillName || item.name || item.skill || '';
+      const slotArr = Array.isArray(item.topSpecialtySlots) ? item.topSpecialtySlots
+        : Array.isArray(item.recommendedSpecialtySlots) ? item.recommendedSpecialtySlots
+          : Array.isArray(item.slots) ? item.slots
+            : Array.isArray(item.observedSlots) ? item.observedSlots
+              : Array.isArray(item.specialtySlots) ? item.specialtySlots
+                : (Number(item.specialtySlot || item.slot) > 0 ? [Number(item.specialtySlot || item.slot)] : []);
+      const slotLabel = item.specialtyName || item.traitName || item.label
+        || (slotArr.length > 0 ? slotArr.map((n) => `#${n}`).join(', ') : '');
+      const rawRate = item.pickRatePercent ?? item.pickRate ?? item.sharePercent ?? item.rate;
+      const rateNum = Number(rawRate);
+      const ratePct = Number.isFinite(rateNum) && rateNum > 0
+        ? (rateNum <= 1 ? Math.round(rateNum * 100) : Math.round(rateNum))
+        : null;
+      const samples = Number(item.totalObservations ?? item.observations ?? item.sampleCount ?? item.count ?? item.hits ?? 0);
+      const isLiveObserved = Boolean(item.isLiveObserved) || item.evidenceSource === 'observed-live';
+      return { skillName, slotLabel, ratePct, samples, isLiveObserved };
+    })
+    .filter((x) => x.skillName);
+}
+
+function renderKiskBenchmarkBar(ctx) {
+  const t = ctx.t || ((de, en) => en);
+  const kisk = ui.kiskMeta;
+  const spec = ui.specialtyMeta;
+  const sourceUrl = kisk?.sourceUrl || 'https://kisk.app';
+  const sourceLabel = kisk?.source || 'Data from kisk.app';
+  const censusEntry = extractKiskClassCensusEntry(kisk, ui.className);
+  const classProfile = extractKiskClassMetaProfile(kisk, ui.className);
+  const shareVal = censusEntry ? Number(censusEntry.sharePercent ?? censusEntry.percentage ?? censusEntry.share ?? 0) : 0;
+  const countVal = censusEntry ? Number(censusEntry.characterCount ?? censusEntry.count ?? censusEntry.playerCount ?? censusEntry.players ?? 0) : 0;
+  const topSpecs = extractTopObservedSpecialties(spec, kisk, ui.className);
+  const totalObs = Number(spec?.totalCombatEvents ?? spec?.totalObservations ?? spec?.totalSamples ?? spec?.sampleCount ?? 0);
+  const playersTracked = Number(spec?.playersTracked ?? 0);
+  const isLoading = ui.kiskLoading || ui.specialtyLoading;
+  const apiModeLabel = kisk?.apiMode === 'api-v1' ? 'API v1' : kisk?.isLive ? 'Live' : '';
+
+  return `
+    <div class="card" style="padding:9px 13px;margin-bottom:12px;border-color:rgba(56,189,248,0.28);background:linear-gradient(90deg, rgba(14,24,42,0.9) 0%, rgba(16,22,36,0.92) 100%);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+          <strong style="font-size:0.79rem;color:#7dd3fc;display:inline-flex;align-items:center;gap:5px;">
+            <span>🌐</span>
+            <span>${t('kisk.app Klassen-Meta', 'kisk.app Class Meta')}</span>
+          </strong>
+          <span class="badge" style="font-size:0.68em;padding:1px 6px;background:rgba(56,189,248,0.12);color:#bae6fd;border-color:rgba(56,189,248,0.35);">
+            ${esc(ui.className)}${shareVal > 0 ? ` · ${shareVal.toFixed(1)}%` : ''}${countVal > 0 ? ` (${countVal.toLocaleString()})` : ''}
+          </span>
+          ${apiModeLabel ? `<span class="badge mono" style="font-size:0.63em;padding:1px 5px;color:#4ade80;background:rgba(34,197,94,0.12);border-color:rgba(34,197,94,0.38);">● ${esc(apiModeLabel)}</span>` : ''}
+          ${classProfile?.keyArcanaFocus ? `<span class="muted" style="font-size:0.69em;" title="${esc(classProfile.metaSummary || '')}">🃏 ${esc(classProfile.keyArcanaFocus)}</span>` : ''}
+          <a href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer"
+            style="font-size:0.69em;color:#38bdf8;text-decoration:none;border-bottom:1px dotted rgba(56,189,248,0.55);padding-bottom:1px;">
+            ${esc(sourceLabel)} ↗
+          </a>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+          <span style="font-size:0.67em;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);font-weight:700;">
+            ${t('Gear-Skala', 'Gear Grade')}:
+          </span>
+          <span class="mono" style="font-size:0.69em;padding:1px 6px;border-radius:4px;background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.4);font-weight:700;" title="Best-in-Slot ≥90%">BiS ≥90%</span>
+          <span class="mono" style="font-size:0.69em;padding:1px 6px;border-radius:4px;background:rgba(245,158,11,0.16);color:#fbbf24;border:1px solid rgba(245,158,11,0.4);font-weight:700;" title="S+ Tier 55–89%">S+ ≥55%</span>
+          <span class="mono" style="font-size:0.69em;padding:1px 6px;border-radius:4px;background:rgba(56,189,248,0.14);color:#38bdf8;border:1px solid rgba(56,189,248,0.38);font-weight:700;" title="S Tier 35–54%">S ≥35%</span>
+          <span class="mono" style="font-size:0.69em;padding:1px 6px;border-radius:4px;background:rgba(96,165,250,0.14);color:#93c5fd;border:1px solid rgba(96,165,250,0.35);font-weight:700;" title="A Tier 22–34%">A ≥22%</span>
+          <button type="button" class="btn btn-ghost btn-xs" data-pb-kisk-refresh title="${t('kisk.app Meta & beobachtete Spezialisierungen aktualisieren', 'Refresh kisk.app Meta & Observed Specialties')}" style="padding:1px 6px;font-size:0.72em;">
+            ${isLoading ? '…' : '↻'}
+          </button>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.12);font-size:0.72em;">
+        <span style="font-size:0.92em;color:#a78bfa;font-weight:700;flex-shrink:0;">
+          📡 ${t('Top beobachtete Skill-Spezialisierungen', 'Top Observed Skill Specialties')}:
+        </span>
+        ${topSpecs.length > 0
+          ? `${topSpecs.map((sp) => `
+              <span class="pill" style="font-size:0.94em;padding:1px 7px;border-color:${sp.isLiveObserved ? 'rgba(74,222,128,0.42)' : 'rgba(167,139,250,0.38)'};background:${sp.isLiveObserved ? 'rgba(34,197,94,0.1)' : 'rgba(167,139,250,0.1)'};color:#e9d5ff;" title="${sp.isLiveObserved ? t('Live per Npcap beobachtet', 'Live observed via Npcap') : t('Klassen-Meta Basis', 'Class Meta Baseline')}">
+                <strong>${esc(sp.skillName)}</strong>${sp.slotLabel ? ` <span style="color:#c4b5fd;">· ${esc(sp.slotLabel)}</span>` : ''}${sp.ratePct !== null ? ` <span class="mono" style="color:#4ade80;font-weight:700;">${sp.ratePct}%</span>` : ''}${sp.samples > 0 ? ` <span class="mono muted">(${sp.samples})</span>` : ''}
+              </span>`).join('')}
+            ${totalObs > 0 ? `<span class="mono muted" style="margin-left:auto;font-size:0.9em;">${playersTracked > 0 ? `${playersTracked}P · ` : ''}${totalObs.toLocaleString()} ${t('Events', 'events')}</span>` : ''}`
+          : `<span class="muted">${isLoading
+              ? t('Lade Live-Meta & Skill-Spezialisierungen…', 'Loading live meta & skill specialties…')
+              : t(`Noch keine Npcap-Beobachtungen für ${ui.className} — füllt sich automatisch im Live-Kampf.`, `No live Npcap specialty observations for ${ui.className} yet — populates automatically in combat.`)}</span>`}
+      </div>
+    </div>
+  `;
+}
+
 // ==================== MAIN DRAW & EVENTS ====================
 
 function draw(container, ctx) {
@@ -2140,6 +2923,8 @@ function draw(container, ctx) {
         </div>
       </div>
 
+      ${renderKiskBenchmarkBar(ctx)}
+
       ${ui.activeTab === 'daevanion' ? renderDaevanionTab(bonuses, ctx) : ''}
       ${ui.activeTab === 'skills' ? renderSkillsTab(bonuses, ctx) : ''}
       ${ui.activeTab === 'arcanas' ? renderArcanasTab(bonuses, ctx) : ''}
@@ -2174,6 +2959,10 @@ function bindEvents(container, ctx) {
     importFromMyCharacter(container, ctx, false);
   });
 
+  container.querySelector('[data-pb-kisk-refresh]')?.addEventListener('click', () => {
+    loadKiskBenchmark(container, ctx, true);
+  });
+
   container.querySelector('[data-pb-class]')?.addEventListener('change', (e) => {
     ui.className = e.target.value;
     ui.importedChar = null;
@@ -2185,6 +2974,7 @@ function bindEvents(container, ctx) {
     ui.simulatedOpen = {};
     loadMetaGuide(container, ctx);
     loadDaevanionBoard(ui.activeBoardId, container, ctx);
+    loadKiskBenchmark(container, ctx, false);
   });
 
   container.querySelector('[data-pb-level]')?.addEventListener('change', (e) => {
@@ -2271,7 +3061,8 @@ function bindEvents(container, ctx) {
     }
     for (const [k, v] of Object.entries(lvlMap)) {
       if (!baseList.some((x) => x.name === k)) {
-        baseList.push({ id: k, name: k, category: 'Active', skillLevel: Number(v), equipped: true, iconUrl: '' });
+        const isStig = KNOWN_STIGMA_NAMES.has(String(k || '').toLowerCase());
+        baseList.push({ id: k, name: k, category: isStig ? 'Stigma' : 'Active', skillLevel: Number(v), equipped: true, iconUrl: '' });
       }
     }
     ui.skills = baseList;
@@ -2293,6 +3084,7 @@ function bindEvents(container, ctx) {
     ctx.notify?.(t(`📂 Entwurf "${d.name}" geladen.`, `📂 Loaded draft "${d.name}".`), 'info', 2200);
     await loadMetaGuide(container, ctx);
     await loadDaevanionBoard(ui.activeBoardId, container, ctx);
+    loadKiskBenchmark(container, ctx, false);
   });
 
   container.querySelector('[data-pb-del-draft]')?.addEventListener('click', async (e) => {
@@ -2685,7 +3477,23 @@ function bindEvents(container, ctx) {
   container.querySelectorAll('[data-arc-rarity]').forEach((sel) => {
     sel.addEventListener('change', (e) => {
       const idx = Number(sel.getAttribute('data-arc-rarity'));
-      if (ui.arcanas[idx]) ui.arcanas[idx].rarity = e.target.value;
+      if (ui.arcanas[idx]) {
+        const nextRarity = e.target.value;
+        ui.arcanas[idx].rarity = nextRarity;
+        const maxRolls = getArcanaMaxSkillRolls(nextRarity);
+        if (Array.isArray(ui.arcanas[idx].subSkills) && ui.arcanas[idx].subSkills.length > maxRolls) {
+          const trimmed = ui.arcanas[idx].subSkills.length - maxRolls;
+          ui.arcanas[idx].subSkills = ui.arcanas[idx].subSkills.slice(0, maxRolls);
+          ctx.notify?.(
+            t(
+              `${nextRarity} erlaubt max. ${maxRolls} Skill-Rolls (${trimmed} entfernt).`,
+              `${nextRarity} allows max ${maxRolls} skill rolls (${trimmed} trimmed).`
+            ),
+            'info',
+            2200
+          );
+        }
+      }
       draw(container, ctx);
     });
   });
@@ -2713,10 +3521,25 @@ function bindEvents(container, ctx) {
   container.querySelectorAll('[data-arc-add-stat]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.getAttribute('data-arc-add-stat'));
-      if (!ui.arcanas[idx]) return;
+      const meta = ARCANA_SLOTS[idx];
+      if (!ui.arcanas[idx] || !meta) return;
       if (!Array.isArray(ui.arcanas[idx].rolledStats)) ui.arcanas[idx].rolledStats = [];
-      const fallback = ARCANA_SLOTS[idx]?.defaultStat || { name: 'Destruction [Zikel]', value: 15, extra: 0, unit: '' };
-      ui.arcanas[idx].rolledStats.push({ name: fallback.name, value: fallback.value, extra: 0, unit: fallback.unit || '', isMain: false });
+      const curStats = ui.arcanas[idx].rolledStats;
+      if (curStats.length >= 4) return;
+
+      const usedLords = new Set(curStats.map((st) => canonicalLordStat(st.name)).filter(Boolean));
+      const lordCount = curStats.filter((st) => st.isMain || isEmpyreanLordStatName(st.name)).length;
+
+      if (lordCount < meta.maxLordStats) {
+        const nextLord = meta.allowedLords.find((l) => !usedLords.has(l)) || meta.defaultStat.name;
+        const baseVal = meta.isHalfValueLord ? 10 : 20;
+        const extraVal = meta.isHalfValueLord ? 5 : 10;
+        curStats.push({ name: nextLord, value: baseVal, extra: extraVal, unit: '', isMain: true });
+      } else {
+        const usedSubs = new Set(curStats.map((st) => String(st.name || '').toLowerCase()));
+        const nextSub = ARCANA_SUBSTAT_PRESETS.find((s) => !usedSubs.has(s.toLowerCase())) || 'Attack';
+        curStats.push({ name: nextSub, value: 25, extra: 0, unit: '', isMain: false });
+      }
       draw(container, ctx);
     });
   });
@@ -2734,10 +3557,39 @@ function bindEvents(container, ctx) {
   container.querySelectorAll('[data-arc-stat-name]').forEach((sel) => {
     sel.addEventListener('change', (e) => {
       const [idx, stIdx] = sel.getAttribute('data-arc-stat-name').split(':').map(Number);
-      if (ui.arcanas[idx]?.rolledStats?.[stIdx]) {
-        ui.arcanas[idx].rolledStats[stIdx].name = e.target.value;
-        draw(container, ctx);
+      const meta = ARCANA_SLOTS[idx];
+      const slot = ui.arcanas[idx];
+      if (!slot?.rolledStats?.[stIdx] || !meta) return;
+      const nextVal = e.target.value;
+      const nextCanonLord = canonicalLordStat(nextVal);
+      if (nextCanonLord) {
+        if (!meta.allowedLords.includes(nextCanonLord)) {
+          ctx.notify?.(
+            t(
+              `${nextVal} ist für ${t(meta.labelDe, meta.labelEn)} nicht erlaubt.`,
+              `${nextVal} cannot roll on ${meta.labelEn}.`
+            ),
+            'warn',
+            2200
+          );
+          draw(container, ctx);
+          return;
+        }
+        const dupLord = slot.rolledStats.some((other, otherIdx) =>
+          otherIdx !== stIdx && canonicalLordStat(other.name) === nextCanonLord
+        );
+        if (dupLord) {
+          ctx.notify?.(
+            t('Dieser Empyrean-Lord Stat ist bereits auf dieser Karte aktiv.', 'This Empyrean Lord stat is already active on this card.'),
+            'warn',
+            2200
+          );
+          draw(container, ctx);
+          return;
+        }
       }
+      slot.rolledStats[stIdx].name = nextVal;
+      draw(container, ctx);
     });
   });
 
@@ -2766,14 +3618,44 @@ function bindEvents(container, ctx) {
   container.querySelectorAll('[data-arc-add-skill]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.getAttribute('data-arc-add-skill'));
-      if (!ui.arcanas[idx]) return;
-      if (!Array.isArray(ui.arcanas[idx].subSkills)) ui.arcanas[idx].subSkills = [];
-      const existing = new Set(ui.arcanas[idx].subSkills.map((s) => s.skillName));
-      const candidate = ui.skills.find((s) => !existing.has(s.name)) || ui.skills[0];
-      ui.arcanas[idx].subSkills.push({
-        skillName: candidate?.name || 'Rending Blow',
+      const meta = ARCANA_SLOTS[idx];
+      const slot = ui.arcanas[idx];
+      if (!slot || !meta) return;
+      if (!Array.isArray(slot.subSkills)) slot.subSkills = [];
+
+      const maxRolls = getArcanaMaxSkillRolls(slot.rarity);
+      if (slot.subSkills.length >= maxRolls) {
+        ctx.notify?.(
+          t(
+            `${strictRarity(slot.rarity).label} Arkanas erlauben max. ${maxRolls} Skill-Rolls.`,
+            `${strictRarity(slot.rarity).label} Arcanas allow max ${maxRolls} skill rolls.`
+          ),
+          'warn',
+          2200
+        );
+        return;
+      }
+
+      const pool = getArcanaSlotSkillPool(meta.key, ui.className, ui.skills, ui.importedChar);
+      const existingLower = new Set(slot.subSkills.map((s) => String(s.skillName || '').toLowerCase()));
+      const candidate = pool.find((s) => !existingLower.has(String(s.name || '').toLowerCase()));
+      if (!candidate) {
+        ctx.notify?.(
+          t(
+            `Alle verfügbaren Skills im ${t(meta.labelDe, meta.labelEn)}-Pool sind bereits auf dieser Karte gerollt.`,
+            `All available skills in the ${meta.labelEn} pool are already rolled on this card.`
+          ),
+          'warn',
+          2400
+        );
+        return;
+      }
+
+      slot.subSkills.push({
+        skillId: Number(candidate.id || 0),
+        skillName: candidate.name,
         bonusLevel: 2,
-        iconUrl: candidate?.iconUrl || ''
+        iconUrl: candidate.iconUrl || ''
       });
       draw(container, ctx);
     });
@@ -2792,12 +3674,48 @@ function bindEvents(container, ctx) {
   container.querySelectorAll('[data-arc-skill-name]').forEach((sel) => {
     sel.addEventListener('change', (e) => {
       const [idx, sIdx] = sel.getAttribute('data-arc-skill-name').split(':').map(Number);
-      if (ui.arcanas[idx]?.subSkills?.[sIdx]) {
-        const nextName = e.target.value;
-        ui.arcanas[idx].subSkills[sIdx].skillName = nextName;
-        ui.arcanas[idx].subSkills[sIdx].iconUrl = resolveSkillIconUrl(nextName, '');
+      const meta = ARCANA_SLOTS[idx];
+      const slot = ui.arcanas[idx];
+      if (!slot?.subSkills?.[sIdx] || !meta) return;
+
+      const nextName = e.target.value;
+      const nextLow = String(nextName || '').toLowerCase();
+      const pool = getArcanaSlotSkillPool(meta.key, ui.className, ui.skills, ui.importedChar);
+      const poolMatch = pool.find((sk) => String(sk.name || '').toLowerCase() === nextLow);
+
+      if (!poolMatch) {
+        ctx.notify?.(
+          t(
+            `"${nextName}" gehört nicht zum erlaubten In-Game Pool von ${t(meta.labelDe, meta.labelEn)} (Stigmas ausgeschlossen).`,
+            `"${nextName}" is not in the valid in-game pool for ${meta.labelEn} (Stigmas excluded).`
+          ),
+          'warn',
+          2400
+        );
         draw(container, ctx);
+        return;
       }
+
+      const isDuplicate = slot.subSkills.some((other, otherIdx) =>
+        otherIdx !== sIdx && String(other.skillName || '').toLowerCase() === nextLow
+      );
+      if (isDuplicate) {
+        ctx.notify?.(
+          t(
+            `"${nextName}" ist bereits auf einer anderen Zeile dieser Arkana-Karte gerollt.`,
+            `"${nextName}" is already rolled on another line of this Arcana card.`
+          ),
+          'warn',
+          2400
+        );
+        draw(container, ctx);
+        return;
+      }
+
+      slot.subSkills[sIdx].skillId = Number(poolMatch.id || 0);
+      slot.subSkills[sIdx].skillName = poolMatch.name;
+      slot.subSkills[sIdx].iconUrl = resolveSkillIconUrl(poolMatch.name, poolMatch.iconUrl || '');
+      draw(container, ctx);
     });
   });
 
@@ -2833,6 +3751,7 @@ export async function renderPreBuilder(container, ctx) {
       return;
     }
     await Promise.all([loadMetaGuide(container, ctx), loadDaevanionBoard(ui.activeBoardId, container, ctx)]);
+    loadKiskBenchmark(container, ctx, false);
     return;
   }
 
@@ -2855,6 +3774,7 @@ export async function renderPreBuilder(container, ctx) {
       return;
     }
     await Promise.all([loadMetaGuide(container, ctx), loadDaevanionBoard(ui.activeBoardId, container, ctx)]);
+    loadKiskBenchmark(container, ctx, false);
     return;
   }
 
@@ -2868,4 +3788,5 @@ export async function renderPreBuilder(container, ctx) {
     ui.needsAutoFit = true;
   }
   draw(container, ctx);
+  loadKiskBenchmark(container, ctx, false);
 }

@@ -1,0 +1,1685 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Aion2Companion.Server.Models;
+
+namespace Aion2Companion.Server.Services
+{
+public sealed class KiskApiService
+{
+    public const string AttributionText = "Data from kisk.app";
+    public const string AttributionUrl = "https://kisk.app";
+    private const string BaseUrl = "https://kisk.app";
+    private const string ApiV1Base = "https://kisk.app/api/v1";
+
+    private static readonly PropertyInfo? KiskApiTokenProp =
+        typeof(UserSettings).GetProperty("KiskApiToken", BindingFlags.Public | BindingFlags.Instance);
+
+    private static readonly TimeSpan MetaCacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan BattlesCacheTtl = TimeSpan.FromMinutes(6);
+    private static readonly TimeSpan CharacterCacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan MinRequestSpacing = TimeSpan.FromMilliseconds(350);
+
+    private readonly ConfigStore _store;
+    private readonly HttpClient _http;
+    private readonly SemaphoreSlim _rateLimitGate = new(1, 1);
+    private DateTime _lastOutboundRequestUtc = DateTime.MinValue;
+
+    private readonly ConcurrentDictionary<string, CacheEntry<KiskMetaOverviewDto>> _metaCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CacheEntry<List<KiskBattleSummaryDto>>> _battlesCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CacheEntry<KiskCharacterIntelDto>> _characterCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CacheEntry<ParsedGlobalCensus>> _globalCensusCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed record CacheEntry<T>(DateTime ExpiresUtc, T Value);
+
+    private sealed class ParsedGlobalCensus
+    {
+        public Dictionary<string, ParsedRegionCensus> Regions { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public int GlobalCharacters { get; set; }
+    }
+
+    private sealed class ParsedRegionCensus
+    {
+        public string RegionCode { get; set; } = "";
+        public string RegionLabel { get; set; } = "";
+        public int ElyosCharacters { get; set; }
+        public int AsmodianCharacters { get; set; }
+        public List<KiskServerCensusDto> Servers { get; set; } = new();
+    }
+
+    private sealed class ParsedServerCensus
+    {
+        public int TotalCharacters { get; set; }
+        public int TotalLegions { get; set; }
+        public int MedianCombatPower { get; set; }
+        public int Top10PercentCombatPower { get; set; }
+        public List<KiskClassCensusDto> Classes { get; set; } = new();
+        public List<KiskRankedItemDto> TopWings { get; set; } = new();
+        public List<KiskRankedItemDto> TopTitles { get; set; } = new();
+    }
+
+    private static readonly Regex RegionSectionRegex = new(
+        @"<section class=""panel region""><header><h2>(?<label>[^<]+)</h2>.*?</header>(?<body>.*?)</section>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex FactionSideRegex = new(
+        @"<div class=""side (?<side>elyos|asmodian)"">.*?<b>(?<num>.*?)</b>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex ServerLinkRegex = new(
+        @"<a class=""server (?<faction>elyos|asmodian)"" href=""/census/(?<region>[a-z]+)/(?<slug>[a-z0-9\-]+)""><span class=""what""><b>(?<name>[^<]+)</b>(?<facets>.*?)</span><b>(?<count>.*?)</b>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex MostPlayedRegex = new(
+        @"<small>Most played</small>\s*(?<cls>[^<]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex StrongestLegionRegex = new(
+        @"<small>Strongest legion</small>\s*(?<leg>[^<]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex TallyPanelRegex = new(
+        @"<section class=""tally"">(?<body>.*?)</section>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex TallyItemRegex = new(
+        @"<div class=""panel""><b>(?<num>.*?)</b><span class=""note"">(?<label>[^<]+)</span></div>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex ClassPanelRegex = new(
+        @"<section class=""panel""><header><span class=""role"">(?<rank>[^<]+)</span><span class=""share"">(?<share>[\d\.]+)%.*?</span></header><h3>(?<cls>[^<]+)</h3><p><b>(?<count>.*?)</b>.*?<span class=""note"">(?<female>[\d\.]+)%\s*female</span></section>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex RankingSectionRegex = new(
+        @"<section><h2>(?<title>Wings|Titles)</h2><ol class=""ranking""[^>]*>(?<body>.*?)</ol></section>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex RankingItemRegex = new(
+        @"<li><span class=""rank"">(?<rank>\d+)</span><b>(?<name>[^<]+)</b><span>(?<count>.*?)</span>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex BattleRowRegex = new(
+        @"<a class=""row battle""(?<attrs>[^>]*)>(?<body>.*?)</a>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex DataValueRegex = new(
+        @"<data[^>]*\bvalue=""(?<val>\d+)""[^>]*>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex StripTagsRegex = new(
+        @"<[^>]+>",
+        RegexOptions.Compiled);
+
+    private static readonly Regex HardestHitterRowRegex = new(
+        @"<tr><td><a href=""/c/(?<region>[a-z]+)/(?<server>[a-z0-9\-]+)/(?<name>[^""/]+)/kills"">(?<display>[^<]+)</a></td><td class=""number"">(?<kda>.*?)</td><td class=""number"">(?<dmg>.*?)</td><td class=""number"">(?<heal>.*?)</td></tr>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex CpChartBinRegex = new(
+        @"""at"":""(?<from>\d+)k[–-](?<to>\d+)k"".*?""Level 45"",""(?<lvl45>\d+)"".*?""note"":""(?<note>[^""]*)""",
+        RegexOptions.Compiled | RegexOptions.Singleline);
+
+    private static readonly Dictionary<string, string[]> DefaultRegionFallbackServers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["eu"] = new[] { "ariel", "siel" },
+        ["nae"] = new[] { "siel", "ariel" },
+        ["naw"] = new[] { "siel", "israphel" },
+        ["as"] = new[] { "siel", "israphel" },
+        ["la"] = new[] { "ariel", "siel" }
+    };
+
+    private static readonly Dictionary<string, string> RegionLabelToCode = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Europe"] = "eu",
+        ["NA East"] = "nae",
+        ["NA West"] = "naw",
+        ["Asia"] = "as",
+        ["Latin America"] = "la"
+    };
+
+    private static readonly List<KiskGearScoreTierDto> DocumentedGearScoreTiers = new()
+    {
+        new() { Tier = "BiS", MinPercent = 90, MaxPercent = 100, RangeLabel = "≥ 90%", ColorHex = "#ef4444", Description = "Best-in-Slot roll & max enchant/exceed tier (kisk.app Gear Score)." },
+        new() { Tier = "S+", MinPercent = 55, MaxPercent = 90, RangeLabel = "55% – 90%", ColorHex = "#f59e0b", Description = "Endgame Sanctuary / High-Abyss competitive roll quality." },
+        new() { Tier = "S", MinPercent = 35, MaxPercent = 55, RangeLabel = "35% – 55%", ColorHex = "#a855f7", Description = "Strong meta sub-stats & solid enhancement investment." },
+        new() { Tier = "A", MinPercent = 22, MaxPercent = 35, RangeLabel = "22% – 35%", ColorHex = "#38bdf8", Description = "Reliable endgame baseline ready for Transcendence & Sieges." },
+        new() { Tier = "B", MinPercent = 12, MaxPercent = 22, RangeLabel = "12% – 22%", ColorHex = "#22c55e", Description = "Mid-progression gear with room for Soul Binding rerolls." },
+        new() { Tier = "C", MinPercent = 5, MaxPercent = 12, RangeLabel = "5% – 12%", ColorHex = "#94a3b8", Description = "Entry level 45 gear; prioritize weapon & core accessories." },
+        new() { Tier = "D", MinPercent = 0, MaxPercent = 5, RangeLabel = "< 5%", ColorHex = "#64748b", Description = "Starter or mismatched rolls." }
+    };
+
+    public KiskApiService(ConfigStore store)
+    {
+        _store = store;
+        var handler = new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
+        };
+        _http = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromSeconds(14)
+        };
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherLog/7.12.0 (+https://github.com/polearmstrong/AetherLog)");
+        _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+        _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+    }
+
+    public static KiskGearScoreTierDto EvaluateGearScoreTier(double percent)
+    {
+        var clamped = Math.Clamp(percent, 0.0, 100.0);
+        foreach (var tier in DocumentedGearScoreTiers)
+        {
+            if (clamped >= tier.MinPercent)
+                return tier;
+        }
+        return DocumentedGearScoreTiers[^1];
+    }
+
+    public static IReadOnlyList<KiskGearScoreTierDto> GetGearScoreScale() => DocumentedGearScoreTiers;
+
+    public async Task<KiskMetaOverviewDto> GetMetaOverviewAsync(
+        string? region = null,
+        string? server = null,
+        CancellationToken ct = default)
+    {
+        var settings = _store.GetSettings();
+        var normRegion = NormalizeRegion(string.IsNullOrWhiteSpace(region) ? settings.DefaultRegion : region);
+        var normServer = NormalizeServerSlug(server);
+        var token = GetConfiguredApiToken(settings);
+        var hasToken = !string.IsNullOrWhiteSpace(token);
+        var cacheKey = $"{normRegion}:{normServer}:{(hasToken ? "v1" : "pub")}";
+
+        if (_metaCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            return cached.Value;
+
+        try
+        {
+            var result = await FetchMetaOverviewCoreAsync(normRegion, normServer, token, ct).ConfigureAwait(false);
+            _metaCache[cacheKey] = new CacheEntry<KiskMetaOverviewDto>(DateTime.UtcNow.Add(MetaCacheTtl), result);
+            return result;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (_metaCache.TryGetValue(cacheKey, out var stale))
+            {
+                stale.Value.StatusMessage = $"Cached kisk.app snapshot (live refresh unavailable: {ex.Message})";
+                return stale.Value;
+            }
+            return BuildOfflineFallbackMeta(normRegion, normServer, hasToken, ex.Message);
+        }
+    }
+
+    public async Task<List<KiskBattleSummaryDto>> GetRecentBattlesAsync(
+        string region,
+        string? server = null,
+        int days = 7,
+        CancellationToken ct = default)
+    {
+        var settings = _store.GetSettings();
+        var normRegion = NormalizeRegion(string.IsNullOrWhiteSpace(region) ? settings.DefaultRegion : region);
+        var normServer = NormalizeServerSlug(server);
+        var clampedDays = Math.Clamp(days <= 0 ? 7 : days, 1, 30);
+        var token = GetConfiguredApiToken(settings);
+        var hasToken = !string.IsNullOrWhiteSpace(token);
+        var cacheKey = $"{normRegion}:{normServer}:{clampedDays}:{(hasToken ? "v1" : "pub")}";
+
+        if (_battlesCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            return cached.Value;
+
+        try
+        {
+            var list = await FetchRecentBattlesCoreAsync(normRegion, normServer, clampedDays, token, ct).ConfigureAwait(false);
+            _battlesCache[cacheKey] = new CacheEntry<List<KiskBattleSummaryDto>>(DateTime.UtcNow.Add(BattlesCacheTtl), list);
+            return list;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            if (_battlesCache.TryGetValue(cacheKey, out var stale))
+                return stale.Value;
+            return new List<KiskBattleSummaryDto>();
+        }
+    }
+
+    public async Task<KiskCharacterIntelDto?> GetCharacterIntelAsync(
+        string region,
+        string server,
+        string name,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        var settings = _store.GetSettings();
+        var normRegion = NormalizeRegion(string.IsNullOrWhiteSpace(region) ? settings.DefaultRegion : region);
+        var normServer = NormalizeServerSlug(string.IsNullOrWhiteSpace(server) ? settings.DefaultServer : server);
+        var cleanName = name.Trim();
+        var token = GetConfiguredApiToken(settings);
+        var hasToken = !string.IsNullOrWhiteSpace(token);
+        var cacheKey = $"{normRegion}:{normServer}:{cleanName}:{(hasToken ? "v1" : "pub")}";
+
+        if (_characterCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            return cached.Value;
+
+        try
+        {
+            KiskCharacterIntelDto? dto = null;
+            if (hasToken && !string.IsNullOrWhiteSpace(normServer))
+            {
+                dto = await FetchCharacterApiV1Async(normRegion, normServer, cleanName, token!, ct).ConfigureAwait(false);
+            }
+
+            if (dto is null && !string.IsNullOrWhiteSpace(normServer))
+            {
+                dto = await FetchCharacterPublicFallbackAsync(normRegion, normServer, cleanName, ct).ConfigureAwait(false);
+            }
+
+            if (dto is not null)
+            {
+                _characterCache[cacheKey] = new CacheEntry<KiskCharacterIntelDto>(DateTime.UtcNow.Add(CharacterCacheTtl), dto);
+            }
+            return dto;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return _characterCache.TryGetValue(cacheKey, out var stale) ? stale.Value : null;
+        }
+    }
+
+    public async Task<KiskLegionIntelDto?> GetLegionIntelAsync(
+        string region,
+        string server,
+        string legion,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(legion) || string.IsNullOrWhiteSpace(server))
+            return null;
+
+        var settings = _store.GetSettings();
+        var token = GetConfiguredApiToken(settings);
+        if (string.IsNullOrWhiteSpace(token))
+            return null;
+
+        var normRegion = NormalizeRegion(region);
+        var normServer = NormalizeServerSlug(server);
+        var url = $"{ApiV1Base}/l/{Uri.EscapeDataString(normRegion)}/{Uri.EscapeDataString(normServer)}/{Uri.EscapeDataString(legion.Trim())}";
+        var json = await SendGetAsync(url, token, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var dto = new KiskLegionIntelDto
+        {
+            Region = normRegion,
+            Server = normServer,
+            LegionName = GetString(root, "legion") ?? legion.Trim(),
+            PageUrl = $"{BaseUrl}/l/{normRegion}/{normServer}/{Uri.EscapeDataString(legion.Trim())}",
+            Source = AttributionText,
+            SourceUrl = AttributionUrl
+        };
+
+        if (root.TryGetProperty("members", out var membersEl) && membersEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var m in membersEl.EnumerateArray())
+            {
+                dto.Members.Add(new KiskLegionMemberDto
+                {
+                    Name = GetString(m, "name") ?? "",
+                    ClassName = NormalizeClassName(GetString(m, "class") ?? ""),
+                    CombatPower = GetInt(m, "combatPower")
+                });
+            }
+            dto.MemberCount = dto.Members.Count;
+            dto.TotalCombatPower = dto.Members.Sum(x => (long)x.CombatPower);
+        }
+
+        return dto;
+    }
+
+    // ==================== CORE FETCHERS ====================
+
+    private async Task<KiskMetaOverviewDto> FetchMetaOverviewCoreAsync(
+        string region,
+        string server,
+        string? token,
+        CancellationToken ct)
+    {
+        var overview = new KiskMetaOverviewDto
+        {
+            Region = region,
+            Server = server,
+            Source = AttributionText,
+            SourceUrl = AttributionUrl,
+            FetchedAtUtc = DateTime.UtcNow.ToString("O"),
+            GearScoreTiers = DocumentedGearScoreTiers.ToList(),
+            TopClassMeta = BuildAion2ClassMetaProfiles(),
+            MetaSkillPicks = BuildAion2MetaSkillPicks()
+        };
+
+        // Always try to load global/region server breakdown from public /census (cached 10m)
+        var globalCensus = await GetOrFetchGlobalCensusAsync(ct).ConfigureAwait(false);
+        ParsedRegionCensus? regionData = null;
+        if (globalCensus is not null && globalCensus.Regions.TryGetValue(region, out regionData))
+        {
+            overview.RegionLabel = regionData.RegionLabel;
+            overview.ElyosCharacters = regionData.ElyosCharacters;
+            overview.AsmodianCharacters = regionData.AsmodianCharacters;
+            overview.RegionTotalCharacters = regionData.ElyosCharacters + regionData.AsmodianCharacters;
+            overview.GlobalTotalCharacters = globalCensus.GlobalCharacters;
+            overview.Servers = regionData.Servers.ToList();
+        }
+        else
+        {
+            overview.RegionLabel = GetRegionDisplayName(region);
+        }
+
+        // Resolve which server to inspect for detailed 9-class census
+        var targetServer = server;
+        bool isRegionSample = false;
+        if (string.IsNullOrWhiteSpace(targetServer))
+        {
+            var settingsServer = NormalizeServerSlug(_store.GetSettings().DefaultServer);
+            if (!string.IsNullOrWhiteSpace(settingsServer) &&
+                overview.Servers.Any(s => string.Equals(s.ServerSlug, settingsServer, StringComparison.OrdinalIgnoreCase)))
+            {
+                targetServer = settingsServer;
+            }
+            else if (overview.Servers.Count > 0)
+            {
+                targetServer = overview.Servers.OrderByDescending(s => s.Characters).First().ServerSlug;
+            }
+            else if (DefaultRegionFallbackServers.TryGetValue(region, out var fallbacks) && fallbacks.Length > 0)
+            {
+                targetServer = fallbacks[0];
+            }
+            isRegionSample = true;
+        }
+
+        ParsedServerCensus? serverCensus = null;
+        if (!string.IsNullOrWhiteSpace(targetServer))
+        {
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                serverCensus = await FetchServerCensusApiV1Async(region, targetServer, token, ct).ConfigureAwait(false);
+                if (serverCensus is not null)
+                {
+                    overview.ApiMode = "api-v1";
+                    overview.IsLive = true;
+                }
+            }
+
+            if (serverCensus is null)
+            {
+                serverCensus = await FetchServerCensusPublicHtmlAsync(region, targetServer, ct).ConfigureAwait(false);
+                if (serverCensus is not null)
+                {
+                    overview.ApiMode = "public-live";
+                    overview.IsLive = true;
+                }
+            }
+        }
+
+        if (serverCensus is not null)
+        {
+            overview.TotalCharacters = serverCensus.TotalCharacters;
+            overview.TotalLegions = serverCensus.TotalLegions;
+            overview.MedianCombatPower = serverCensus.MedianCombatPower;
+            overview.Top10PercentCombatPower = serverCensus.Top10PercentCombatPower;
+            overview.Classes = serverCensus.Classes;
+            overview.TopWings = serverCensus.TopWings;
+            overview.TopTitles = serverCensus.TopTitles;
+            overview.ClassCensusServer = targetServer;
+            overview.ClassCensusScope = isRegionSample
+                ? $"{overview.RegionLabel} (sampled from {Capitalize(targetServer)})"
+                : $"{overview.RegionLabel} · {Capitalize(targetServer)}";
+            overview.PageUrl = $"{BaseUrl}/census/{region}/{targetServer}";
+            overview.StatusMessage = overview.ApiMode == "api-v1"
+                ? $"Live via kisk.app API v1 ({Capitalize(targetServer)}, {serverCensus.TotalCharacters:N0} characters)."
+                : $"Live via kisk.app Public Census ({Capitalize(targetServer)}, {serverCensus.TotalCharacters:N0} characters).";
+        }
+        else if (regionData is not null)
+        {
+            overview.IsLive = true;
+            overview.ApiMode = "public-live";
+            overview.TotalCharacters = overview.RegionTotalCharacters;
+            overview.PageUrl = $"{BaseUrl}/census";
+            overview.StatusMessage = $"Live via kisk.app Public Census ({overview.RegionLabel}, {overview.RegionTotalCharacters:N0} characters).";
+        }
+        else
+        {
+            overview.IsLive = false;
+            overview.ApiMode = "offline-fallback";
+            overview.PageUrl = $"{BaseUrl}/census";
+            overview.StatusMessage = "kisk.app currently unreachable; displaying Aion 2 meta reference.";
+        }
+
+        return overview;
+    }
+
+    private async Task<ParsedGlobalCensus?> GetOrFetchGlobalCensusAsync(CancellationToken ct)
+    {
+        if (_globalCensusCache.TryGetValue("global", out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            return cached.Value;
+
+        var html = await SendGetAsync($"{BaseUrl}/census", null, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(html) || IsCloudflareChallenge(html))
+            return null;
+
+        var parsed = ParseGlobalCensusHtml(html);
+        if (parsed.Regions.Count > 0)
+        {
+            _globalCensusCache["global"] = new CacheEntry<ParsedGlobalCensus>(DateTime.UtcNow.Add(MetaCacheTtl), parsed);
+            return parsed;
+        }
+        return null;
+    }
+
+    private async Task<ParsedServerCensus?> FetchServerCensusApiV1Async(
+        string region,
+        string server,
+        string token,
+        CancellationToken ct)
+    {
+        var url = $"{ApiV1Base}/census/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}";
+        var json = await SendGetAsync(url, token, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        var parsed = new ParsedServerCensus
+        {
+            TotalCharacters = GetInt(root, "characters"),
+            TotalLegions = GetInt(root, "legions")
+        };
+
+        // Aggregate classes (API v1 splits male/female rows by pc)
+        var classCounts = new Dictionary<string, (int Total, int Female)>(StringComparer.OrdinalIgnoreCase);
+        if (root.TryGetProperty("classes", out var classesEl) && classesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var row in classesEl.EnumerateArray())
+            {
+                var cls = NormalizeClassName(GetString(row, "class") ?? "");
+                if (string.IsNullOrWhiteSpace(cls)) continue;
+                int count = GetInt(row, "characters");
+                bool isFemale = row.TryGetProperty("female", out var fEl) && fEl.ValueKind == JsonValueKind.True;
+                classCounts.TryGetValue(cls, out var cur);
+                classCounts[cls] = (cur.Total + count, cur.Female + (isFemale ? count : 0));
+            }
+        }
+
+        int totalFromClasses = classCounts.Values.Sum(v => v.Total);
+        if (parsed.TotalCharacters <= 0) parsed.TotalCharacters = totalFromClasses;
+
+        int rank = 1;
+        foreach (var kv in classCounts.OrderByDescending(x => x.Value.Total))
+        {
+            var share = parsed.TotalCharacters > 0
+                ? Math.Round(kv.Value.Total * 100.0 / parsed.TotalCharacters, 1)
+                : 0;
+            var fem = kv.Value.Total > 0
+                ? Math.Round(kv.Value.Female * 100.0 / kv.Value.Total, 1)
+                : 0;
+            parsed.Classes.Add(new KiskClassCensusDto
+            {
+                Rank = rank++,
+                ClassName = kv.Key,
+                CharacterCount = kv.Value.Total,
+                SharePercent = share,
+                FemalePercent = fem,
+                StatFocus = GetClassStatFocus(kv.Key),
+                TopArcana = GetClassArcanaFocus(kv.Key)
+            });
+        }
+
+        // Combat power distribution (level 45)
+        if (root.TryGetProperty("combatPower", out var cpEl) && cpEl.ValueKind == JsonValueKind.Array)
+        {
+            var lvl45Cps = new List<int>();
+            foreach (var row in cpEl.EnumerateArray())
+            {
+                int lvl = GetInt(row, "level");
+                int cp = GetInt(row, "combatPower");
+                if (lvl >= 45 && cp > 0)
+                    lvl45Cps.Add(cp);
+            }
+            if (lvl45Cps.Count > 0)
+            {
+                lvl45Cps.Sort();
+                parsed.MedianCombatPower = lvl45Cps[lvl45Cps.Count / 2];
+                parsed.Top10PercentCombatPower = lvl45Cps[Math.Min(lvl45Cps.Count - 1, (int)(lvl45Cps.Count * 0.90))];
+            }
+        }
+
+        if (root.TryGetProperty("wings", out var wingsEl) && wingsEl.ValueKind == JsonValueKind.Array)
+        {
+            int wr = 1;
+            foreach (var row in wingsEl.EnumerateArray().Take(10))
+            {
+                parsed.TopWings.Add(new KiskRankedItemDto
+                {
+                    Rank = wr++,
+                    Name = GetString(row, "name") ?? "",
+                    Count = GetInt(row, "characters")
+                });
+            }
+        }
+
+        if (root.TryGetProperty("titles", out var titlesEl) && titlesEl.ValueKind == JsonValueKind.Array)
+        {
+            int tr = 1;
+            foreach (var row in titlesEl.EnumerateArray().Take(10))
+            {
+                parsed.TopTitles.Add(new KiskRankedItemDto
+                {
+                    Rank = tr++,
+                    Name = GetString(row, "name") ?? "",
+                    Count = GetInt(row, "characters")
+                });
+            }
+        }
+
+        return parsed;
+    }
+
+    private async Task<ParsedServerCensus?> FetchServerCensusPublicHtmlAsync(
+        string region,
+        string server,
+        CancellationToken ct)
+    {
+        var html = await SendGetAsync($"{BaseUrl}/census/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}", null, ct)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(html) || IsCloudflareChallenge(html))
+            return null;
+
+        return ParseServerCensusHtml(html);
+    }
+
+    private async Task<List<KiskBattleSummaryDto>> FetchRecentBattlesCoreAsync(
+        string region,
+        string server,
+        int days,
+        string? token,
+        CancellationToken ct)
+    {
+        var targetServers = new List<string>();
+        if (!string.IsNullOrWhiteSpace(server))
+        {
+            targetServers.Add(server);
+        }
+        else
+        {
+            // Pick user's default server if in this region, plus the region's most active server from census
+            var settingsServer = NormalizeServerSlug(_store.GetSettings().DefaultServer);
+            var globalCensus = await GetOrFetchGlobalCensusAsync(ct).ConfigureAwait(false);
+            if (globalCensus is not null && globalCensus.Regions.TryGetValue(region, out var reg))
+            {
+                if (!string.IsNullOrWhiteSpace(settingsServer) &&
+                    reg.Servers.Any(s => string.Equals(s.ServerSlug, settingsServer, StringComparison.OrdinalIgnoreCase)))
+                {
+                    targetServers.Add(settingsServer);
+                }
+
+                foreach (var top in reg.Servers.OrderByDescending(s => s.Characters))
+                {
+                    if (targetServers.Count >= 2) break;
+                    if (!targetServers.Contains(top.ServerSlug, StringComparer.OrdinalIgnoreCase))
+                        targetServers.Add(top.ServerSlug);
+                }
+            }
+
+            if (targetServers.Count == 0 && DefaultRegionFallbackServers.TryGetValue(region, out var defaults))
+            {
+                targetServers.AddRange(defaults.Take(2));
+            }
+        }
+
+        var results = new Dictionary<string, KiskBattleSummaryDto>(StringComparer.OrdinalIgnoreCase);
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-days);
+
+        foreach (var srv in targetServers)
+        {
+            List<KiskBattleSummaryDto>? batch = null;
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                batch = await FetchServerBattlesApiV1Async(region, srv, days, token, ct).ConfigureAwait(false);
+            }
+
+            if (batch is null || batch.Count == 0)
+            {
+                batch = await FetchServerBattlesPublicHtmlAsync(region, srv, cutoff, ct).ConfigureAwait(false);
+            }
+
+            if (batch is null) continue;
+            foreach (var b in batch)
+            {
+                var key = !string.IsNullOrWhiteSpace(b.Id) ? b.Id : b.PageUrl;
+                if (!string.IsNullOrWhiteSpace(key) && !results.ContainsKey(key))
+                    results[key] = b;
+            }
+        }
+
+        return results.Values
+            .OrderByDescending(b => b.TimestampUtc, StringComparer.Ordinal)
+            .Take(35)
+            .ToList();
+    }
+
+    private async Task<List<KiskBattleSummaryDto>?> FetchServerBattlesApiV1Async(
+        string region,
+        string server,
+        int days,
+        string token,
+        CancellationToken ct)
+    {
+        var url = $"{ApiV1Base}/battles/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}?days={days}";
+        var json = await SendGetAsync(url, token, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("battles", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var list = new List<KiskBattleSummaryDto>();
+        foreach (var el in arr.EnumerateArray())
+        {
+            var page = GetString(el, "page") ?? "";
+            var kind = GetString(el, "kind") ?? "battle";
+            var mapName = el.TryGetProperty("map", out var mapEl) ? GetString(mapEl, "name") ?? "" : "";
+            long timetabled = GetLong(el, "timetabled");
+            long began = GetLong(el, "began");
+            long ended = GetLong(el, "ended");
+            int deaths = GetInt(el, "deaths");
+
+            var ts = timetabled > 0
+                ? DateTimeOffset.FromUnixTimeMilliseconds(timetabled)
+                : (began > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(began) : DateTimeOffset.UtcNow);
+            int durationMin = (began > 0 && ended > began)
+                ? Math.Max(1, (int)Math.Round((ended - began) / 60000.0))
+                : 0;
+
+            string sideAServer = "", sideAFaction = "Elyos", sideALegion = "";
+            int sideAKills = 0, sideAPlayers = 0;
+            string sideBServer = "", sideBFaction = "Asmodian", sideBLegion = "";
+            int sideBKills = 0, sideBPlayers = 0;
+
+            if (el.TryGetProperty("sides", out var sidesEl) && sidesEl.ValueKind == JsonValueKind.Array && sidesEl.GetArrayLength() >= 2)
+            {
+                ParseApiBattleSide(sidesEl[0], out sideAServer, out sideAFaction, out sideAKills, out sideAPlayers, out sideALegion);
+                ParseApiBattleSide(sidesEl[1], out sideBServer, out sideBFaction, out sideBKills, out sideBPlayers, out sideBLegion);
+            }
+            else
+            {
+                if (el.TryGetProperty("elyos", out var elEl))
+                    ParseApiBattleSide(elEl, out sideAServer, out _, out sideAKills, out sideAPlayers, out sideALegion);
+                if (el.TryGetProperty("asmodian", out var asEl))
+                    ParseApiBattleSide(asEl, out sideBServer, out _, out sideBKills, out sideBPlayers, out sideBLegion);
+            }
+
+            list.Add(new KiskBattleSummaryDto
+            {
+                Id = !string.IsNullOrWhiteSpace(page) ? page : $"{region}/{server}/{timetabled}/{kind}",
+                Region = region,
+                Server = server,
+                Kind = kind,
+                Title = FormatBattleKindTitle(kind),
+                MapName = mapName,
+                TimestampUtc = ts.UtcDateTime.ToString("O"),
+                DurationMinutes = durationMin,
+                TotalDeaths = deaths,
+                TotalPlayers = sideAPlayers + sideBPlayers,
+                SideAServer = Capitalize(sideAServer),
+                SideAFaction = sideAFaction,
+                SideAKills = sideAKills,
+                SideAPlayers = sideAPlayers,
+                SideATopLegion = sideALegion,
+                SideBServer = Capitalize(sideBServer),
+                SideBFaction = sideBFaction,
+                SideBKills = sideBKills,
+                SideBPlayers = sideBPlayers,
+                SideBTopLegion = sideBLegion,
+                PageUrl = page.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? page : $"{BaseUrl}{page}",
+                ApiMode = "api-v1",
+                Source = AttributionText,
+                SourceUrl = AttributionUrl
+            });
+        }
+
+        return list;
+    }
+
+    private async Task<List<KiskBattleSummaryDto>> FetchServerBattlesPublicHtmlAsync(
+        string region,
+        string server,
+        DateTimeOffset cutoffUtc,
+        CancellationToken ct)
+    {
+        var html = await SendGetAsync($"{BaseUrl}/battles/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}", null, ct)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(html) || IsCloudflareChallenge(html))
+            return new List<KiskBattleSummaryDto>();
+
+        return ParseBattlesHtml(html, region, server, cutoffUtc);
+    }
+
+    private async Task<KiskCharacterIntelDto?> FetchCharacterApiV1Async(
+        string region,
+        string server,
+        string name,
+        string token,
+        CancellationToken ct)
+    {
+        var charUrl = $"{ApiV1Base}/c/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}/{Uri.EscapeDataString(name)}";
+        var json = await SendGetAsync(charUrl, token, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        var dto = new KiskCharacterIntelDto
+        {
+            Name = GetString(root, "name") ?? name,
+            Region = GetString(root, "region") ?? region,
+            Server = Capitalize(GetString(root, "server") ?? server),
+            ServerId = GetInt(root, "serverId"),
+            Faction = Capitalize(GetString(root, "side") ?? ""),
+            PageUrl = GetString(root, "page") ?? $"{BaseUrl}/c/{region}/{server}/{Uri.EscapeDataString(name)}",
+            ApiMode = "api-v1",
+            IsLive = true,
+            Source = AttributionText,
+            SourceUrl = AttributionUrl
+        };
+
+        if (root.TryGetProperty("armory", out var armoryEl) && armoryEl.ValueKind == JsonValueKind.Object)
+        {
+            dto.ClassName = NormalizeClassName(GetString(armoryEl, "class") ?? "");
+            dto.Level = GetInt(armoryEl, "level");
+            dto.CombatPower = GetInt(armoryEl, "combatPower");
+            dto.Legion = GetString(armoryEl, "legion") ?? "";
+            dto.Title = GetString(armoryEl, "title") ?? "";
+            if (string.IsNullOrWhiteSpace(dto.Faction))
+                dto.Faction = GetString(armoryEl, "race") ?? "";
+        }
+
+        if (root.TryGetProperty("census", out var censusEl) && censusEl.ValueKind == JsonValueKind.Object)
+        {
+            if (string.IsNullOrWhiteSpace(dto.ClassName))
+                dto.ClassName = NormalizeClassName(GetString(censusEl, "class") ?? "");
+            if (dto.Level <= 0) dto.Level = GetInt(censusEl, "level");
+            if (dto.CombatPower <= 0) dto.CombatPower = GetInt(censusEl, "combatPower");
+            if (string.IsNullOrWhiteSpace(dto.Legion)) dto.Legion = GetString(censusEl, "legion") ?? "";
+            if (string.IsNullOrWhiteSpace(dto.Title)) dto.Title = GetString(censusEl, "titleName") ?? "";
+        }
+
+        if (root.TryGetProperty("kills", out var killsEl) && killsEl.ValueKind == JsonValueKind.Number)
+            dto.PvpKills30d = killsEl.GetInt32();
+        if (root.TryGetProperty("deaths", out var deathsEl) && deathsEl.ValueKind == JsonValueKind.Number)
+            dto.PvpDeaths30d = deathsEl.GetInt32();
+
+        // Fetch gear endpoint for kisk.app gear score evaluation
+        var gearUrl = $"{ApiV1Base}/c/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}/{Uri.EscapeDataString(name)}/gear";
+        var gearJson = await SendGetAsync(gearUrl, token, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(gearJson))
+        {
+            using var gearDoc = JsonDocument.Parse(gearJson);
+            var gRoot = gearDoc.RootElement;
+            if (dto.CombatPower <= 0) dto.CombatPower = GetInt(gRoot, "combatPower");
+            if (gRoot.TryGetProperty("items", out var itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+            {
+                double totalPieceScore = 0;
+                int scoredCount = 0;
+                foreach (var item in itemsEl.EnumerateArray())
+                {
+                    int ench = GetInt(item, "enchantLevel");
+                    int maxEnch = Math.Max(1, GetInt(item, "maxEnchantLevel"));
+                    int exc = GetInt(item, "exceedLevel");
+                    int maxExc = Math.Max(1, GetInt(item, "maxExceedLevel"));
+                    int subStatCount = item.TryGetProperty("subStats", out var ss) && ss.ValueKind == JsonValueKind.Array
+                        ? ss.GetArrayLength()
+                        : 0;
+                    var grade = (GetString(item, "grade") ?? "").ToLowerInvariant();
+                    double gradeWeight = grade switch
+                    {
+                        "heroic" or "mythic" or "eternal" => 1.0,
+                        "unique" or "legend" => 0.84,
+                        "special" or "epic" => 0.65,
+                        "rare" => 0.45,
+                        _ => 0.30
+                    };
+                    double enchRatio = Math.Clamp((double)ench / maxEnch, 0.0, 1.0);
+                    double excRatio = Math.Clamp((double)exc / maxExc, 0.0, 1.0);
+                    double statRatio = Math.Clamp(subStatCount / 4.0, 0.0, 1.0);
+                    double piecePct = Math.Clamp((gradeWeight * 40.0) + (enchRatio * 30.0) + (excRatio * 15.0) + (statRatio * 15.0), 0.0, 100.0);
+                    totalPieceScore += piecePct;
+                    scoredCount++;
+                    dto.GearHighlights.Add($"{GetString(item, "slot")}: {GetString(item, "name")} +{ench}");
+                }
+                if (scoredCount > 0)
+                {
+                    dto.GearScorePercent = Math.Round(totalPieceScore / scoredCount, 1);
+                    var tier = EvaluateGearScoreTier(dto.GearScorePercent);
+                    dto.GearScoreTier = tier.Tier;
+                    dto.GearScoreColorHex = tier.ColorHex;
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.GearScoreTier) && dto.CombatPower > 0)
+        {
+            ApplyCombatPowerTierEstimate(dto);
+        }
+
+        dto.StatusMessage = "Live character intel loaded via kisk.app API v1.";
+        return dto;
+    }
+
+    private async Task<KiskCharacterIntelDto?> FetchCharacterPublicFallbackAsync(
+        string region,
+        string server,
+        string name,
+        CancellationToken ct)
+    {
+        var pageUrl = $"{BaseUrl}/c/{region}/{server}/{Uri.EscapeDataString(name)}";
+        // Check public battles page for this server ("Hardest hitters" standings are publicly readable without Cloudflare)
+        var battlesHtml = await SendGetAsync($"{BaseUrl}/battles/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}", null, ct)
+            .ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(battlesHtml) && !IsCloudflareChallenge(battlesHtml))
+        {
+            foreach (Match m in HardestHitterRowRegex.Matches(battlesHtml))
+            {
+                var display = WebUtility.HtmlDecode(m.Groups["display"].Value).Trim();
+                if (!string.Equals(display, name, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var kdaParts = StripTags(m.Groups["kda"].Value).Split('/');
+                int kills = kdaParts.Length > 0 ? ParsePlainNumber(kdaParts[0]) : 0;
+                int deaths = kdaParts.Length > 1 ? ParsePlainNumber(kdaParts[1]) : 0;
+                int assists = kdaParts.Length > 2 ? ParsePlainNumber(kdaParts[2]) : 0;
+                long dmg = ParseHtmlNumberLong(m.Groups["dmg"].Value);
+                long heal = ParseHtmlNumberLong(m.Groups["heal"].Value);
+
+                return new KiskCharacterIntelDto
+                {
+                    Name = display,
+                    Region = region,
+                    Server = Capitalize(server),
+                    PvpKills30d = kills,
+                    PvpDeaths30d = deaths,
+                    PvpAssists30d = assists,
+                    BattleDamage7d = dmg,
+                    BattleHealing7d = heal,
+                    PageUrl = pageUrl,
+                    ApiMode = "public-live",
+                    IsLive = true,
+                    RequiresApiTokenForFullProfile = true,
+                    StatusMessage = "Matched on kisk.app public server battle standings (7d). Add optional kisk.app API token in Settings for full gear & killmail history.",
+                    Source = AttributionText,
+                    SourceUrl = AttributionUrl
+                };
+            }
+        }
+
+        // Return lightweight public reference card with direct kisk.app character link (no Cloudflare bypass!)
+        return new KiskCharacterIntelDto
+        {
+            Name = name,
+            Region = region,
+            Server = Capitalize(server),
+            PageUrl = pageUrl,
+            ApiMode = "public-link",
+            IsLive = false,
+            RequiresApiTokenForFullProfile = true,
+            StatusMessage = "Direct kisk.app character link ready. Add an optional free kisk.app Bearer token in Settings to fetch full /api/v1/ character gear & 30d killmails in-app.",
+            Source = AttributionText,
+            SourceUrl = AttributionUrl
+        };
+    }
+
+    // ==================== HTML PARSERS (VERIFIED AGAINST LIVE KISK.APP) ====================
+
+    private static ParsedGlobalCensus ParseGlobalCensusHtml(string html)
+    {
+        var result = new ParsedGlobalCensus();
+
+        foreach (Match sec in RegionSectionRegex.Matches(html))
+        {
+            var label = WebUtility.HtmlDecode(sec.Groups["label"].Value).Trim();
+            if (!RegionLabelToCode.TryGetValue(label, out var regCode))
+                continue;
+
+            var body = sec.Groups["body"].Value;
+            var regionCensus = new ParsedRegionCensus
+            {
+                RegionCode = regCode,
+                RegionLabel = label
+            };
+
+            foreach (Match fm in FactionSideRegex.Matches(body))
+            {
+                var side = fm.Groups["side"].Value;
+                var count = ParseHtmlNumber(fm.Groups["num"].Value);
+                if (side.Equals("elyos", StringComparison.OrdinalIgnoreCase))
+                    regionCensus.ElyosCharacters = count;
+                else
+                    regionCensus.AsmodianCharacters = count;
+            }
+
+            foreach (Match sm in ServerLinkRegex.Matches(body))
+            {
+                var facetsHtml = sm.Groups["facets"].Value;
+                var mp = MostPlayedRegex.Match(facetsHtml);
+                var sl = StrongestLegionRegex.Match(facetsHtml);
+
+                regionCensus.Servers.Add(new KiskServerCensusDto
+                {
+                    Region = sm.Groups["region"].Value.ToLowerInvariant(),
+                    ServerSlug = sm.Groups["slug"].Value.ToLowerInvariant(),
+                    ServerName = WebUtility.HtmlDecode(sm.Groups["name"].Value).Trim(),
+                    Faction = sm.Groups["faction"].Value.Equals("elyos", StringComparison.OrdinalIgnoreCase) ? "Elyos" : "Asmodian",
+                    Characters = ParseHtmlNumber(sm.Groups["count"].Value),
+                    MostPlayedClass = mp.Success ? NormalizeClassName(WebUtility.HtmlDecode(mp.Groups["cls"].Value).Trim()) : "",
+                    StrongestLegion = sl.Success ? WebUtility.HtmlDecode(sl.Groups["leg"].Value).Trim() : "",
+                    PageUrl = $"{BaseUrl}/census/{sm.Groups["region"].Value.ToLowerInvariant()}/{sm.Groups["slug"].Value.ToLowerInvariant()}"
+                });
+            }
+
+            regionCensus.Servers = regionCensus.Servers.OrderByDescending(s => s.Characters).ToList();
+            result.Regions[regCode] = regionCensus;
+            result.GlobalCharacters += regionCensus.ElyosCharacters + regionCensus.AsmodianCharacters;
+        }
+
+        return result;
+    }
+
+    private static ParsedServerCensus ParseServerCensusHtml(string html)
+    {
+        var parsed = new ParsedServerCensus();
+
+        var tallyMatch = TallyPanelRegex.Match(html);
+        if (tallyMatch.Success)
+        {
+            foreach (Match item in TallyItemRegex.Matches(tallyMatch.Groups["body"].Value))
+            {
+                var label = item.Groups["label"].Value.Trim().ToLowerInvariant();
+                var val = ParseHtmlNumber(item.Groups["num"].Value);
+                if (label.Contains("character"))
+                    parsed.TotalCharacters = val;
+                else if (label.Contains("legion"))
+                    parsed.TotalLegions = val;
+            }
+        }
+
+        int rankFallback = 1;
+        foreach (Match cm in ClassPanelRegex.Matches(html))
+        {
+            var cls = NormalizeClassName(WebUtility.HtmlDecode(cm.Groups["cls"].Value).Trim());
+            if (string.IsNullOrWhiteSpace(cls)) continue;
+            int count = ParseHtmlNumber(cm.Groups["count"].Value);
+            double.TryParse(cm.Groups["share"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var share);
+            double.TryParse(cm.Groups["female"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var female);
+            var rankDigits = Regex.Match(cm.Groups["rank"].Value, @"\d+");
+            int rank = rankDigits.Success && int.TryParse(rankDigits.Value, out var r) ? r : rankFallback;
+            rankFallback++;
+
+            parsed.Classes.Add(new KiskClassCensusDto
+            {
+                Rank = rank,
+                ClassName = cls,
+                CharacterCount = count,
+                SharePercent = share,
+                FemalePercent = female,
+                StatFocus = GetClassStatFocus(cls),
+                TopArcana = GetClassArcanaFocus(cls)
+            });
+        }
+
+        if (parsed.TotalCharacters <= 0 && parsed.Classes.Count > 0)
+            parsed.TotalCharacters = parsed.Classes.Sum(c => c.CharacterCount);
+
+        foreach (Match rm in RankingSectionRegex.Matches(html))
+        {
+            var title = rm.Groups["title"].Value.Trim();
+            var target = title.Equals("Wings", StringComparison.OrdinalIgnoreCase)
+                ? parsed.TopWings
+                : parsed.TopTitles;
+
+            foreach (Match li in RankingItemRegex.Matches(rm.Groups["body"].Value))
+            {
+                if (!int.TryParse(li.Groups["rank"].Value, out var rank)) continue;
+                target.Add(new KiskRankedItemDto
+                {
+                    Rank = rank,
+                    Name = WebUtility.HtmlDecode(li.Groups["name"].Value).Trim(),
+                    Count = ParseHtmlNumber(li.Groups["count"].Value)
+                });
+            }
+        }
+
+        // Extract median & top-10% level 45 Combat Power from embedded chart JSON attribute
+        var decodedForChart = html.Contains("&quot;at&quot;", StringComparison.Ordinal)
+            ? WebUtility.HtmlDecode(html)
+            : html;
+        int medianCp = 0, top10Cp = 0;
+        foreach (Match bm in CpChartBinRegex.Matches(decodedForChart))
+        {
+            if (!int.TryParse(bm.Groups["from"].Value, out var fromK)) continue;
+            var note = bm.Groups["note"].Value;
+            var pctMatch = Regex.Match(note, @"top\s+(?<pct>\d+)%");
+            if (!pctMatch.Success || !int.TryParse(pctMatch.Groups["pct"].Value, out var topPct)) continue;
+
+            if (medianCp == 0 && topPct <= 50)
+                medianCp = fromK * 1000;
+            if (top10Cp == 0 && topPct <= 10)
+                top10Cp = fromK * 1000;
+        }
+        parsed.MedianCombatPower = medianCp;
+        parsed.Top10PercentCombatPower = top10Cp;
+
+        return parsed;
+    }
+
+    private static List<KiskBattleSummaryDto> ParseBattlesHtml(
+        string html,
+        string region,
+        string server,
+        DateTimeOffset cutoffUtc)
+    {
+        var list = new List<KiskBattleSummaryDto>();
+
+        foreach (Match m in BattleRowRegex.Matches(html))
+        {
+            var attrs = m.Groups["attrs"].Value;
+            var body = m.Groups["body"].Value;
+
+            var idMatch = Regex.Match(attrs, @"id=""(?<id>[^""]+)""");
+            var hrefMatch = Regex.Match(attrs, @"href=""(?<href>[^""]+)""");
+            var href = hrefMatch.Success ? WebUtility.HtmlDecode(hrefMatch.Groups["href"].Value) : "";
+
+            var timeMatch = Regex.Match(body, @"<time[^>]*datetime=""(?<dt>[^""]+)""[^>]*>");
+            DateTimeOffset ts = DateTimeOffset.UtcNow;
+            if (timeMatch.Success && DateTimeOffset.TryParse(timeMatch.Groups["dt"].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedTs))
+            {
+                ts = parsedTs;
+                if (ts < cutoffUtc) continue;
+            }
+
+            // Title text before "at <time"
+            var titleMatch = Regex.Match(body, @"<div class=""what""><b>(?<title>.*?)</b>", RegexOptions.Singleline);
+            var rawTitle = titleMatch.Success ? StripTags(titleMatch.Groups["title"].Value).Trim() : "Abyss Battle";
+            var cleanTitle = Regex.Replace(rawTitle, @"\s+at\s+\d{4}-\d{2}-\d{2}.*$", "", RegexOptions.IgnoreCase).Trim();
+            if (string.IsNullOrWhiteSpace(cleanTitle)) cleanTitle = "Abyss Battle";
+
+            // Matchup servers & map
+            var vsMatch = Regex.Match(
+                body,
+                @"<span class=""facet (?<fa>elyos|asmodian)"">(?<sa>[^<]+)</span>\s*vs\s*<span class=""facet (?<fb>elyos|asmodian)"">(?<sb>[^<]+)</span>(?:\s*<span class=""facet"">(?<map>[^<]+)</span>)?",
+                RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+            string sideAServer = vsMatch.Success ? WebUtility.HtmlDecode(vsMatch.Groups["sa"].Value).Trim() : Capitalize(server);
+            string sideAFaction = vsMatch.Success && vsMatch.Groups["fa"].Value.Equals("asmodian", StringComparison.OrdinalIgnoreCase) ? "Asmodian" : "Elyos";
+            string sideBServer = vsMatch.Success ? WebUtility.HtmlDecode(vsMatch.Groups["sb"].Value).Trim() : "";
+            string sideBFaction = vsMatch.Success && vsMatch.Groups["fb"].Value.Equals("elyos", StringComparison.OrdinalIgnoreCase) ? "Elyos" : "Asmodian";
+            string mapName = vsMatch.Success ? WebUtility.HtmlDecode(vsMatch.Groups["map"].Value).Trim() : "Chaotic Lower Reshanta";
+
+            // Figures: min, killmails, players (never cross </b>)
+            int durationMin = 0, deaths = 0, players = 0;
+            var minM = Regex.Match(body, @"<span><b>(?<v>(?:(?!</b>).)*)</b>\s*min</span>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            if (minM.Success) durationMin = ParseHtmlNumber(minM.Groups["v"].Value);
+            var kmM = Regex.Match(body, @"<span><b>(?<v>(?:(?!</b>).)*)</b>\s*killmails?</span>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            if (kmM.Success) deaths = ParseHtmlNumber(kmM.Groups["v"].Value);
+            var plM = Regex.Match(body, @"<span><b>(?<v>(?:(?!</b>).)*)</b>\s*players?</span>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            if (plM.Success) players = ParseHtmlNumber(plM.Groups["v"].Value);
+
+            // Top legions ("Most damage" block until closing </div> of <div class="what">)
+            string legA = "", legB = "";
+            var dmgIdx = body.IndexOf("Most damage", StringComparison.OrdinalIgnoreCase);
+            if (dmgIdx >= 0)
+            {
+                var endWhatIdx = body.IndexOf("</div>", dmgIdx, StringComparison.OrdinalIgnoreCase);
+                var dmgBlock = endWhatIdx > dmgIdx ? body[dmgIdx..endWhatIdx] : body[dmgIdx..];
+                var legMatches = Regex.Matches(dmgBlock, @"<span class=""facet[^""]*"">(?<name>[^<]+)", RegexOptions.IgnoreCase);
+                if (legMatches.Count >= 1) legA = WebUtility.HtmlDecode(legMatches[0].Groups["name"].Value).Trim();
+                if (legMatches.Count >= 2) legB = WebUtility.HtmlDecode(legMatches[1].Groups["name"].Value).Trim();
+            }
+
+            // Kills per side
+            int killsA = 0, killsB = 0;
+            var numsMatch = Regex.Match(body, @"<div class=""nums"">(?<nums>.*?)</div>", RegexOptions.Singleline);
+            if (numsMatch.Success)
+            {
+                var bMatches = Regex.Matches(numsMatch.Groups["nums"].Value, @"<b[^>]*>(?<v>.*?)</b>", RegexOptions.Singleline);
+                if (bMatches.Count >= 1) killsA = ParseHtmlNumber(bMatches[0].Groups["v"].Value);
+                if (bMatches.Count >= 2) killsB = ParseHtmlNumber(bMatches[1].Groups["v"].Value);
+            }
+
+            string kind = InferBattleKind(href, cleanTitle);
+
+            list.Add(new KiskBattleSummaryDto
+            {
+                Id = idMatch.Success ? idMatch.Groups["id"].Value : href,
+                Region = region,
+                Server = server,
+                Kind = kind,
+                Title = cleanTitle,
+                MapName = mapName,
+                TimestampUtc = ts.UtcDateTime.ToString("O"),
+                DurationMinutes = durationMin,
+                TotalDeaths = deaths > 0 ? deaths : killsA + killsB,
+                TotalPlayers = players,
+                SideAServer = sideAServer,
+                SideAFaction = sideAFaction,
+                SideAKills = killsA,
+                SideATopLegion = legA,
+                SideBServer = sideBServer,
+                SideBFaction = sideBFaction,
+                SideBKills = killsB,
+                SideBTopLegion = legB,
+                PageUrl = string.IsNullOrWhiteSpace(href) ? $"{BaseUrl}/battles/{region}/{server}" : $"{BaseUrl}{href}",
+                ApiMode = "public-live",
+                Source = AttributionText,
+                SourceUrl = AttributionUrl
+            });
+        }
+
+        return list;
+    }
+
+    // ==================== HTTP & HELPER UTILITIES ====================
+
+    private async Task<string?> SendGetAsync(string url, string? bearerToken, CancellationToken ct)
+    {
+        await _rateLimitGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var elapsed = DateTime.UtcNow - _lastOutboundRequestUtc;
+            if (elapsed < MinRequestSpacing)
+            {
+                await Task.Delay(MinRequestSpacing - elapsed, ct).ConfigureAwait(false);
+            }
+            _lastOutboundRequestUtc = DateTime.UtcNow;
+        }
+        finally
+        {
+            _rateLimitGate.Release();
+        }
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrWhiteSpace(bearerToken))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken.Trim());
+            req.Headers.Accept.Clear();
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        }
+
+        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+            return null;
+
+        return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+    }
+
+    private static string? GetConfiguredApiToken(UserSettings settings)
+    {
+        try
+        {
+            var val = KiskApiTokenProp?.GetValue(settings) as string;
+            return string.IsNullOrWhiteSpace(val) ? null : val.Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsCloudflareChallenge(string html) =>
+        html.Contains("_cf_chl_opt", StringComparison.OrdinalIgnoreCase) ||
+        html.Contains("/cdn-cgi/challenge-platform/", StringComparison.OrdinalIgnoreCase);
+
+    private static int ParseHtmlNumber(string raw) => (int)Math.Min(int.MaxValue, ParseHtmlNumberLong(raw));
+
+    private static long ParseHtmlNumberLong(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return 0;
+        var dm = DataValueRegex.Match(raw);
+        if (dm.Success && long.TryParse(dm.Groups["val"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var exact))
+            return exact;
+        return ParsePlainNumberLong(StripTags(raw));
+    }
+
+    private static int ParsePlainNumber(string raw) => (int)Math.Min(int.MaxValue, ParsePlainNumberLong(raw));
+
+    private static long ParsePlainNumberLong(string raw)
+    {
+        var clean = WebUtility.HtmlDecode(raw).Replace(",", "").Trim();
+        if (string.IsNullOrWhiteSpace(clean)) return 0;
+        if (long.TryParse(clean, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i))
+            return i;
+
+        var m = Regex.Match(clean, @"(?<num>\d+(?:\.\d+)?)\s*(?<unit>[kKmM])?");
+        if (!m.Success) return 0;
+        if (!double.TryParse(m.Groups["num"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
+            return 0;
+        return m.Groups["unit"].Value.ToLowerInvariant() switch
+        {
+            "k" => (long)Math.Round(d * 1_000),
+            "m" => (long)Math.Round(d * 1_000_000),
+            _ => (long)Math.Round(d)
+        };
+    }
+
+    private static string StripTags(string html) =>
+        WebUtility.HtmlDecode(StripTagsRegex.Replace(html ?? "", "")).Trim();
+
+    private static void ParseApiBattleSide(
+        JsonElement el,
+        out string server,
+        out string faction,
+        out int kills,
+        out int players,
+        out string legion)
+    {
+        server = "";
+        faction = "Elyos";
+        kills = GetInt(el, "kills");
+        players = GetInt(el, "players");
+        legion = GetString(el, "legion") ?? "";
+
+        var sideStr = GetString(el, "side") ?? GetString(el, "faction");
+        if (!string.IsNullOrWhiteSpace(sideStr))
+            faction = sideStr.Equals("asmodian", StringComparison.OrdinalIgnoreCase) ? "Asmodian" : "Elyos";
+
+        if (el.TryGetProperty("server", out var srvEl))
+        {
+            if (srvEl.ValueKind == JsonValueKind.Object)
+                server = GetString(srvEl, "server") ?? "";
+            else if (srvEl.ValueKind == JsonValueKind.String)
+                server = srvEl.GetString() ?? "";
+        }
+    }
+
+    private static void ApplyCombatPowerTierEstimate(KiskCharacterIntelDto dto)
+    {
+        // Relative percentile benchmark for Level 45 Aion 2 Season 2 gear progression
+        double pct = dto.CombatPower switch
+        {
+            >= 175_000 => 93.0,
+            >= 150_000 => 74.0,
+            >= 125_000 => 46.0,
+            >= 105_000 => 29.0,
+            >= 85_000 => 17.0,
+            >= 65_000 => 9.0,
+            _ => 3.5
+        };
+        dto.GearScorePercent = pct;
+        var tier = EvaluateGearScoreTier(pct);
+        dto.GearScoreTier = tier.Tier;
+        dto.GearScoreColorHex = tier.ColorHex;
+    }
+
+    private static string InferBattleKind(string href, string title)
+    {
+        var combined = $"{href} {title}".ToLowerInvariant();
+        if (combined.Contains("siege")) return "siege";
+        if (combined.Contains("nahma")) return "nahma";
+        if (combined.Contains("kaira")) return "kaira";
+        if (combined.Contains("boss")) return "bosses";
+        return "battle";
+    }
+
+    private static string FormatBattleKindTitle(string kind) => kind.ToLowerInvariant() switch
+    {
+        "siege" => "Artifact Siege",
+        "nahma" => "Guardian Lord Nahma",
+        "kaira" => "Watcher Kaira",
+        "bosses" => "Abyss Siege Bosses",
+        _ => Capitalize(kind)
+    };
+
+    private static string NormalizeRegion(string? region)
+    {
+        var r = (region ?? "eu").Trim().ToLowerInvariant();
+        return r switch
+        {
+            "eu" or "europe" => "eu",
+            "nae" or "naev" or "na-east" or "na" => "nae",
+            "naw" or "na-west" => "naw",
+            "as" or "asia" or "kr" or "tw" => "as",
+            "la" or "latam" => "la",
+            _ => "eu"
+        };
+    }
+
+    private static string GetRegionDisplayName(string code) => code.ToLowerInvariant() switch
+    {
+        "eu" => "Europe",
+        "nae" => "NA East",
+        "naw" => "NA West",
+        "as" => "Asia",
+        "la" => "Latin America",
+        _ => code.ToUpperInvariant()
+    };
+
+    private static string NormalizeServerSlug(string? server)
+    {
+        if (string.IsNullOrWhiteSpace(server)) return "";
+        var s = server.Trim().ToLowerInvariant();
+        if (s is "all" or "any" or "alle") return "";
+        return Regex.Replace(s, @"[^a-z0-9\-]", "");
+    }
+
+    private static string NormalizeClassName(string cls) => cls.Trim().ToLowerInvariant() switch
+    {
+        "elementalist" => "Spiritmaster",
+        "fighter" => "Brawler",
+        "gladiator" => "Gladiator",
+        "templar" => "Templar",
+        "assassin" => "Assassin",
+        "ranger" => "Ranger",
+        "sorcerer" => "Sorcerer",
+        "spiritmaster" => "Spiritmaster",
+        "cleric" => "Cleric",
+        "chanter" => "Chanter",
+        "brawler" => "Brawler",
+        _ => cls.Trim()
+    };
+
+    private static string Capitalize(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return "";
+        var t = s.Trim();
+        return char.ToUpperInvariant(t[0]) + t[1..];
+    }
+
+    private static string? GetString(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static int GetInt(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : 0;
+
+    private static long GetLong(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var l) ? l : 0;
+
+    private static KiskMetaOverviewDto BuildOfflineFallbackMeta(string region, string server, bool hasToken, string error) =>
+        new()
+        {
+            Region = region,
+            RegionLabel = GetRegionDisplayName(region),
+            Server = server,
+            ApiMode = hasToken ? "api-v1-offline" : "offline-fallback",
+            IsLive = false,
+            PageUrl = $"{BaseUrl}/census",
+            Source = AttributionText,
+            SourceUrl = AttributionUrl,
+            FetchedAtUtc = DateTime.UtcNow.ToString("O"),
+            StatusMessage = $"Offline fallback ({error}). Live data resumes automatically once kisk.app is reachable.",
+            GearScoreTiers = DocumentedGearScoreTiers.ToList(),
+            TopClassMeta = BuildAion2ClassMetaProfiles(),
+            MetaSkillPicks = BuildAion2MetaSkillPicks()
+        };
+
+    private static string GetClassStatFocus(string cls) => NormalizeClassName(cls) switch
+    {
+        "Chanter" => "Attack · Crit · Combat Speed",
+        "Cleric" => "Healing Boost · Cooldown Reduction · HP",
+        "Ranger" => "Attack · Crit · Back Attack Damage",
+        "Spiritmaster" => "Magic Attack · Crit · DoT / Skill Damage",
+        "Gladiator" => "Attack · Crit · Weapon Damage Boost",
+        "Templar" => "Block / Defense · HP · Attack",
+        "Sorcerer" => "Magic Attack · Crit · Skill Damage Boost",
+        "Assassin" => "Attack · Crit · Back Attack · Double Damage",
+        "Brawler" => "Attack · Crit · Combat Speed · Multi-Hit",
+        _ => "Attack · Crit · Combat Speed"
+    };
+
+    private static string GetClassArcanaFocus(string cls) => NormalizeClassName(cls) switch
+    {
+        "Chanter" => "Mantra & Impactful Crush +1",
+        "Cleric" => "Radiant Recovery & Splendor of Rebirth +1",
+        "Ranger" => "Deadshot & Focused Shots +1",
+        "Spiritmaster" => "Spirit Ruin & Infernal Blight +1",
+        "Gladiator" => "Rending Blow & Cleave of Zikel +1",
+        "Templar" => "Punishment of Light & Shield Bash +1",
+        "Sorcerer" => "Aether Meteor & Glacial Shard +1",
+        "Assassin" => "Quick Slice & Shadow Ambush +1",
+        "Brawler" => "Fist of Azphel & Seismic Uppercut +1",
+        _ => ""
+    };
+
+    private static List<KiskClassMetaProfileDto> BuildAion2ClassMetaProfiles() => new()
+    {
+        new() { ClassName = "Chanter", Role = "Support / Bruiser", PrimaryStats = new() { "Attack", "Crit", "Combat Speed" }, SecondaryStats = new() { "Cooldown Reduction", "Weapon Damage Boost", "HP" }, KeyArcanaFocus = "Mantra & Impactful Crush +1", MetaSummary = "Highest census popularity across EU/NA; mandatory raid buffs + strong Abyss skirmish pressure." },
+        new() { ClassName = "Cleric", Role = "Healer", PrimaryStats = new() { "Healing Boost", "Cooldown Reduction", "HP" }, SecondaryStats = new() { "Magic Attack", "Crit Resist", "Defense" }, KeyArcanaFocus = "Radiant Recovery & Splendor of Rebirth +1", MetaSummary = "Core Sanctuary & Siege backbone; stacks Healing Boost + CDR on Soul Binding rolls." },
+        new() { ClassName = "Ranger", Role = "Ranged Physical DPS", PrimaryStats = new() { "Attack", "Crit", "Back Attack Damage" }, SecondaryStats = new() { "Multi-Hit", "Combat Speed", "Accuracy" }, KeyArcanaFocus = "Deadshot & Focused Shots +1", MetaSummary = "Top ranged pick in Abyss RvR & World Bosses with high burst crit scaling." },
+        new() { ClassName = "Spiritmaster", Role = "Ranged Magic / Utility", PrimaryStats = new() { "Magic Attack", "Crit", "DoT / Skill Damage" }, SecondaryStats = new() { "Cooldown Reduction", "Combat Speed", "Accuracy" }, KeyArcanaFocus = "Spirit Ruin & Infernal Blight +1", MetaSummary = "Dominant Abyss siege control (debuffs, strips, sustained DoT + spirit pressure)." },
+        new() { ClassName = "Gladiator", Role = "Melee AoE DPS", PrimaryStats = new() { "Attack", "Crit", "Weapon Damage Boost" }, SecondaryStats = new() { "Multi-Hit", "Combat Speed", "HP" }, KeyArcanaFocus = "Rending Blow & Cleave of Zikel +1", MetaSummary = "Premier cleave frontline in Sanctuary raids and Artifact Siege chokepoints." },
+        new() { ClassName = "Templar", Role = "Tank", PrimaryStats = new() { "Block / Defense", "HP", "Attack" }, SecondaryStats = new() { "Crit", "Cooldown Reduction", "PvP Damage Reduction" }, KeyArcanaFocus = "Punishment of Light & Shield Bash +1", MetaSummary = "Essential Sanctuary main tank & Abyss pull/bodyguard anchor." },
+        new() { ClassName = "Sorcerer", Role = "Burst Magic DPS", PrimaryStats = new() { "Magic Attack", "Crit", "Skill Damage Boost" }, SecondaryStats = new() { "Cast / Combat Speed", "Cooldown Reduction", "Accuracy" }, KeyArcanaFocus = "Aether Meteor & Glacial Shard +1", MetaSummary = "Highest single-target and AoE burst ceiling in Ludra Sanctuary burn phases." },
+        new() { ClassName = "Assassin", Role = "Melee Single-Target DPS", PrimaryStats = new() { "Attack", "Crit", "Back Attack Damage" }, SecondaryStats = new() { "Double Damage", "Multi-Hit", "Combat Speed" }, KeyArcanaFocus = "Quick Slice & Shadow Ambush +1", MetaSummary = "S-tier single-target boss DPS and priority backline pick class in Abyss." },
+        new() { ClassName = "Brawler", Role = "Melee Combo DPS", PrimaryStats = new() { "Attack", "Crit", "Combat Speed" }, SecondaryStats = new() { "Multi-Hit", "Weapon Damage Boost", "HP" }, KeyArcanaFocus = "Fist of Azphel & Seismic Uppercut +1", MetaSummary = "High-tempo combo bruiser with rapid multi-hit chains and strong solo survivability." }
+    };
+
+    private static List<KiskMetaSkillPickDto> BuildAion2MetaSkillPicks() => new()
+    {
+        new() { ClassName = "Gladiator", SkillId = 11010000, SkillName = "Rending Blow", RecommendedSpecialtySlots = new() { 1, 3, 5 }, PickRatePercent = 88.4, FocusNote = "Crit / Multi-Hit cleave priority" },
+        new() { ClassName = "Templar", SkillId = 12060000, SkillName = "Punishment of Light", RecommendedSpecialtySlots = new() { 1, 2, 4 }, PickRatePercent = 84.2, FocusNote = "Threat + defensive counter scaling" },
+        new() { ClassName = "Assassin", SkillId = 13010000, SkillName = "Quick Slice", RecommendedSpecialtySlots = new() { 1, 2, 5 }, PickRatePercent = 91.6, FocusNote = "Back-attack & rapid combo finisher" },
+        new() { ClassName = "Ranger", SkillId = 14010000, SkillName = "Deadshot", RecommendedSpecialtySlots = new() { 1, 3, 4 }, PickRatePercent = 89.5, FocusNote = "Max charge burst & crit amplification" },
+        new() { ClassName = "Sorcerer", SkillId = 15150000, SkillName = "Aether Meteor", RecommendedSpecialtySlots = new() { 1, 2, 5 }, PickRatePercent = 93.1, FocusNote = "Sanctuary burn window AoE multiplier" },
+        new() { ClassName = "Spiritmaster", SkillId = 16080000, SkillName = "Infernal Blight", RecommendedSpecialtySlots = new() { 1, 3, 4 }, PickRatePercent = 87.0, FocusNote = "Extended DoT ticks & debuff pressure" },
+        new() { ClassName = "Cleric", SkillId = 17050000, SkillName = "Divine Punishment", RecommendedSpecialtySlots = new() { 1, 2, 4 }, PickRatePercent = 82.5, FocusNote = "Hybrid burst + utility cooldown flow" },
+        new() { ClassName = "Chanter", SkillId = 18060000, SkillName = "Impactful Crush", RecommendedSpecialtySlots = new() { 1, 3, 5 }, PickRatePercent = 90.2, FocusNote = "Core physical stagger & party weave" },
+        new() { ClassName = "Brawler", SkillId = 19150000, SkillName = "Fist of Azphel", RecommendedSpecialtySlots = new() { 1, 2, 4 }, PickRatePercent = 86.8, FocusNote = "Multi-hit impact burst chain" }
+    };
+}
+}
+
+namespace Aion2Companion.Server.Models
+{
+    public class KiskMetaOverviewDto
+    {
+        public string Region { get; set; } = "eu";
+        public string RegionLabel { get; set; } = "Europe";
+        public string Server { get; set; } = "";
+        public string ClassCensusServer { get; set; } = "";
+        public string ClassCensusScope { get; set; } = "";
+        public string ApiMode { get; set; } = "public-live"; // api-v1 | public-live | offline-fallback
+        public bool IsLive { get; set; }
+        public string StatusMessage { get; set; } = "";
+        public string FetchedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
+        public int GlobalTotalCharacters { get; set; }
+        public int RegionTotalCharacters { get; set; }
+        public int ElyosCharacters { get; set; }
+        public int AsmodianCharacters { get; set; }
+        public int TotalCharacters { get; set; }
+        public int TotalLegions { get; set; }
+        public int MedianCombatPower { get; set; }
+        public int Top10PercentCombatPower { get; set; }
+        public string PageUrl { get; set; } = "https://kisk.app/census";
+        public string Source { get; set; } = "Data from kisk.app";
+        public string SourceUrl { get; set; } = "https://kisk.app";
+        public List<KiskClassCensusDto> Classes { get; set; } = new();
+        public List<KiskServerCensusDto> Servers { get; set; } = new();
+        public List<KiskRankedItemDto> TopWings { get; set; } = new();
+        public List<KiskRankedItemDto> TopTitles { get; set; } = new();
+        public List<KiskGearScoreTierDto> GearScoreTiers { get; set; } = new();
+        public List<KiskClassMetaProfileDto> TopClassMeta { get; set; } = new();
+        public List<KiskMetaSkillPickDto> MetaSkillPicks { get; set; } = new();
+    }
+
+    public class KiskClassCensusDto
+    {
+        public int Rank { get; set; }
+        public string ClassName { get; set; } = "";
+        public int CharacterCount { get; set; }
+        public double SharePercent { get; set; }
+        public double FemalePercent { get; set; }
+        public string StatFocus { get; set; } = "";
+        public string TopArcana { get; set; } = "";
+    }
+
+    public class KiskServerCensusDto
+    {
+        public string Region { get; set; } = "eu";
+        public string ServerSlug { get; set; } = "";
+        public string ServerName { get; set; } = "";
+        public string Faction { get; set; } = "Elyos";
+        public int Characters { get; set; }
+        public string MostPlayedClass { get; set; } = "";
+        public string StrongestLegion { get; set; } = "";
+        public string PageUrl { get; set; } = "";
+    }
+
+    public class KiskRankedItemDto
+    {
+        public int Rank { get; set; }
+        public string Name { get; set; } = "";
+        public int Count { get; set; }
+    }
+
+    public class KiskGearScoreTierDto
+    {
+        public string Tier { get; set; } = "";
+        public string Grade => Tier;
+        public double MinPercent { get; set; }
+        public double MaxPercent { get; set; }
+        public string RangeLabel { get; set; } = "";
+        public string Range => RangeLabel;
+        public string ColorHex { get; set; } = "#94a3b8";
+        public string Color => ColorHex;
+        public string Description { get; set; } = "";
+    }
+
+    public class KiskClassMetaProfileDto
+    {
+        public string ClassName { get; set; } = "";
+        public string Role { get; set; } = "";
+        public List<string> PrimaryStats { get; set; } = new();
+        public List<string> SecondaryStats { get; set; } = new();
+        public string KeyArcanaFocus { get; set; } = "";
+        public string MetaSummary { get; set; } = "";
+    }
+
+    public class KiskMetaSkillPickDto
+    {
+        public string ClassName { get; set; } = "";
+        public int SkillId { get; set; }
+        public string SkillName { get; set; } = "";
+        public List<int> RecommendedSpecialtySlots { get; set; } = new();
+        public double PickRatePercent { get; set; }
+        public string FocusNote { get; set; } = "";
+    }
+
+    public class KiskBattleSummaryDto
+    {
+        public string Id { get; set; } = "";
+        public string Region { get; set; } = "eu";
+        public string Server { get; set; } = "";
+        public string Kind { get; set; } = "siege"; // siege | nahma | kaira | bosses
+        public string BattleType => Kind;
+        public string Title { get; set; } = "";
+        public string MapName { get; set; } = "";
+        public string TimestampUtc { get; set; } = "";
+        public int DurationMinutes { get; set; }
+        public int TotalDeaths { get; set; }
+        public int TotalKills => TotalDeaths > 0 ? TotalDeaths : SideAKills + SideBKills;
+        public int TotalPlayers { get; set; }
+        public string SideAServer { get; set; } = "";
+        public string ServerA => SideAServer;
+        public string SideAFaction { get; set; } = "Elyos";
+        public int SideAKills { get; set; }
+        public int ServerAKills => SideAKills;
+        public int SideAPlayers { get; set; }
+        public string SideATopLegion { get; set; } = "";
+        public string SideBServer { get; set; } = "";
+        public string ServerB => SideBServer;
+        public string SideBFaction { get; set; } = "Asmodian";
+        public int SideBKills { get; set; }
+        public int ServerBKills => SideBKills;
+        public int SideBPlayers { get; set; }
+        public string SideBTopLegion { get; set; } = "";
+        public List<string> TopLegions =>
+            new[] { SideATopLegion, SideBTopLegion }
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        public string PageUrl { get; set; } = "";
+        public string BattleUrl => PageUrl;
+        public string ApiMode { get; set; } = "public-live";
+        public string Source { get; set; } = "Data from kisk.app";
+        public string SourceUrl { get; set; } = "https://kisk.app";
+    }
+
+    public class KiskCharacterIntelDto
+    {
+        public string Name { get; set; } = "";
+        public string Region { get; set; } = "eu";
+        public string Server { get; set; } = "";
+        public int ServerId { get; set; }
+        public string Faction { get; set; } = "";
+        public string ClassName { get; set; } = "";
+        public int Level { get; set; }
+        public int CombatPower { get; set; }
+        public string Legion { get; set; } = "";
+        public string Title { get; set; } = "";
+        public int PvpKills30d { get; set; }
+        public int PvpDeaths30d { get; set; }
+        public int PvpAssists30d { get; set; }
+        public long BattleDamage7d { get; set; }
+        public long BattleHealing7d { get; set; }
+        public double GearScorePercent { get; set; }
+        public string GearScoreTier { get; set; } = "";
+        public string GearScoreColorHex { get; set; } = "#94a3b8";
+        public List<string> GearHighlights { get; set; } = new();
+        public string PageUrl { get; set; } = "";
+        public string ApiMode { get; set; } = "public-live";
+        public bool IsLive { get; set; }
+        public bool RequiresApiTokenForFullProfile { get; set; }
+        public string StatusMessage { get; set; } = "";
+        public string Source { get; set; } = "Data from kisk.app";
+        public string SourceUrl { get; set; } = "https://kisk.app";
+    }
+
+    public class KiskLegionIntelDto
+    {
+        public string Region { get; set; } = "eu";
+        public string Server { get; set; } = "";
+        public string LegionName { get; set; } = "";
+        public int MemberCount { get; set; }
+        public long TotalCombatPower { get; set; }
+        public string PageUrl { get; set; } = "";
+        public string Source { get; set; } = "Data from kisk.app";
+        public string SourceUrl { get; set; } = "https://kisk.app";
+        public List<KiskLegionMemberDto> Members { get; set; } = new();
+    }
+
+    public class KiskLegionMemberDto
+    {
+        public string Name { get; set; } = "";
+        public string ClassName { get; set; } = "";
+        public int CombatPower { get; set; }
+    }
+}

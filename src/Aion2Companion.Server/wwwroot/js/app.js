@@ -1,4 +1,4 @@
-// AetherLog v7.5 Main Application Bootstrap & Coordinator
+// AetherLog v7.12 Main Application Bootstrap & Coordinator
 
 import { api } from './api.js';
 import {
@@ -46,6 +46,10 @@ let isRefreshingMe = false;
 let isSwitchingLang = false;
 let cmdkOpen = false;
 let cmdkQuery = '';
+let charPopoverOpen = false;
+let charPopoverManualBindOpen = false;
+let patcherOpen = false;
+let patcherChecking = false;
 let lastNonZeroQuickVolPct = 85;
 let quickVolSaveTimer = null;
 let isDraggingQuickVol = false;
@@ -176,10 +180,49 @@ function notify(message, type = 'info', duration = 3600) {
 }
 
 function closeMeDropdown() {
-  const wrap = document.getElementById('topbar-me-wrap');
-  const btn = document.getElementById('topbar-me-pill');
+  charPopoverOpen = false;
+  charPopoverManualBindOpen = false;
+  const wrap = document.getElementById('sidebar-char-wrap');
+  const btn = document.getElementById('sidebar-char-card');
+  const pop = document.getElementById('sidebar-char-popover');
   wrap?.classList.remove('open');
   btn?.setAttribute('aria-expanded', 'false');
+  if (pop) {
+    pop.classList.remove('open');
+    pop.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function positionSidebarCharPopover() {
+  const card = document.getElementById('sidebar-char-card');
+  const pop = document.getElementById('sidebar-char-popover');
+  if (!card || !pop || !charPopoverOpen) return;
+
+  const rect = card.getBoundingClientRect();
+  const popWidth = Math.min(316, window.innerWidth - 20);
+  const margin = 10;
+
+  // Prefer opening cleanly to the right of the sidebar card; fall back below if viewport is very narrow
+  let left = rect.right + margin;
+  let top = rect.top;
+
+  if (left + popWidth > window.innerWidth - 10) {
+    left = Math.max(10, Math.min(rect.left, window.innerWidth - popWidth - 10));
+    top = rect.bottom + 8;
+  }
+
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(Math.max(10, top))}px`;
+
+  // Clamp vertically after layout so popover never clips off bottom of viewport
+  requestAnimationFrame(() => {
+    if (!charPopoverOpen) return;
+    const pr = pop.getBoundingClientRect();
+    const maxTop = Math.max(10, window.innerHeight - pr.height - 12);
+    if (pr.top > maxTop) {
+      pop.style.top = `${Math.round(maxTop)}px`;
+    }
+  });
 }
 
 function syncPingChrome() {
@@ -242,11 +285,12 @@ async function refreshLivePing(regionOverride) {
 }
 
 function renderMeSwitcherDropdown() {
-  const menu = document.getElementById('topbar-me-dropdown');
+  const menu = document.getElementById('sidebar-char-popover');
   if (!menu) return;
 
   const roster = Array.isArray(state.roster) ? state.roster : [];
   const activeName = (state.myCharacter?.name || '').toLowerCase();
+  const defaultRegion = (state.myCharacter?.region || state.settings?.defaultRegion || 'eu').toLowerCase();
 
   const itemsHtml = roster.length > 0
     ? roster.map((ch) => {
@@ -254,21 +298,22 @@ function renderMeSwitcherDropdown() {
         const clsName = resolveAuthoritativeClassName(ch, state.myCharacter);
         const col = classColor(clsName);
         const reg = String(ch.region || 'eu').toUpperCase();
-        const avatar = ch.profileImageUrl
-          ? `<img src="${escapeHtml(ch.profileImageUrl)}" alt="" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid ${col};" />`
-          : renderClassIcon(clsName, 24);
+        const imgUrl = ch.profileImageUrl || (isCurrent ? state.myCharacter?.profile?.profileImageUrl : '');
+        const avatar = imgUrl
+          ? `<img src="${escapeHtml(imgUrl)}" alt="" class="me-switcher-roster-img" style="border-color:${col};" />`
+          : `<span class="me-switcher-roster-fallback" style="border-color:${col};">${renderClassIcon(clsName, 22)}</span>`;
 
         return `
           <button type="button" class="me-switcher-item ${isCurrent ? 'active' : ''}" data-switch-char="${escapeHtml(ch.name)}" data-switch-server="${escapeHtml(ch.serverId || '')}" data-switch-region="${escapeHtml(ch.region || 'eu')}">
-            <div class="flex gap-sm" style="min-width:0;">
+            <div class="flex gap-sm" style="min-width:0; align-items:center;">
               ${avatar}
               <div style="min-width:0;">
                 <div class="flex gap-sm" style="align-items:center;">
-                  <strong style="font-size:0.8rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(ch.name)}</strong>
+                  <strong style="font-size:0.82rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(ch.name)}</strong>
                   ${isCurrent ? `<span class="badge badge-live" style="padding:0.05rem 0.35rem; font-size:0.62rem;">${t('Aktiv', 'Active')}</span>` : ''}
                 </div>
-                <div class="muted flex gap-sm" style="font-size:0.7rem; gap:4px;">
-                  ${clsName ? renderClassIcon(clsName, 14) : ''}
+                <div class="muted flex gap-sm" style="font-size:0.7rem; gap:4px; align-items:center;">
+                  ${clsName ? renderClassIcon(clsName, 13) : ''}
                   <span>${escapeHtml(clsName || '-')}${ch.level ? ` · Lv.${ch.level}` : ''} · ${reg} ${escapeHtml(ch.serverName || '')}</span>
                 </div>
               </div>
@@ -277,21 +322,43 @@ function renderMeSwitcherDropdown() {
           </button>
         `;
       }).join('')
-    : `<div class="muted" style="padding:0.55rem 0.5rem; font-size:0.76rem;">
-        ${t('Noch keine Account-Charaktere erkannt. Starte Aion 2 oder öffne die Armory zum Verknüpfen.', 'No account characters detected yet. Launch Aion 2 or open Armory to link.')}
+    : `<div class="muted" style="padding:0.6rem 0.52rem; font-size:0.76rem; line-height:1.45;">
+        ${t('Noch keine Account-Charaktere erkannt. Starte Aion 2 oder binde deinen Charakter unten manuell.', 'No account characters detected yet. Launch Aion 2 or bind your character manually below.')}
       </div>`;
 
   menu.innerHTML = `
     <div class="me-switcher-header">
       <span>${t('Meine Account-Charaktere', 'My Account Characters')}</span>
-      <span class="mono">${roster.length}</span>
+      <div class="flex gap-sm" style="align-items:center;">
+        <span class="mono">${roster.length}</span>
+        <button type="button" class="btn btn-xs" data-me-action="refresh" title="${t('Charakter von PlayNC synchronisieren', 'Sync character from PlayNC')}">↻</button>
+      </div>
     </div>
-    <div class="stack" style="gap:0.2rem;">
+    <div class="me-switcher-list">
       ${itemsHtml}
     </div>
+    ${charPopoverManualBindOpen ? `
+      <form class="me-switcher-bind-form" data-me-bind-form>
+        <div class="me-switcher-bind-title">${t('Charakter manuell über PlayNC binden', 'Bind character manually via PlayNC')}</div>
+        <div class="me-switcher-bind-row">
+          <input type="text" name="charName" class="me-switcher-bind-input" autocomplete="off"
+            placeholder="${t('Charaktername…', 'Character name…')}" required />
+          <select name="region" class="me-switcher-bind-select" aria-label="Region">
+            <option value="eu" ${defaultRegion === 'eu' ? 'selected' : ''}>EU</option>
+            <option value="na" ${defaultRegion === 'na' ? 'selected' : ''}>NA</option>
+            <option value="kr" ${defaultRegion === 'kr' ? 'selected' : ''}>KR</option>
+            <option value="tw" ${defaultRegion === 'tw' ? 'selected' : ''}>TW</option>
+          </select>
+        </div>
+        <div class="flex gap-sm" style="justify-content:flex-end;">
+          <button type="button" class="btn btn-xs" data-me-action="cancel-bind">${t('Abbrechen', 'Cancel')}</button>
+          <button type="submit" class="btn btn-xs btn-primary">🔗 ${t('Binden', 'Bind')}</button>
+        </div>
+      </form>
+    ` : ''}
     <div class="me-switcher-footer">
-      <button type="button" class="btn btn-xs btn-primary" style="flex:1;" data-me-action="open-armory">🛡 ${t('Armory öffnen', 'Open Armory')}</button>
-      <button type="button" class="btn btn-xs" data-me-action="refresh">↻ ${t('Sync', 'Sync')}</button>
+      <button type="button" class="btn btn-xs btn-primary" style="flex:1;" data-me-action="open-armory">🛡 ${t('In Armory öffnen', 'Open in Armory')}</button>
+      <button type="button" class="btn btn-xs" style="flex:1;" data-me-action="toggle-bind">🔗 ${t('Charakter manuell binden', 'Bind Manually')}</button>
     </div>
   `;
 
@@ -335,6 +402,136 @@ function renderMeSwitcherDropdown() {
     closeMeDropdown();
     refreshMyCharacter();
   });
+
+  menu.querySelector('[data-me-action="toggle-bind"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    charPopoverManualBindOpen = !charPopoverManualBindOpen;
+    renderMeSwitcherDropdown();
+    positionSidebarCharPopover();
+    if (charPopoverManualBindOpen) {
+      setTimeout(() => menu.querySelector('input[name="charName"]')?.focus(), 15);
+    }
+  });
+
+  menu.querySelector('[data-me-action="cancel-bind"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    charPopoverManualBindOpen = false;
+    renderMeSwitcherDropdown();
+    positionSidebarCharPopover();
+  });
+
+  menu.querySelector('[data-me-bind-form]')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const name = (form.querySelector('input[name="charName"]')?.value || '').trim();
+    const region = form.querySelector('select[name="region"]')?.value || defaultRegion || 'eu';
+    if (!name) return;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      notify(t(`Suche ${name} live bei PlayNC…`, `Looking up ${name} live on PlayNC…`), 'info', 2400);
+      const updated = await api.bindMe({ name, region });
+      if (updated) state.myCharacter = updated;
+      closeMeDropdown();
+      await refreshAll();
+      notify(
+        updated?.armorySynced
+          ? t(`✨ ${updated.name} live verknüpft!`, `✨ Linked ${updated.name} live!`)
+          : (updated?.statusMessage || t(`Charakter ${name} gebunden.`, `Bound character ${name}.`)),
+        updated?.armorySynced ? 'success' : 'warn',
+        3600
+      );
+    } catch (err) {
+      notify(err?.message || t('Manuelles Binden fehlgeschlagen', 'Manual bind failed'), 'error');
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+}
+
+function renderSidebarCharacterCard() {
+  const s = state.settings;
+  const me = state.myCharacter;
+  const p = me?.profile;
+  const card = document.getElementById('sidebar-char-card');
+  const nameEl = document.getElementById('sidebar-char-name');
+  const classPill = document.getElementById('sidebar-char-class-pill');
+  const serverPill = document.getElementById('sidebar-char-server-pill');
+  const portraitEl = document.getElementById('sidebar-char-portrait');
+  if (!card || !nameEl || !portraitEl) return;
+
+  const renderFallback = (clsName, charName, isDetected) => {
+    const col = clsName ? classColor(clsName) : 'var(--accent)';
+    portraitEl.innerHTML = `
+      <div class="sidebar-char-fallback ${clsName ? 'has-class' : ''}" style="--char-class-color:${col};">
+        <div class="sidebar-char-silhouette" aria-hidden="true"></div>
+        <div class="sidebar-char-fallback-emblem">
+          ${clsName ? renderClassIcon(clsName, 44) : `<span class="sidebar-char-fallback-icon">${isDetected && charName ? escapeHtml(charName.slice(0, 2).toUpperCase()) : '👤'}</span>`}
+        </div>
+        ${!isDetected ? `<span class="sidebar-char-fallback-hint">${t('Charakter verknüpfen', 'Link character')}</span>` : ''}
+      </div>
+    `;
+  };
+
+  if (me?.detected && me.name) {
+    const cls = p?.className || me?.className || '';
+    const col = cls ? classColor(cls) : 'var(--accent)';
+    const reg = (me?.region || p?.region || s?.defaultRegion || 'eu').toUpperCase();
+    const srv = me?.serverName || p?.server || s?.defaultServer || '';
+    const lvl = p?.level || me?.level || 0;
+    const cp = p?.combatPower || me?.combatPower || 0;
+    const imgUrl = p?.profileImageUrl || me?.profileImageUrl || '';
+
+    card.classList.add('has-character');
+    card.style.setProperty('--char-class-color', col);
+    card.title = [me.name, cls && (lvl ? `${cls} Lv.${lvl}` : cls), `${reg} ${srv}`.trim()].filter(Boolean).join(' · ');
+
+    nameEl.textContent = me.name;
+
+    if (classPill) {
+      if (cls) {
+        classPill.innerHTML = `${renderClassIcon(cls, 13)}<span>${escapeHtml(cls)}${lvl ? ` · ${lvl}` : ''}</span>`;
+        classPill.style.display = 'inline-flex';
+        classPill.style.borderColor = `${col}66`;
+      } else {
+        classPill.innerHTML = '';
+        classPill.style.display = 'none';
+      }
+    }
+
+    if (serverPill) {
+      const srvLabel = `${reg}${srv ? ` · ${srv}` : ''}`;
+      serverPill.textContent = srvLabel;
+      serverPill.style.display = srvLabel ? 'inline-flex' : 'none';
+    }
+
+    if (imgUrl) {
+      portraitEl.innerHTML = `
+        <img class="sidebar-char-portrait-img" src="${escapeHtml(imgUrl)}" alt="${escapeHtml(me.name)}" />
+        <div class="sidebar-char-portrait-vignette" aria-hidden="true"></div>
+        ${cp ? `<span class="sidebar-char-cp-chip mono" title="${t('Kampfkraft', 'Combat Power')}">⚔ ${formatNumber(cp)}</span>` : ''}
+      `;
+      const img = portraitEl.querySelector('img');
+      img?.addEventListener('error', () => {
+        renderFallback(cls, me.name, true);
+      }, { once: true });
+    } else {
+      renderFallback(cls, me.name, true);
+    }
+  } else {
+    card.classList.remove('has-character');
+    card.style.removeProperty('--char-class-color');
+    card.title = t('Charakter verknüpfen oder wechseln', 'Link or switch character');
+    nameEl.textContent = t('Charakter binden', 'Link Character');
+    if (classPill) {
+      classPill.innerHTML = '';
+      classPill.style.display = 'none';
+    }
+    if (serverPill) {
+      serverPill.textContent = '';
+      serverPill.style.display = 'none';
+    }
+    renderFallback('', '', false);
+  }
 }
 
 function syncShellChrome() {
@@ -354,41 +551,14 @@ function syncShellChrome() {
   document.getElementById('btn-lang-de')?.classList.toggle('active', lang === 'de');
   document.getElementById('btn-lang-en')?.classList.toggle('active', lang === 'en');
 
-  // Active Character Switcher Pill (Portrait + Real Class Icon + Name · REGION Server)
-  const me = state.myCharacter;
-  const p = me?.profile;
-  const meText = document.getElementById('topbar-me-text');
-  const meAvatar = document.getElementById('topbar-me-avatar');
-  const meClass = document.getElementById('topbar-me-class');
-
-  if (meText && meAvatar) {
-    if (me?.detected && me.name) {
-      // Always prefer PlayNC's authoritative profile.className over cached/packet me.className
-      const cls = p?.className || me?.className || '';
-      const reg = (me?.region || p?.region || s?.defaultRegion || 'eu').toUpperCase();
-      const srv = me?.serverName || p?.server || s?.defaultServer || 'Lumiel';
-      meText.innerHTML = `<strong>${escapeHtml(me.name)}</strong> <span class="muted" style="font-weight:500;">· ${escapeHtml(reg)} ${escapeHtml(srv)}</span>`;
-      if (p?.profileImageUrl) {
-        meAvatar.innerHTML = `<img src="${escapeHtml(p.profileImageUrl)}" alt="" />`;
-      } else if (cls) {
-        meAvatar.innerHTML = renderClassIcon(cls, 20);
-      } else {
-        meAvatar.textContent = (me.name || 'A2').slice(0, 2).toUpperCase();
-      }
-      if (meClass) {
-        meClass.innerHTML = cls ? renderClassIcon(cls, 18) : '';
-        meClass.style.display = cls ? 'inline-flex' : 'none';
-      }
-    } else {
-      meAvatar.textContent = '👤';
-      if (meClass) {
-        meClass.innerHTML = '';
-        meClass.style.display = 'none';
-      }
-      meText.textContent = t('Charakter verknüpfen', 'Link Character');
-    }
+  // Sidebar Large Character Portrait Card & Switcher Popover
+  renderSidebarCharacterCard();
+  if (charPopoverOpen) {
+    renderMeSwitcherDropdown();
+    positionSidebarCharPopover();
   }
-  renderMeSwitcherDropdown();
+  syncUpdaterButtonChrome();
+  if (patcherOpen) renderPatcherModal();
 
   // Desktop Client chrome adjustments
   const desktopPill = document.getElementById('topbar-desktop-pill');
@@ -979,7 +1149,8 @@ const ctx = {
   computeNextOccurrence,
   playAlertChime,
   syncChrome: syncShellChrome,
-  startGuidedTour
+  startGuidedTour,
+  openPatcherModal
 };
 
 function renderActiveView() {
@@ -1156,18 +1327,23 @@ function bindShellEvents() {
       state.sidebarCollapsed = !state.sidebarCollapsed;
       appShell?.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
       collapseBtn.textContent = state.sidebarCollapsed ? '▶' : '◀';
+      if (charPopoverOpen) {
+        setTimeout(positionSidebarCharPopover, 210);
+      }
     });
   }
 
-  // Global Search (Ctrl+K)
+  // Global Search (Ctrl+K) & Escape handlers
   document.getElementById('btn-global-search')?.addEventListener('click', openCmdk);
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (cmdkOpen) closeCmdk();
       else openCmdk();
-    } else if (e.key === 'Escape' && cmdkOpen) {
-      closeCmdk();
+    } else if (e.key === 'Escape') {
+      if (patcherOpen) closePatcherModal();
+      else if (cmdkOpen) closeCmdk();
+      else if (charPopoverOpen) closeMeDropdown();
     }
   });
 
@@ -1190,23 +1366,42 @@ function bindShellEvents() {
     navigate('servers');
   });
 
+  // Topbar Dedicated Patcher / Updater Modal Trigger
+  document.getElementById('btn-topbar-updater')?.addEventListener('click', () => {
+    openPatcherModal();
+  });
+
   // Topbar Overlay Quick-Unlock Button
   document.getElementById('btn-topbar-overlay-lock')?.addEventListener('click', handleToggleOverlayLock);
 
-  // Topbar Active Character Switcher Dropdown
-  const meWrap = document.getElementById('topbar-me-wrap');
-  const meBtn = document.getElementById('topbar-me-pill');
-  meBtn?.addEventListener('click', (e) => {
+  // Sidebar Large Character Portrait Card -> Switcher Popover
+  const charWrap = document.getElementById('sidebar-char-wrap');
+  const charCard = document.getElementById('sidebar-char-card');
+  const charPop = document.getElementById('sidebar-char-popover');
+  charCard?.addEventListener('click', (e) => {
     e.stopPropagation();
-    const isOpen = meWrap?.classList.toggle('open');
-    meBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    if (isOpen) renderMeSwitcherDropdown();
+    charPopoverOpen = !charPopoverOpen;
+    if (!charPopoverOpen) charPopoverManualBindOpen = false;
+    charWrap?.classList.toggle('open', charPopoverOpen);
+    charCard.setAttribute('aria-expanded', charPopoverOpen ? 'true' : 'false');
+    if (charPop) {
+      charPop.classList.toggle('open', charPopoverOpen);
+      charPop.setAttribute('aria-hidden', charPopoverOpen ? 'false' : 'true');
+    }
+    if (charPopoverOpen) {
+      renderMeSwitcherDropdown();
+      positionSidebarCharPopover();
+    }
   });
 
   document.addEventListener('click', (e) => {
-    if (meWrap && !meWrap.contains(e.target)) {
-      closeMeDropdown();
-    }
+    if (!charPopoverOpen) return;
+    if (charWrap?.contains(e.target) || charPop?.contains(e.target)) return;
+    closeMeDropdown();
+  });
+
+  window.addEventListener('resize', () => {
+    if (charPopoverOpen) positionSidebarCharPopover();
   });
 
   // Quick Action: Toggle In-Game HUD Overlay Edit Mode (Alt+E) — NO extra popup window
@@ -1362,8 +1557,333 @@ function bindShellEvents() {
 
 let updateBannerDismissedTag = '';
 
+function formatBytesHuman(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+function formatReleaseNotesHtml(markdown) {
+  const raw = String(markdown || '').trim();
+  if (!raw) {
+    return `<p class="muted" style="font-size:0.8rem;margin:0;">${t(
+      'Keine Release-Notes geladen. Klicke auf „Nach Updates suchen“, um das aktuelle GitHub-Release inkl. Changelog abzurufen.',
+      'No release notes loaded yet. Click "Check for Updates" to fetch the latest GitHub release and changelog.'
+    )}</p>`;
+  }
+
+  const inlineFormat = (line) => escapeHtml(line.replace(/\\`/g, '`'))
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>')
+    .replace(/`([^`]+)`/g, '<code class="mono patcher-inline-code">$1</code>');
+
+  const lines = raw.split(/\r?\n/);
+  let html = '';
+  let inList = false;
+
+  const closeList = () => {
+    if (inList) {
+      html += '</ul>';
+      inList = false;
+    }
+  };
+
+  for (const origLine of lines) {
+    const line = origLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+    if (line.startsWith('### ')) {
+      closeList();
+      html += `<h4 class="patcher-notes-h3">${inlineFormat(line.slice(4))}</h4>`;
+    } else if (line.startsWith('## ')) {
+      closeList();
+      html += `<h3 class="patcher-notes-h2">${inlineFormat(line.slice(3))}</h3>`;
+    } else if (line.startsWith('# ')) {
+      closeList();
+      html += `<h3 class="patcher-notes-h2">${inlineFormat(line.slice(2))}</h3>`;
+    } else if (/^[-*•]\s+/.test(line)) {
+      if (!inList) {
+        html += '<ul class="patcher-notes-list">';
+        inList = true;
+      }
+      html += `<li>${inlineFormat(line.replace(/^[-*•]\s+/, ''))}</li>`;
+    } else {
+      closeList();
+      html += `<p class="patcher-notes-p">${inlineFormat(line)}</p>`;
+    }
+  }
+  closeList();
+  return html;
+}
+
+function syncUpdaterButtonChrome() {
+  const btn = document.getElementById('btn-topbar-updater');
+  const iconEl = document.getElementById('topbar-updater-icon');
+  const labelEl = document.getElementById('topbar-updater-label');
+  const badgeEl = document.getElementById('topbar-updater-badge');
+  if (!btn || !iconEl || !labelEl || !badgeEl) return;
+
+  const u = state.updateStatus;
+  const curVer = u?.currentVersion || state.health?.version || '7.12.0';
+  const shortVer = curVer.split('.').slice(0, 2).join('.');
+  const hasUpdate = Boolean(u?.updateAvailable);
+  const st = u?.state || 'idle';
+  const pct = Math.max(0, Math.min(100, Number(u?.downloadProgress) || 0));
+
+  btn.classList.toggle('has-update', hasUpdate);
+  btn.classList.toggle('is-busy', st === 'downloading' || st === 'installing' || st === 'checking');
+
+  if (hasUpdate) {
+    const tag = u.releaseTag || (u.latestVersion ? `v${u.latestVersion}` : 'Update');
+    iconEl.textContent = '⬆';
+    if (st === 'downloading') {
+      labelEl.textContent = t('Lädt', 'Downloading');
+      badgeEl.textContent = `${pct}%`;
+    } else if (st === 'installing') {
+      labelEl.textContent = t('Patcht…', 'Patching…');
+      badgeEl.textContent = tag;
+    } else {
+      labelEl.textContent = 'Update';
+      badgeEl.textContent = tag;
+    }
+    btn.title = t(
+      `Neues Update ${tag} verfügbar — Klicken für Patcher & Release Notes`,
+      `New update ${tag} available — click for Patcher & Release Notes`
+    );
+  } else {
+    iconEl.textContent = st === 'up-to-date' ? '✓' : '⬇';
+    labelEl.textContent = t('Patcher', 'Patcher');
+    badgeEl.textContent = `v${shortVer}`;
+    btn.title = t(
+      `AetherLog v${curVer} · In-Client Patcher & GitHub Updates öffnen`,
+      `AetherLog v${curVer} · Open In-Client Patcher & GitHub Updates`
+    );
+  }
+}
+
+function closePatcherModal() {
+  patcherOpen = false;
+  const root = document.getElementById('patcher-root');
+  if (root) {
+    root.innerHTML = '';
+    root.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function openPatcherModal() {
+  patcherOpen = true;
+  renderPatcherModal();
+  // Silently refresh status from backend so release notes & state are fresh
+  api.getUpdateStatus().then((upd) => {
+    if (upd) {
+      state.updateStatus = upd;
+      syncUpdaterButtonChrome();
+      renderUpdateBanner();
+      if (patcherOpen) renderPatcherModal();
+    }
+  }).catch(() => {});
+}
+
+function renderPatcherModal() {
+  const root = document.getElementById('patcher-root');
+  if (!root || !patcherOpen) return;
+  root.setAttribute('aria-hidden', 'false');
+
+  const u = state.updateStatus || {};
+  const curVer = u.currentVersion || state.health?.version || '7.12.0';
+  const latestVer = u.latestVersion || curVer;
+  const latestTag = u.releaseTag || `v${latestVer}`;
+  const isAdminClient = Boolean(state.health?.isAdminClient);
+  const editionLabel = isAdminClient ? 'Admin Client' : 'User Client';
+  const isPortable = u.isPortableInstall === true || (u.isPortableInstall === undefined && u.isInstallerAsset === false && String(u.assetName || '').toLowerCase().endsWith('.zip'));
+  const installModeLabel = isPortable ? t('Portable (ZIP)', 'Portable (ZIP)') : t('Installer (Setup)', 'Installer (Setup)');
+  const st = patcherChecking ? 'checking' : (u.state || 'idle');
+  const hasUpdate = Boolean(u.updateAvailable);
+  const isDownloading = st === 'downloading';
+  const isInstalling = st === 'installing';
+  const isReady = st === 'ready';
+  const isBusy = isDownloading || isInstalling || st === 'checking';
+  const pct = isReady ? 100 : Math.max(0, Math.min(100, Number(u.downloadProgress) || 0));
+  const errMsg = u.error || u.lastError || '';
+  const sizeLabel = formatBytesHuman(u.assetSizeBytes);
+
+  const publishedText = u.publishedAtUtc
+    ? (() => { try { return new Date(u.publishedAtUtc).toLocaleDateString(); } catch { return ''; } })()
+    : '';
+  const lastCheckedText = u.lastCheckedUtc
+    ? (() => { try { return new Date(u.lastCheckedUtc).toLocaleTimeString(); } catch { return ''; } })()
+    : '';
+
+  let statusHeadline = t('Bereit — klicke auf „Nach Updates suchen“.', 'Ready — click "Check for Updates".');
+  let statusTone = 'neutral';
+  if (st === 'checking') {
+    statusHeadline = t('Prüfe GitHub Releases (polearmstrong/AetherLog)…', 'Checking GitHub Releases (polearmstrong/AetherLog)…');
+    statusTone = 'info';
+  } else if (isInstalling) {
+    statusHeadline = t(`Installiere ${latestTag} — AetherLog startet gleich automatisch neu…`, `Installing ${latestTag} — AetherLog will restart automatically…`);
+    statusTone = 'info';
+  } else if (isDownloading) {
+    statusHeadline = t(`Lade Patch ${latestTag} herunter (${pct}%)…`, `Downloading patch ${latestTag} (${pct}%)…`);
+    statusTone = 'info';
+  } else if (isReady) {
+    statusHeadline = t(`Patch ${latestTag} heruntergeladen & bereit zur Installation!`, `Patch ${latestTag} downloaded & ready to install!`);
+    statusTone = 'success';
+  } else if (hasUpdate) {
+    statusHeadline = t(`Neue Version ${latestTag} verfügbar! Dein lokaler data/-Ordner bleibt vollständig erhalten.`, `New version ${latestTag} available! Your local data/ folder is fully preserved.`);
+    statusTone = 'success';
+  } else if (st === 'up-to-date') {
+    statusHeadline = t(`AetherLog v${curVer} ist auf dem neuesten Stand.`, `AetherLog v${curVer} is up to date.`);
+    statusTone = 'success';
+  } else if (st === 'error' || errMsg) {
+    statusHeadline = t('Update-Prüfung / Patch fehlgeschlagen.', 'Update check / patch failed.');
+    statusTone = 'error';
+  }
+
+  root.innerHTML = `
+    <div class="patcher-backdrop" data-patcher-close>
+      <div class="patcher-modal" role="dialog" aria-modal="true" aria-label="AetherLog Patcher">
+        <div class="patcher-header">
+          <div class="flex gap-sm" style="align-items:center;">
+            <div class="brand-emblem" style="width:36px;height:36px;font-size:0.9rem;">⬇</div>
+            <div>
+              <h2 class="patcher-title">${t('AetherLog In-Client Patcher', 'AetherLog In-Client Patcher')}</h2>
+              <div class="muted" style="font-size:0.75rem;">GitHub Releases · polearmstrong/AetherLog</div>
+            </div>
+          </div>
+          <button type="button" class="btn btn-xs" id="btn-patcher-close" title="${t('Schließen', 'Close')}">✕</button>
+        </div>
+
+        <div class="patcher-kpi-grid">
+          <div class="patcher-kpi">
+            <span class="patcher-kpi-label">${t('Installiert', 'Installed')}</span>
+            <strong class="patcher-kpi-val mono">v${escapeHtml(curVer)}</strong>
+          </div>
+          <div class="patcher-kpi">
+            <span class="patcher-kpi-label">${t('Neuestes Release', 'Latest Release')}</span>
+            <strong class="patcher-kpi-val mono ${hasUpdate ? 'is-update' : ''}">${escapeHtml(latestTag)}</strong>
+            ${publishedText ? `<span class="patcher-kpi-sub">${escapeHtml(publishedText)}</span>` : ''}
+          </div>
+          <div class="patcher-kpi">
+            <span class="patcher-kpi-label">${t('Edition', 'Edition')}</span>
+            <strong class="patcher-kpi-val">
+              <span class="badge ${isAdminClient ? 'badge-warn' : 'badge-accent'}" style="font-size:0.68rem;">${escapeHtml(editionLabel)}</span>
+            </strong>
+          </div>
+          <div class="patcher-kpi">
+            <span class="patcher-kpi-label">${t('Installationsmodus', 'Install Mode')}</span>
+            <strong class="patcher-kpi-val" style="font-size:0.8rem;">${escapeHtml(installModeLabel)}</strong>
+            ${sizeLabel ? `<span class="patcher-kpi-sub mono">${escapeHtml(sizeLabel)}</span>` : ''}
+          </div>
+        </div>
+
+        <div class="patcher-status-box is-${statusTone}">
+          <div class="patcher-status-row">
+            <span class="patcher-status-text">${escapeHtml(statusHeadline)}</span>
+            <div class="flex gap-sm" style="align-items:center; flex-shrink:0;">
+              ${u.sha256Verified
+                ? `<span class="patcher-sha-badge is-verified">🛡 SHA-256 Verified ✓</span>`
+                : (hasUpdate || isDownloading ? `<span class="patcher-sha-badge">🛡 SHA-256</span>` : '')}
+              ${(isDownloading || isReady || isInstalling) ? `<span class="mono" style="font-size:0.78rem;font-weight:700;color:#7dd3fc;">${pct}%</span>` : ''}
+            </div>
+          </div>
+          ${(isDownloading || isReady || isInstalling) ? `
+            <div class="patcher-progress-track">
+              <div class="patcher-progress-fill ${isReady ? 'is-ready' : ''}" style="width:${pct}%;"></div>
+            </div>
+          ` : ''}
+          ${errMsg ? `<div class="patcher-error-msg">⚠ ${escapeHtml(errMsg)}</div>` : ''}
+        </div>
+
+        <div class="patcher-notes-section">
+          <div class="patcher-notes-head">
+            <span>📋 ${t('Release Notes / Changelog', 'Release Notes / Changelog')}</span>
+            ${u.assetName ? `<span class="mono muted" style="font-size:0.68rem;">${escapeHtml(u.assetName)}</span>` : ''}
+          </div>
+          <div class="patcher-notes-box">
+            ${formatReleaseNotesHtml(u.releaseNotes)}
+          </div>
+        </div>
+
+        <div class="patcher-footer">
+          <div class="patcher-footer-meta">
+            ${u.releaseUrl ? `<a class="btn btn-xs" href="${escapeHtml(u.releaseUrl)}" target="_blank" rel="noopener">↗ GitHub Release</a>` : ''}
+            ${lastCheckedText ? `<span class="muted" style="font-size:0.72rem;">${t('Geprüft:', 'Checked:')} <span class="mono">${escapeHtml(lastCheckedText)}</span></span>` : ''}
+          </div>
+          <div class="patcher-footer-actions">
+            <button type="button" class="btn btn-sm" id="btn-patcher-check" ${isBusy ? 'disabled' : ''}>
+              🔄 ${st === 'checking' ? t('Prüft…', 'Checking…') : t('Nach Updates suchen', 'Check for Updates')}
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-patcher-install" ${(!hasUpdate || isBusy) ? 'disabled' : ''}>
+              ⚡ ${isInstalling
+                ? t('Installiert…', 'Installing…')
+                : isDownloading
+                  ? `${t('Lädt…', 'Downloading…')} ${pct}%`
+                  : t('Jetzt patchen & neu starten', 'Patch & Restart Now')}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  root.querySelector('[data-patcher-close]')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget && !isInstalling) closePatcherModal();
+  });
+  root.querySelector('#btn-patcher-close')?.addEventListener('click', () => {
+    if (!isInstalling) closePatcherModal();
+  });
+  root.querySelector('#btn-patcher-check')?.addEventListener('click', async () => {
+    patcherChecking = true;
+    renderPatcherModal();
+    try {
+      const upd = await api.checkUpdate(false);
+      if (upd) state.updateStatus = upd;
+      syncUpdaterButtonChrome();
+      renderUpdateBanner();
+      if (upd?.updateAvailable) {
+        notify(
+          t(`⬆ Update ${upd.releaseTag || upd.latestVersion} gefunden!`, `⬆ Update ${upd.releaseTag || upd.latestVersion} found!`),
+          'success',
+          3500
+        );
+      } else {
+        notify(t('✓ Du nutzt bereits die neueste Version.', '✓ You are already on the latest version.'), 'info', 2800);
+      }
+    } catch (err) {
+      notify(err?.message || t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
+    } finally {
+      patcherChecking = false;
+      renderPatcherModal();
+    }
+  });
+  root.querySelector('#btn-patcher-install')?.addEventListener('click', async () => {
+    try {
+      notify(
+        t('⚡ Patch wird vorbereitet & installiert — bitte warten…', '⚡ Preparing & installing patch — please wait…'),
+        'info',
+        4000
+      );
+      const res = await api.installUpdate();
+      if (res && typeof res === 'object' && res.state) {
+        state.updateStatus = res;
+      }
+      syncUpdaterButtonChrome();
+      renderUpdateBanner();
+      renderPatcherModal();
+    } catch (err) {
+      notify(err?.message || String(err), 'error');
+      renderPatcherModal();
+    }
+  });
+}
+
 function renderUpdateBanner() {
   const root = document.getElementById('update-banner-root');
+  syncUpdaterButtonChrome();
   if (!root) return;
   const u = state.updateStatus;
   if (!u || !u.updateAvailable || (u.releaseTag && u.releaseTag === updateBannerDismissedTag && u.state !== 'downloading' && u.state !== 'installing')) {
@@ -1393,7 +1913,7 @@ function renderUpdateBanner() {
         ${isDownloading ? `<div style="width:120px;height:6px;border-radius:99px;background:rgba(15,23,42,0.7);overflow:hidden;"><div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#38bdf8,#818cf8);transition:width 0.2s;"></div></div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-        ${u.releaseUrl ? `<a class="btn btn-xs" href="${escapeHtml(u.releaseUrl)}" target="_blank" rel="noopener">GitHub</a>` : ''}
+        <button type="button" class="btn btn-xs" id="btn-banner-open-patcher">📋 ${t('Patch Notes / Details', 'Patch Notes / Details')}</button>
         <button type="button" class="btn btn-xs btn-primary" id="btn-banner-install-update" ${(isDownloading || isInstalling) ? 'disabled' : ''}>
           ${isInstalling ? t('Installiert…', 'Installing…') : isDownloading ? `${pct}%` : (isReady ? t('⚡ Jetzt installieren', '⚡ Install & Restart') : t('⬇ Update installieren', '⬇ Download & Update'))}
         </button>
@@ -1402,6 +1922,9 @@ function renderUpdateBanner() {
     </div>
   `;
 
+  root.querySelector('#btn-banner-open-patcher')?.addEventListener('click', () => {
+    openPatcherModal();
+  });
   root.querySelector('#btn-banner-install-update')?.addEventListener('click', async () => {
     try {
       await api.installUpdate();
@@ -1661,7 +2184,7 @@ function startGuidedTour({ skipAsk = false } = {}) {
 }
 
 function syncEditionAndVersionChrome() {
-  const ver = state.health?.version || '7.11.0';
+  const ver = state.health?.version || '7.12.0';
   const shortVer = ver.split('.').slice(0, 2).join('.');
   const isAdminClient = Boolean(state.health?.isAdminClient);
   const sub = document.getElementById('sidebar-version-sub');
@@ -1675,6 +2198,7 @@ function syncEditionAndVersionChrome() {
   document.title = isAdminClient
     ? `AetherLog Admin v${shortVer} // Aion 2 Companion`
     : `AetherLog v${shortVer} // Aion 2 Companion`;
+  syncUpdaterButtonChrome();
 }
 
 async function boot() {
@@ -1827,6 +2351,7 @@ async function boot() {
         if (!upd) return;
         state.updateStatus = upd;
         renderUpdateBanner();
+        if (patcherOpen) renderPatcherModal();
         if (state.activeView === 'settings') {
           try { renderActiveView(); } catch {}
         }
@@ -1839,6 +2364,7 @@ async function boot() {
     if (upd) {
       state.updateStatus = upd;
       renderUpdateBanner();
+      if (patcherOpen) renderPatcherModal();
     }
   }).catch(() => {});
 

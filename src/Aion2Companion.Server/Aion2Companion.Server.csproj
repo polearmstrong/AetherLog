@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Aion2Companion.Server</RootNamespace>
     <AssemblyName>Aion2Companion.Server</AssemblyName>
-    <Version>7.11.0</Version>
+    <Version>7.12.0</Version>
     <AetherLogEdition Condition="'$(AetherLogEdition)' == ''">User</AetherLogEdition>
     <DefineConstants Condition="'$(AetherLogEdition)' == 'Admin'">$(DefineConstants);AETHERLOG_ADMIN</DefineConstants>
   </PropertyGroup>

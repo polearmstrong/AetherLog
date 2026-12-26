@@ -1,4 +1,4 @@
-// AetherLog v6 — Streamlined Compact Settings Studio (Themes, Class Colors, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, Widgets, Profile Export/Import)
+// AetherLog v7.12 — Streamlined Compact Settings Studio (Themes, Class Colors, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
 
 import {
   AION2_CLASSES,
@@ -282,6 +282,41 @@ function renderAlertsNpcapApiTab(s, ctx) {
           </div>
         </div>` : ''}
 
+        <div class="panel stack" style="padding:12px 14px;gap:8px;border-color:rgba(56,189,248,0.28);background:rgba(15,23,42,0.55);">
+          <div class="flex-between flex-wrap" style="gap:8px;">
+            <div class="flex gap-sm" style="align-items:center;">
+              <strong style="font-size:0.86rem;">🌐 ${ctx.t('kisk.app API Token (Optional)', 'kisk.app API Token (Optional)')}</strong>
+              ${s.kiskApiToken
+                ? `<span class="badge" style="background:rgba(34,197,94,0.16);color:#86efac;border:1px solid rgba(34,197,94,0.42);font-size:0.7rem;">🔑 API v1 Bearer ${ctx.t('aktiv', 'Active')}</span>`
+                : `<span class="badge" style="background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.38);font-size:0.7rem;">🌐 Public Live (${ctx.t('kein Token nötig', 'No Token Needed')})</span>`}
+            </div>
+            <a class="btn btn-xs" href="https://kisk.app/api" target="_blank" rel="noopener">
+              🔗 ${ctx.t('Kostenlosen Token bei kisk.app/api holen', 'Get Free Token at kisk.app/api')} ↗
+            </a>
+          </div>
+          <p class="muted" style="font-size:0.76rem;line-height:1.45;margin:0;">
+            ${ctx.t(
+              'Öffentliche kisk.app Live-Meta (Klassen-Census, Gear-Grading & Abyss-Schlachten) funktioniert automatisch ohne Key. Ein optionaler kostenloser Bearer-Token schaltet volle /api/v1/ JSON-Rate-Limits sowie detaillierte Charakter-Killmails & Gear-Intel frei.',
+              'Public kisk.app live meta (class census, gear grading & Abyss battles) works automatically out-of-the-box without a key. An optional free Bearer token unlocks full /api/v1/ JSON rate limits & detailed character killmails/gear.'
+            )}
+          </p>
+          <div class="flex gap-sm flex-wrap" style="align-items:center;">
+            <input
+              type="password"
+              class="input mono"
+              id="inp-kisk-token"
+              autocomplete="off"
+              spellcheck="false"
+              style="flex:1;min-width:220px;"
+              placeholder="${ctx.t('Optional: kisk_… Bearer Token einfügen', 'Optional: paste kisk_… Bearer token')}"
+              value="${escapeHtml(s.kiskApiToken || '')}"
+            />
+            <button type="button" class="btn btn-sm btn-icon" data-action="toggle-kisk-token" title="${ctx.t('Token anzeigen / verbergen', 'Show / Hide Token')}">👁</button>
+            <button type="button" class="btn btn-sm btn-primary" data-action="save-kisk-token">💾 ${ctx.t('Token speichern', 'Save Token')}</button>
+            ${s.kiskApiToken ? `<button type="button" class="btn btn-sm btn-danger" data-action="clear-kisk-token" title="${ctx.t('Token entfernen', 'Clear Token')}">✕</button>` : ''}
+          </div>
+        </div>
+
         <div class="flex-between flex-wrap" style="padding-top:6px;">
           <div class="flex gap-sm">
             <span class="badge ${health.npcapAvailable ? 'badge-live' : 'badge-idle'}">
@@ -374,16 +409,26 @@ function renderWidgetsTab(s, ctx) {
 function renderProfileTab(ctx) {
   const s = ctx.state.settings || {};
   const u = ctx.state.updateStatus || {};
-  const curVer = u.currentVersion || ctx.state?.health?.version || '7.11.0';
+  const curVer = u.currentVersion || ctx.state?.health?.version || '7.12.0';
   const latestVer = u.latestVersion || curVer;
   const st = u.state || 'idle';
   const isBusy = st === 'checking' || st === 'downloading' || st === 'installing';
   const pct = Math.max(0, Math.min(100, Number(u.downloadProgress) || 0));
   const autoCheck = s.autoCheckUpdates !== false;
   const autoInstall = s.autoInstallUpdates !== false;
+  const isPortable = Boolean(u.isPortableInstall);
+  const errMsg = u.error || u.lastError || '';
+  const releaseNotes = String(u.releaseNotes || '').trim();
+  const publishedAt = u.publishedAtUtc
+    ? new Date(u.publishedAtUtc).toLocaleDateString(s.language === 'en' ? 'en-US' : 'de-DE')
+    : '';
   const lastChecked = u.lastCheckedUtc
     ? new Date(u.lastCheckedUtc).toLocaleString()
     : ctx.t('Noch nicht geprüft', 'Not checked yet');
+
+  const installModeBadge = isPortable
+    ? `<span class="badge" style="background:rgba(245,158,11,0.16);color:#fcd34d;border:1px solid rgba(245,158,11,0.42);">📦 Portable</span>`
+    : `<span class="badge" style="background:rgba(129,140,248,0.16);color:#a5b4fc;border:1px solid rgba(129,140,248,0.42);">💿 Installer</span>`;
 
   const statusBadge = st === 'checking'
     ? `<span class="badge" style="background:rgba(56,189,248,0.16);color:#7dd3fc;">🔄 ${ctx.t('Prüfe GitHub…', 'Checking GitHub…')}</span>`
@@ -394,7 +439,7 @@ function renderProfileTab(ctx) {
         : u.updateAvailable
           ? `<span class="badge" style="background:rgba(34,197,94,0.2);color:#86efac;">⬆ ${ctx.t(`Update v${latestVer} verfügbar`, `Update v${latestVer} available`)}${u.sha256Verified ? ' · SHA-256 ✓' : ''}</span>`
           : st === 'error'
-            ? `<span class="badge" style="background:rgba(239,68,68,0.2);color:#fca5a5;">⚠ ${escapeHtml(u.error || ctx.t('Fehler bei Prüfung', 'Check failed'))}</span>`
+            ? `<span class="badge" style="background:rgba(239,68,68,0.2);color:#fca5a5;">⚠ ${escapeHtml(errMsg || ctx.t('Fehler bei Prüfung', 'Check failed'))}</span>`
             : `<span class="badge" style="background:rgba(34,197,94,0.14);color:#86efac;">✓ ${ctx.t('Aktuell', 'Up to date')}</span>`;
 
   return `
@@ -402,10 +447,13 @@ function renderProfileTab(ctx) {
       <section class="card stack" style="border-left:3px solid #38bdf8;">
         <div class="card-header" style="align-items:center;">
           <div>
-            <h2 class="card-title">🔄 ${ctx.t('GitHub Auto-Updater & Releases', 'GitHub Auto-Updater & Releases')}</h2>
+            <h2 class="card-title">🔄 ${ctx.t('GitHub Auto-Updater & Patcher', 'GitHub Auto-Updater & Patcher')}</h2>
             <p class="card-subtitle">${ctx.t('Prüft automatisch das neueste GitHub Release, verifiziert SHA-256 und aktualisiert nahtlos im Hintergrund (deine lokalen data/-Daten bleiben erhalten).', 'Automatically checks the latest GitHub Release, verifies SHA-256, and updates seamlessly in-place (preserves your local data/ folder).')}</p>
           </div>
-          ${statusBadge}
+          <div class="flex gap-sm flex-wrap" style="align-items:center;">
+            ${installModeBadge}
+            ${statusBadge}
+          </div>
         </div>
 
         <div class="grid-2" style="gap:12px;">
@@ -416,7 +464,11 @@ function renderProfileTab(ctx) {
             </div>
             <div class="flex-between">
               <span class="muted" style="font-size:0.78rem;">${ctx.t('Neuestes GitHub Release', 'Latest GitHub Release')}</span>
-              <strong class="mono" style="color:${u.updateAvailable ? '#4ade80' : 'var(--text-primary)'};">v${escapeHtml(latestVer)}</strong>
+              <strong class="mono" style="color:${u.updateAvailable ? '#4ade80' : 'var(--text-primary)'};">v${escapeHtml(latestVer)}${publishedAt ? ` <span class="muted" style="font-weight:500;font-size:0.72rem;">(${escapeHtml(publishedAt)})</span>` : ''}</strong>
+            </div>
+            <div class="flex-between">
+              <span class="muted" style="font-size:0.78rem;">${ctx.t('Installationsmodus', 'Install Mode')}</span>
+              <span class="mono" style="font-size:0.76rem;color:var(--text-secondary);">${isPortable ? ctx.t('Portable ZIP (Self-Updater)', 'Portable ZIP (Self-Updater)') : ctx.t('Windows Installer (Inno Setup)', 'Windows Installer (Inno Setup)')}</span>
             </div>
             <div class="flex-between">
               <span class="muted" style="font-size:0.78rem;">${ctx.t('Zuletzt geprüft', 'Last Checked')}</span>
@@ -449,12 +501,24 @@ function renderProfileTab(ctx) {
           </div>
         </div>
 
+        ${releaseNotes ? `
+          <div class="panel stack" style="padding:10px 12px;gap:6px;border-color:rgba(56,189,248,0.28);background:rgba(10,16,30,0.62);">
+            <div class="flex-between">
+              <strong style="font-size:0.8rem;color:#7dd3fc;">📋 ${ctx.t(`Release Notes Vorschau (v${latestVer})`, `Release Notes Preview (v${latestVer})`)}</strong>
+              ${u.sha256Verified ? `<span class="badge" style="font-size:0.68rem;background:rgba(34,197,94,0.14);color:#86efac;">SHA-256 ✓</span>` : ''}
+            </div>
+            <div style="max-height:135px;overflow-y:auto;font-size:0.77rem;line-height:1.48;color:var(--text-secondary);white-space:pre-wrap;padding-right:4px;">${escapeHtml(releaseNotes.length > 900 ? `${releaseNotes.slice(0, 900)}…` : releaseNotes)}</div>
+          </div>` : ''}
+
         ${st === 'downloading' ? `
           <div style="height:8px;border-radius:99px;background:rgba(15,23,42,0.75);overflow:hidden;border:1px solid rgba(56,189,248,0.35);">
             <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#38bdf8,#818cf8);transition:width 0.2s;"></div>
           </div>` : ''}
 
         <div class="flex-wrap" style="gap:8px;">
+          <button type="button" class="btn btn-primary btn-cta" data-action="open-patcher" style="background:linear-gradient(135deg,#0284c7,#6366f1);border-color:rgba(56,189,248,0.6);">
+            ⚡ ${ctx.t('Patcher-Fenster öffnen', 'Open Patcher Window')}
+          </button>
           <button class="btn btn-cta" data-action="check-updates" ${isBusy ? 'disabled' : ''}>
             🔄 ${ctx.t('Jetzt nach Updates suchen', 'Check for Updates Now')}
           </button>
@@ -777,6 +841,32 @@ function bindSettingsEvents(container, ctx) {
     ctx.navigate('overlayEditor');
   });
 
+  container.querySelector('[data-action="toggle-kisk-token"]')?.addEventListener('click', () => {
+    const inp = container.querySelector('#inp-kisk-token');
+    if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+  });
+
+  container.querySelector('[data-action="save-kisk-token"]')?.addEventListener('click', async () => {
+    const next = structuredClone(ctx.state.settings);
+    next.kiskApiToken = container.querySelector('#inp-kisk-token')?.value?.trim() || '';
+    await ctx.saveSettings(next, { silent: true, rerender: false });
+    ctx.notify(
+      next.kiskApiToken
+        ? ctx.t('🔑 kisk.app API Token gespeichert (API v1 aktiviert).', '🔑 kisk.app API Token saved (API v1 enabled).')
+        : ctx.t('🌐 kisk.app Token geleert (Public Live Modus aktiv).', '🌐 kisk.app token cleared (Public Live mode active).'),
+      'success'
+    );
+    renderSettings(container, ctx);
+  });
+
+  container.querySelector('[data-action="clear-kisk-token"]')?.addEventListener('click', async () => {
+    const next = structuredClone(ctx.state.settings);
+    next.kiskApiToken = '';
+    await ctx.saveSettings(next, { silent: true, rerender: false });
+    ctx.notify(ctx.t('🌐 kisk.app Token entfernt (Public Live Modus aktiv).', '🌐 kisk.app token removed (Public Live mode active).'), 'info');
+    renderSettings(container, ctx);
+  });
+
   container.querySelector('[data-action="save-api-client"]')?.addEventListener('click', async () => {
     const next = structuredClone(ctx.state.settings);
     next.voiceAlertsEnabled = Boolean(container.querySelector('#inp-voice-alerts')?.checked);
@@ -795,6 +885,10 @@ function bindSettingsEvents(container, ctx) {
     next.defaultRegion = container.querySelector('#inp-default-region')?.value || 'eu';
     next.defaultServer = container.querySelector('#inp-default-server')?.value?.trim() || 'Lumiel';
     next.gameClientPath = container.querySelector('#inp-client-path')?.value?.trim() || '';
+    const kiskInp = container.querySelector('#inp-kisk-token');
+    if (kiskInp) {
+      next.kiskApiToken = kiskInp.value.trim();
+    }
 
     const prevEp = next.armoryEndpoints || {};
     if (ctx.state?.health?.isAdminClient) {
@@ -896,6 +990,14 @@ function bindSettingsEvents(container, ctx) {
     );
   });
 
+  container.querySelector('[data-action="open-patcher"]')?.addEventListener('click', () => {
+    if (typeof ctx.openPatcherModal === 'function') {
+      ctx.openPatcherModal();
+    } else {
+      ctx.notify(ctx.t('Patcher-Fenster wird geladen…', 'Loading Patcher window…'), 'info');
+    }
+  });
+
   container.querySelector('[data-action="check-updates"]')?.addEventListener('click', async () => {
     try {
       const res = await ctx.api.checkUpdate(false);
@@ -904,9 +1006,9 @@ function bindSettingsEvents(container, ctx) {
       if (res?.updateAvailable) {
         ctx.notify(ctx.t(`Neue Version v${res.latestVersion} gefunden!`, `New version v${res.latestVersion} found!`), 'success');
       } else if (res?.state === 'error') {
-        ctx.notify(res.error || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
+        ctx.notify(res.error || res.lastError || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
       } else {
-        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.11.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.11.0'} is up to date.`), 'success');
+        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.12.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.12.0'} is up to date.`), 'success');
       }
     } catch (err) {
       ctx.notify(err?.message || String(err), 'error');

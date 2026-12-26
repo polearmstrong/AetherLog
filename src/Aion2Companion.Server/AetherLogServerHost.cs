@@ -40,7 +40,7 @@ public sealed class SwitchMyCharacterRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.11.0";
+    public const string AppVersion = "7.12.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -117,6 +117,8 @@ public static class AetherLogServerHost
         builder.Services.AddSingleton<InventoryShopService>();
         builder.Services.AddSingleton<ShopTrackerService>();
         builder.Services.AddSingleton<DatabaseCatalogService>();
+        builder.Services.AddSingleton<KiskApiService>();
+        builder.Services.AddSingleton<SpecialtyTrackerService>();
         builder.Services.AddSingleton<CommunityStatsService>();
         builder.Services.AddSingleton<OverlayLayoutService>();
         builder.Services.AddSingleton<GameDataService>();
@@ -161,8 +163,68 @@ public static class AetherLogServerHost
         var timers = app.Services.GetRequiredService<TimerChecklistService>();
         var me = app.Services.GetRequiredService<CharacterSyncService>();
         var legion = app.Services.GetRequiredService<LegionService>();
+        var specialties = app.Services.GetRequiredService<SpecialtyTrackerService>();
         _ = app.Services.GetRequiredService<CommunityStatsService>();
         var pvp = app.Services.GetRequiredService<PvpTrackerService>();
+
+        // Wire live Npcap-observed specialties fallback into Armory when a character has no local saved picks
+        armory.ObservedSpecialtiesProvider = (name, cls) => specialties.GetObservedSpecialtyPicksForArmory(name, cls);
+
+        // Feed live Npcap combat skill events into SpecialtyTrackerService for real-time player & class specialty tracking
+        combat.LiveCombatEvent += ev =>
+        {
+            if (ev is null || ev.SkillCode <= 0)
+                return;
+            if (string.Equals(combat.GetActiveMode(), "simulator", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            try
+            {
+                string? playerName = null;
+                string? className = !string.IsNullOrWhiteSpace(ev.ClassName) ? ev.ClassName : null;
+
+                if (combat.TryGetPlayerContext(ev.ActorId, out var resolvedName, out var resolvedClass, out _, out var isSelf))
+                {
+                    if (!string.IsNullOrWhiteSpace(resolvedName))
+                        playerName = resolvedName;
+                    if (string.IsNullOrWhiteSpace(className) && !string.IsNullOrWhiteSpace(resolvedClass))
+                        className = resolvedClass;
+                    if (isSelf)
+                    {
+                        var activeSelf = me.GetCurrent();
+                        if (string.IsNullOrWhiteSpace(playerName) && !string.IsNullOrWhiteSpace(activeSelf.Name))
+                            playerName = activeSelf.Name;
+                        if (string.IsNullOrWhiteSpace(className) && !string.IsNullOrWhiteSpace(activeSelf.ClassName))
+                            className = activeSelf.ClassName;
+                    }
+                }
+                else if (ev.ActorId != 0 && ev.ActorId == combat.GetSelfEntityId())
+                {
+                    var activeSelf = me.GetCurrent();
+                    playerName = activeSelf.Name;
+                    if (string.IsNullOrWhiteSpace(className))
+                        className = activeSelf.ClassName;
+                }
+
+                if (string.IsNullOrWhiteSpace(className))
+                    className = combat.GetEntityClassName(ev.ActorId) ?? catalog.GetClassBySkillCode(ev.SkillCode);
+
+                specialties.RecordObservedCombatSkill(
+                    playerName,
+                    className,
+                    ev.SkillCode,
+                    ev.SkillName,
+                    ev.IsCrit,
+                    ev.IsDoubleDamage,
+                    ev.IsBackAttack,
+                    ev.MultihitCount,
+                    ev.IsDot);
+            }
+            catch
+            {
+                // Non-fatal background specialty telemetry hook
+            }
+        };
 
         // Wire LiveBossTimerService (NotMeter-Cache + shugo.gg) into TimerChecklistService
         timers.LiveTimerSync = liveBossTimers;
@@ -1504,7 +1566,66 @@ public static class AetherLogServerHost
             return Results.Ok(store.SaveProtocol(protocol));
         });
 
-        // ==================== COMMUNITY META & LOG IMPORT ====================
+        // ==================== COMMUNITY META, KISK.APP & SPECIALTY TRACKER ====================
+
+        app.MapGet("/api/kisk/meta", async (
+            string? region,
+            string? server,
+            KiskApiService kisk,
+            CancellationToken ct) =>
+            Results.Ok(await kisk.GetMetaOverviewAsync(string.IsNullOrWhiteSpace(region) ? "eu" : region, server, ct)));
+
+        app.MapGet("/api/kisk/battles", async (
+            string? region,
+            string? server,
+            int? days,
+            KiskApiService kisk,
+            CancellationToken ct) =>
+            Results.Ok(await kisk.GetRecentBattlesAsync(
+                string.IsNullOrWhiteSpace(region) ? "eu" : region,
+                server,
+                Math.Clamp(days ?? 7, 1, 90),
+                ct)));
+
+        app.MapGet("/api/kisk/character", async (
+            string? region,
+            string? server,
+            string? name,
+            KiskApiService kisk,
+            CancellationToken ct) =>
+        {
+            var effectiveRegion = string.IsNullOrWhiteSpace(region) ? "eu" : region.Trim();
+            var effectiveServer = (server ?? "").Trim();
+            var effectiveName = (name ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(effectiveName))
+                return Results.BadRequest(new { error = "name is required", source = "Data from kisk.app", sourceUrl = "https://kisk.app" });
+
+            var intel = await kisk.GetCharacterIntelAsync(effectiveRegion, effectiveServer, effectiveName, ct);
+            if (intel is null)
+            {
+                return Results.Ok(new
+                {
+                    found = false,
+                    region = effectiveRegion,
+                    server = effectiveServer,
+                    name = effectiveName,
+                    source = "Data from kisk.app",
+                    sourceUrl = "https://kisk.app"
+                });
+            }
+            return Results.Ok(intel);
+        });
+
+        app.MapGet("/api/specialties/observed", (
+            string? name,
+            string? className,
+            SpecialtyTrackerService specialties) =>
+            Results.Ok(specialties.GetPlayerSpecialties(name ?? "", className)));
+
+        app.MapGet("/api/specialties/meta", (
+            string? className,
+            SpecialtyTrackerService specialties) =>
+            Results.Ok(specialties.GetClassSpecialtyMeta(className)));
 
         app.MapGet("/api/community/meta", (string? boss, CommunityStatsService community) =>
             Results.Ok(community.GetMetaReport(boss)));

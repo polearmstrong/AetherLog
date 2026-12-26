@@ -7,10 +7,18 @@ public sealed class CommunityStatsService
     private const string FileName = "community-logs.json";
 
     private readonly ConfigStore _store;
+    private readonly KiskApiService? _kisk;
+    private readonly SpecialtyTrackerService? _specialties;
 
-    public CommunityStatsService(ConfigStore store, CombatEngineService combat)
+    public CommunityStatsService(
+        ConfigStore store,
+        CombatEngineService combat,
+        KiskApiService? kisk = null,
+        SpecialtyTrackerService? specialties = null)
     {
         _store = store;
+        _kisk = kisk;
+        _specialties = specialties;
         combat.EncounterArchived += OnEncounterArchived;
         _ = _store.Read(FileName, CreateBaselineLogs);
     }
@@ -110,6 +118,38 @@ public sealed class CommunityStatsService
             TotalLogsAnalyzed = matchingLogs.Count,
             AvailableBosses = availableBosses,
             ClassStats = rawStats
+        };
+    }
+
+    public async Task<object> GetEnrichedMetaReportAsync(
+        string? bossFilter = "all",
+        string? region = null,
+        string? server = null,
+        string? className = null,
+        CancellationToken ct = default)
+    {
+        var localReport = GetMetaReport(bossFilter);
+        KiskMetaOverviewDto? kiskMeta = null;
+        List<KiskBattleSummaryDto>? recentBattles = null;
+        ClassSpecialtyMetaDto? specialtyMeta = _specialties?.GetClassSpecialtyMeta(className);
+
+        if (_kisk is not null)
+        {
+            var effectiveRegion = string.IsNullOrWhiteSpace(region)
+                ? _store.GetSettings().DefaultRegion
+                : region;
+            kiskMeta = await _kisk.GetMetaOverviewAsync(effectiveRegion, server, ct).ConfigureAwait(false);
+            recentBattles = await _kisk.GetRecentBattlesAsync(effectiveRegion, server, 7, ct).ConfigureAwait(false);
+        }
+
+        return new
+        {
+            report = localReport,
+            kiskMeta,
+            recentBattles = recentBattles ?? new List<KiskBattleSummaryDto>(),
+            specialtyMeta,
+            source = KiskApiService.AttributionText,
+            sourceUrl = KiskApiService.AttributionUrl
         };
     }
 

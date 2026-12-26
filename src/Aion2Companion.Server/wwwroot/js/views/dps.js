@@ -1,5 +1,5 @@
-// AetherLog v2 — Live DPS/HPS Meter (Real Class Icons, Base vs Multi-Hit, Crit/Back/Double%, Official PlayNC Skill Icons),
-// Visual Combat History (Class Icon Banners), Community Meta & Protocol Editor
+// AetherLog v7.12 — Live DPS/HPS Meter (Real Class Icons, Base vs Multi-Hit, Crit/Back/Double%, Official PlayNC Skill Icons),
+// Visual Combat History (Class Icon Banners), kisk.app Live Meta & Skill Specialty Meta & Protocol Editor
 
 const ENCOUNTERS = [
   'Abyssal Forge: Ludra (10-Player Sanctuary)',
@@ -8,6 +8,50 @@ const ENCOUNTERS = [
   'Submerged Life Temple (Transcendence)',
   'Guardian Lord Nahma (Field Boss)'
 ];
+
+const AION2_META_CLASSES = [
+  'Templar',
+  'Gladiator',
+  'Assassin',
+  'Ranger',
+  'Sorcerer',
+  'Spiritmaster',
+  'Cleric',
+  'Chanter',
+  'Brawler'
+];
+
+const KISK_REGIONS = [
+  { id: 'eu', label: 'EU' },
+  { id: 'nae', label: 'NAE' },
+  { id: 'naw', label: 'NAW' },
+  { id: 'kr', label: 'KR' },
+  { id: 'tw', label: 'TW' },
+  { id: 'as', label: 'AS' },
+  { id: 'la', label: 'LA' }
+];
+
+const DEFAULT_KISK_GEAR_TIERS = [
+  { grade: 'BiS', range: '≥ 90%', color: '#ef4444', descDe: 'Best-in-Slot Endgame (Heroic +15 / Max Soul Bind)', descEn: 'Best-in-Slot Endgame (Heroic +15 / Max Soul Bind)' },
+  { grade: 'S+', range: '55–90%', color: '#f59e0b', descDe: 'Top-Raider & High-Abyss Core', descEn: 'Top-Raider & High-Abyss Core' },
+  { grade: 'S', range: '35–55%', color: '#a855f7', descDe: 'Endgame Sanctuary & Siege Ready', descEn: 'Endgame Sanctuary & Siege Ready' },
+  { grade: 'A', range: '22–35%', color: '#38bdf8', descDe: 'Solides Transcendence / Rift Gear', descEn: 'Solid Transcendence / Rift Gear' },
+  { grade: 'B', range: '12–22%', color: '#22c55e', descDe: 'Aufbau-Phase / Mid-Tier Unique', descEn: 'Progression / Mid-Tier Unique' },
+  { grade: 'C', range: '5–12%', color: '#94a3b8', descDe: 'Frühes Max-Level / Special Gear', descEn: 'Early Max-Level / Special Gear' },
+  { grade: 'D', range: '< 5%', color: '#64748b', descDe: 'Einstieg / Frischer Charakter', descEn: 'Starter / Fresh Character' }
+];
+
+const AION2_CLASS_STAT_FOCUS = {
+  Gladiator: 'Attack · Crit Strike · Multi-Hit · Accuracy',
+  Templar: 'Block / Defense · Max HP · Enmity · Crit Resist',
+  Assassin: 'Crit Strike · Back Attack · Attack Speed · Double Hit',
+  Ranger: 'Crit Strike · Attack · Multi-Hit · Accuracy',
+  Sorcerer: 'Magic Boost · Magic Crit · Cast Speed · Magic Acc',
+  Spiritmaster: 'Magic Boost · Magic Accuracy · DoT / Cooldown · Cast Speed',
+  Cleric: 'Healing Boost · Cast Speed · Max HP · Magic Resist',
+  Chanter: 'Attack · Crit Strike · Cooldown · Support Buffs',
+  Brawler: 'Attack · Crit Strike · Attack Speed · Double Hit'
+};
 
 const ui = {
   subTab: 'live', // live | history | meta | protocol
@@ -29,6 +73,14 @@ const ui = {
   metaBoss: 'all',
   metaData: null,
   metaLoading: false,
+  metaRegion: '',
+  metaServer: '',
+  metaSpecialtyClass: '',
+  kiskMeta: null,
+  kiskBattles: [],
+  kiskError: null,
+  specialtyMeta: null,
+  specialtyLoading: false,
   showImportModal: false,
   importText: '',
   importing: false,
@@ -794,25 +846,575 @@ function renderHistoryDetailHtml(enc, ctx) {
   `;
 }
 
-function renderMetaTabHtml(ctx) {
-  const t = ctx.t || ((de) => de);
-  if (ui.metaLoading) {
-    return `<div class="card muted" style="padding:28px;text-align:center;">${t('Lade Community Meta & Klassen-Stats…', 'Loading Community Meta & Class Stats…')}</div>`;
+function resolveMetaRegion(ctx) {
+  if (ui.metaRegion) return ui.metaRegion;
+  const fromChar = String(ctx.state?.myCharacter?.region || '').trim().toLowerCase();
+  const fromSettings = String(ctx.state?.settings?.defaultRegion || '').trim().toLowerCase();
+  ui.metaRegion = fromChar || fromSettings || 'eu';
+  return ui.metaRegion;
+}
+
+function getKiskStatusMeta(kisk, ctx) {
+  const t = getT(ctx);
+  const hasToken = Boolean(ctx.state?.settings?.kiskApiToken);
+  const modeStr = String(
+    kisk?.authMode || kisk?.apiMode || kisk?.fetchMode || kisk?.dataMode || kisk?.mode || ''
+  ).toLowerCase();
+  const isApiV1 = Boolean(
+    kisk?.usedApiV1 || kisk?.isAuthenticated || kisk?.usingToken || modeStr.includes('v1') || modeStr.includes('auth') || modeStr.includes('token')
+  );
+  const isFallback = Boolean(
+    !kisk || kisk?.isFallback || modeStr.includes('fallback') || modeStr.includes('offline')
+  );
+
+  if (isApiV1) {
+    return {
+      label: 'API v1',
+      title: t('kisk.app API v1 mit Bearer Token aktiv', 'kisk.app API v1 with Bearer Token active'),
+      bg: 'rgba(34,197,94,0.18)',
+      color: '#86efac',
+      border: 'rgba(34,197,94,0.48)',
+      icon: '🔑'
+    };
   }
+  if (!isFallback) {
+    return {
+      label: 'Public Live',
+      title: hasToken
+        ? t('Öffentlicher kisk.app Live-Feed aktiv', 'Public kisk.app live feed active')
+        : t('Öffentlicher kisk.app Live-Feed (ohne API-Key)', 'Public kisk.app live feed (no API key required)'),
+      bg: 'rgba(56,189,248,0.16)',
+      color: '#7dd3fc',
+      border: 'rgba(56,189,248,0.46)',
+      icon: '🌐'
+    };
+  }
+  return {
+    label: t('Public Live (Cache)', 'Public Live (Cache)'),
+    title: t('kisk.app Basis-/Cache-Daten aktiv', 'kisk.app cached/baseline data active'),
+    bg: 'rgba(245,158,11,0.16)',
+    color: '#fcd34d',
+    border: 'rgba(245,158,11,0.42)',
+    icon: '⚡'
+  };
+}
+
+function normalizeKiskCensus(kisk) {
+  const raw = Array.isArray(kisk?.classCensus)
+    ? kisk.classCensus
+    : Array.isArray(kisk?.classes)
+      ? kisk.classes
+      : Array.isArray(kisk?.classDistribution)
+        ? kisk.classDistribution
+        : [];
+
+  return raw
+    .map((item) => {
+      const className = String(item?.className || item?.name || item?.class || '').trim();
+      const share = Number(item?.sharePercent ?? item?.percentage ?? item?.percent ?? item?.playRatePercent ?? item?.pickRatePercent ?? 0);
+      const count = Number(item?.characterCount ?? item?.playerCount ?? item?.count ?? item?.characters ?? 0);
+      const avgIlvl = Number(item?.avgItemLevel ?? item?.averageItemLevel ?? item?.avgIlvl ?? 0);
+      const avgPower = Number(item?.avgCombatPower ?? item?.avgGearScore ?? item?.avgPower ?? 0);
+      const statFocus = Array.isArray(item?.statFocus)
+        ? item.statFocus.join(' · ')
+        : String(item?.statFocus || item?.primaryStats || item?.statPriority || AION2_CLASS_STAT_FOCUS[className] || '');
+      const arcanaFocus = String(item?.topArcana || item?.arcanaFocus || item?.metaNote || '');
+      return { className, share, count, avgIlvl, avgPower, statFocus, arcanaFocus };
+    })
+    .filter((x) => x.className)
+    .sort((a, b) => b.share - a.share || b.count - a.count);
+}
+
+function normalizeGearTiers(kisk, ctx) {
+  const t = getT(ctx);
+  const raw = Array.isArray(kisk?.gearScoreTiers)
+    ? kisk.gearScoreTiers
+    : Array.isArray(kisk?.gearGradingScale)
+      ? kisk.gearGradingScale
+      : Array.isArray(kisk?.gearTiers)
+        ? kisk.gearTiers
+        : [];
+
+  if (raw.length === 0) {
+    return DEFAULT_KISK_GEAR_TIERS.map((d) => ({
+      grade: d.grade,
+      range: d.range,
+      color: d.color,
+      description: t(d.descDe, d.descEn)
+    }));
+  }
+
+  const fallbackColor = (g) => {
+    const key = String(g || '').toUpperCase();
+    return DEFAULT_KISK_GEAR_TIERS.find((x) => x.grade.toUpperCase() === key)?.color || '#818cf8';
+  };
+
+  return raw.map((tier) => {
+    const grade = String(tier?.grade || tier?.tier || tier?.label || '').trim();
+    const minP = tier?.minPercent ?? tier?.minPercentile;
+    const maxP = tier?.maxPercent ?? tier?.maxPercentile;
+    const range = String(
+      tier?.range || tier?.percentileRange || tier?.threshold ||
+      (minP !== undefined && maxP !== undefined
+        ? (Number(maxP) >= 100 ? `≥ ${minP}%` : Number(minP) <= 0 ? `< ${maxP}%` : `${minP}–${maxP}%`)
+        : '')
+    );
+    const def = DEFAULT_KISK_GEAR_TIERS.find((x) => x.grade.toUpperCase() === grade.toUpperCase());
+    return {
+      grade: grade || '?',
+      range: range || def?.range || '',
+      color: tier?.color || fallbackColor(grade),
+      description: String(tier?.description || tier?.summary || tier?.meaning || (def ? t(def.descDe, def.descEn) : ''))
+    };
+  });
+}
+
+function normalizeKiskBattles(battlesRaw, kiskMeta, region) {
+  const list = Array.isArray(battlesRaw)
+    ? battlesRaw
+    : Array.isArray(battlesRaw?.battles)
+      ? battlesRaw.battles
+      : Array.isArray(battlesRaw?.items)
+        ? battlesRaw.items
+        : Array.isArray(kiskMeta?.recentBattles)
+          ? kiskMeta.recentBattles
+          : Array.isArray(kiskMeta?.battles)
+            ? kiskMeta.battles
+            : [];
+
+  return list.map((b) => {
+    const title = String(b?.title || b?.name || b?.eventName || b?.zone || b?.location || 'Abyss Battle').trim();
+    const battleType = String(b?.battleType || b?.category || b?.type || 'Abyss').trim();
+    const serverA = String(b?.serverA || b?.elyosServer || b?.factionA || (Array.isArray(b?.servers) ? b.servers[0] : '') || b?.server || '').trim();
+    const serverB = String(b?.serverB || b?.asmodianServer || b?.factionB || (Array.isArray(b?.servers) ? b.servers[1] : '') || '').trim();
+    const killsA = Number(b?.serverAKills ?? b?.elyosKills ?? b?.killsA ?? 0);
+    const killsB = Number(b?.serverBKills ?? b?.asmodianKills ?? b?.killsB ?? 0);
+    const totalKills = Number(b?.totalKills ?? b?.kills ?? (killsA + killsB));
+    const totalPlayers = Number(b?.totalPlayers ?? b?.playerCount ?? b?.players ?? b?.participants ?? 0);
+    const legionsRaw = Array.isArray(b?.topLegions) ? b.topLegions : Array.isArray(b?.legions) ? b.legions : [];
+    const topLegions = legionsRaw
+      .map((l) => (typeof l === 'string' ? l : (l?.name || l?.legionName || '')))
+      .filter(Boolean)
+      .slice(0, 4);
+    const rawUrl = String(b?.battleUrl || b?.url || b?.sourceUrl || '').trim();
+    const url = rawUrl.startsWith('http')
+      ? rawUrl
+      : rawUrl.startsWith('/')
+        ? `https://kisk.app${rawUrl}`
+        : `https://kisk.app/battles/${encodeURIComponent(region || 'eu')}`;
+    const timestamp = String(b?.startedAtUtc || b?.timestampUtc || b?.dateUtc || b?.occurredAtUtc || '');
+    const timeAgo = String(b?.timeAgo || '');
+    const duration = b?.durationMinutes
+      ? `${b.durationMinutes}m`
+      : b?.durationSeconds
+        ? `${Math.max(1, Math.round(Number(b.durationSeconds) / 60))}m`
+        : String(b?.duration || '');
+
+    return {
+      id: b?.id || b?.battleId || title,
+      title,
+      battleType,
+      serverA,
+      serverB,
+      killsA,
+      killsB,
+      totalKills,
+      totalPlayers,
+      topLegions,
+      url,
+      timestamp,
+      timeAgo,
+      duration
+    };
+  });
+}
+
+function normalizeSpecialtyMeta(specRaw) {
+  const picksRaw = Array.isArray(specRaw?.picks)
+    ? specRaw.picks
+    : Array.isArray(specRaw?.specialties)
+      ? specRaw.specialties
+      : Array.isArray(specRaw?.skills)
+        ? specRaw.skills
+        : Array.isArray(specRaw?.entries)
+          ? specRaw.entries
+          : Array.isArray(specRaw?.topSpecialties)
+            ? specRaw.topSpecialties
+            : Array.isArray(specRaw)
+              ? specRaw
+              : [];
+
+  const picks = picksRaw
+    .map((p) => ({
+      className: String(p?.className || specRaw?.className || '').trim(),
+      skillId: Number(p?.skillId ?? p?.skillCode ?? 0),
+      skillName: String(p?.skillName || p?.skill || 'Skill').trim(),
+      iconUrl: String(p?.iconUrl || p?.skillIconUrl || '').trim(),
+      slotIndex: Number(p?.specialtySlot ?? p?.slotIndex ?? p?.slot ?? 1),
+      specialtyName: String(p?.specialtyName || p?.name || p?.label || p?.trait || '').trim(),
+      description: String(p?.description || p?.effect || p?.evidence || '').trim(),
+      pickRate: Number(p?.pickRatePercent ?? p?.pickRate ?? p?.ratePercent ?? p?.sharePercent ?? 0),
+      sampleCount: Number(p?.observedCount ?? p?.sampleCount ?? p?.playerCount ?? p?.casts ?? p?.hits ?? 0),
+      source: String(p?.source || 'observed-live').trim()
+    }))
+    .sort((a, b) => b.pickRate - a.pickRate || b.sampleCount - a.sampleCount);
+
+  return {
+    totalPlayers: Number(specRaw?.totalPlayersObserved ?? specRaw?.playersTracked ?? specRaw?.totalPlayers ?? specRaw?.samplePlayers ?? 0),
+    totalSamples: Number(specRaw?.totalCastsObserved ?? specRaw?.totalSamples ?? specRaw?.totalObservations ?? specRaw?.totalHits ?? 0),
+    picks
+  };
+}
+
+function formatBattleTime(b, ctx) {
+  if (b.timeAgo) return b.timeAgo;
+  if (!b.timestamp) return '';
+  try {
+    const dt = new Date(b.timestamp);
+    if (Number.isNaN(dt.getTime())) return b.timestamp;
+    return dt.toLocaleString(ctx.state?.settings?.language === 'en' ? 'en-US' : 'de-DE', { dateStyle: 'short', timeStyle: 'short' });
+  } catch {
+    return b.timestamp;
+  }
+}
+
+function renderMetaTabHtml(ctx) {
+  const t = getT(ctx);
+  const region = resolveMetaRegion(ctx);
+  if (ui.metaLoading && !ui.metaData && !ui.kiskMeta) {
+    return `<div class="card muted" style="padding:28px;text-align:center;">${t('Lade Live kisk.app Meta, Skill Specialties & Community-Stats…', 'Loading Live kisk.app Meta, Skill Specialties & Community Stats…')}</div>`;
+  }
+
+  const kisk = ui.kiskMeta || {};
+  const kiskStatus = getKiskStatusMeta(kisk, ctx);
+  const kiskSourceUrl = String(kisk?.sourceUrl || 'https://kisk.app').trim() || 'https://kisk.app';
+  const census = normalizeKiskCensus(kisk);
+  const maxCensusShare = Math.max(1, ...census.map((c) => c.share));
+  const totalTrackedChars = Number(
+    kisk?.totalCharacters ?? kisk?.totalPlayers ?? kisk?.totalTracked ?? kisk?.sampleSize ?? census.reduce((a, c) => a + c.count, 0)
+  );
+  const gearTiers = normalizeGearTiers(kisk, ctx);
+  const battles = normalizeKiskBattles(ui.kiskBattles, kisk, region);
+  const specMeta = normalizeSpecialtyMeta(ui.specialtyMeta);
+
+  // Build deduplicated server list from kiskMeta + ctx.state.servers
+  const serverSet = new Set();
+  const addServerName = (val) => {
+    const n = String(typeof val === 'string' ? val : (val?.name || val?.slug || '')).trim();
+    if (n) serverSet.add(n);
+  };
+  (Array.isArray(kisk?.availableServers) ? kisk.availableServers : Array.isArray(kisk?.servers) ? kisk.servers : []).forEach(addServerName);
+  (Array.isArray(ctx.state?.servers) ? ctx.state.servers : [])
+    .filter((s) => !s?.region || String(s.region).toLowerCase() === region)
+    .forEach(addServerName);
+  if (ui.metaServer) addServerName(ui.metaServer);
+  const serverOptions = [...serverSet].sort((a, b) => a.localeCompare(b));
+
+  // Local / Imported Community Combat Logs
   const meta = ui.metaData || { bossFilter: 'all', totalLogsAnalyzed: 0, availableBosses: [], classStats: [] };
   const bosses = Array.isArray(meta.availableBosses) ? meta.availableBosses : [];
   const stats = Array.isArray(meta.classStats) ? [...meta.classStats] : [];
-
   const byDmg = [...stats].sort((a, b) => (b.relativeDpsPercent || 0) - (a.relativeDpsPercent || 0));
   const byPop = [...stats].sort((a, b) => (b.playRatePercent || 0) - (a.playRatePercent || 0));
   const maxPop = Math.max(1, ...byPop.map((s) => Number(s.playRatePercent || 0)));
 
   return `
     <div class="stack gap-md">
+      <!-- 1. kisk.app Live Meta Attribution & Filter Header -->
+      <div class="card" style="border-left:3px solid #38bdf8;">
+        <div class="card-header" style="margin-bottom:0;align-items:center;">
+          <div>
+            <div class="flex-wrap" style="gap:8px;align-items:center;">
+              <h3 class="card-title" style="margin:0;">
+                🌐 ${t('Live Meta · Daten von', 'Live Meta · Data from')}
+                <a href="${esc(kiskSourceUrl)}" target="_blank" rel="noopener" style="color:#38bdf8;text-decoration:underline;text-underline-offset:3px;">kisk.app</a>
+              </h3>
+              <span class="badge" title="${esc(kiskStatus.title)}" style="background:${kiskStatus.bg};color:${kiskStatus.color};border:1px solid ${kiskStatus.border};font-size:0.7rem;">
+                ${kiskStatus.icon} ${esc(kiskStatus.label)}
+              </span>
+              ${totalTrackedChars > 0
+                ? `<span class="badge badge-accent mono" style="font-size:0.7rem;">${fmtNum(ctx, totalTrackedChars)} ${t('Charaktere', 'Characters')}</span>`
+                : ''}
+            </div>
+            <p class="card-subtitle" style="margin-top:4px;">
+              ${t(
+                'Echtzeit Aion 2 Klassen-Census, Gear-Grading-Skala, Abyss-Schlachten (Sieges, Nahma, Kaira) & Live beobachtete Skill Specialties.',
+                'Live Aion 2 Class Census, Gear Grading Scale, Abyss Battles (Sieges, Nahma, Kaira) & Observed Skill Specialty Meta.'
+              )}
+            </p>
+          </div>
+          <div class="flex-wrap" style="gap:8px;align-items:center;">
+            <select class="select" data-kisk-region style="width:auto;min-width:86px;" title="${t('Region', 'Region')}">
+              ${KISK_REGIONS.map((r) => `<option value="${r.id}" ${region === r.id ? 'selected' : ''}>${r.label}</option>`).join('')}
+            </select>
+            <select class="select" data-kisk-server style="width:auto;min-width:150px;" title="${t('Server', 'Server')}">
+              <option value="" ${!ui.metaServer ? 'selected' : ''}>🌐 ${t('Alle Server', 'All Servers')}</option>
+              ${serverOptions.map((srv) => `<option value="${esc(srv)}" ${ui.metaServer === srv ? 'selected' : ''}>${esc(srv)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-sm btn-primary" data-meta-refresh ${ui.metaLoading ? 'disabled' : ''}>
+              ↻ ${ui.metaLoading ? t('Lädt…', 'Loading…') : t('Aktualisieren', 'Refresh')}
+            </button>
+          </div>
+        </div>
+        ${ui.kiskError ? `<div class="muted" style="margin-top:8px;font-size:0.76rem;color:#fcd34d;">⚠ ${esc(ui.kiskError)}</div>` : ''}
+      </div>
+
+      <!-- 2. Class Census & kisk.app Gear Grading Scale + Class Stat Focus -->
+      <div class="grid-2" style="gap:14px;align-items:start;">
+        <!-- Class Census & Meta Popularity -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h4 class="card-title">📊 ${t('Klassen-Census & Meta-Popularität', 'Class Census & Meta Popularity')}</h4>
+              <p class="card-subtitle">${t('Echte Aion 2 Klassen-Verteilung (kisk.app) — klicke eine Klasse für Skill Specialties', 'Real Aion 2 class distribution (kisk.app) — click a class to filter Skill Specialties')}</p>
+            </div>
+            <a class="pill" href="https://kisk.app/census" target="_blank" rel="noopener" style="font-size:0.7rem;color:#7dd3fc;">kisk.app/census ↗</a>
+          </div>
+          ${census.length === 0
+            ? `<div class="empty-state" style="padding:20px;">${t('Keine kisk.app Census-Daten für diese Region/Server geladen.', 'No kisk.app census data loaded for this region/server.')}</div>`
+            : `<div class="stack" style="gap:8px;">
+                ${census.map((c, idx) => {
+                  const col = getClassColor(ctx, c.className);
+                  const barW = Math.max(4, Math.min(100, (c.share / maxCensusShare) * 100));
+                  const isFocused = ui.metaSpecialtyClass === c.className;
+                  return `
+                    <div
+                      class="dps-meta-row"
+                      data-pick-specialty-class="${esc(c.className)}"
+                      style="cursor:pointer;border-left:3px solid ${col};${isFocused ? `box-shadow:0 0 0 1px ${col}99;background:rgba(15,23,42,0.92);` : ''}"
+                      title="${esc(t(`Skill Specialties für ${c.className} anzeigen`, `Filter Skill Specialties for ${c.className}`))}"
+                    >
+                      <div class="flex-between" style="font-size:0.84rem;margin-bottom:5px;gap:8px;">
+                        <div class="flex gap-sm" style="gap:8px;min-width:0;">
+                          ${renderRankMedallion(idx)}
+                          ${renderClassIconImg(c.className, 22, '', ctx)}
+                          <strong style="color:#f8fafc;">${esc(c.className)}</strong>
+                          ${c.avgIlvl > 0 ? `<span class="pill mono" style="font-size:0.67rem;">iLv ${Math.round(c.avgIlvl)}</span>` : ''}
+                        </div>
+                        <div class="mono" style="font-size:0.8rem;flex-shrink:0;">
+                          <strong style="color:${col};font-size:0.88rem;">${c.share.toFixed(1)}%</strong>
+                          ${c.count > 0 ? `<span class="text-muted"> · ${fmtNum(ctx, c.count)}</span>` : ''}
+                        </div>
+                      </div>
+                      <div class="progress-bar" style="height:8px;">
+                        <div class="progress-fill" style="width:${barW.toFixed(1)}%;background:linear-gradient(90deg, ${col}, ${col}99);box-shadow:0 0 10px ${col}3d;"></div>
+                      </div>
+                      ${c.statFocus ? `<div class="text-muted" style="font-size:0.7rem;margin-top:4px;">✦ ${esc(c.statFocus)}</div>` : ''}
+                    </div>`;
+                }).join('')}
+              </div>`}
+        </div>
+
+        <!-- kisk.app Gear Grading Scale + Class Stat Focus -->
+        <div class="stack gap-md">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h4 class="card-title">🏅 ${t('kisk.app Gear-Grading-Skala', 'kisk.app Gear Grading Scale')}</h4>
+                <p class="card-subtitle">${t('Offizielle kisk.app Aion 2 Perzentil-Bewertung (BiS bis D)', 'Official kisk.app Aion 2 percentile grading (BiS through D)')}</p>
+              </div>
+              <a class="pill" href="https://kisk.app" target="_blank" rel="noopener" style="font-size:0.7rem;color:#7dd3fc;">kisk.app ↗</a>
+            </div>
+            <div class="stack" style="gap:6px;">
+              ${gearTiers.map((tier) => `
+                <div class="panel flex-between" style="padding:7px 10px;gap:10px;border-left:3px solid ${esc(tier.color)};">
+                  <div class="flex gap-sm" style="align-items:center;min-width:0;">
+                    <span class="badge mono" style="min-width:42px;justify-content:center;font-weight:800;background:${esc(tier.color)}24;color:${esc(tier.color)};border:1px solid ${esc(tier.color)}66;">${esc(tier.grade)}</span>
+                    <span style="font-size:0.78rem;color:var(--text-secondary);">${esc(tier.description)}</span>
+                  </div>
+                  <span class="mono" style="font-size:0.76rem;font-weight:700;color:#f8fafc;flex-shrink:0;">${esc(tier.range)}</span>
+                </div>`).join('')}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header" style="margin-bottom:8px;">
+              <div>
+                <h4 class="card-title">🎯 ${t('Klassen Stat-Fokus (Aion 2 Meta)', 'Class Stat Focus (Aion 2 Meta)')}</h4>
+                <p class="card-subtitle">${t('Primäre Soul-Binding-, Manastone- & Arcana-Prioritäten', 'Primary Soul Binding, Manastone & Arcana stat priorities')}</p>
+              </div>
+            </div>
+            <div class="stack" style="gap:6px;">
+              ${AION2_META_CLASSES.map((cls) => {
+                const col = getClassColor(ctx, cls);
+                const censusMatch = census.find((x) => x.className.toLowerCase() === cls.toLowerCase());
+                const focusText = censusMatch?.statFocus || AION2_CLASS_STAT_FOCUS[cls];
+                return `
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:7px;background:rgba(10,15,28,0.58);border:1px solid rgba(148,163,184,0.12);">
+                    <div class="flex gap-sm" style="align-items:center;min-width:118px;">
+                      ${renderClassIconImg(cls, 18, '', ctx)}
+                      <strong style="font-size:0.78rem;color:${col};">${esc(cls)}</strong>
+                    </div>
+                    <span style="font-size:0.74rem;color:var(--text-secondary);text-align:right;">${esc(focusText)}</span>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Recent Abyss Battles (kisk.app) -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h4 class="card-title">⚔ ${t('Aktuelle Abyss-Schlachten (kisk.app)', 'Recent Abyss Battles (kisk.app)')} <span class="pill mono">${battles.length}</span></h4>
+            <p class="card-subtitle">${t('Sieges, Guardian Lord Nahma & Watcher Kaira — Server-vs-Server Kills, Spieler & Top-Legionen der letzten 7 Tage.', 'Sieges, Guardian Lord Nahma & Watcher Kaira — server vs server kills, players & top legions from the last 7 days.')}</p>
+          </div>
+          <a class="btn btn-sm" href="https://kisk.app/battles/${esc(region)}" target="_blank" rel="noopener">
+            🌐 ${t('Alle Schlachten auf kisk.app', 'All Battles on kisk.app')} ↗
+          </a>
+        </div>
+        ${battles.length === 0
+          ? `<div class="empty-state" style="padding:20px;">${t('Keine aktuellen Abyss-Schlachten für diesen Filter gefunden.', 'No recent Abyss battles found for this filter.')}</div>`
+          : `<div class="grid-3" style="gap:10px;">
+              ${battles.slice(0, 9).map((b) => {
+                const when = formatBattleTime(b, ctx);
+                const hasSplit = b.serverA && b.serverB;
+                const totalSplit = Math.max(1, b.killsA + b.killsB);
+                const pctA = hasSplit && (b.killsA + b.killsB) > 0 ? Math.round((b.killsA / totalSplit) * 100) : 50;
+                return `
+                  <a
+                    href="${esc(b.url)}"
+                    target="_blank"
+                    rel="noopener"
+                    class="panel stack"
+                    style="padding:11px 13px;gap:8px;text-decoration:none;color:inherit;border-color:rgba(148,163,184,0.2);transition:border-color 0.15s, transform 0.15s;"
+                  >
+                    <div class="flex-between" style="gap:6px;">
+                      <span class="badge" style="font-size:0.67rem;background:rgba(139,92,246,0.18);color:#c4b5fd;border:1px solid rgba(139,92,246,0.42);">${esc(b.battleType)}</span>
+                      <span class="mono muted" style="font-size:0.7rem;">${esc(when)}${b.duration ? ` · ${esc(b.duration)}` : ''}</span>
+                    </div>
+                    <div style="font-weight:800;font-size:0.9rem;color:#f8fafc;line-height:1.25;">${esc(b.title)}</div>
+
+                    ${hasSplit ? `
+                      <div>
+                        <div class="flex-between mono" style="font-size:0.74rem;margin-bottom:4px;">
+                          <span style="color:#60a5fa;font-weight:700;">${esc(b.serverA)}${b.killsA > 0 ? ` (${fmtNum(ctx, b.killsA)})` : ''}</span>
+                          <span class="muted">vs</span>
+                          <span style="color:#f43f5e;font-weight:700;">${esc(b.serverB)}${b.killsB > 0 ? ` (${fmtNum(ctx, b.killsB)})` : ''}</span>
+                        </div>
+                        <div style="display:flex;height:6px;border-radius:99px;overflow:hidden;background:rgba(148,163,184,0.16);">
+                          <div style="width:${pctA}%;background:linear-gradient(90deg,#3b82f6,#38bdf8);"></div>
+                          <div style="width:${100 - pctA}%;background:linear-gradient(90deg,#f43f5e,#fb7185);"></div>
+                        </div>
+                      </div>` : (b.serverA ? `<div class="muted" style="font-size:0.75rem;">🌐 ${esc(b.serverA)}</div>` : '')}
+
+                    <div class="flex-between mono" style="font-size:0.75rem;padding-top:2px;">
+                      <span>💀 <strong>${fmtNum(ctx, b.totalKills)}</strong> ${t('Kills', 'Kills')}</span>
+                      <span>👥 <strong>${fmtNum(ctx, b.totalPlayers)}</strong> ${t('Spieler', 'Players')}</span>
+                    </div>
+
+                    ${b.topLegions.length > 0 ? `
+                      <div class="flex-wrap" style="gap:4px;">
+                        ${b.topLegions.map((leg) => `<span class="pill" style="font-size:0.67rem;padding:2px 7px;">🛡 ${esc(leg)}</span>`).join('')}
+                      </div>` : ''}
+
+                    <div class="flex-between" style="font-size:0.71rem;color:#7dd3fc;margin-top:auto;padding-top:4px;border-top:1px solid rgba(148,163,184,0.12);">
+                      <span>Data from kisk.app</span>
+                      <span>${t('Schlacht öffnen', 'Open Battle')} ↗</span>
+                    </div>
+                  </a>`;
+              }).join('')}
+            </div>`}
+      </div>
+
+      <!-- 4. Observed Skill Specialty Meta (Filterable by Class) -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h4 class="card-title">
+              ✨ ${t('Beobachtete Skill Specialty Meta', 'Observed Skill Specialty Meta')}
+              ${specMeta.totalSamples > 0 ? `<span class="badge badge-accent mono">${fmtNum(ctx, specMeta.totalSamples)} ${t('Beobachtungen', 'Observations')}</span>` : ''}
+            </h4>
+            <p class="card-subtitle">
+              ${t(
+                'Echte im Live-Kampf (Npcap) beobachtete Skill Specialties aller Spieler & Community-Pick-Rates — filterbar nach Klasse.',
+                'Real Skill Specialties observed from live Npcap combat across players & community pick rates — filterable by class.'
+              )}
+            </p>
+          </div>
+          ${specMeta.totalPlayers > 0
+            ? `<span class="pill mono" style="font-size:0.72rem;">👥 ${fmtNum(ctx, specMeta.totalPlayers)} ${t('Spieler erfasst', 'Players Tracked')}</span>`
+            : ''}
+        </div>
+
+        <div class="flex-wrap" style="gap:6px;margin-bottom:12px;">
+          <button
+            type="button"
+            class="btn btn-xs ${!ui.metaSpecialtyClass ? 'btn-primary' : ''}"
+            data-specialty-class=""
+          >
+            🌐 ${t('Alle Klassen', 'All Classes')}
+          </button>
+          ${AION2_META_CLASSES.map((cls) => {
+            const active = ui.metaSpecialtyClass === cls;
+            const col = getClassColor(ctx, cls);
+            return `
+              <button
+                type="button"
+                class="btn btn-xs ${active ? 'btn-primary' : ''}"
+                data-specialty-class="${esc(cls)}"
+                style="${active ? `border-color:${col};box-shadow:0 0 10px ${col}44;` : ''}display:inline-flex;align-items:center;gap:5px;"
+              >
+                ${renderClassIconImg(cls, 15, '', ctx)}
+                <span>${esc(cls)}</span>
+              </button>`;
+          }).join('')}
+        </div>
+
+        ${ui.specialtyLoading
+          ? `<div class="muted" style="padding:18px;text-align:center;">${t('Lade Skill Specialty Meta…', 'Loading Skill Specialty Meta…')}</div>`
+          : specMeta.picks.length === 0
+            ? `<div class="empty-state" style="padding:20px;">
+                <div style="font-weight:700;margin-bottom:4px;">📡 ${t('Noch keine beobachteten Specialties für diesen Filter', 'No observed specialties for this filter yet')}</div>
+                <div class="muted" style="font-size:0.8rem;">${t('Sobald Npcap aktive Kämpfe in Aion 2 aufzeichnet, werden Skill-Varianten & Specialty-Procs automatisch für alle Spieler erfasst.', 'As soon as Npcap captures active combat in Aion 2, skill variants & specialty procs are automatically tracked for all players.')}</div>
+              </div>`
+            : `<div class="grid-2" style="gap:10px;">
+                ${specMeta.picks.slice(0, 16).map((p) => {
+                  const col = getClassColor(ctx, p.className || ui.metaSpecialtyClass || 'Gladiator');
+                  const pct = Math.max(0, Math.min(100, Number(p.pickRate || 0)));
+                  const srcLower = p.source.toLowerCase();
+                  const srcBadge = srcLower.includes('kisk')
+                    ? `<span class="badge" style="font-size:0.65rem;background:rgba(56,189,248,0.16);color:#7dd3fc;">🌐 kisk.app</span>`
+                    : srcLower.includes('live') || srcLower.includes('npcap') || srcLower.includes('observed')
+                      ? `<span class="badge" style="font-size:0.65rem;background:rgba(34,197,94,0.16);color:#86efac;">📡 Live Npcap</span>`
+                      : `<span class="badge" style="font-size:0.65rem;background:rgba(139,92,246,0.16);color:#c4b5fd;">✦ Community</span>`;
+                  return `
+                    <div class="dps-meta-row" style="border-left:3px solid ${col};">
+                      <div class="flex-between" style="gap:8px;margin-bottom:5px;">
+                        <div class="flex gap-sm" style="align-items:center;min-width:0;">
+                          ${renderSkillIcon(p.iconUrl, p.skillName, 24)}
+                          <div style="min-width:0;">
+                            <div class="flex gap-sm" style="align-items:center;flex-wrap:wrap;">
+                              <strong style="font-size:0.84rem;color:#f8fafc;">${esc(p.skillName)}</strong>
+                              <span class="pill mono" style="font-size:0.66rem;border-color:${col}66;color:${col};">Spec #${p.slotIndex}</span>
+                              ${p.className && !ui.metaSpecialtyClass ? `<span class="badge" style="font-size:0.64rem;background:${col}1f;color:${col};">${esc(p.className)}</span>` : ''}
+                            </div>
+                            ${p.specialtyName ? `<div style="font-size:0.75rem;color:#e2e8f0;margin-top:2px;">${esc(p.specialtyName)}</div>` : ''}
+                          </div>
+                        </div>
+                        <div class="mono" style="text-align:right;flex-shrink:0;">
+                          <div style="font-weight:800;font-size:0.86rem;color:${col};">${pct.toFixed(1)}%</div>
+                          ${p.sampleCount > 0 ? `<div class="muted" style="font-size:0.68rem;">${fmtNum(ctx, p.sampleCount)}×</div>` : ''}
+                        </div>
+                      </div>
+                      <div class="progress-bar" style="height:6px;margin-bottom:5px;">
+                        <div class="progress-fill" style="width:${pct.toFixed(1)}%;background:linear-gradient(90deg, ${col}, ${col}99);"></div>
+                      </div>
+                      <div class="flex-between" style="gap:6px;font-size:0.72rem;">
+                        <span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.description || '')}</span>
+                        ${srcBadge}
+                      </div>
+                    </div>`;
+                }).join('')}
+              </div>`}
+      </div>
+
+      <!-- 5. Local & Imported Community Combat Logs -->
       <div class="card">
         <div class="card-header" style="margin-bottom:0;">
           <div>
-            <h3 class="card-title">📈 ${t('Community Meta & Klassen-Stats', 'Community Meta & Class Stats')} <span class="badge badge-accent mono">${fmtNum(ctx, meta.totalLogsAnalyzed || 0)} Logs</span></h3>
+            <h3 class="card-title">📈 ${t('Lokale & Community Kampf-Logs', 'Local & Community Combat Logs')} <span class="badge badge-accent mono">${fmtNum(ctx, meta.totalLogsAnalyzed || 0)} Logs</span></h3>
             <p class="card-subtitle">
               ${t(`Aggregiert aus ${fmtNum(ctx, meta.totalLogsAnalyzed || 0)} analysierten Kampf-Logs (lokal + importiert).`, `Aggregated from ${fmtNum(ctx, meta.totalLogsAnalyzed || 0)} analyzed combat logs (local + imported).`)}
             </p>
@@ -824,7 +1426,6 @@ function renderMetaTabHtml(ctx) {
             </select>
             <button type="button" class="btn btn-sm" data-export-logs>⬇ ${t('Logs exportieren', 'Export Logs')}</button>
             <button type="button" class="btn btn-primary btn-sm btn-cta" data-toggle-import>⬆ ${t('JSON Logs importieren', 'Import JSON Logs')}</button>
-            <button type="button" class="btn btn-sm" data-meta-refresh title="${t('Aktualisieren', 'Refresh')}">↻</button>
           </div>
         </div>
 
@@ -848,13 +1449,13 @@ function renderMetaTabHtml(ctx) {
       </div>
 
       ${stats.length === 0
-        ? `<div class="empty-state">${t('Keine Meta-Daten für diesen Boss-Filter vorhanden.', 'No meta data available for this boss filter.')}</div>`
+        ? `<div class="empty-state">${t('Keine lokalen Meta-Daten für diesen Boss-Filter vorhanden.', 'No local meta data available for this boss filter.')}</div>`
         : `<div class="grid-2" style="gap:14px;">
             <div class="card">
               <div class="card-header">
                 <div>
                   <h4 class="card-title">📊 ${t('Klassen-Schaden (%)', 'Class Damage Share (%)')}</h4>
-                  <p class="card-subtitle">${t('Relativer DPS-Vergleich (Top-Klasse = 100%)', 'Relative DPS benchmark (Top class = 100%)')}</p>
+                  <p class="card-subtitle">${t('Relativer DPS-Vergleich aus Kampf-Logs (Top-Klasse = 100%)', 'Relative DPS benchmark from combat logs (Top class = 100%)')}</p>
                 </div>
               </div>
               <div class="stack" style="gap:8px;">
@@ -885,7 +1486,7 @@ function renderMetaTabHtml(ctx) {
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h4 class="card-title">👥 ${t('Meistgespielte Klassen (%)', 'Most Played Classes (%)')}</h4>
+                  <h4 class="card-title">👥 ${t('Meistgespielte Klassen in Logs (%)', 'Most Played Classes in Logs (%)')}</h4>
                   <p class="card-subtitle">${t('Klassen-Verteilung & Stichproben pro Boss', 'Class pick rate & sample counts')}</p>
                 </div>
               </div>
@@ -1053,12 +1654,75 @@ async function loadHistory(container, ctx) {
   }
 }
 
-async function loadMeta(container, ctx) {
-  ui.metaLoading = true;
+async function loadSpecialtyMetaOnly(container, ctx) {
+  ui.specialtyLoading = true;
   if (ui.subTab === 'meta') renderSubTabContent(container, ctx);
   try {
-    const data = ctx.api?.getCommunityMeta ? await ctx.api.getCommunityMeta(ui.metaBoss) : await fetch(`/api/community/meta?boss=${encodeURIComponent(ui.metaBoss)}`).then((r) => r.json());
-    ui.metaData = data || null;
+    const cls = ui.metaSpecialtyClass || '';
+    const data = ctx.api?.getSpecialtyMeta
+      ? await ctx.api.getSpecialtyMeta(cls)
+      : await fetch(`/api/specialties/meta${cls ? `?className=${encodeURIComponent(cls)}` : ''}`).then((r) => (r.ok ? r.json() : null));
+    ui.specialtyMeta = data || null;
+  } catch {
+    // Keep previous specialty data if transient error
+  } finally {
+    ui.specialtyLoading = false;
+    if (ui.subTab === 'meta') renderSubTabContent(container, ctx);
+  }
+}
+
+async function loadMeta(container, ctx) {
+  const region = resolveMetaRegion(ctx);
+  const server = ui.metaServer || '';
+  const cls = ui.metaSpecialtyClass || '';
+
+  ui.metaLoading = true;
+  ui.kiskError = null;
+  if (ui.subTab === 'meta') renderSubTabContent(container, ctx);
+
+  const fetchJson = (url) => fetch(url).then((r) => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  });
+
+  const qRegionServer = `region=${encodeURIComponent(region)}${server ? `&server=${encodeURIComponent(server)}` : ''}`;
+
+  try {
+    const [localRes, kiskRes, battlesRes, specRes] = await Promise.allSettled([
+      ctx.api?.getCommunityMeta
+        ? ctx.api.getCommunityMeta(ui.metaBoss)
+        : fetchJson(`/api/community/meta?boss=${encodeURIComponent(ui.metaBoss)}`),
+      ctx.api?.getKiskMeta
+        ? ctx.api.getKiskMeta(region, server)
+        : fetchJson(`/api/kisk/meta?${qRegionServer}`),
+      ctx.api?.getKiskBattles
+        ? ctx.api.getKiskBattles(region, server, 7)
+        : fetchJson(`/api/kisk/battles?${qRegionServer}&days=7`),
+      ctx.api?.getSpecialtyMeta
+        ? ctx.api.getSpecialtyMeta(cls)
+        : fetchJson(`/api/specialties/meta${cls ? `?className=${encodeURIComponent(cls)}` : ''}`)
+    ]);
+
+    if (localRes.status === 'fulfilled' && localRes.value) {
+      ui.metaData = localRes.value;
+    }
+    if (kiskRes.status === 'fulfilled' && kiskRes.value) {
+      ui.kiskMeta = kiskRes.value;
+    } else if (kiskRes.status === 'rejected') {
+      const t = getT(ctx);
+      ui.kiskError = t(
+        'kisk.app Live-Feed momentan nicht erreichbar — zeige Basis-/Archivdaten.',
+        'kisk.app live feed temporarily unavailable — showing baseline/archived data.'
+      );
+    }
+    if (battlesRes.status === 'fulfilled' && battlesRes.value) {
+      ui.kiskBattles = battlesRes.value;
+    } else if (battlesRes.status === 'rejected' && !ui.kiskBattles?.length) {
+      ui.kiskBattles = [];
+    }
+    if (specRes.status === 'fulfilled' && specRes.value) {
+      ui.specialtyMeta = specRes.value;
+    }
   } catch (err) {
     const t = getT(ctx);
     ctx.notify?.(err?.message || t('Community Meta konnte nicht geladen werden', 'Failed to load community meta'), 'error');
@@ -1240,7 +1904,29 @@ function wireHistoryEvents(container, ctx) {
 }
 
 function wireMetaEvents(container, ctx) {
-  const t = ctx.t || ((de) => de);
+  const t = getT(ctx);
+  container.querySelector('[data-kisk-region]')?.addEventListener('change', (e) => {
+    ui.metaRegion = e.target.value || 'eu';
+    ui.metaServer = '';
+    loadMeta(container, ctx);
+  });
+  container.querySelector('[data-kisk-server]')?.addEventListener('change', (e) => {
+    ui.metaServer = e.target.value || '';
+    loadMeta(container, ctx);
+  });
+  container.querySelectorAll('[data-specialty-class]').forEach((btn) => {
+    btn.onclick = () => {
+      ui.metaSpecialtyClass = btn.getAttribute('data-specialty-class') || '';
+      loadSpecialtyMetaOnly(container, ctx);
+    };
+  });
+  container.querySelectorAll('[data-pick-specialty-class]').forEach((row) => {
+    row.onclick = () => {
+      const picked = row.getAttribute('data-pick-specialty-class') || '';
+      ui.metaSpecialtyClass = ui.metaSpecialtyClass === picked ? '' : picked;
+      loadSpecialtyMetaOnly(container, ctx);
+    };
+  });
   container.querySelector('[data-meta-boss]')?.addEventListener('change', (e) => {
     ui.metaBoss = e.target.value || 'all';
     loadMeta(container, ctx);

@@ -3,25 +3,50 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AetherLog v7.11 // Aion 2 Companion</title>
+  <title>AetherLog v7.12 // Aion 2 Companion</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="css/theme.css?v=7.11" />
+  <link rel="stylesheet" href="css/theme.css?v=7.12" />
 </head>
 <body>
   <div id="app-shell" class="app-shell">
     <!-- Left Collapsible Sidebar -->
     <aside class="sidebar" aria-label="Primary Navigation">
       <div class="sidebar-brand">
-        <div class="brand-emblem" title="AetherLog v7.11">A2</div>
+        <div class="brand-emblem" title="AetherLog v7.12">A2</div>
         <div class="brand-text">
           <span class="brand-title">AetherLog <span id="sidebar-edition-badge" class="badge" style="display:none;font-size:0.6rem;padding:1px 5px;margin-left:3px;vertical-align:middle;background:rgba(245,158,11,0.2);color:#fbbf24;border:1px solid rgba(245,158,11,0.5);">ADMIN</span></span>
-          <span id="sidebar-version-sub" class="brand-sub">Aion 2 · v7.11</span>
+          <span id="sidebar-version-sub" class="brand-sub">Aion 2 · v7.12</span>
         </div>
         <button id="btn-collapse-sidebar" class="sidebar-collapse-btn"
           data-i18n-title-de="Sidebar ein-/ausklappen"
           data-i18n-title-en="Collapse / expand sidebar"
           title="Sidebar ein-/ausklappen" aria-label="Toggle Sidebar">
           ◀
+        </button>
+      </div>
+
+      <!-- Large Visual Character Portrait Card & Switcher (Above OVERVIEW) -->
+      <div id="sidebar-char-wrap" class="sidebar-char-wrap">
+        <button id="sidebar-char-card" class="sidebar-char-card" type="button" aria-haspopup="true" aria-expanded="false"
+          data-i18n-title-de="Aktiven Charakter wechseln, manuell binden oder Armory öffnen"
+          data-i18n-title-en="Switch active character, bind manually, or open Armory"
+          title="Aktiven Charakter wechseln, manuell binden oder Armory öffnen">
+          <div class="sidebar-char-header">
+            <div class="sidebar-char-name-row">
+              <span id="sidebar-char-name" class="sidebar-char-name" data-i18n-de="Charakter binden…" data-i18n-en="Link Character…">Charakter binden…</span>
+              <span class="sidebar-char-chevron" aria-hidden="true">▾</span>
+            </div>
+            <div id="sidebar-char-meta" class="sidebar-char-meta">
+              <span id="sidebar-char-class-pill" class="sidebar-char-pill" style="display:none;"></span>
+              <span id="sidebar-char-server-pill" class="sidebar-char-pill sidebar-char-server-pill" style="display:none;"></span>
+            </div>
+          </div>
+          <div id="sidebar-char-portrait" class="sidebar-char-portrait">
+            <div class="sidebar-char-fallback">
+              <span class="sidebar-char-fallback-icon">👤</span>
+              <span class="sidebar-char-fallback-hint" data-i18n-de="Charakter verknüpfen" data-i18n-en="Link character">Charakter verknüpfen</span>
+            </div>
+          </div>
         </button>
       </div>
 
@@ -177,20 +202,6 @@
             <span id="topbar-ping-text" class="mono">-- ms</span>
           </button>
 
-          <!-- Active Character Switcher Pill -->
-          <div id="topbar-me-wrap" class="me-switcher-wrap">
-            <button id="topbar-me-pill" class="me-switcher-trigger" type="button" aria-haspopup="true" aria-expanded="false"
-              data-i18n-title-de="Aktiven Charakter wechseln oder Armory öffnen"
-              data-i18n-title-en="Switch active character or open Armory"
-              title="Aktiven Charakter wechseln oder Armory öffnen">
-              <span id="topbar-me-avatar" class="me-switcher-avatar">👤</span>
-              <span id="topbar-me-class" class="me-switcher-class"></span>
-              <span id="topbar-me-text" data-i18n-de="Charakter wird geladen…" data-i18n-en="Loading character…">Charakter wird geladen…</span>
-              <span class="me-switcher-chevron">▾</span>
-            </button>
-            <div id="topbar-me-dropdown" class="me-switcher-menu" role="menu"></div>
-          </div>
-
           <!-- Global Refresh Button -->
           <button id="btn-global-refresh" class="topbar-refresh-btn" type="button"
             data-i18n-title-de="Charakter & Live-Daten jetzt von PlayNC aktualisieren"
@@ -213,6 +224,15 @@
             <strong id="clock-local">--:--</strong>
           </div>
 
+          <button id="btn-topbar-updater" class="topbar-updater-btn" type="button"
+            data-i18n-title-de="In-Client Patcher & GitHub Updates öffnen"
+            data-i18n-title-en="Open In-Client Patcher & GitHub Updates"
+            title="In-Client Patcher & GitHub Updates öffnen">
+            <span id="topbar-updater-icon" class="topbar-updater-icon">⬇</span>
+            <span id="topbar-updater-label" data-i18n-de="Patcher" data-i18n-en="Patcher">Patcher</span>
+            <span id="topbar-updater-badge" class="topbar-updater-badge mono">v7.12</span>
+          </button>
+
           <button id="btn-topbar-overlay-lock" class="topbar-overlay-btn" type="button"
             data-i18n-title-de="In-Game Overlay sperren / entsperren"
             data-i18n-title-en="Lock / unlock in-game overlay"
@@ -231,15 +251,17 @@
       <div id="update-banner-root"></div>
 
       <main id="view-root" class="view-root">
-        <div class="empty-state" data-i18n-de="AetherLog v7.11 wird geladen…" data-i18n-en="Loading AetherLog v7.11…">AetherLog v7.11 wird geladen…</div>
+        <div class="empty-state" data-i18n-de="AetherLog v7.12 wird geladen…" data-i18n-en="Loading AetherLog v7.12…">AetherLog v7.12 wird geladen…</div>
       </main>
     </div>
   </div>
 
+  <div id="sidebar-char-popover" class="sidebar-char-popover" role="menu" aria-hidden="true"></div>
+  <div id="patcher-root" aria-hidden="true"></div>
   <div id="tour-root" aria-hidden="true"></div>
   <div id="cmdk-root" aria-hidden="true"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=7.11"></script>
+  <script type="module" src="js/app.js?v=7.12"></script>
 </body>
 </html>

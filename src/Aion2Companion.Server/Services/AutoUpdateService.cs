@@ -24,6 +24,7 @@ public sealed class AutoUpdateService : IDisposable
     private readonly SemaphoreSlim _opGate = new(1, 1);
     private readonly object _stateLock = new();
     private readonly CancellationTokenSource _bgCts = new();
+    private readonly bool _isPortableInstall;
 
     private UpdateStatusDto _status;
     private string? _downloadedFilePath;
@@ -37,6 +38,7 @@ public sealed class AutoUpdateService : IDisposable
     {
         _store = store;
         _combat = combat;
+        _isPortableInstall = DetectIsPortableInstall();
 
         _http = new HttpClient
         {
@@ -52,11 +54,42 @@ public sealed class AutoUpdateService : IDisposable
             LatestVersion = AetherLogServerHost.AppVersion,
             ReleaseUrl = ReleasesPageUrl,
             State = "idle",
+            IsPortableInstall = _isPortableInstall,
             AutoCheckUpdates = settings.AutoCheckUpdates,
-            AutoInstallUpdates = settings.AutoInstallUpdates
+            AutoInstallUpdates = settings.AutoInstallUpdates,
+            OnboardingCompleted = settings.OnboardingCompleted
         };
 
         _store.SettingsChanged += OnSettingsChanged;
+    }
+
+    private static bool DetectIsPortableInstall()
+    {
+        try
+        {
+            var baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (File.Exists(Path.Combine(baseDir, "unins000.exe")))
+                return false;
+
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrWhiteSpace(localAppData))
+            {
+                var defaultInstallDir = Path.Combine(localAppData, "Programs", "AetherLog");
+                if (string.Equals(
+                        Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar),
+                        Path.GetFullPath(defaultInstallDir).TrimEnd(Path.DirectorySeparatorChar),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     private void OnSettingsChanged(UserSettings updated)
@@ -66,6 +99,7 @@ public sealed class AutoUpdateService : IDisposable
         {
             _status.AutoCheckUpdates = updated.AutoCheckUpdates;
             _status.AutoInstallUpdates = updated.AutoInstallUpdates;
+            _status.OnboardingCompleted = updated.OnboardingCompleted;
             snap = CloneStatusLocked();
         }
         NotifyStatus(snap);
@@ -81,8 +115,10 @@ public sealed class AutoUpdateService : IDisposable
         lock (_stateLock)
         {
             var s = _store.GetSettings();
+            _status.IsPortableInstall = _isPortableInstall;
             _status.AutoCheckUpdates = s.AutoCheckUpdates;
             _status.AutoInstallUpdates = s.AutoInstallUpdates;
+            _status.OnboardingCompleted = s.OnboardingCompleted;
             return CloneStatusLocked();
         }
     }
@@ -171,6 +207,7 @@ public sealed class AutoUpdateService : IDisposable
             {
                 s.State = "checking";
                 s.Error = "";
+                s.LastError = "";
             });
 
             using var req = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
@@ -187,6 +224,7 @@ public sealed class AutoUpdateService : IDisposable
                     s.LatestVersion = s.CurrentVersion;
                     s.LastCheckedUtc = DateTime.UtcNow.ToString("O");
                     s.Error = "";
+                    s.LastError = "";
                 });
             }
 
@@ -200,10 +238,12 @@ public sealed class AutoUpdateService : IDisposable
             var releaseNotes = root.TryGetProperty("body", out var bodyEl) ? (bodyEl.GetString() ?? "").Trim() : "";
             var publishedAt = root.TryGetProperty("published_at", out var pubEl) ? (pubEl.GetString() ?? "") : "";
 
-            string bestAssetName = "";
-            string bestAssetUrl = "";
-            long bestAssetSize = 0;
-            bool bestIsInstaller = false;
+            string installerName = "";
+            string installerUrl = "";
+            long installerSize = 0;
+            string portableName = "";
+            string portableUrl = "";
+            long portableSize = 0;
             string shaUrl = "";
 
             if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
@@ -223,23 +263,63 @@ public sealed class AutoUpdateService : IDisposable
                         continue;
                     }
 
-                    // Prefer Inno Setup x64 .exe installer
-                    if (name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase) ||
-                        name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    // Inno Setup x64 .exe installer (prefer explicit -setup.exe over generic .exe)
+                    if (name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase))
                     {
-                        bestAssetName = name;
-                        bestAssetUrl = dl;
-                        bestAssetSize = size;
-                        bestIsInstaller = true;
+                        installerName = name;
+                        installerUrl = dl;
+                        installerSize = size;
                     }
-                    else if (!bestIsInstaller && name.Contains("standalone", StringComparison.OrdinalIgnoreCase) &&
+                    else if (string.IsNullOrWhiteSpace(installerUrl) && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        installerName = name;
+                        installerUrl = dl;
+                        installerSize = size;
+                    }
+                    else if (name.Contains("standalone", StringComparison.OrdinalIgnoreCase) &&
                              name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     {
-                        bestAssetName = name;
-                        bestAssetUrl = dl;
-                        bestAssetSize = size;
+                        portableName = name;
+                        portableUrl = dl;
+                        portableSize = size;
+                    }
+                    else if (string.IsNullOrWhiteSpace(portableUrl) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        portableName = name;
+                        portableUrl = dl;
+                        portableSize = size;
                     }
                 }
+            }
+
+            // Choose the optimal patch asset for the current installation type:
+            // - Inno install -> prefer Inno Setup .exe installer (fallback to portable .zip)
+            // - Portable ZIP install -> prefer standalone .zip for clean in-place PowerShell self-update (fallback to .exe installer)
+            string bestAssetName;
+            string bestAssetUrl;
+            long bestAssetSize;
+            bool bestIsInstaller;
+
+            if (_isPortableInstall && !string.IsNullOrWhiteSpace(portableUrl))
+            {
+                bestAssetName = portableName;
+                bestAssetUrl = portableUrl;
+                bestAssetSize = portableSize;
+                bestIsInstaller = false;
+            }
+            else if (!string.IsNullOrWhiteSpace(installerUrl))
+            {
+                bestAssetName = installerName;
+                bestAssetUrl = installerUrl;
+                bestAssetSize = installerSize;
+                bestIsInstaller = true;
+            }
+            else
+            {
+                bestAssetName = portableName;
+                bestAssetUrl = portableUrl;
+                bestAssetSize = portableSize;
+                bestIsInstaller = false;
             }
 
             var latestClean = NormalizeVersionText(tagName);
@@ -259,15 +339,19 @@ public sealed class AutoUpdateService : IDisposable
                 s.LatestVersion = string.IsNullOrWhiteSpace(latestClean) ? currentClean : latestClean;
                 s.ReleaseTag = tagName;
                 s.ReleaseUrl = releaseUrl;
-                s.ReleaseNotes = releaseNotes.Length > 2500 ? releaseNotes[..2500] : releaseNotes;
+                s.ReleaseNotes = releaseNotes.Length > 8000 ? releaseNotes[..8000] : releaseNotes;
                 s.PublishedAtUtc = publishedAt;
                 s.AssetName = bestAssetName;
+                s.InstallerAssetName = installerName;
+                s.PortableAssetName = portableName;
                 s.DownloadUrl = bestAssetUrl;
                 s.AssetSizeBytes = bestAssetSize;
                 s.IsInstallerAsset = bestIsInstaller;
+                s.IsPortableInstall = _isPortableInstall;
                 s.UpdateAvailable = isNewer && !string.IsNullOrWhiteSpace(bestAssetUrl);
                 s.LastCheckedUtc = DateTime.UtcNow.ToString("O");
                 s.Error = "";
+                s.LastError = "";
 
                 if (!s.UpdateAvailable)
                 {
@@ -295,6 +379,7 @@ public sealed class AutoUpdateService : IDisposable
             {
                 s.State = "error";
                 s.Error = ex.Message;
+                s.LastError = ex.Message;
                 s.LastCheckedUtc = DateTime.UtcNow.ToString("O");
             });
         }
@@ -326,6 +411,7 @@ public sealed class AutoUpdateService : IDisposable
                 {
                     s.State = "error";
                     s.Error = "No downloadable release asset found.";
+                    s.LastError = s.Error;
                 });
             }
 
@@ -347,6 +433,7 @@ public sealed class AutoUpdateService : IDisposable
                     s.DownloadProgress = 100;
                     s.Sha256Verified = !string.IsNullOrWhiteSpace(_expectedSha256);
                     s.Error = "";
+                    s.LastError = "";
                 });
             }
 
@@ -356,6 +443,7 @@ public sealed class AutoUpdateService : IDisposable
                 s.DownloadProgress = 0;
                 s.Sha256Verified = false;
                 s.Error = "";
+                s.LastError = "";
             });
 
             using (var resp = await _http.GetAsync(snap.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
@@ -399,6 +487,7 @@ public sealed class AutoUpdateService : IDisposable
                     s.DownloadProgress = 0;
                     s.Sha256Verified = false;
                     s.Error = "SHA-256 checksum verification failed! Download aborted for safety.";
+                    s.LastError = s.Error;
                 });
             }
 
@@ -411,6 +500,7 @@ public sealed class AutoUpdateService : IDisposable
                 s.DownloadProgress = 100;
                 s.Sha256Verified = !string.IsNullOrWhiteSpace(_expectedSha256);
                 s.Error = "";
+                s.LastError = "";
             });
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -419,6 +509,7 @@ public sealed class AutoUpdateService : IDisposable
             {
                 s.State = "error";
                 s.Error = ex.Message;
+                s.LastError = ex.Message;
             });
         }
         finally
@@ -449,13 +540,33 @@ public sealed class AutoUpdateService : IDisposable
                 {
                     s.State = "error";
                     s.Error = "Downloaded update file not found.";
+                    s.LastError = s.Error;
                 });
+            }
+
+            // Always re-verify SHA-256 right before launching installer/updater
+            if (!string.IsNullOrWhiteSpace(_expectedSha256))
+            {
+                bool verified = await VerifyFileHashAsync(filePath, _expectedSha256, ct).ConfigureAwait(false);
+                if (!verified)
+                {
+                    try { File.Delete(filePath); } catch { }
+                    _downloadedFilePath = null;
+                    return MutateStatus(s =>
+                    {
+                        s.State = "error";
+                        s.Sha256Verified = false;
+                        s.Error = "SHA-256 checksum verification failed before install! Aborted for safety.";
+                        s.LastError = s.Error;
+                    });
+                }
             }
 
             MutateStatus(s =>
             {
                 s.State = "installing";
                 s.Error = "";
+                s.LastError = "";
             });
 
             var currentInstallDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -479,29 +590,42 @@ public sealed class AutoUpdateService : IDisposable
                     {
                         s.State = "error";
                         s.Error = "Failed to launch installer process.";
+                        s.LastError = s.Error;
                     });
                 }
             }
             else if (filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
-                // Portable ZIP fallback: spawn detached PowerShell updater that waits for current PID exit, extracts (keeping data/), and relaunches
-                var scriptPath = Path.Combine(Path.GetTempPath(), "AetherLog-Update", "apply-portable-update.ps1");
+                // Portable ZIP self-update: detached PowerShell updater waits for PID exit, extracts (preserving data/), and relaunches AetherLog.exe
+                var updateDir = Path.Combine(Path.GetTempPath(), "AetherLog-Update");
+                Directory.CreateDirectory(updateDir);
+                var scriptPath = Path.Combine(updateDir, "apply-portable-update.ps1");
                 var currentPid = Environment.ProcessId;
                 var escapedZip = filePath.Replace("'", "''");
                 var escapedDir = currentInstallDir.Replace("'", "''");
 
                 var psScript = $@"
+$ErrorActionPreference = 'SilentlyContinue'
 $pidToWait = {currentPid}
-for ($i = 0; $i -lt 40; $i++) {{
+for ($i = 0; $i -lt 80; $i++) {{
   if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
   Start-Sleep -Milliseconds 250
 }}
+Start-Sleep -Milliseconds 400
 $extractTmp = Join-Path $env:TEMP ('AetherLog-Extract-' + [Guid]::NewGuid().ToString('N'))
 Expand-Archive -Path '{escapedZip}' -DestinationPath $extractTmp -Force
 $srcRoot = Join-Path $extractTmp 'AetherLog'
 if (-not (Test-Path $srcRoot)) {{ $srcRoot = $extractTmp }}
-Get-ChildItem -Path $srcRoot -Force | Where-Object {{ $_.Name -ne 'data' }} | ForEach-Object {{
-  Copy-Item -Path $_.FullName -Destination '{escapedDir}' -Recurse -Force
+$items = Get-ChildItem -Path $srcRoot -Force | Where-Object {{ $_.Name -ne 'data' }}
+foreach ($item in $items) {{
+  for ($retry = 0; $retry -lt 5; $retry++) {{
+    try {{
+      Copy-Item -Path $item.FullName -Destination '{escapedDir}' -Recurse -Force -ErrorAction Stop
+      break
+    }} catch {{
+      Start-Sleep -Milliseconds 400
+    }}
+  }}
 }}
 Remove-Item -Path $extractTmp -Recurse -Force -ErrorAction SilentlyContinue
 $exe = Join-Path '{escapedDir}' 'AetherLog.exe'
@@ -510,13 +634,22 @@ if (Test-Path $exe) {{
 }}
 ";
                 await File.WriteAllTextAsync(scriptPath, psScript, ct).ConfigureAwait(false);
-                Process.Start(new ProcessStartInfo
+                var psProc = Process.Start(new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
                     Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
                     UseShellExecute = false,
                     CreateNoWindow = true
                 });
+                if (psProc is null)
+                {
+                    return MutateStatus(s =>
+                    {
+                        s.State = "error";
+                        s.Error = "Failed to launch portable updater script.";
+                        s.LastError = s.Error;
+                    });
+                }
             }
 
             // Gracefully shut down current desktop + overlay instance after returning HTTP 200 so installer can replace files cleanly
@@ -538,6 +671,7 @@ if (Test-Path $exe) {{
             {
                 s.State = "error";
                 s.Error = ex.Message;
+                s.LastError = ex.Message;
             });
         }
         finally
@@ -623,8 +757,10 @@ if (Test-Path $exe) {{
         {
             mutator(_status);
             var s = _store.GetSettings();
+            _status.IsPortableInstall = _isPortableInstall;
             _status.AutoCheckUpdates = s.AutoCheckUpdates;
             _status.AutoInstallUpdates = s.AutoInstallUpdates;
+            _status.OnboardingCompleted = s.OnboardingCompleted;
             snap = CloneStatusLocked();
         }
         NotifyStatus(snap);
@@ -640,17 +776,22 @@ if (Test-Path $exe) {{
         ReleaseNotes = _status.ReleaseNotes,
         PublishedAtUtc = _status.PublishedAtUtc,
         AssetName = _status.AssetName,
+        InstallerAssetName = _status.InstallerAssetName,
+        PortableAssetName = _status.PortableAssetName,
         DownloadUrl = _status.DownloadUrl,
         AssetSizeBytes = _status.AssetSizeBytes,
         IsInstallerAsset = _status.IsInstallerAsset,
+        IsPortableInstall = _status.IsPortableInstall,
         UpdateAvailable = _status.UpdateAvailable,
         State = _status.State,
         DownloadProgress = _status.DownloadProgress,
         Sha256Verified = _status.Sha256Verified,
         AutoCheckUpdates = _status.AutoCheckUpdates,
         AutoInstallUpdates = _status.AutoInstallUpdates,
+        OnboardingCompleted = _status.OnboardingCompleted,
         LastCheckedUtc = _status.LastCheckedUtc,
-        Error = _status.Error
+        Error = _status.Error,
+        LastError = _status.LastError
     };
 
     private void NotifyStatus(UpdateStatusDto snap)

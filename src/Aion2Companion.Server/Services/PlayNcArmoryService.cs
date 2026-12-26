@@ -48,6 +48,12 @@ public class PlayNcArmoryService
     public Func<int?>? LiveInGamePingProvider { get; set; }
     public Action<int>? OnNetworkPingMeasured { get; set; }
 
+    /// <summary>
+    /// Optional provider returning Npcap-observed 1-based specialty slot picks per skill ID for a player/class.
+    /// Used as a live fallback in Armory when PlayNC omits selected specialties and no local saved picks exist.
+    /// </summary>
+    public Func<string, string?, Dictionary<int, List<int>>>? ObservedSpecialtiesProvider { get; set; }
+
     public IReadOnlyList<CharacterDetailDto> GetCachedCharacters() =>
         _characterCache.Values.Select(v => v.Data).ToList();
 
@@ -2642,6 +2648,19 @@ public class PlayNcArmoryService
         var saved = _store.GetCharacterSpecialties(detail.Region, detail.ServerId, detail.Id);
         var skillMap = saved.Skills ?? new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
 
+        Dictionary<int, List<int>>? observedMap = null;
+        if (ObservedSpecialtiesProvider is not null && !string.IsNullOrWhiteSpace(detail.Name))
+        {
+            try
+            {
+                observedMap = ObservedSpecialtiesProvider(detail.Name, detail.ClassName);
+            }
+            catch
+            {
+                observedMap = null;
+            }
+        }
+
         foreach (var sk in detail.Skills)
         {
             if (sk is null || sk.Specialties is null || sk.Specialties.Count == 0)
@@ -2674,17 +2693,52 @@ public class PlayNcArmoryService
                 }
             }
 
-            foreach (var sp in sk.Specialties)
-            {
-                sp.Selected = validSet.Contains(sp.SlotIndex);
-            }
-
             if (validSet.Count > 0)
             {
+                foreach (var sp in sk.Specialties)
+                    sp.Selected = validSet.Contains(sp.SlotIndex);
+
                 sk.SpecialtySource = "local-saved";
                 sk.SpecialtyNote = isDe
                     ? $"Lokal gespeicherte Specialty-Auswahl ({validSet.Count}/{maxPicks} aktiv) — klicke auf eine freigeschaltete Option zum Ändern."
                     : $"Locally saved specialty selection ({validSet.Count}/{maxPicks} active) — click any unlocked option to toggle.";
+                continue;
+            }
+
+            // Fallback: overlay Npcap-observed live specialties when no local saved picks exist
+            var observedSet = new HashSet<int>();
+            if (observedMap is { Count: > 0 } && maxPicks > 0 && sk.Id > 0)
+            {
+                if (!observedMap.TryGetValue(sk.Id, out var obsPicked))
+                {
+                    var baseSkillId = (sk.Id / 10000) * 10000;
+                    if (baseSkillId != sk.Id)
+                        observedMap.TryGetValue(baseSkillId, out obsPicked);
+                }
+
+                if (obsPicked is { Count: > 0 })
+                {
+                    foreach (var slotIdx in obsPicked)
+                    {
+                        if (observedSet.Count >= maxPicks) break;
+                        var slot = sk.Specialties.FirstOrDefault(s => s.SlotIndex == slotIdx);
+                        if (slot is not null && slot.Unlocked)
+                            observedSet.Add(slotIdx);
+                    }
+                }
+            }
+
+            foreach (var sp in sk.Specialties)
+            {
+                sp.Selected = observedSet.Contains(sp.SlotIndex);
+            }
+
+            if (observedSet.Count > 0)
+            {
+                sk.SpecialtySource = "observed-live";
+                sk.SpecialtyNote = isDe
+                    ? $"Live aus Npcap-Kampfdaten beobachtete Spezialisierungen ({observedSet.Count}/{maxPicks} aktiv) — klicke auf eine freigeschaltete Option zum lokalen Überschreiben."
+                    : $"Live Npcap-observed skill specialties ({observedSet.Count}/{maxPicks} active) — click any unlocked option to override locally.";
             }
             else
             {
