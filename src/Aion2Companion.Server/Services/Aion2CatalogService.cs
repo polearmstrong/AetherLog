@@ -1799,9 +1799,9 @@ public class Aion2CatalogService
         ["sweet dreamy cloud wings"] = "Icon_WingF_001",
         ["white lace wings"] = "Icon_WingB_039",
         ["maid ribbon wings"] = "Icon_WingD_003",
-        ["festive ribbon wings"] = "Icon_WingD_003",
-        ["holiday gift pouch wings"] = "Icon_WingE_005",
-        ["wool felt reindeer wings"] = "Icon_WingC_009",
+        ["festive ribbon wings"] = "Icon_WingD_014",
+        ["holiday gift pouch wings"] = "Icon_WingZ_016",
+        ["wool felt reindeer wings"] = "Icon_WingZ_014",
         ["fluffy chick wings"] = "Icon_WingE_005",
         ["punk bunny bag wings"] = "Icon_WingD_009",
         ["woodland bunny bag wings"] = "Icon_WingD_006"
@@ -2011,12 +2011,18 @@ public class Aion2CatalogService
             return "Icon_Item_Craft_Conversion_Crystal_L_lv4_01";
         if (itemId == 930100023 || lower.Contains("enhance stone"))
             return "Icon_Item_Craft_SmeltStone_Equip_A_u_001";
-        if (itemId is 930100026 or 930100027 or 930100028 or 930100034 or 511900001 or 511900002 || (lower.Contains("daevanion crystal:")))
-            return "Icon_Item_Craft_Conversion_Crystal_L_lv5_01";
+        if (itemId is 930100026 or 511900001 || lower.Contains("daevanion crystal: ariel"))
+            return "Icon_Item_Usable_Potion_Skillpoint_006";
+        if (itemId is 930100027 or 511900002 || lower.Contains("daevanion crystal: azphel"))
+            return "Icon_Item_Usable_Potion_Skillpoint_007";
+        if (itemId is 930100028 or 531900013 || lower.Contains("daevanion crystal: marchutan"))
+            return "Icon_Item_Usable_Potion_Skillpoint_010";
+        if (itemId is 930100034 or 531900014 || lower.Contains("daevanion crystal: yustiel"))
+            return "Icon_Item_Usable_Potion_Skillpoint_012";
         if (itemId is 930100018 or 531900003 || lower.Contains("daevanion crystal"))
-            return "Icon_Item_Usable_Potion_Skillpoint_005";
+            return "Icon_Item_Usable_Potion_Skillpoint_004";
         if (itemId == 930500001 || lower.Contains("soul crystal"))
-            return "Icon_Item_Material_Part_SpellCrystal_L_lv1_01";
+            return "Icon_Item_Soulcrystal_All";
 
         // Medals of Merit (Platinum / Gold / Silver — verified PlayNC medal chest icons 533700408..410)
         if (itemId == 930100015 || lower.Contains("platinum medal")) return "Icon_Item_Box_Content_Normal_011";
@@ -2035,13 +2041,15 @@ public class Aion2CatalogService
         if (itemId == 930100052 || lower.Contains("wanderer's coin"))
             return "Icon_Item_Box_Content_Normal_002";
         if (itemId is 930100043 or 930100044 or 930100045 or 930100046 || lower.Contains("exchange ticket") || lower.Contains("reward ticket"))
-            return "Icon_Item_Equip_ConversionTicket_Rudra_A_001";
+            return (lower.Contains("rudra") || lower.Contains("ludra"))
+                ? "Icon_Item_Equip_ConversionTicket_Rudra_A_001"
+                : "Icon_Ticket_Reward_Raid_001";
         if (itemId is 930100021 or 930400002 || lower.Contains("voucher") || lower.Contains("count reset"))
             return "Icon_Add_Ticket_Dungeon_002";
 
         // Odyle / Event Currencies (960300xxx)
         if (itemId is 960300004 or 960300006 || lower.Contains("odyle") || lower.Contains("obyle"))
-            return "Icon_Item_Gather_Od_A_u_001";
+            return lower.Contains("small") ? "Icon_Item_Odenergy_A_002" : "Icon_Item_Odenergy_A_001";
         if (itemId == 960300012 || lower.Contains("halloween") || lower.Contains("pumpkin"))
             return "Icon_Item_2026_Halloween_Key_01";
         if (itemId is 960300001 or 960300017 || lower.Contains("festive bell"))
@@ -2052,8 +2060,13 @@ public class Aion2CatalogService
             return "Icon_Item_SUL_Event_key_02";
         if (itemId == 960300008 || lower.Contains("fresh lime"))
             return "Icon_Item_Usable_Drink_Event_A_r_001";
-        if (lower.Contains("exciting first step") || lower.Contains("taking flight") || lower.Contains("slow but steady") ||
-            lower.Contains("new world explorer") || lower.Contains("alturadon") || lower.Contains("first encounter"))
+        if (itemId == 930100042 || lower.Contains("exciting first step"))
+            return "Icon_Item_Coin_Onboarding_Premium_04";
+        if (itemId == 930100037 || lower.Contains("taking flight"))
+            return "Icon_Item_Coin_Onboarding_Premium_01";
+        if (itemId == 930100039 || lower.Contains("slow but steady"))
+            return "Icon_Item_Coin_Onboarding_Premium_03";
+        if (lower.Contains("new world explorer") || lower.Contains("alturadon") || lower.Contains("first encounter"))
             return "Icon_Equip_ACC_Seal_l_001";
         if (lower.Contains("customization coin") || lower.Contains("coin") || lower.Contains("token"))
             return "Icon_Equip_ACC_Seal_r_001";
@@ -2157,6 +2170,23 @@ public class Aion2CatalogService
         if (lower.Contains("pet insight", StringComparison.Ordinal) || lower.Contains("genus insight", StringComparison.Ordinal) || lower.Contains("pet chest", StringComparison.Ordinal))
             return FormatCdnIconUrl("Icon_Item_Box_BM_Vehicle_001");
 
+        // 7b. Emotes (100% verified PlayNC CDN twin-mannequin pose icons)
+        if (p5 is 51420 or 53420 || lower.StartsWith("emote:", StringComparison.Ordinal))
+        {
+            return itemId switch
+            {
+                534200025 => FormatCdnIconUrl("Icon_Item_Social_Christmas_02"),
+                534200024 => FormatCdnIconUrl("Icon_Item_Social_Christmas_01"),
+                534200001 => FormatCdnIconUrl("Icon_Item_SocialAction_A_001"),
+                534200002 => FormatCdnIconUrl("Icon_Item_SocialAction_A_002"),
+                534200003 => FormatCdnIconUrl("Icon_Item_SocialAction_A_003"),
+                534200004 => FormatCdnIconUrl("Icon_Item_SocialAction_A_004"),
+                534200005 => FormatCdnIconUrl("Icon_Item_SocialAction_A_005"),
+                534200006 => FormatCdnIconUrl("Icon_Item_Social_Pose006"),
+                _ => FormatCdnIconUrl("Icon_Item_SocialAction_A_001")
+            };
+        }
+
         // 8. Enhancement Stones, Theostones, Manastones, Soulstones, Odyle, Crystals, Keys, Scrolls, Tickets
         if (lower.Contains("amplify stone", StringComparison.Ordinal))
             return FormatCdnIconUrl(lower.Contains("abyss", StringComparison.Ordinal) ? "Icon_Item_Enchant_Amplify_A_003" : "Icon_Item_Enchant_Amplify_A_001");
@@ -2167,27 +2197,60 @@ public class Aion2CatalogService
         if (lower.Contains("godstone", StringComparison.Ordinal) || lower.Contains("theostone", StringComparison.Ordinal))
             return FormatCdnIconUrl(DefaultTheostoneIcon);
         if (lower.Contains("manastone", StringComparison.Ordinal))
-            return FormatCdnIconUrl(lower.Contains("abyss", StringComparison.Ordinal) ? "Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_003" : "Icon_Item_Usable_Enchant_MagicStone_A_c_002");
+            return FormatCdnIconUrl(lower.Contains("abyss", StringComparison.Ordinal) ? "Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_001" : "Icon_Item_Usable_Enchant_MagicStone_A_c_002");
         if (lower.Contains("soulstone", StringComparison.Ordinal))
-            return FormatCdnIconUrl(lower.Contains("abyss", StringComparison.Ordinal) ? "Icon_Item_Usable_Enchant_SoulStone_Abyss_A_r_003" : "Icon_Item_Usable_Enchant_SoulStone_A_c_002");
+            return FormatCdnIconUrl(lower.Contains("abyss", StringComparison.Ordinal) ? "Icon_Item_Usable_Enchant_SoulStone_Abyss_A_r_001" : "Icon_Item_Usable_Enchant_SoulStone_A_c_002");
         if (lower.Contains("resurrection spiritstone", StringComparison.Ordinal) || lower.Contains("spiritstone", StringComparison.Ordinal) || lower.Contains("geiststein", StringComparison.Ordinal))
             return FormatCdnIconUrl("Icon_SpiritStone_Resurrect_other");
         if (lower.Contains("daevanion", StringComparison.Ordinal))
-            return FormatCdnIconUrl(lower.Contains("fragment", StringComparison.Ordinal) ? "Icon_Item_Usable_Potion_Skillpoint_005" : "Icon_Item_Craft_Conversion_Crystal_L_lv5_01");
-        if (lower.Contains("stigma shard", StringComparison.Ordinal))
+        {
+            if (lower.Contains("fragment", StringComparison.Ordinal)) return FormatCdnIconUrl("Icon_Item_Usable_Potion_Skillpoint_005");
+            if (lower.Contains("ariel", StringComparison.Ordinal)) return FormatCdnIconUrl("Icon_Item_Usable_Potion_Skillpoint_006");
+            if (lower.Contains("azphel", StringComparison.Ordinal)) return FormatCdnIconUrl("Icon_Item_Usable_Potion_Skillpoint_007");
+            if (lower.Contains("marchutan", StringComparison.Ordinal)) return FormatCdnIconUrl("Icon_Item_Usable_Potion_Skillpoint_010");
+            if (lower.Contains("yustiel", StringComparison.Ordinal)) return FormatCdnIconUrl("Icon_Item_Usable_Potion_Skillpoint_012");
             return FormatCdnIconUrl("Icon_Item_Usable_Potion_Skillpoint_004");
+        }
+        if (lower.Contains("stigma shard", StringComparison.Ordinal))
+            return FormatCdnIconUrl(lower.Contains("superior", StringComparison.Ordinal) ? "Icon_Usable_StigmaShard_Superior" : "Icon_StigmaShard");
+        if (lower.Contains("soul codex", StringComparison.Ordinal))
+            return FormatCdnIconUrl(lower.Contains("reset", StringComparison.Ordinal) ? "Icon_Item_Currency_Soulbind_Retry_A_002" : "Icon_Item_Currency_Soulbind_Retry_A_001");
+        if (lower.Contains("soul crystal", StringComparison.Ordinal))
+            return FormatCdnIconUrl("Icon_Item_Soulcrystal_All");
         if (lower.Contains("odyle energy", StringComparison.Ordinal) || lower.Contains("obyle energy", StringComparison.Ordinal) || lower.Contains("odenergie", StringComparison.Ordinal))
-            return FormatCdnIconUrl(lower.Contains("small", StringComparison.Ordinal) ? "Icon_Item_Gather_Od_L_lv4_04a" : "Icon_Item_Gather_Od_A_u_001");
+            return FormatCdnIconUrl(lower.Contains("small", StringComparison.Ordinal) ? "Icon_Item_Odenergy_A_002" : "Icon_Item_Odenergy_A_001");
         if (lower.Contains("odyle", StringComparison.Ordinal))
             return FormatCdnIconUrl("Icon_Item_Gather_Od_L_lv4_02a");
         if (lower.Contains("battle pass", StringComparison.Ordinal) || lower.Contains("daeva pass", StringComparison.Ordinal) || p3 is 581 or 582 or 583)
             return FormatCdnIconUrl("Icon_Item_CharacterSlotUnlock_A_001");
         if (p5 is 53233 or 53234 or 53235 || lower.Contains("command:", StringComparison.Ordinal) || lower.Contains("root command", StringComparison.Ordinal))
-            return FormatCdnIconUrl("Icon_Item_QuestScroll_Christmas_Event_A_c_001");
-        if (lower.Contains("key", StringComparison.Ordinal) || lower.Contains("schlüssel", StringComparison.Ordinal))
-            return FormatCdnIconUrl("Icon_Arcana_Card_Key_u_PveSet1");
+            return FormatCdnIconUrl("Icon_Item_QuestScroll_A_001");
+        if (lower.Contains("spacetime rift", StringComparison.Ordinal))
+            return FormatCdnIconUrl("Icon_Item_Currency_AbyssTicekt_A_c_001");
+        if (lower.Contains("lower abyss rift", StringComparison.Ordinal))
+            return FormatCdnIconUrl("Icon_Item_Currency_AbyssTicket_A_c_002");
+        if (lower.Contains("middle abyss rift", StringComparison.Ordinal))
+            return FormatCdnIconUrl("Icon_Item_Currency_AbyssTicket_A_c_003");
+        if (lower.Contains("outer abyss rift", StringComparison.Ordinal))
+            return FormatCdnIconUrl("Icon_Item_Currency_AbyssTicket_A_c_004");
+        if (lower.Contains("shugo", StringComparison.Ordinal) && (lower.Contains("key", StringComparison.Ordinal) || lower.Contains("schlüssel", StringComparison.Ordinal)))
+            return FormatCdnIconUrl("Icon_Currency_Treasure_Key_Legend_004");
+        if (lower.Contains("dimensional", StringComparison.Ordinal) && (lower.Contains("key", StringComparison.Ordinal) || lower.Contains("schlüssel", StringComparison.Ordinal)))
+            return FormatCdnIconUrl("Icon_Currency_Treasure_Key_Legend_002");
+        if (lower.Contains("hidden cube", StringComparison.Ordinal) || lower.Contains("key", StringComparison.Ordinal) || lower.Contains("schlüssel", StringComparison.Ordinal))
+            return FormatCdnIconUrl("Icon_Item_Currency_Treasure_Key_A_s_001");
+        if (lower.Contains("unknown fissure", StringComparison.Ordinal))
+            return FormatCdnIconUrl("Icon_Ticket_Entrance_DailyDungeon_001");
+        if (lower.Contains("nightmare", StringComparison.Ordinal) && (lower.Contains("ticket", StringComparison.Ordinal) || lower.Contains("challenge", StringComparison.Ordinal)))
+            return FormatCdnIconUrl("Icon_Ticket_Entrance_BossChallenge_001");
+        if (lower.Contains("ascension trial", StringComparison.Ordinal))
+            return FormatCdnIconUrl(lower.Contains("instant clear", StringComparison.Ordinal) ? "Icon_Item_Dungeon_Reward_Tickt_A_03" : "Icon_Ticket_Entrance_Awaken_001");
+        if (lower.Contains("abyssal forge", StringComparison.Ordinal) && (lower.Contains("ticket", StringComparison.Ordinal) || lower.Contains("voucher", StringComparison.Ordinal)))
+            return FormatCdnIconUrl(lower.Contains("reward", StringComparison.Ordinal) || lower.Contains("voucher", StringComparison.Ordinal) ? "Icon_Ticket_Reward_Raid_001" : "Icon_Ticket_Entrance_Raid_001");
+        if (lower.Contains("transcendence", StringComparison.Ordinal) && lower.Contains("ticket", StringComparison.Ordinal))
+            return FormatCdnIconUrl("Icon_Ticket_Entrance_PartyChallenge_001");
         if (lower.Contains("ticket", StringComparison.Ordinal) || lower.Contains("voucher", StringComparison.Ordinal))
-            return FormatCdnIconUrl("Icon_Add_Ticket_Dungeon_002");
+            return FormatCdnIconUrl("Icon_Ticket_Entrance_Dungeon_001");
         if (lower.Contains("scroll", StringComparison.Ordinal) || lower.Contains("schriftrolle", StringComparison.Ordinal))
             return FormatCdnIconUrl("Icon_Item_Usable_Scroll_AttackSpeed_A_002");
         if (lower.Contains("potion", StringComparison.Ordinal) || lower.Contains("serum", StringComparison.Ordinal) || lower.Contains("elixir", StringComparison.Ordinal))
@@ -2393,18 +2456,18 @@ public class Aion2CatalogService
         ("npcs", "NPCs & Bosse", "NPCs & Bosses", "Alle 9.891 NPCs, Dungeon-Bosse sowie alle 56 offiziellen Feld- & Abyss-Weltbosse.", "All 9,891 NPCs, dungeon bosses plus all 56 official Field & Abyss World Bosses.", "👹", "icon_AD_pic_A_MOB_AbBoss_01", "#f43f5e", "Aion 2 Client Catalog"),
         ("titles", "Titel", "Titles", "Alle echten zweisprachigen Aion 2 Titel aus dem Client-Katalog.", "All genuine bilingual Aion 2 titles from the client catalog.", "👑", "Icon_Item_Currency_Get_Title_Event_A_r_001", "#fbbf24", "Aion 2 Client Catalog"),
         ("skins", "Skins", "Skins", "Waffen-, Rüstungs-, Set-, Kopf- & Accessoire-Skins aus Aion 2.", "Weapon, armor, outfit set, helm & accessory skins from Aion 2.", "👘", "Icon_GM_0071_T06_Torso", "#c084fc", "Aion 2 Client Catalog"),
-        ("wings", "Flügel", "Wings", "Alle echten Aion 2 Flügel & Flügel-Skins aus dem Client-Katalog.", "All genuine Aion 2 wings & wing skins from the client catalog.", "🪽", "Icon_G_Item_Craft_Wing_A_u_004", "#38bdf8", "Aion 2 Client Catalog"),
-        ("pets", "Pets & Seelen", "Pets & Souls", "Echte Begleiter, Pet-Seelen & Spezieskenntnis-Gegenstände (Genus Insight).", "Genuine pets, pet souls & Genus Insight growth items.", "🐾", "Icon_ACC_NL_0018", "#4ade80", "Aion 2 Client Catalog"),
+        ("wings", "Flügel", "Wings", "Alle echten Aion 2 Flügel & Flügel-Skins aus dem Client-Katalog.", "All genuine Aion 2 wings & wing skins from the client catalog.", "🪽", "Icon_WingB_021", "#38bdf8", "Aion 2 Client Catalog"),
+        ("pets", "Pets & Seelen", "Pets & Souls", "Echte Begleiter, Pet-Seelen & Spezieskenntnis-Gegenstände (Genus Insight).", "Genuine pets, pet souls & Genus Insight growth items.", "🐾", "UT_Vehicle_Portrait_Dog_01", "#4ade80", "Aion 2 Client Catalog"),
         ("gatherables", "Sammel- & Handwerksmaterialien", "Gatherables & Materials", "Balaur-Schuppen, Edelsteine, Essenzen, Fragmente, Erze & Handwerksmaterialien.", "Balaur scales, gems, essences, fragments, ores & crafting materials.", "💎", "Icon_Item_Craft_Craft_Draconic_L_lv1_01", "#2dd4bf", "Aion 2 Client Catalog"),
         ("arcana", "Arkana", "Arcana", "Echte Arkana-Karten (Gral, Pergament, Kompass, Glocke, Spiegel, Waage & Training).", "Genuine Arcana items (Chalice, Parchment, Compass, Bell, Mirror, Scales & Training).", "🃏", "Icon_Arcana_Grail_u_PveSet2", "#818cf8", "Aion 2 Client Catalog"),
         ("theostones", "Götter- & Verstärkungssteine", "Theostones & Stones", "Göttersteine, Manasteine, Seelensteine, Zenit-, Konsonanz-, Vererbungs- & Potenzialsteine.", "Theostones, Manastones, Soulstones, Amplify, Sync, Transfer & Potential Stones.", "🔮", "Icon_Item_Usable_Godstone_WP_r_006", "#fb923c", "Aion 2 Client Catalog"),
-        ("pantheon", "Pantheon", "Pantheon", "Echte Pantheon-Statuen, Gemälde & Gemälde-Spuren aus dem Client-Katalog.", "Genuine Pantheon statues, artworks & artwork scraps from the client catalog.", "🏛️", "Icon_Acc_Rune_R_002", "#eab308", "Aion 2 Client Catalog"),
-        ("missions", "Missions-Schriftrollen", "Mission Scrolls", "Echte Gebiets- & Wurzel-Kommando-Schriftrollen (Spezialmissionen).", "Genuine territory & Root Command Special Mission scrolls.", "📜", "Icon_Item_Usable_Enchant_MagicStone_A_c_002", "#60a5fa", "Aion 2 Client Catalog"),
-        ("daeva-passes", "Daeva-Pässe", "Daeva Passes", "Saison-Pass-Freischaltungen, Battle-Pass-XP & Daeva-Pass-Shop-Münzen.", "Season Pass unlocks, Battle Pass EXP & Daeva Pass Shop Coins.", "🎟️", "Icon_Item_Currency_Get_Title_Event_A_r_001", "#f472b6", "Aion 2 Client Catalog"),
+        ("pantheon", "Pantheon", "Pantheon", "Echte Pantheon-Statuen, Gemälde & Gemälde-Spuren aus dem Client-Katalog.", "Genuine Pantheon statues, artworks & artwork scraps from the client catalog.", "🏛️", "Icon_HD_Statue01", "#eab308", "Aion 2 Client Catalog"),
+        ("missions", "Missions-Schriftrollen", "Mission Scrolls", "Echte Gebiets- & Wurzel-Kommando-Schriftrollen (Spezialmissionen).", "Genuine territory & Root Command Special Mission scrolls.", "📜", "Icon_Item_QuestScroll_A_001", "#60a5fa", "Aion 2 Client Catalog"),
+        ("daeva-passes", "Daeva-Pässe", "Daeva Passes", "Saison-Pass-Freischaltungen, Battle-Pass-XP & Daeva-Pass-Shop-Münzen.", "Season Pass unlocks, Battle Pass EXP & Daeva Pass Shop Coins.", "🎟️", "Icon_Item_CharacterSlotUnlock_A_001", "#f472b6", "Aion 2 Client Catalog"),
         ("status-effects", "Statuseffekte & DoTs", "Status Effects & DoTs", "Echte verifizierte DoT- & Heil-Effekte aus den Client-Skill-Tabellen.", "Verified DoT & healing status effects from client skill tables.", "🔥", "ICON_SO_SKILL_006", "#ef4444", "Aion 2 Client Catalog"),
-        ("dungeons", "Dungeons & Raids", "Dungeons & Raids", "Echte Aion 2 Instanzen verknüpft mit den verifizierten Boss-NPCs & Tickets.", "Genuine Aion 2 instances linked to verified boss NPCs & challenge tickets.", "🏰", "Icon_WP_GS_0056_T06", "#f97316", "Aion 2 Boss Registry"),
-        ("regions", "Regionen & Server", "Regions & Servers", "Elysea, Asmodae, Reshanta (Abyss) & alle offiziellen PlayNC-Server.", "Elysea, Asmodae, Reshanta (The Abyss) & all official PlayNC servers.", "🗺️", "Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a", "#38bdf8", "PlayNC Server & WorldMap Registry"),
-        ("daevanion-boards", "Daevanion-Tafeln", "Daevanion Boards", "Die offiziellen PlayNC Daevanion-Tafeln der Gebietenden (Board-IDs 11–20).", "Official PlayNC Empyrean Lord Daevanion Boards (Board IDs 11–20).", "🌌", "Icon_Item_Craft_Conversion_Crystal_L_lv5_01", "#a78bfa", "PlayNC Daevanion API")
+        ("dungeons", "Dungeons & Raids", "Dungeons & Raids", "Echte Aion 2 Instanzen verknüpft mit den verifizierten Boss-NPCs & Tickets.", "Genuine Aion 2 instances linked to verified boss NPCs & challenge tickets.", "🏰", "Icon_Ticket_Entrance_Dungeon_001", "#f97316", "Aion 2 Boss Registry"),
+        ("regions", "Regionen & Server", "Regions & Servers", "Elysea, Asmodae, Reshanta (Abyss) & alle offiziellen PlayNC-Server.", "Elysea, Asmodae, Reshanta (The Abyss) & all official PlayNC servers.", "🗺️", "Icon_Item_Currency_AbyssTicket_A_c_002", "#38bdf8", "PlayNC Server & WorldMap Registry"),
+        ("daevanion-boards", "Daevanion-Tafeln", "Daevanion Boards", "Die offiziellen PlayNC Daevanion-Tafeln der Gebietenden (Board-IDs 11–20).", "Official PlayNC Empyrean Lord Daevanion Boards (Board IDs 11–20).", "🌌", "Icon_Item_Usable_Potion_Skillpoint_004", "#a78bfa", "PlayNC Daevanion API")
     };
 
     private static readonly (string Id, string LabelDe, string LabelEn)[] ItemSubCategoryDefs =
@@ -2937,34 +3000,34 @@ public class Aion2CatalogService
     {
         var specs = new (string Id, string NameEn, string NameDe, string TierEn, string TierDe, string Grade, string IconName, string ActivityKey, string[] BossTokens, uint[] TicketIds)[]
         {
-            ("dungeon-sanctuary-ludra", "Abyssal Forge: Ludra", "Abgrundschmiede: Ludra", "Sanctuary Raid", "Zuflucht-Raid", "Heroic", "Icon_WP_GS_0108_T06", "sanctuary",
+            ("dungeon-sanctuary-ludra", "Abyssal Forge: Ludra", "Abgrundschmiede: Ludra", "Sanctuary Raid", "Zuflucht-Raid", "Heroic", "Icon_Ticket_Entrance_Raid_001", "sanctuary",
                 new[] { "eternal ludra", "isolation specialist rahu", "abyssal wings ketu", "central abyss fusion reactor" },
                 Array.Empty<uint>()),
-            ("dungeon-transcendence", "Transcendence Dungeons (Deus / Bakarma / Draupnir)", "Transzendenz-Dungeons (Deus / Bakarma / Draupnir)", "Transcendence", "Transzendenz", "Heroic", "Icon_Arcana_Grail_u_PveSet2", "transcendence",
+            ("dungeon-transcendence", "Transcendence Dungeons (Deus / Bakarma / Draupnir)", "Transzendenz-Dungeons (Deus / Bakarma / Draupnir)", "Transcendence", "Transzendenz", "Heroic", "Icon_Ticket_Entrance_PartyChallenge_001", "transcendence",
                 new[] { "transcendent bakarma", "siliator of deceit", "ruthilis of pain", "talisra of the void", "prideful atiel", "lab director zylus" },
                 Array.Empty<uint>()),
-            ("dungeon-fire-temple", "Fire Temple (Kromede)", "Feuertempel (Kromede)", "Expedition Dungeon", "Expeditions-Dungeon", "Unique", "Icon_WP_GS_0056_T06", "expedition",
+            ("dungeon-fire-temple", "Fire Temple (Kromede)", "Feuertempel (Kromede)", "Expedition Dungeon", "Expeditions-Dungeon", "Unique", "icon_AD_pic_A_u_Fire_Temple", "expedition",
                 new[] { "kromede", "silver blade rotan", "red spark ignus", "black smoke murute" },
                 new uint[] { 533700011 }),
-            ("dungeon-krao-cave", "Krao Cave", "Krao-Höhle", "Expedition Dungeon", "Expeditions-Dungeon", "Unique", "Icon_Equip_WP_L_GS_0031_T06", "expedition",
+            ("dungeon-krao-cave", "Krao Cave", "Krao-Höhle", "Expedition Dungeon", "Expeditions-Dungeon", "Unique", "icon_AD_pic_A_u_KraoCave", "expedition",
                 new[] { "krao", "enhanced harcon", "neglected gadioton" },
                 Array.Empty<uint>()),
-            ("dungeon-submerged-temple", "Submerged Life Temple", "Versunkener Lebenstempel", "Expedition Dungeon", "Expeditions-Dungeon", "Unique", "Icon_Equip_AR_L_0010_T05_Torso", "expedition",
+            ("dungeon-submerged-temple", "Submerged Life Temple", "Versunkener Lebenstempel", "Expedition Dungeon", "Expeditions-Dungeon", "Unique", "Icon_Ticket_Entrance_Dungeon_001", "expedition",
                 new[] { "submerged emon", "deep sea pydeon", "singing ellyde" },
                 Array.Empty<uint>()),
-            ("dungeon-nightmare", "Nightmare Dungeon", "Albtraum-Dungeon", "Nightmare", "Albtraum", "Unique", "Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a", "nightmare",
+            ("dungeon-nightmare", "Nightmare Dungeon", "Albtraum-Dungeon", "Nightmare", "Albtraum", "Unique", "Icon_Ticket_Entrance_BossChallenge_001", "nightmare",
                 new[] { "dream guardian eonos", "kaisinel's illusion", "zikel's apparition", "wraith giselle", "oathbreaker gartua", "soulreaper rathman" },
                 new uint[] { 503700034, 512000017, 562000004 }),
-            ("dungeon-ascension", "Ascension Trial", "Aszensusritus", "Trial Instance", "Prüfungs-Instanz", "Special", "Icon_Acc_Rune_R_002", "ascension",
+            ("dungeon-ascension", "Ascension Trial", "Aszensusritus", "Trial Instance", "Prüfungs-Instanz", "Special", "Icon_Ticket_Entrance_Awaken_001", "ascension",
                 new[] { "ascension", "evgenir", "sanctum of loathing" },
                 new uint[] { 503700036, 562000007 }),
-            ("dungeon-shugo", "Shugo Festival", "Shugo-Festival (Shugofesta)", "Timed Event Instance", "Zeit-Event-Instanz", "Special", "Icon_Item_Currency_Get_Title_Event_A_r_001", "shugo",
+            ("dungeon-shugo", "Shugo Festival", "Shugo-Festival (Shugofesta)", "Timed Event Instance", "Zeit-Event-Instanz", "Special", "icon_AD_pic_A_NPC_ShugoGame_01", "shugo",
                 new[] { "shugo" },
                 new uint[] { 503700035, 532000018, 930100011 }),
-            ("dungeon-dimensional", "Dimensional Invasion", "Dimensionale Invasion", "PvPvE Invasion", "PvPvE-Invasion", "Special", "Icon_G_Item_Craft_Wing_A_u_004", "dimensional",
+            ("dungeon-dimensional", "Dimensional Invasion", "Dimensionale Invasion", "PvPvE Invasion", "PvPvE-Invasion", "Special", "Icon_Currency_Treasure_Key_Legend_002", "dimensional",
                 new[] { "dimensional core", "drana dimensional" },
                 new uint[] { 503700106, 503700107 }),
-            ("dungeon-dredgion", "Dredgion Battlefield", "Dredgion-Schlachtfeld", "Abyss Battlefield", "Abyss-Schlachtfeld", "Heroic", "Icon_Weapon_Guarder_U_010", "abyss",
+            ("dungeon-dredgion", "Dredgion Battlefield", "Dredgion-Schlachtfeld", "Abyss Battlefield", "Abyss-Schlachtfeld", "Heroic", "icon_AD_pic_A_r_NPC_DredgionA_01", "abyss",
                 new[] { "dredgion" },
                 Array.Empty<uint>())
         };
@@ -3080,7 +3143,7 @@ public class Aion2CatalogService
             SubLabelDe: "Weltregion · 24 Feldbosse",
             Grade: "Heroic",
             GradeRank: GetGradeSortRank("Heroic"),
-            IconUrl: FormatCdnIconUrl("Icon_G_Item_Craft_Wing_A_u_004"),
+            IconUrl: FormatCdnIconUrl("icon_AD_pic_L_l_AbGuardian_01"),
             ClassIconUrl: "",
             SummaryEn: "24 verified open-world Field Bosses (WorldMap IDs 101001–101024)",
             SummaryDe: "24 verifizierte Open-World-Feldbosse (Weltkarten-IDs 101001–101024)",
@@ -3105,7 +3168,7 @@ public class Aion2CatalogService
             SubLabelDe: "Weltregion · 24 Feldbosse",
             Grade: "Heroic",
             GradeRank: GetGradeSortRank("Heroic"),
-            IconUrl: FormatCdnIconUrl("Icon_Weapon_Guarder_U_010"),
+            IconUrl: FormatCdnIconUrl("icon_AD_pic_D_l_AbGuardian_02"),
             ClassIconUrl: "",
             SummaryEn: "24 verified open-world Field Bosses (WorldMap IDs 111001–111024)",
             SummaryDe: "24 verifizierte Open-World-Feldbosse (Weltkarten-IDs 111001–111024)",
@@ -3130,7 +3193,7 @@ public class Aion2CatalogService
             SubLabelDe: "PvPvE-Abyss · 8 Weltbosse & 3 Artefakte",
             Grade: "Heroic",
             GradeRank: GetGradeSortRank("Heroic"),
-            IconUrl: FormatCdnIconUrl("Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a"),
+            IconUrl: FormatCdnIconUrl("icon_AD_pic_A_MOB_AbBoss_01"),
             ClassIconUrl: "",
             SummaryEn: "Lower / Middle / Upper Reshanta · Artifacts: Reshanta's Root, Sulfur Tree Island, Archipelago of Siel's Wings",
             SummaryDe: "Unteres / Mittleres / Oberes Reshanta · Artefakte: Reshantas Wurzel, Schwefelbauminsel, Archipel von Siels Flügeln",
@@ -3278,7 +3341,7 @@ public class Aion2CatalogService
                 SubLabelDe: $"PlayNC-Tafel #{b.BoardId} · {b.AspectDe}",
                 Grade: "Heroic",
                 GradeRank: GetGradeSortRank("Heroic"),
-                IconUrl: FormatCdnIconUrl("Icon_Item_Craft_Conversion_Crystal_L_lv5_01"),
+                IconUrl: FormatCdnIconUrl("Icon_Item_Usable_Potion_Skillpoint_004"),
                 ClassIconUrl: "",
                 SummaryEn: $"{b.FactionEn} · Board ID {b.BoardId} · Live nodes available in Armory",
                 SummaryDe: $"{b.FactionDe} · Tafel-ID {b.BoardId} · Live-Knoten in der Armory",

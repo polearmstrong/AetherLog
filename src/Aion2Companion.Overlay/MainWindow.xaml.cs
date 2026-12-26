@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -26,7 +28,7 @@ public partial class MainWindow : Window
     private const int HotkeyIdControlsAltE = 0xA250;
     private const int HotkeyIdControlsCustom = 0xA251;
     private const int GridSnapSize = 16;
-    private const long MinWidgetRedrawIntervalMs = 180;
+    private const long MinWidgetRedrawIntervalMs = 200;
     private const int BoundsChangeTolerancePx = 6;
     private const double LootPopupFreshWindowSeconds = 10.0;
     private const double MinTimerPopupScale = 0.65;
@@ -56,6 +58,39 @@ public partial class MainWindow : Window
     }
 
     private static readonly ConcurrentDictionary<Color, SolidColorBrush> _frozenBrushCache = new();
+    private static readonly FontFamily MonoFont = new("Consolas");
+    private static readonly Regex PlaceholderEntityNameRegex = new(
+        @"^(Cleric|Templar|Gladiator|Assassin|Ranger|Sorcerer|Spiritmaster|Chanter|Brawler|Player|Enemy|Unknown|Summon)\s*#\d+$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Geometry CornerTopLeftGeo = ParseFrozenGeometry("M 0,10 L 0,0 L 10,0");
+    private static readonly Geometry CornerTopRightGeo = ParseFrozenGeometry("M 0,0 L 10,0 L 10,10");
+    private static readonly Geometry CornerBottomLeftGeo = ParseFrozenGeometry("M 0,0 L 0,10 L 10,10");
+    private static readonly string[] CombatAndHealthWidgetIds =
+    [
+        "action-bars", "class-stacks", "damage-meter", "damage-numbers",
+        "damage-taken", "death-recap", "loss-of-control", "pvp-hud",
+        "skill-popups", "training-dummy",
+        "boss-health", "buffs", "debuffs", "party-debuffs", "party-frames",
+        "player-health", "player-stamina", "target-buffs", "target-debuffs",
+        "target-health", "target-player", "party-check"
+    ];
+    private static readonly string[] WorldTelemetryWidgetIds =
+    [
+        "flight-time", "hidden-cubes", "loot-popup", "loot-tracker", "tracker", "tracker-map", "currencies"
+    ];
+
+    private static bool IsPlaceholderEntityName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && PlaceholderEntityNameRegex.IsMatch(name.Trim());
+
+    private static Geometry ParseFrozenGeometry(string pathData)
+    {
+        var geo = Geometry.Parse(pathData);
+        if (geo.CanFreeze && !geo.IsFrozen)
+        {
+            geo.Freeze();
+        }
+        return geo;
+    }
 
     private static SolidColorBrush GetFrozenBrush(Color color)
     {
@@ -142,6 +177,13 @@ public partial class MainWindow : Window
 
     private UserSettingsDto _settings = new();
     private CombatSnapshotDto _latestSnapshot = new();
+    private List<OverlayEncounterHistoryDto> _combatHistory = [];
+    private int _selectedHistoryIndex = -1; // -1 = Live / Current Boss Hold; 0..N-1 = inspecting _combatHistory[index]
+    private bool _lastSnapshotWasInCombat;
+    private CombatSnapshotDto? _pendingSnapshot;
+    private int _snapshotDispatchScheduled;
+    private LiveTelemetryDto? _pendingTelemetry;
+    private int _telemetryDispatchScheduled;
     private LiveTelemetryDto _latestTelemetry = new();
     private PvpOverlayStateDto _latestPvp = new();
     private ChecklistOverlayStateDto _latestChecklists = new();
@@ -229,6 +271,7 @@ public partial class MainWindow : Window
         _client = new OverlayClient(apiBaseUrl);
         _iconLoader = new OverlayIconLoader(_client.BaseUrl, OnIconAssetReady);
         _client.SnapshotReceived += OnSnapshotReceived;
+        _client.HistoryUpdated += OnCombatHistoryUpdated;
         _client.TelemetryUpdated += OnTelemetryUpdated;
         _client.PvpUpdated += OnPvpUpdated;
         _client.AbyssLootReceived += OnAbyssLootReceived;
@@ -254,7 +297,10 @@ public partial class MainWindow : Window
         _tickTimer.Tick += (_, _) =>
         {
             UpdateTimerPopupsTick();
-            RenderTimeSensitiveWidgets();
+            if (!IsCanvasHiddenForRender)
+            {
+                RenderTimeSensitiveWidgets();
+            }
         };
 
         _timerPopupAnimTimer = new DispatcherTimer
@@ -515,6 +561,20 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        // Keep overlay process at BelowNormal CPU priority so Aion 2 DirectX rendering always wins CPU/GPU scheduling
+        try
+        {
+            using var proc = Process.GetCurrentProcess();
+            if (proc.PriorityClass == ProcessPriorityClass.Normal)
+            {
+                proc.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+        }
+        catch
+        {
+            // Non-fatal if OS/sandbox denies priority adjustment
+        }
+
         FitWindowToGameOrMonitor();
         EnsureDefaultWidgetsInitialized();
         ApplySettings(_settings, applyPositionAndSize: true);
@@ -615,6 +675,7 @@ public partial class MainWindow : Window
         DisposeStandaloneTrayIcon();
 
         _client.SnapshotReceived -= OnSnapshotReceived;
+        _client.HistoryUpdated -= OnCombatHistoryUpdated;
         _client.TelemetryUpdated -= OnTelemetryUpdated;
         _client.PvpUpdated -= OnPvpUpdated;
         _client.AbyssLootReceived -= OnAbyssLootReceived;
@@ -895,7 +956,7 @@ public partial class MainWindow : Window
         {
             Width = 6,
             Height = 6,
-            Fill = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            Fill = GetFrozenBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
             Margin = new Thickness(0, 0, 5, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -903,8 +964,8 @@ public partial class MainWindow : Window
         _gamePillLabel = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(_settings.Overlay?.HotkeyControls) ? "Alt+E" : _settings.Overlay.HotkeyControls,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+            FontFamily = MonoFont,
             FontSize = 10.5,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -921,8 +982,8 @@ public partial class MainWindow : Window
 
         _gamePillBorder = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xDC, 0x0A, 0x0E, 0x19)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0xB0, 0x38, 0xBD, 0xF8)),
+            Background = GetFrozenBrush(Color.FromArgb(0xDC, 0x0A, 0x0E, 0x19)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0xB0, 0x38, 0xBD, 0xF8)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(13),
             Padding = new Thickness(10, 4, 10, 4),
@@ -1190,7 +1251,7 @@ public partial class MainWindow : Window
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayBadgeIcon,
-            Text = "AetherLog v7.18 HUD (Alt+E für Controls)",
+            Text = "AetherLog v7.19 HUD (Alt+E für Controls)",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -1627,13 +1688,13 @@ public partial class MainWindow : Window
 
     private static void StyleControlsTabButton(Button btn, bool active)
     {
-        btn.Background = new SolidColorBrush(active
+        btn.Background = GetFrozenBrush(active
             ? Color.FromArgb(0x36, 0x0E, 0xA5, 0xE9)
             : Color.FromArgb(0x12, 0x94, 0xA3, 0xB8));
-        btn.BorderBrush = new SolidColorBrush(active
+        btn.BorderBrush = GetFrozenBrush(active
             ? Color.FromArgb(0xBB, 0x38, 0xBD, 0xF8)
             : Color.FromArgb(0x1E, 0x94, 0xA3, 0xB8));
-        btn.Foreground = new SolidColorBrush(active
+        btn.Foreground = GetFrozenBrush(active
             ? Color.FromRgb(0xF8, 0xFA, 0xFC)
             : Color.FromRgb(0x94, 0xA3, 0xB8));
     }
@@ -1683,12 +1744,15 @@ public partial class MainWindow : Window
         var cornerTicks = BuildDecorativeCornerBrackets();
 
         // Dedicated full-body transparent WPF Thumb for DPI-safe, capture-safe 60fps dragging!
+        // For damage-meter, leave the top 28px header clickable so ◀ / LIVE / ▶ history buttons work directly!
+        bool isDamageMeterHost = string.Equals(def.Id, "damage-meter", StringComparison.OrdinalIgnoreCase);
         var dragThumb = new Thumb
         {
             Style = (Style)FindResource("WidgetDragThumbStyle"),
             Tag = def.Id,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = isDamageMeterHost ? new Thickness(0, 28, 0, 0) : new Thickness(0)
         };
         dragThumb.DragStarted += WidgetDragThumb_DragStarted;
         dragThumb.DragDelta += WidgetDragThumb_DragDelta;
@@ -1721,8 +1785,8 @@ public partial class MainWindow : Window
             FontSize = 10,
             Padding = new Thickness(0, -1, 0, 0),
             Margin = new Thickness(2, 0, 2, 0),
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
-            Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFB, 0xBF, 0x24)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+            Background = GetFrozenBrush(Color.FromArgb(0x28, 0xFB, 0xBF, 0x24)),
             Tag = def.Id,
             ToolTip = $"Configure {def.Label} directly (Font, Opacity, Options)"
         };
@@ -1730,11 +1794,42 @@ public partial class MainWindow : Window
         DockPanel.SetDock(gearBtn, Dock.Right);
         titleDock.Children.Add(gearBtn);
 
+        if (isDamageMeterHost)
+        {
+            var histBtn = new Button
+            {
+                Style = (Style)FindResource("IconButtonStyle"),
+                Content = "📜",
+                Width = 18,
+                Height = 16,
+                FontSize = 9.5,
+                Padding = new Thickness(0, -1, 0, 0),
+                Margin = new Thickness(2, 0, 0, 0),
+                Foreground = GetFrozenBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+                Background = GetFrozenBrush(Color.FromArgb(0x28, 0x38, 0xBD, 0xF8)),
+                Tag = def.Id,
+                ToolTip = "Fight History / Kampf-Verlauf"
+            };
+            histBtn.Click += (_, _) =>
+            {
+                if (string.Equals(_inlinePopoverWidgetId, "__dps-history__", StringComparison.OrdinalIgnoreCase))
+                {
+                    CloseInlineWidgetPopover();
+                }
+                else
+                {
+                    OpenDamageMeterHistoryPopover();
+                }
+            };
+            DockPanel.SetDock(histBtn, Dock.Right);
+            titleDock.Children.Add(histBtn);
+        }
+
         var sizeBadgeText = new TextBlock
         {
             Text = $"{def.DefaultW}×{def.DefaultH}",
-            Foreground = new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)),
+            FontFamily = MonoFont,
             FontSize = 8,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1746,8 +1841,8 @@ public partial class MainWindow : Window
         titleDock.Children.Add(new TextBlock
         {
             Text = def.Label.ToUpperInvariant(),
-            Foreground = new SolidColorBrush(Color.FromRgb(0xE0, 0xF2, 0xFE)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xE0, 0xF2, 0xFE)),
+            FontFamily = MonoFont,
             FontSize = 8.5,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1760,8 +1855,8 @@ public partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(4, -20, 4, 0),
-            Background = new SolidColorBrush(Color.FromArgb(0xF0, 0x0B, 0x15, 0x28)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0x38, 0xBD, 0xF8)),
+            Background = GetFrozenBrush(Color.FromArgb(0xF0, 0x0B, 0x15, 0x28)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0xCC, 0x38, 0xBD, 0xF8)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(5, 5, 0, 0),
             Padding = new Thickness(4, 1, 2, 1),
@@ -1837,11 +1932,11 @@ public partial class MainWindow : Window
     private static Grid BuildDecorativeCornerBrackets()
     {
         var g = new Grid { IsHitTestVisible = false, Margin = new Thickness(-2) };
-        var stroke = new SolidColorBrush(Color.FromArgb(0xBB, 0x38, 0xBD, 0xF8));
+        var stroke = GetFrozenBrush(Color.FromArgb(0xBB, 0x38, 0xBD, 0xF8));
 
         g.Children.Add(new Path
         {
-            Data = Geometry.Parse("M 0,10 L 0,0 L 10,0"),
+            Data = CornerTopLeftGeo,
             Stroke = stroke,
             StrokeThickness = 2,
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -1849,7 +1944,7 @@ public partial class MainWindow : Window
         });
         g.Children.Add(new Path
         {
-            Data = Geometry.Parse("M 0,0 L 10,0 L 10,10"),
+            Data = CornerTopRightGeo,
             Stroke = stroke,
             StrokeThickness = 2,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -1857,7 +1952,7 @@ public partial class MainWindow : Window
         });
         g.Children.Add(new Path
         {
-            Data = Geometry.Parse("M 0,0 L 0,10 L 10,10"),
+            Data = CornerBottomLeftGeo,
             Stroke = stroke,
             StrokeThickness = 2,
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -2505,8 +2600,8 @@ public partial class MainWindow : Window
         var fontValText = new TextBlock
         {
             Text = $"{(int)Math.Round(curFont * 100)}%",
-            Foreground = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            FontFamily = MonoFont,
             FontSize = 10,
             FontWeight = FontWeights.Bold
         };
@@ -2515,7 +2610,7 @@ public partial class MainWindow : Window
         fontLabelRow.Children.Add(new TextBlock
         {
             Text = "Font Size (independent)",
-            Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
             FontSize = 10
         });
         rootStack.Children.Add(fontLabelRow);
@@ -2543,8 +2638,8 @@ public partial class MainWindow : Window
         var opValText = new TextBlock
         {
             Text = $"{(int)Math.Round(curOp * 100)}%",
-            Foreground = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            FontFamily = MonoFont,
             FontSize = 10,
             FontWeight = FontWeights.Bold
         };
@@ -2553,7 +2648,7 @@ public partial class MainWindow : Window
         opLabelRow.Children.Add(new TextBlock
         {
             Text = "Opacity",
-            Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
             FontSize = 10
         });
         rootStack.Children.Add(opLabelRow);
@@ -2582,7 +2677,7 @@ public partial class MainWindow : Window
             {
                 Content = label,
                 IsChecked = initial,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
                 FontSize = 10.5,
                 Margin = new Thickness(0, 2, 0, 2)
             };
@@ -2612,13 +2707,13 @@ public partial class MainWindow : Window
             rootStack.Children.Add(new Border
             {
                 Height = 1,
-                Background = new SolidColorBrush(Color.FromArgb(0x33, 0x94, 0xA3, 0xB8)),
+                Background = GetFrozenBrush(Color.FromArgb(0x33, 0x94, 0xA3, 0xB8)),
                 Margin = new Thickness(0, 6, 0, 5)
             });
             rootStack.Children.Add(new TextBlock
             {
                 Text = "WIDGET OPTIONS",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
                 FontSize = 9,
                 FontWeight = FontWeights.Bold,
                 Margin = new Thickness(0, 0, 0, 3)
@@ -2633,12 +2728,23 @@ public partial class MainWindow : Window
                 AddBoolOpt("showCooldownNumbers", "Show Cooldown Numbers", true);
                 break;
             case "damage-meter":
+            {
                 EnsureDivider();
                 AddBoolOpt("showPartyCheck", "Show Party Check", true);
                 AddBoolOpt("showBossHp", "Show Boss HP Bar", true);
                 AddBoolOpt("showClassIcons", "Show Class Icons", true);
                 AddBoolOpt("showMultiHit", "Show Multi-Hit %", true);
+
+                bool isEnDps = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase);
+                rootStack.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = GetFrozenBrush(Color.FromArgb(0x33, 0x94, 0xA3, 0xB8)),
+                    Margin = new Thickness(0, 6, 0, 5)
+                });
+                AppendDamageMeterHistorySection(rootStack, isEnDps, maxItems: 8, reopenTargetId: "damage-meter");
                 break;
+            }
             case "damage-numbers":
                 EnsureDivider();
                 AddBoolOpt("critOnly", "Crits Only", false);
@@ -2817,7 +2923,7 @@ public partial class MainWindow : Window
                 {
                     Text = $"{(int)Math.Round(curVol * 100)}%",
                     Foreground = GetFrozenBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
-                    FontFamily = new FontFamily("Consolas"),
+                    FontFamily = MonoFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.Bold
                 };
@@ -2889,8 +2995,9 @@ public partial class MainWindow : Window
         double canvasH = OverlayCanvas.ActualHeight > 100 ? OverlayCanvas.ActualHeight : Height;
         bool isTimerPopover = string.Equals(widgetId, "timers", StringComparison.OrdinalIgnoreCase)
             || string.Equals(widgetId, "event-alerts", StringComparison.OrdinalIgnoreCase);
-        double popWidth = isTimerPopover ? 260 : 236;
-        double estimatedH = isTimerPopover ? 490 : 310;
+        bool isDpsPopover = string.Equals(widgetId, "damage-meter", StringComparison.OrdinalIgnoreCase);
+        double popWidth = isTimerPopover ? 260 : (isDpsPopover ? 264 : 236);
+        double estimatedH = isTimerPopover ? 490 : (isDpsPopover ? 430 : 310);
 
         var popoverScroll = new ScrollViewer
         {
@@ -2937,38 +3044,403 @@ public partial class MainWindow : Window
     private void OnSnapshotReceived(CombatSnapshotDto snapshot)
     {
         if (_isClosed) return;
+        Volatile.Write(ref _pendingSnapshot, snapshot);
+        if (Interlocked.Exchange(ref _snapshotDispatchScheduled, 1) != 0)
+        {
+            return;
+        }
+
         Dispatcher.BeginInvoke(() =>
         {
+            Interlocked.Exchange(ref _snapshotDispatchScheduled, 0);
             if (_isClosed) return;
-            bool modeChanged = !string.Equals(_latestSnapshot.Mode, snapshot.Mode, StringComparison.OrdinalIgnoreCase);
-            _latestSnapshot = snapshot;
 
-            // Per-widget signature + 180ms throttle inside RenderWidget prevents flicker without dropping events
+            var latest = Interlocked.Exchange(ref _pendingSnapshot, null);
+            if (latest is null) return;
+
+            bool prevInCombat = _lastSnapshotWasInCombat;
+            _lastSnapshotWasInCombat = latest.InCombat;
+            bool modeChanged = !string.Equals(_latestSnapshot.Mode, latest.Mode, StringComparison.OrdinalIgnoreCase);
+            bool bossHoldChanged = _latestSnapshot.BossKilledHold != latest.BossKilledHold;
+
+            // Automatically snap back to LIVE when a fresh boss pull starts (InCombat false -> true)
+            if (!prevInCombat && latest.InCombat && _selectedHistoryIndex >= 0)
+            {
+                _selectedHistoryIndex = -1;
+            }
+
+            _latestSnapshot = latest;
+
+            // Per-widget signature + 200ms throttle inside RenderWidget prevents flicker without dropping events
             RenderCombatAndHealthWidgets();
+            if (bossHoldChanged)
+            {
+                RenderWidgetIfEnabled("damage-meter", force: true);
+            }
             if (modeChanged)
             {
                 UpdateAutoHideVisualState(animate: false);
             }
-        });
+        }, DispatcherPriority.Background);
     }
 
-    private void OnTelemetryUpdated(LiveTelemetryDto telemetry)
+    private void OnCombatHistoryUpdated(List<OverlayEncounterHistoryDto> history)
     {
         if (_isClosed) return;
         Dispatcher.BeginInvoke(() =>
         {
             if (_isClosed) return;
-            _latestTelemetry = telemetry;
+            _combatHistory = history ?? [];
+            if (_selectedHistoryIndex >= _combatHistory.Count)
+            {
+                _selectedHistoryIndex = _combatHistory.Count > 0 ? _combatHistory.Count - 1 : -1;
+            }
+
+            RenderWidgetIfEnabled("damage-meter", force: true);
+            if (string.Equals(_inlinePopoverWidgetId, "__dps-history__", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenDamageMeterHistoryPopover();
+            }
+            else if (string.Equals(_inlinePopoverWidgetId, "damage-meter", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenInlineWidgetPopover("damage-meter");
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    private void SelectCombatHistoryIndex(int index, string? reopenTargetId = null)
+    {
+        int next = index < 0 || _combatHistory.Count == 0
+            ? -1
+            : Math.Clamp(index, 0, _combatHistory.Count - 1);
+
+        if (_selectedHistoryIndex != next)
+        {
+            _selectedHistoryIndex = next;
+        }
+
+        RenderWidgetIfEnabled("damage-meter", force: true);
+
+        if (string.Equals(reopenTargetId, "__dps-history__", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenDamageMeterHistoryPopover();
+        }
+        else if (string.Equals(reopenTargetId, "damage-meter", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenInlineWidgetPopover("damage-meter");
+        }
+    }
+
+    private void StepCombatHistory(int delta, string? reopenTargetId = null)
+    {
+        // delta > 0 => older fight (LIVE -1 -> 0 -> 1 ... -> Count-1)
+        // delta < 0 => newer fight (Count-1 -> ... -> 0 -> LIVE -1)
+        if (_combatHistory.Count == 0)
+        {
+            SelectCombatHistoryIndex(-1, reopenTargetId);
+            return;
+        }
+
+        int next;
+        if (delta > 0)
+        {
+            next = _selectedHistoryIndex < 0
+                ? 0
+                : Math.Min(_combatHistory.Count - 1, _selectedHistoryIndex + 1);
+        }
+        else
+        {
+            next = _selectedHistoryIndex <= 0
+                ? -1
+                : _selectedHistoryIndex - 1;
+        }
+
+        SelectCombatHistoryIndex(next, reopenTargetId);
+    }
+
+    private void AppendDamageMeterHistorySection(StackPanel container, bool isEn, int maxItems, string reopenTargetId)
+    {
+        var hdrRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var refreshBtn = new Button
+        {
+            Style = (Style)FindResource("IconButtonStyle"),
+            Content = "↻",
+            Width = 20,
+            Height = 18,
+            Padding = new Thickness(0, -1, 0, 0),
+            FontSize = 10,
+            ToolTip = isEn ? "Refresh archived fights" : "Kampf-Verlauf aktualisieren"
+        };
+        refreshBtn.Click += (_, _) => _ = _client.RefreshCombatHistoryAsync();
+        DockPanel.SetDock(refreshBtn, Dock.Right);
+        hdrRow.Children.Add(refreshBtn);
+
+        hdrRow.Children.Add(new TextBlock
+        {
+            Text = isEn
+                ? $"FIGHT HISTORY ({_combatHistory.Count})"
+                : $"KAMPF-VERLAUF ({_combatHistory.Count})",
+            Foreground = GetFrozenBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            FontSize = 9,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        container.Children.Add(hdrRow);
+
+        // Quick ◀ | LIVE / HIST | ▶ stepper row
+        var navGrid = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+        navGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+        navGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        navGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+
+        bool canGoOlder = _combatHistory.Count > 0 && _selectedHistoryIndex < _combatHistory.Count - 1;
+        bool canGoNewer = _selectedHistoryIndex >= 0;
+
+        var prevBtn = new Button
+        {
+            Style = (Style)FindResource("SegmentButtonStyle"),
+            Content = "◀",
+            Padding = new Thickness(0, 2, 0, 2),
+            FontSize = 9.5,
+            Opacity = canGoOlder ? 1.0 : 0.45,
+            IsEnabled = canGoOlder,
+            ToolTip = isEn ? "Older fight" : "Älterer Kampf"
+        };
+        prevBtn.Click += (_, _) => StepCombatHistory(+1, reopenTargetId);
+        Grid.SetColumn(prevBtn, 0);
+        navGrid.Children.Add(prevBtn);
+
+        string centerLabel = _selectedHistoryIndex < 0
+            ? (isEn ? "● LIVE / HELD" : "● LIVE / AKTUELL")
+            : $"HIST #{_selectedHistoryIndex + 1}/{_combatHistory.Count}";
+        var liveBtn = new Button
+        {
+            Style = (Style)FindResource("SegmentButtonStyle"),
+            Content = centerLabel,
+            Margin = new Thickness(4, 0, 4, 0),
+            Padding = new Thickness(4, 2, 4, 2),
+            FontSize = 9,
+            Foreground = GetFrozenBrush(_selectedHistoryIndex < 0 ? Color.FromRgb(0x6E, 0xE7, 0xB7) : Color.FromRgb(0xFD, 0xE0, 0x47)),
+            BorderBrush = GetFrozenBrush(_selectedHistoryIndex < 0 ? Color.FromArgb(0x99, 0x34, 0xD3, 0x99) : Color.FromArgb(0x99, 0xFB, 0xBF, 0x24)),
+            ToolTip = isEn ? "Return to Live / Boss Kill Hold" : "Zurück zu Live / Boss-Kill Hold"
+        };
+        liveBtn.Click += (_, _) => SelectCombatHistoryIndex(-1, reopenTargetId);
+        Grid.SetColumn(liveBtn, 1);
+        navGrid.Children.Add(liveBtn);
+
+        var nextBtn = new Button
+        {
+            Style = (Style)FindResource("SegmentButtonStyle"),
+            Content = "▶",
+            Padding = new Thickness(0, 2, 0, 2),
+            FontSize = 9.5,
+            Opacity = canGoNewer ? 1.0 : 0.45,
+            IsEnabled = canGoNewer,
+            ToolTip = isEn ? "Newer fight / Live" : "Neuerer Kampf / Live"
+        };
+        nextBtn.Click += (_, _) => StepCombatHistory(-1, reopenTargetId);
+        Grid.SetColumn(nextBtn, 2);
+        navGrid.Children.Add(nextBtn);
+        container.Children.Add(navGrid);
+
+        // Live row button
+        bool isLiveSelected = _selectedHistoryIndex < 0;
+        string liveEnc = string.IsNullOrWhiteSpace(_latestSnapshot.EncounterName)
+            ? (isEn ? "Live Encounter" : "Live-Kampf")
+            : _latestSnapshot.EncounterName;
+        string liveMeta = _latestSnapshot.BossKilledHold
+            ? (isEn ? "✓ HELD" : "✓ BESIEGT")
+            : (_latestSnapshot.InCombat ? "LIVE" : FormatDuration(_latestSnapshot.DurationSeconds));
+        container.Children.Add(BuildHistoryPickerRowButton(
+            title: $"● {liveEnc}",
+            subtitle: $"{liveMeta} · {FormatNumber(_latestSnapshot.PartyDps)}/s",
+            selected: isLiveSelected,
+            accent: Color.FromRgb(0x34, 0xD3, 0x99),
+            onClick: () => SelectCombatHistoryIndex(-1, reopenTargetId)));
+
+        if (_combatHistory.Count == 0)
+        {
+            container.Children.Add(new TextBlock
+            {
+                Text = isEn ? "No archived fights yet." : "Noch keine gespeicherten Kämpfe.",
+                Foreground = GetFrozenBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
+                FontSize = 9.5,
+                Margin = new Thickness(2, 4, 2, 2)
+            });
+            return;
+        }
+
+        int shown = Math.Min(maxItems, _combatHistory.Count);
+        for (int i = 0; i < shown; i++)
+        {
+            int idx = i;
+            var enc = _combatHistory[i];
+            string encTitle = !string.IsNullOrWhiteSpace(enc.BossName)
+                ? enc.BossName
+                : (!string.IsNullOrWhiteSpace(enc.EncounterName) ? enc.EncounterName : (isEn ? "Encounter" : "Kampf"));
+            string timeTag = TryParseUtcTimestamp(enc.TimestampUtc, out var utc)
+                ? utc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+                : "";
+            int pCount = FilterRealCombatants(enc.Combatants).Count;
+            string sub = $"#{i + 1} · {FormatDuration(enc.DurationSeconds)} · {FormatNumber(enc.PartyDps)}/s"
+                + (pCount > 0 ? $" · {pCount}p" : "")
+                + (!string.IsNullOrEmpty(timeTag) ? $" · {timeTag}" : "");
+
+            container.Children.Add(BuildHistoryPickerRowButton(
+                title: encTitle,
+                subtitle: sub,
+                selected: _selectedHistoryIndex == idx,
+                accent: Color.FromRgb(0x38, 0xBD, 0xF8),
+                onClick: () => SelectCombatHistoryIndex(idx, reopenTargetId)));
+        }
+    }
+
+    private Button BuildHistoryPickerRowButton(string title, string subtitle, bool selected, Color accent, Action onClick)
+    {
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock
+        {
+            Text = title,
+            Foreground = GetFrozenBrush(selected ? Colors.White : Color.FromRgb(0xE2, 0xE8, 0xF0)),
+            FontSize = 9.8,
+            FontWeight = selected ? FontWeights.Bold : FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            Foreground = GetFrozenBrush(selected ? LightenColor(accent, 0.25) : Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontFamily = MonoFont,
+            FontSize = 8.6,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        var btn = new Button
+        {
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Cursor = Cursors.Hand,
+            Margin = new Thickness(0, 1.5, 0, 1.5),
+            Padding = new Thickness(6, 4, 6, 4),
+            Background = GetFrozenBrush(selected ? Color.FromArgb(0x34, accent.R, accent.G, accent.B) : Color.FromArgb(0x16, 0x1E, 0x29, 0x3B)),
+            BorderBrush = GetFrozenBrush(selected ? Color.FromArgb(0xCC, accent.R, accent.G, accent.B) : Color.FromArgb(0x30, 0x94, 0xA3, 0xB8)),
+            BorderThickness = new Thickness(1),
+            Style = (Style)FindResource("SegmentButtonStyle"),
+            Content = stack
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private void OpenDamageMeterHistoryPopover()
+    {
+        CloseInlineWidgetPopover();
+        if (!_widgetHosts.TryGetValue("damage-meter", out var host))
+        {
+            return;
+        }
+
+        bool isEn = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase);
+        var rootStack = new StackPanel();
+
+        var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var closeBtn = new Button
+        {
+            Style = (Style)FindResource("CloseButtonStyle"),
+            Content = "×",
+            Width = 20,
+            Height = 20,
+            FontSize = 12,
+            ToolTip = isEn ? "Close" : "Schließen"
+        };
+        closeBtn.Click += (_, _) => CloseInlineWidgetPopover();
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        hdr.Children.Add(closeBtn);
+
+        hdr.Children.Add(new TextBlock
+        {
+            Text = isEn ? "📜 DPS Fight History" : "📜 DPS Kampf-Verlauf",
+            Foreground = GetFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+            FontSize = 11.5,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        rootStack.Children.Add(hdr);
+
+        AppendDamageMeterHistorySection(rootStack, isEn, maxItems: 20, reopenTargetId: "__dps-history__");
+
+        double canvasW = OverlayCanvas.ActualWidth > 100 ? OverlayCanvas.ActualWidth : Width;
+        double canvasH = OverlayCanvas.ActualHeight > 100 ? OverlayCanvas.ActualHeight : Height;
+        double popWidth = 272;
+        double estimatedH = 380;
+
+        var popoverScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            MaxHeight = Math.Max(220, Math.Min(420, canvasH - 40)),
+            Content = rootStack
+        };
+
+        var popover = new Border
+        {
+            Width = popWidth,
+            Background = GetFrozenBrush(Color.FromArgb(0xF6, 0x0B, 0x11, 0x20)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0xCC, 0x38, 0xBD, 0xF8)),
+            BorderThickness = new Thickness(1.2),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(10, 9, 10, 9),
+            Child = popoverScroll
+        };
+
+        double hostLeft = Canvas.GetLeft(host.OuterContainer);
+        double hostTop = Canvas.GetTop(host.OuterContainer);
+        if (double.IsNaN(hostLeft)) hostLeft = 20;
+        if (double.IsNaN(hostTop)) hostTop = 20;
+
+        var widget = GetOrCreateWidget("damage-meter");
+        double hostW = host.CardSurface.Width > 0 ? host.CardSurface.Width : widget.W;
+        double popLeft = hostLeft + hostW + 10;
+        if (popLeft + popWidth + 8 > canvasW)
+            popLeft = Math.Max(10, hostLeft - popWidth - 10);
+        double popTop = Math.Clamp(hostTop, 10, Math.Max(10, canvasH - estimatedH));
+
+        Canvas.SetLeft(popover, popLeft);
+        Canvas.SetTop(popover, popTop);
+        Panel.SetZIndex(popover, Math.Max(200000, ++_nextZIndex + 100));
+
+        OverlayCanvas.Children.Add(popover);
+        _inlineWidgetPopover = popover;
+        _inlinePopoverWidgetId = "__dps-history__";
+    }
+
+    private void OnTelemetryUpdated(LiveTelemetryDto telemetry)
+    {
+        if (_isClosed) return;
+        Volatile.Write(ref _pendingTelemetry, telemetry);
+        if (Interlocked.Exchange(ref _telemetryDispatchScheduled, 1) != 0)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            Interlocked.Exchange(ref _telemetryDispatchScheduled, 0);
+            if (_isClosed) return;
+
+            var latest = Interlocked.Exchange(ref _pendingTelemetry, null);
+            if (latest is null) return;
+
+            _latestTelemetry = latest;
             _lastTelemetryReceivedUtc = DateTime.UtcNow;
 
             RenderCombatAndHealthWidgets();
             RenderWorldTelemetryWidgets();
-            if (telemetry.LiveGamePingMs is > 0 && !IsCanvasHiddenForRender)
+            if (latest.LiveGamePingMs is > 0 && !IsCanvasHiddenForRender)
             {
                 RenderWidgetIfEnabled("ping");
                 RenderWidgetIfEnabled("character-card");
             }
-        });
+        }, DispatcherPriority.Background);
     }
 
     private void OnPvpUpdated(PvpOverlayStateDto pvp)
@@ -3270,7 +3742,7 @@ public partial class MainWindow : Window
             if (_isClosed) return;
             _isConnected = isConnected;
             _connectionStatusText = statusText;
-            DrawerConnectionDot.Fill = new SolidColorBrush(isConnected
+            DrawerConnectionDot.Fill = GetFrozenBrush(isConnected
                 ? Color.FromRgb(0x4A, 0xDE, 0x80)
                 : Color.FromRgb(0xFA, 0xCC, 0x15));
             DrawerSyncStatusText.Text = isConnected ? "Synced" : statusText;
@@ -3570,8 +4042,8 @@ public partial class MainWindow : Window
                 Width = 36,
                 Height = 12,
                 CornerRadius = new CornerRadius(Math.Min(5, theme.CornerRadius / 2)),
-                Background = new SolidColorBrush(bg),
-                BorderBrush = new SolidColorBrush(border),
+                Background = GetFrozenBrush(bg),
+                BorderBrush = GetFrozenBrush(border),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 0, 3),
                 Child = new Border
@@ -3581,14 +4053,14 @@ public partial class MainWindow : Window
                     CornerRadius = new CornerRadius(2),
                     HorizontalAlignment = HorizontalAlignment.Left,
                     Margin = new Thickness(3, 0, 0, 0),
-                    Background = new SolidColorBrush(accent)
+                    Background = GetFrozenBrush(accent)
                 }
             };
 
             var nameText = new TextBlock
             {
                 Text = theme.Name,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
                 FontSize = 8.5,
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -3605,8 +4077,8 @@ public partial class MainWindow : Window
                 Margin = new Thickness(0, 0, 3, 4),
                 Padding = new Thickness(3, 5, 3, 4),
                 Cursor = Cursors.Hand,
-                Background = new SolidColorBrush(Color.FromRgb(0x13, 0x19, 0x28)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)),
+                Background = GetFrozenBrush(Color.FromRgb(0x13, 0x19, 0x28)),
+                BorderBrush = GetFrozenBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)),
                 BorderThickness = new Thickness(1)
             };
 
@@ -4386,10 +4858,10 @@ public partial class MainWindow : Window
         foreach (var kvp in _stylePresetButtons)
         {
             bool active = string.Equals(kvp.Key, target, StringComparison.OrdinalIgnoreCase);
-            kvp.Value.Background = new SolidColorBrush(active
+            kvp.Value.Background = GetFrozenBrush(active
                 ? Color.FromArgb(0x38, 0x0E, 0xA5, 0xE9)
                 : Color.FromRgb(0x13, 0x19, 0x28));
-            kvp.Value.BorderBrush = new SolidColorBrush(active
+            kvp.Value.BorderBrush = GetFrozenBrush(active
                 ? Color.FromRgb(0x38, 0xBD, 0xF8)
                 : Color.FromArgb(0x28, 0x94, 0xA3, 0xB8));
         }
@@ -4397,13 +4869,13 @@ public partial class MainWindow : Window
 
     private void StyleSegmentButton(Button button, bool active)
     {
-        button.Background = new SolidColorBrush(active
+        button.Background = GetFrozenBrush(active
             ? Color.FromArgb(0x3D, 0x0E, 0xA5, 0xE9)
             : Color.FromRgb(0x15, 0x1B, 0x2B));
-        button.BorderBrush = new SolidColorBrush(active
+        button.BorderBrush = GetFrozenBrush(active
             ? Color.FromRgb(0x38, 0xBD, 0xF8)
             : Color.FromArgb(0x24, 0x94, 0xA3, 0xB8));
-        button.Foreground = new SolidColorBrush(active
+        button.Foreground = GetFrozenBrush(active
             ? Color.FromRgb(0xF8, 0xFA, 0xFC)
             : Color.FromRgb(0x94, 0xA3, 0xB8));
     }
@@ -4596,16 +5068,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        string[] ids =
-        [
-            "action-bars", "class-stacks", "damage-meter", "damage-numbers",
-            "damage-taken", "death-recap", "loss-of-control", "pvp-hud",
-            "skill-popups", "training-dummy",
-            "boss-health", "buffs", "debuffs", "party-debuffs", "party-frames",
-            "player-health", "player-stamina", "target-buffs", "target-debuffs",
-            "target-health", "target-player", "party-check"
-        ];
-        foreach (var id in ids)
+        foreach (var id in CombatAndHealthWidgetIds)
         {
             RenderWidgetIfEnabled(id);
         }
@@ -4618,8 +5081,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        string[] ids = ["flight-time", "hidden-cubes", "loot-popup", "loot-tracker", "tracker", "tracker-map", "currencies"];
-        foreach (var id in ids)
+        foreach (var id in WorldTelemetryWidgetIds)
         {
             RenderWidgetIfEnabled(id);
         }
@@ -5003,7 +5465,8 @@ public partial class MainWindow : Window
             m.IsSelf = m.IsSelf || pf.IsSelf;
             m.IsReady = pf.IsReady;
             m.InCombat = m.InCombat || pf.InCombat;
-            m.IsDead = pf.IsDead || (pf.HpMax > 0 && pf.HpCurrent <= 0) || pf.HpPercent <= 0.01;
+            // When HpMax == 0, no HP packet has arrived yet — do NOT mark active teammates dead!
+            m.IsDead = pf.IsDead || (pf.HpMax > 0 && pf.HpCurrent <= 0);
             m.ActiveDebuffCount = Math.Max(m.ActiveDebuffCount, pf.ActiveDebuffCount);
             if (!string.IsNullOrWhiteSpace(pf.LastSeenUtc)) m.LastSeenUtc = pf.LastSeenUtc;
         }
@@ -5048,6 +5511,10 @@ public partial class MainWindow : Window
             if (encounterInCombat && (c.Dps > 0 || c.TotalDamage > 0 || c.TotalHealing > 0))
             {
                 m.InCombat = true;
+                if (c.Dps > 0 && m.HpMax <= 0)
+                {
+                    m.IsDead = false;
+                }
             }
             if (isNew)
             {
@@ -5070,6 +5537,12 @@ public partial class MainWindow : Window
             }
         }
 
+        // Filter out unnamed ghost summon/placeholder entities (e.g. "Cleric #3044") whenever at least 1 real named player exists
+        if (ordered.Any(m => !IsPlaceholderEntityName(m.Name)))
+        {
+            ordered.RemoveAll(m => IsPlaceholderEntityName(m.Name));
+        }
+
         if (ordered.Count == 0 && editPreview)
         {
             ordered =
@@ -5089,14 +5562,37 @@ public partial class MainWindow : Window
             .ToList();
     }
 
+    private static List<CombatantDto> FilterRealCombatants(List<CombatantDto>? raw)
+    {
+        if (raw is null || raw.Count == 0)
+        {
+            return [];
+        }
+
+        bool hasRealNamedPlayer = raw.Any(c => c is not null && !string.IsNullOrWhiteSpace(c.Name) && !IsPlaceholderEntityName(c.Name));
+        if (!hasRealNamedPlayer)
+        {
+            return raw.Where(c => c is not null).ToList();
+        }
+
+        return raw.Where(c => c is not null && !IsPlaceholderEntityName(c.Name)).ToList();
+    }
+
     private static (string Glyph, Color Color, string LabelDe, string LabelEn) GetPartyMemberStatus(TelemetryPartyMemberDto m, bool encounterInCombat)
     {
-        if (m.IsDead || (m.HpMax > 0 && m.HpCurrent <= 0) || m.HpPercent <= 0.01)
+        // Active DPS during combat proves the teammate is alive & fighting
+        if (encounterInCombat && m.Dps > 0)
+        {
+            return ("⚔", Color.FromRgb(0x38, 0xBD, 0xF8), "Kampf", "Combat");
+        }
+
+        // Never mark dead when HpMax <= 0 unless explicitly flagged dead
+        if (m.IsDead || (m.HpMax > 0 && m.HpCurrent <= 0))
         {
             return ("✕", Color.FromRgb(0xF8, 0x71, 0x71), "Tot", "Dead");
         }
 
-        if (m.InCombat || (encounterInCombat && m.Dps > 0))
+        if (m.InCombat)
         {
             return ("⚔", Color.FromRgb(0x38, 0xBD, 0xF8), "Kampf", "Combat");
         }
@@ -5155,33 +5651,47 @@ public partial class MainWindow : Window
         {
             case "damage-meter":
             {
+                bool viewingHist = _selectedHistoryIndex >= 0 && _selectedHistoryIndex < _combatHistory.Count;
                 sb.Append(_isConnected ? '1' : '0').Append('|')
-                  .Append(_latestSnapshot.EncounterName).Append('|')
-                  .Append(_latestSnapshot.Mode).Append('|')
-                  .Append(_latestSnapshot.InCombat ? '1' : '0').Append('|')
-                  .Append((int)_latestSnapshot.DurationSeconds).Append('|')
-                  .Append((long)_latestSnapshot.PartyDps).Append('|')
-                  .Append(_latestSnapshot.BossMaxHp).Append('|')
-                  .Append(Math.Round(_latestSnapshot.BossHpPercent, 1)).Append('|')
+                  .Append(_selectedHistoryIndex).Append('/').Append(_combatHistory.Count).Append('|')
+                  .Append(_latestSnapshot.BossKilledHold ? 'H' : '-').Append('|')
                   .Append(ov.ShowTotalColumn ? '1' : '0')
                   .Append(ov.ShowCritColumn ? '1' : '0')
                   .Append(ov.ShowHpsColumn ? '1' : '0')
                   .Append(ov.ShowClassBadge ? '1' : '0')
                   .Append(ov.ShowSkillIcons ? '1' : '0').Append('|')
                   .Append(ov.BarStyle).Append('|');
-                foreach (var c in (_latestSnapshot.Combatants ?? []).Take(12))
+
+                if (viewingHist)
                 {
-                    sb.Append(c.Name).Append(':').Append(c.ClassName).Append(':')
-                      .Append((long)c.Dps).Append(':').Append(c.TotalDamage).Append(':')
-                      .Append((int)c.CritPercent).Append(':').Append((int)c.MultihitPercent).Append(':')
-                      .Append((long)c.Hps).Append(';');
+                    var h = _combatHistory[_selectedHistoryIndex];
+                    sb.Append("HIST:").Append(h.Id).Append('|').Append(h.TimestampUtc).Append('|')
+                      .Append((int)h.DurationSeconds).Append('|').Append((long)h.PartyDps).Append('|')
+                      .Append(h.Combatants?.Count ?? 0);
                 }
-                sb.Append("P=");
-                foreach (var p in GetMergedLivePartyMembers(editPreview).Take(8))
+                else
                 {
-                    sb.Append(p.Name).Append(':').Append(p.ClassName).Append(':')
-                      .Append(p.IsLeader ? 'L' : '-').Append(p.IsReady ? 'R' : '-')
-                      .Append(p.InCombat ? 'C' : '-').Append(p.IsDead ? 'D' : '-').Append(';');
+                    sb.Append(_latestSnapshot.EncounterName).Append('|')
+                      .Append(_latestSnapshot.Mode).Append('|')
+                      .Append(_latestSnapshot.InCombat ? '1' : '0').Append('|')
+                      .Append((int)_latestSnapshot.DurationSeconds).Append('|')
+                      .Append((long)_latestSnapshot.PartyDps).Append('|')
+                      .Append(_latestSnapshot.BossMaxHp).Append('|')
+                      .Append(Math.Round(_latestSnapshot.BossHpPercent, 1)).Append('|');
+                    foreach (var c in FilterRealCombatants(_latestSnapshot.Combatants).Take(12))
+                    {
+                        sb.Append(c.Name).Append(':').Append(c.ClassName).Append(':')
+                          .Append((long)c.Dps).Append(':').Append(c.TotalDamage).Append(':')
+                          .Append((int)c.CritPercent).Append(':').Append((int)c.MultihitPercent).Append(':')
+                          .Append((long)c.Hps).Append(';');
+                    }
+                    sb.Append("P=");
+                    foreach (var p in GetMergedLivePartyMembers(editPreview).Take(8))
+                    {
+                        sb.Append(p.Name).Append(':').Append(p.ClassName).Append(':')
+                          .Append(p.IsLeader ? 'L' : '-').Append(p.IsReady ? 'R' : '-')
+                          .Append(p.InCombat ? 'C' : '-').Append(p.IsDead ? 'D' : '-').Append(';');
+                    }
                 }
                 break;
             }
@@ -5654,8 +6164,8 @@ public partial class MainWindow : Window
                 rightBadges.Children.Add(new TextBlock
                 {
                     Text = $"{rem:0.0}s",
-                    Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
-                    FontFamily = new FontFamily("Consolas"),
+                    Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+                    FontFamily = MonoFont,
                     FontSize = Math.Clamp(titleFont, 10.0, 14.0),
                     FontWeight = FontWeights.Bold,
                     VerticalAlignment = VerticalAlignment.Center
@@ -5667,7 +6177,7 @@ public partial class MainWindow : Window
             top.Children.Add(new TextBlock
             {
                 Text = name.ToUpperInvariant(),
-                Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xF1, 0xF5, 0xF9)),
                 FontSize = Math.Clamp(titleFont, 10.0, 14.0),
                 FontWeight = FontWeights.Bold,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -5710,6 +6220,23 @@ public partial class MainWindow : Window
         double bodyFont = ReadableFont(state, 11.0, 10.5, 17.5);
         double subFont = ReadableFont(state, 10.5, 10.5, 15.0);
 
+        bool viewingHistory = _selectedHistoryIndex >= 0 && _selectedHistoryIndex < _combatHistory.Count;
+        var histEntry = viewingHistory ? _combatHistory[_selectedHistoryIndex] : null;
+        bool isBossKilledHold = !viewingHistory && (
+            _latestSnapshot.BossKilledHold
+            || (!_latestSnapshot.InCombat && _latestSnapshot.BossMaxHp > 0 && _latestSnapshot.BossHpPercent <= 0.1 && _latestSnapshot.PartyTotalDamage > 0));
+
+        string encounter = viewingHistory
+            ? (!string.IsNullOrWhiteSpace(histEntry!.BossName)
+                ? histEntry.BossName
+                : (!string.IsNullOrWhiteSpace(histEntry.EncounterName) ? histEntry.EncounterName : (isEn ? "Archived Fight" : "Archiv-Kampf")))
+            : (string.IsNullOrWhiteSpace(_latestSnapshot.EncounterName)
+                ? (isEn ? "Ready" : "Bereit")
+                : _latestSnapshot.EncounterName);
+        double displayDuration = viewingHistory ? histEntry!.DurationSeconds : _latestSnapshot.DurationSeconds;
+        double displayPartyDps = viewingHistory ? histEntry!.PartyDps : _latestSnapshot.PartyDps;
+        long displayPartyTotal = viewingHistory ? histEntry!.PartyTotalDamage : _latestSnapshot.PartyTotalDamage;
+
         if (state.ShowHeader)
         {
             var header = new Grid { Margin = new Thickness(0, 0, 0, 4) };
@@ -5717,25 +6244,30 @@ public partial class MainWindow : Window
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            Color dotColor = viewingHistory
+                ? Color.FromRgb(0x38, 0xBD, 0xF8)
+                : (isBossKilledHold
+                    ? Color.FromRgb(0x34, 0xD3, 0x99)
+                    : (_isConnected ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xFA, 0xCC, 0x15)));
+
             var dot = new Ellipse
             {
                 Width = 7,
                 Height = 7,
-                Fill = new SolidColorBrush(_isConnected ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xFA, 0xCC, 0x15)),
+                Fill = GetFrozenBrush(dotColor),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 5, 0),
-                ToolTip = _connectionStatusText
+                ToolTip = viewingHistory
+                    ? (isEn ? "Viewing archived encounter" : "Archivierter Kampf")
+                    : _connectionStatusText
             };
             Grid.SetColumn(dot, 0);
             header.Children.Add(dot);
 
-            string encounter = string.IsNullOrWhiteSpace(_latestSnapshot.EncounterName)
-                ? (isEn ? "Ready" : "Bereit")
-                : _latestSnapshot.EncounterName;
             var title = new TextBlock
             {
                 Text = encounter,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
                 FontSize = titleFont,
                 FontWeight = FontWeights.SemiBold,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -5747,31 +6279,105 @@ public partial class MainWindow : Window
 
             if (!isNarrow)
             {
-                var modeBadge = new Border
+                var rightStrip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+                if (isBossKilledHold)
                 {
-                    Background = new SolidColorBrush(Color.FromArgb(0x28, _accentColor.R, _accentColor.G, _accentColor.B)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, _accentColor.R, _accentColor.G, _accentColor.B)),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
+                    rightStrip.Children.Add(new Border
                     {
-                        Text = (_latestSnapshot.Mode ?? "idle").ToUpperInvariant(),
-                        Foreground = new SolidColorBrush(LightenColor(_accentColor, 0.35)),
-                        FontFamily = new FontFamily("Consolas"),
-                        FontSize = 9.0,
+                        Background = GetFrozenBrush(Color.FromArgb(0x2E, 0x10, 0xB9, 0x81)),
+                        BorderBrush = GetFrozenBrush(Color.FromArgb(0xBB, 0x34, 0xD3, 0x99)),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(4.5, 1, 4.5, 1),
+                        Margin = new Thickness(0, 0, 4, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = isEn ? "Boss killed — DPS held until next boss pull" : "Boss besiegt — DPS gehalten bis zum nächsten Boss",
+                        Child = new TextBlock
+                        {
+                            Text = isEn ? "✓ HELD" : "✓ BESIEGT",
+                            Foreground = GetFrozenBrush(Color.FromRgb(0x6E, 0xE7, 0xB7)),
+                            FontFamily = MonoFont,
+                            FontSize = 8.5,
+                            FontWeight = FontWeights.Bold
+                        }
+                    });
+                }
+
+                // Compact clickable Fight History browser controls: ◀ | LIVE / HIST #1/N | ▶
+                bool canGoOlder = _combatHistory.Count > 0 && _selectedHistoryIndex < _combatHistory.Count - 1;
+                bool canGoNewer = _selectedHistoryIndex >= 0;
+
+                var btnPrev = new Button
+                {
+                    Style = (Style)FindResource("IconButtonStyle"),
+                    Content = "◀",
+                    Padding = new Thickness(3.5, 0.5, 3.5, 0.5),
+                    FontSize = 8.5,
+                    Margin = new Thickness(0, 0, 2, 0),
+                    Opacity = canGoOlder ? 1.0 : 0.4,
+                    IsEnabled = canGoOlder,
+                    ToolTip = isEn ? "Older archived fight" : "Älterer Kampf"
+                };
+                btnPrev.Click += (_, _) => StepCombatHistory(+1);
+                rightStrip.Children.Add(btnPrev);
+
+                string histPillText = viewingHistory
+                    ? $"HIST #{_selectedHistoryIndex + 1}/{_combatHistory.Count}"
+                    : (_combatHistory.Count > 0 ? $"LIVE · {_combatHistory.Count}" : "LIVE");
+                Color pillAccent = viewingHistory ? Color.FromRgb(0xFB, 0xBF, 0x24) : _accentColor;
+                var btnPicker = new Button
+                {
+                    Style = (Style)FindResource("IconButtonStyle"),
+                    Background = GetFrozenBrush(Color.FromArgb(0x28, pillAccent.R, pillAccent.G, pillAccent.B)),
+                    BorderBrush = GetFrozenBrush(Color.FromArgb(0x78, pillAccent.R, pillAccent.G, pillAccent.B)),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(4.5, 0.5, 4.5, 0.5),
+                    Margin = new Thickness(0, 0, 2, 0),
+                    ToolTip = isEn ? "Open Fight History list" : "Kampf-Verlauf öffnen",
+                    Content = new TextBlock
+                    {
+                        Text = histPillText,
+                        Foreground = GetFrozenBrush(LightenColor(pillAccent, 0.35)),
+                        FontFamily = MonoFont,
+                        FontSize = 8.5,
                         FontWeight = FontWeights.Bold
                     }
                 };
-                Grid.SetColumn(modeBadge, 2);
-                header.Children.Add(modeBadge);
+                btnPicker.Click += (_, _) =>
+                {
+                    if (string.Equals(_inlinePopoverWidgetId, "__dps-history__", StringComparison.OrdinalIgnoreCase))
+                    {
+                        CloseInlineWidgetPopover();
+                    }
+                    else
+                    {
+                        OpenDamageMeterHistoryPopover();
+                    }
+                };
+                rightStrip.Children.Add(btnPicker);
+
+                var btnNext = new Button
+                {
+                    Style = (Style)FindResource("IconButtonStyle"),
+                    Content = "▶",
+                    Padding = new Thickness(3.5, 0.5, 3.5, 0.5),
+                    FontSize = 8.5,
+                    Opacity = canGoNewer ? 1.0 : 0.4,
+                    IsEnabled = canGoNewer,
+                    ToolTip = isEn ? "Newer fight / Return to Live" : "Neuerer Kampf / Zurück zu Live"
+                };
+                btnNext.Click += (_, _) => StepCombatHistory(-1);
+                rightStrip.Children.Add(btnNext);
+
+                Grid.SetColumn(rightStrip, 2);
+                header.Children.Add(rightStrip);
             }
 
             root.Children.Add(header);
         }
 
-        // Sub-Header Stats: TIME | PARTY DPS | BOSS HP% (auto-reflows cleanly when narrow or short!)
+        // Sub-Header Stats: TIME | PARTY DPS | BOSS HP% (or Archived Fight info when browsing history!)
         bool showSubStats = state.H >= 112 && !state.CompactMode;
         if (showSubStats)
         {
@@ -5786,9 +6392,9 @@ public partial class MainWindow : Window
             var timeStack = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, isNarrow ? 6 : 10, 0), VerticalAlignment = VerticalAlignment.Center };
             if (!isNarrow)
             {
-                timeStack.Children.Add(new TextBlock { Text = "TIME ", Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+                timeStack.Children.Add(new TextBlock { Text = "TIME ", Foreground = GetFrozenBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
             }
-            timeStack.Children.Add(new TextBlock { Text = FormatDuration(_latestSnapshot.DurationSeconds), Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontFamily = new FontFamily("Consolas"), FontSize = subFont, FontWeight = FontWeights.SemiBold });
+            timeStack.Children.Add(new TextBlock { Text = FormatDuration(displayDuration), Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontFamily = MonoFont, FontSize = subFont, FontWeight = FontWeights.SemiBold });
             Grid.SetColumn(timeStack, 0);
             sub.Children.Add(timeStack);
 
@@ -5801,40 +6407,102 @@ public partial class MainWindow : Window
             };
             if (!isNarrow)
             {
-                dpsStack.Children.Add(new TextBlock { Text = "PARTY ", Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+                dpsStack.Children.Add(new TextBlock { Text = "PARTY ", Foreground = GetFrozenBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
             }
-            dpsStack.Children.Add(new TextBlock { Text = $"{FormatNumber(_latestSnapshot.PartyDps)}/s", Foreground = new SolidColorBrush(LightenColor(_accentColor, 0.25)), FontFamily = new FontFamily("Consolas"), FontSize = subFont, FontWeight = FontWeights.Bold });
+            dpsStack.Children.Add(new TextBlock { Text = $"{FormatNumber(displayPartyDps)}/s", Foreground = GetFrozenBrush(LightenColor(_accentColor, 0.25)), FontFamily = MonoFont, FontSize = subFont, FontWeight = FontWeights.Bold });
             Grid.SetColumn(dpsStack, 1);
             sub.Children.Add(dpsStack);
 
-            bool showBossHp = !isNarrow
-                && state.GetOptionBool("showBossHp", true)
-                && (_latestSnapshot.BossMaxHp > 0 || (_latestSnapshot.InCombat && _latestSnapshot.BossHpPercent < 99.95));
-
-            if (showBossHp)
+            if (!isNarrow && viewingHistory && histEntry is not null)
             {
-                double bossHp = Math.Clamp(_latestSnapshot.BossHpPercent, 0, 100);
-                var bossCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                var bossTop = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
-                bossTop.Children.Add(new TextBlock { Text = "BOSS", Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8, FontWeight = FontWeights.Bold });
-                bossTop.Children.Add(new TextBlock { Text = $"{bossHp:0.0}%", Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)), FontFamily = new FontFamily("Consolas"), FontSize = 9.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right });
-                bossCol.Children.Add(bossTop);
-                bossCol.Children.Add(MakeProgressBar(bossHp / 100.0, 5, Color.FromRgb(0xF4, 0x3F, 0x5E), Color.FromRgb(0xFB, 0x71, 0x85)));
-                Grid.SetColumn(bossCol, 2);
-                sub.Children.Add(bossCol);
+                string stamp = TryParseUtcTimestamp(histEntry.TimestampUtc, out var utc)
+                    ? utc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+                    : "";
+                string meta = $"TOT {FormatNumber(displayPartyTotal)}" + (!string.IsNullOrEmpty(stamp) ? $" · {stamp}" : "");
+                var histMeta = new TextBlock
+                {
+                    Text = meta,
+                    Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+                    FontFamily = MonoFont,
+                    FontSize = 9.0,
+                    FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                Grid.SetColumn(histMeta, 2);
+                sub.Children.Add(histMeta);
+            }
+            else
+            {
+                bool showBossHp = !isNarrow
+                    && !viewingHistory
+                    && state.GetOptionBool("showBossHp", true)
+                    && (_latestSnapshot.BossMaxHp > 0 || (_latestSnapshot.InCombat && _latestSnapshot.BossHpPercent < 99.95));
+
+                if (showBossHp)
+                {
+                    double bossHp = Math.Clamp(_latestSnapshot.BossHpPercent, 0, 100);
+                    var bossCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    var bossTop = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+                    bossTop.Children.Add(new TextBlock { Text = "BOSS", Foreground = GetFrozenBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8, FontWeight = FontWeights.Bold });
+                    bossTop.Children.Add(new TextBlock { Text = $"{bossHp:0.0}%", Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)), FontFamily = MonoFont, FontSize = 9.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right });
+                    bossCol.Children.Add(bossTop);
+                    bossCol.Children.Add(MakeProgressBar(bossHp / 100.0, 5, Color.FromRgb(0xF4, 0x3F, 0x5E), Color.FromRgb(0xFB, 0x71, 0x85)));
+                    Grid.SetColumn(bossCol, 2);
+                    sub.Children.Add(bossCol);
+                }
             }
 
             root.Children.Add(sub);
             root.Children.Add(new Border { Height = 1, Background = GetFrozenBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(0, 0, 0, 3) });
         }
 
-        // Integrated Party Check Strip (Group Roster & Ready Status right inside Damage Meter!)
-        bool showPartyCheck = state.GetOptionBool("showPartyCheck", true);
+        // Integrated Party Check Strip (shown in Live mode; in History mode show a compact Return-to-Live banner)
+        bool showPartyCheck = !viewingHistory && state.GetOptionBool("showPartyCheck", true);
         var partyMembers = showPartyCheck ? GetMergedLivePartyMembers(editPreview) : [];
-        bool encounterInCombat = _latestSnapshot.InCombat || _latestTelemetry.InCombat;
+        bool encounterInCombat = !viewingHistory && (_latestSnapshot.InCombat || _latestTelemetry.InCombat);
         double partyStripReserve = 0;
 
-        if (showPartyCheck && state.H >= 104)
+        if (viewingHistory && state.H >= 104)
+        {
+            var histBanner = new Border
+            {
+                Background = GetFrozenBrush(Color.FromArgb(0x20, 0xFB, 0xBF, 0x24)),
+                BorderBrush = GetFrozenBrush(Color.FromArgb(0x55, 0xFB, 0xBF, 0x24)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 2.5, 6, 2.5),
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            var histRow = new DockPanel();
+            var backLiveBtn = new Button
+            {
+                Style = (Style)FindResource("IconButtonStyle"),
+                Content = isEn ? "↩ Live" : "↩ Live",
+                FontSize = 8.5,
+                Padding = new Thickness(5, 1, 5, 1),
+                Foreground = GetFrozenBrush(Color.FromRgb(0x6E, 0xE7, 0xB7))
+            };
+            backLiveBtn.Click += (_, _) => SelectCombatHistoryIndex(-1);
+            DockPanel.SetDock(backLiveBtn, Dock.Right);
+            histRow.Children.Add(backLiveBtn);
+
+            string instPart = !string.IsNullOrWhiteSpace(histEntry?.InstanceName) ? $"{histEntry.InstanceName} · " : "";
+            histRow.Children.Add(new TextBlock
+            {
+                Text = $"📜 {instPart}{(isEn ? $"History #{_selectedHistoryIndex + 1} of {_combatHistory.Count}" : $"Verlauf #{_selectedHistoryIndex + 1} von {_combatHistory.Count}")}",
+                Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+                FontSize = Math.Clamp(subFont - 1.2, 8.8, 12.0),
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            histBanner.Child = histRow;
+            root.Children.Add(histBanner);
+            partyStripReserve = 28;
+        }
+        else if (showPartyCheck && state.H >= 104)
         {
             var partyStrip = BuildDamageMeterPartyStrip(partyMembers, encounterInCombat, isEn, isNarrow, state.CompactMode, subFont);
             root.Children.Add(partyStrip);
@@ -5881,14 +6549,15 @@ public partial class MainWindow : Window
         int configuredMax = Math.Clamp(state.MaxItems > 0 ? state.MaxItems : ov.MaxRows, 1, 12);
         int visibleRows = ComputeVisibleRows(state.H, showHeader: true, headerReserve: headerReserve, rowHeight: rowHeight + 3, maxConfigured: configuredMax);
 
-        var combatants = (_latestSnapshot.Combatants ?? [])
+        var sourceCombatants = viewingHistory ? histEntry!.Combatants : _latestSnapshot.Combatants;
+        var combatants = FilterRealCombatants(sourceCombatants)
             .OrderByDescending(c => c.Dps)
             .ThenByDescending(c => c.TotalDamage)
             .Take(visibleRows)
             .ToList();
 
         // Pre-combat live roster: even before combat starts (0 DPS), show all live party members cleanly!
-        if (combatants.Count == 0 && !editPreview && partyMembers.Count > 0)
+        if (!viewingHistory && combatants.Count == 0 && !editPreview && partyMembers.Count > 0)
         {
             combatants = partyMembers
                 .Take(visibleRows)
@@ -5966,7 +6635,7 @@ public partial class MainWindow : Window
         double subFont)
     {
         int count = members.Count;
-        int groupCap = count > 4 ? 6 : 4;
+        int groupCap = count > 6 ? count : (count > 4 ? 6 : 4);
         int readyCount = members.Count(m =>
         {
             var (glyph, _, _, _) = GetPartyMemberStatus(m, encounterInCombat);
@@ -6004,7 +6673,7 @@ public partial class MainWindow : Window
             {
                 Text = readySummary,
                 Foreground = GetFrozenBrush(stripAccent),
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = MonoFont,
                 FontSize = Math.Clamp(subFont - 1.0, 9.0, 12.5),
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -6020,7 +6689,7 @@ public partial class MainWindow : Window
             {
                 Text = $"{glyph} {(isEn ? lblEn : lblDe)}",
                 Foreground = GetFrozenBrush(col),
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = MonoFont,
                 FontSize = Math.Clamp(subFont - 1.0, 9.0, 12.5),
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -6057,10 +6726,11 @@ public partial class MainWindow : Window
                 clsIcon.Margin = new Thickness(0, 0, 3, 0);
                 chipInner.Children.Add(clsIcon);
 
+                int maxNameLen = isNarrow ? 11 : 16;
                 string displayName = m.IsLeader ? $"★{m.Name}" : m.Name;
-                if (displayName.Length > (isNarrow ? 8 : 11))
+                if (displayName.Length > maxNameLen)
                 {
-                    displayName = displayName[..(isNarrow ? 8 : 11)];
+                    displayName = displayName[..maxNameLen];
                 }
 
                 chipInner.Children.Add(new TextBlock
@@ -6077,7 +6747,7 @@ public partial class MainWindow : Window
                 {
                     Text = glyph,
                     Foreground = GetFrozenBrush(statusColor),
-                    FontFamily = new FontFamily("Consolas"),
+                    FontFamily = MonoFont,
                     FontSize = chipFont,
                     FontWeight = FontWeights.Bold,
                     VerticalAlignment = VerticalAlignment.Center
@@ -6201,7 +6871,7 @@ public partial class MainWindow : Window
         {
             Text = rank.ToString(CultureInfo.InvariantCulture),
             Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = secondaryFont,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -6238,14 +6908,15 @@ public partial class MainWindow : Window
             }
         }
 
-        if (partyInfo is not null)
+        bool col2ShowsStatus = combatant.Dps <= 0 && combatant.TotalDamage <= 0 && partyInfo is not null;
+        if (partyInfo is not null && !col2ShowsStatus)
         {
             var (glyph, statusColor, _, _) = GetPartyMemberStatus(partyInfo, encounterInCombat);
             var statusGlyphTb = new TextBlock
             {
                 Text = glyph,
                 Foreground = GetFrozenBrush(statusColor),
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = MonoFont,
                 FontSize = Math.Max(9.5, secondaryFont - 0.5),
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -6268,9 +6939,9 @@ public partial class MainWindow : Window
         Grid.SetColumn(namePanel, 1);
         dataGrid.Children.Add(namePanel);
 
-        if (combatant.Dps <= 0 && combatant.TotalDamage <= 0 && partyInfo is not null)
+        if (col2ShowsStatus)
         {
-            var (glyph, statusColor, lblDe, lblEn) = GetPartyMemberStatus(partyInfo, encounterInCombat);
+            var (glyph, statusColor, lblDe, lblEn) = GetPartyMemberStatus(partyInfo!, encounterInCombat);
             AddRightValue(dataGrid, 2, $"{glyph} {(isEn ? lblEn : lblDe)}", statusColor, secondaryFont, FontWeights.Bold);
         }
         else
@@ -6384,8 +7055,8 @@ public partial class MainWindow : Window
             leftCluster.Children.Add(new TextBlock
             {
                 Text = FormatNumber(hit.Amount),
-                Foreground = new SolidColorBrush(numColor),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(numColor),
+                FontFamily = MonoFont,
                 FontSize = hit.IsCrit ? critFont : normalFont,
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -6417,7 +7088,7 @@ public partial class MainWindow : Window
                 dp.Children.Add(new TextBlock
                 {
                     Text = hit.DisplaySkill,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
                     FontSize = skillFont,
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center,
@@ -6465,8 +7136,8 @@ public partial class MainWindow : Window
             root.Children.Add(new TextBlock
             {
                 Text = $"{(isEn ? "Total" : "Gesamt")}: {FormatNumber(total)}",
-                Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)),
+                FontFamily = MonoFont,
                 FontSize = hdrFont,
                 Margin = new Thickness(0, 0, 0, 3)
             });
@@ -6502,8 +7173,8 @@ public partial class MainWindow : Window
             rightStack.Children.Add(new TextBlock
             {
                 Text = $"-{FormatNumber(e.Amount)}",
-                Foreground = new SolidColorBrush(e.IsCrit ? Color.FromRgb(0xFD, 0xE0, 0x47) : Color.FromRgb(0xF8, 0x71, 0x71)),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(e.IsCrit ? Color.FromRgb(0xFD, 0xE0, 0x47) : Color.FromRgb(0xF8, 0x71, 0x71)),
+                FontFamily = MonoFont,
                 FontSize = bodyFont,
                 FontWeight = FontWeights.Bold
             });
@@ -6513,7 +7184,7 @@ public partial class MainWindow : Window
             dp.Children.Add(new TextBlock
             {
                 Text = state.W < 230 ? e.DisplaySkill : $"{e.DisplaySource} · {e.DisplaySkill}",
-                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
                 FontSize = bodyFont,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 0, 4, 0)
@@ -6562,8 +7233,8 @@ public partial class MainWindow : Window
         {
             var row = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(0x22, 0xEF, 0x44, 0x44)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xEF, 0x44, 0x44)),
+                Background = GetFrozenBrush(Color.FromArgb(0x22, 0xEF, 0x44, 0x44)),
+                BorderBrush = GetFrozenBrush(Color.FromArgb(0x55, 0xEF, 0x44, 0x44)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(isNarrow ? 4 : 6, 3, isNarrow ? 4 : 6, 3),
@@ -6586,12 +7257,12 @@ public partial class MainWindow : Window
 
             if (!isNarrow)
             {
-                var ts = new TextBlock { Text = string.IsNullOrWhiteSpace(hit.Timestamp) ? "-1s" : hit.Timestamp, Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontFamily = new FontFamily("Consolas"), FontSize = hdrFont, VerticalAlignment = VerticalAlignment.Center };
+                var ts = new TextBlock { Text = string.IsNullOrWhiteSpace(hit.Timestamp) ? "-1s" : hit.Timestamp, Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontFamily = MonoFont, FontSize = hdrFont, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(ts, 1);
                 g.Children.Add(ts);
             }
 
-            var desc = new TextBlock { Text = isNarrow ? hit.DisplaySkill : $"{hit.DisplaySource}: {hit.DisplaySkill}", Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)), FontSize = bodyFont, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            var desc = new TextBlock { Text = isNarrow ? hit.DisplaySkill : $"{hit.DisplaySource}: {hit.DisplaySkill}", Foreground = GetFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)), FontSize = bodyFont, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(desc, 2);
             g.Children.Add(desc);
 
@@ -6600,7 +7271,7 @@ public partial class MainWindow : Window
             {
                 dmgStack.Children.Add(MakeMiniBadge("CRIT", Color.FromRgb(0xF5, 0x9E, 0x0B), 9.0));
             }
-            dmgStack.Children.Add(new TextBlock { Text = $"-{FormatNumber(hit.Amount)}", Foreground = new SolidColorBrush(hit.IsCrit ? Color.FromRgb(0xFD, 0xE0, 0x47) : Color.FromRgb(0xF8, 0x71, 0x71)), FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            dmgStack.Children.Add(new TextBlock { Text = $"-{FormatNumber(hit.Amount)}", Foreground = GetFrozenBrush(hit.IsCrit ? Color.FromRgb(0xFD, 0xE0, 0x47) : Color.FromRgb(0xF8, 0x71, 0x71)), FontFamily = MonoFont, FontSize = bodyFont, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
             Grid.SetColumn(dmgStack, 3);
             g.Children.Add(dmgStack);
 
@@ -6663,7 +7334,7 @@ public partial class MainWindow : Window
         {
             Text = $"{rem:0.0}s",
             Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = mainFont,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -6768,8 +7439,8 @@ public partial class MainWindow : Window
                 oppRow2.Children.Add(new TextBlock
                 {
                     Text = $"Arena {wins}W-{losses}L",
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
-                    FontFamily = new FontFamily("Consolas"),
+                    Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    FontFamily = MonoFont,
                     FontSize = hdrFont,
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center
@@ -6845,11 +7516,11 @@ public partial class MainWindow : Window
             Color accent = popup.IsCrit ? Color.FromRgb(0xF5, 0x9E, 0x0B) : Color.FromRgb(0x38, 0xBD, 0xF8);
             var banner = new Border
             {
-                Background = new LinearGradientBrush(
+                Background = OverlayVisuals.CreateFrozenLinearGradient(
                     Color.FromArgb(0x36, accent.R, accent.G, accent.B),
                     Color.FromArgb(0x18, 0x0B, 0x0F, 0x1A),
                     0),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0xB8, accent.R, accent.G, accent.B)),
+                BorderBrush = GetFrozenBrush(Color.FromArgb(0xB8, accent.R, accent.G, accent.B)),
                 BorderThickness = new Thickness(1.2),
                 CornerRadius = new CornerRadius(7),
                 Padding = new Thickness(6, 4, 7, 4),
@@ -6874,8 +7545,8 @@ public partial class MainWindow : Window
                 right.Children.Add(new TextBlock
                 {
                     Text = $"+{FormatNumber(popup.Amount)}",
-                    Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
-                    FontFamily = new FontFamily("Consolas"),
+                    Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+                    FontFamily = MonoFont,
                     FontSize = mainFont,
                     FontWeight = FontWeights.Bold,
                     VerticalAlignment = VerticalAlignment.Center
@@ -6887,7 +7558,7 @@ public partial class MainWindow : Window
             dp.Children.Add(new TextBlock
             {
                 Text = popup.DisplaySkill,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xF3, 0xC7)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xFE, 0xF3, 0xC7)),
                 FontSize = mainFont,
                 FontWeight = FontWeights.Bold,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -6925,8 +7596,8 @@ public partial class MainWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = $"{FormatNumber(dps)} DPS",
-            Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+            FontFamily = MonoFont,
             FontSize = heroFont,
             FontWeight = FontWeights.Bold,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -6939,10 +7610,10 @@ public partial class MainWindow : Window
             string rightMeta = (state.GetOptionBool("showCritRate", true) && critPct > 0 && state.W >= 220)
                 ? $"C:{critPct:0}% · {FormatDuration(dur)}"
                 : FormatDuration(dur);
-            var durTb = new TextBlock { Text = rightMeta, Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontFamily = new FontFamily("Consolas"), FontSize = subFont, Margin = new Thickness(6, 0, 0, 0) };
+            var durTb = new TextBlock { Text = rightMeta, Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontFamily = MonoFont, FontSize = subFont, Margin = new Thickness(6, 0, 0, 0) };
             DockPanel.SetDock(durTb, Dock.Right);
             sub.Children.Add(durTb);
-            sub.Children.Add(new TextBlock { Text = $"{(isEn ? "Total" : "Gesamt")}: {FormatNumber(total)}", Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontFamily = new FontFamily("Consolas"), FontSize = subFont, TextTrimming = TextTrimming.CharacterEllipsis });
+            sub.Children.Add(new TextBlock { Text = $"{(isEn ? "Total" : "Gesamt")}: {FormatNumber(total)}", Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontFamily = MonoFont, FontSize = subFont, TextTrimming = TextTrimming.CharacterEllipsis });
             root.Children.Add(sub);
         }
 
@@ -6972,7 +7643,7 @@ public partial class MainWindow : Window
             idleRow.Children.Add(new TextBlock
             {
                 Text = isEn ? "No Boss Target" : "Kein Boss-Ziel",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
                 FontSize = nameFont,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
@@ -7004,8 +7675,8 @@ public partial class MainWindow : Window
         var valTb = new TextBlock
         {
             Text = (!isNarrow && max > 0) ? $"{FormatNumber(cur)} / {FormatNumber(max)} ({pct:0.0}%)" : $"{pct:0.0}%",
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)),
+            FontFamily = MonoFont,
             FontSize = pctFont,
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(6, 0, 0, 0),
@@ -7022,7 +7693,7 @@ public partial class MainWindow : Window
         titleStack.Children.Add(new TextBlock
         {
             Text = name,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xCA, 0xCA)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFE, 0xCA, 0xCA)),
             FontSize = nameFont,
             FontWeight = FontWeights.Bold,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -7040,7 +7711,7 @@ public partial class MainWindow : Window
         {
             var cell = new Border
             {
-                BorderBrush = i < 3 ? new SolidColorBrush(Color.FromArgb(0x88, 0x05, 0x08, 0x12)) : Brushes.Transparent,
+                BorderBrush = i < 3 ? GetFrozenBrush(Color.FromArgb(0x88, 0x05, 0x08, 0x12)) : Brushes.Transparent,
                 BorderThickness = new Thickness(0, 0, i < 3 ? 1.5 : 0, 0)
             };
             if (i < 3 && barH >= 15 && !isNarrow)
@@ -7048,8 +7719,8 @@ public partial class MainWindow : Window
                 cell.Child = new TextBlock
                 {
                     Text = phaseMarks[i],
-                    Foreground = new SolidColorBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
-                    FontFamily = new FontFamily("Consolas"),
+                    Foreground = GetFrozenBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+                    FontFamily = MonoFont,
                     FontSize = 8.0,
                     FontWeight = FontWeights.Bold,
                     HorizontalAlignment = HorizontalAlignment.Right,
@@ -7204,7 +7875,7 @@ public partial class MainWindow : Window
             {
                 Text = $"{liveRem:0.0}s",
                 Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = MonoFont,
                 FontSize = bodyFont,
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center
@@ -7296,8 +7967,8 @@ public partial class MainWindow : Window
             {
                 rightCluster.Children.Add(MakeMiniBadge($"{m.ActiveDebuffCount}!", Color.FromRgb(0xF5, 0x9E, 0x0B), 8.5));
             }
-            rightCluster.Children.Add(new TextBlock { Text = $"{glyph} ", Foreground = GetFrozenBrush(statusCol), FontFamily = new FontFamily("Consolas"), FontSize = bodyFont - 0.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
-            rightCluster.Children.Add(new TextBlock { Text = m.IsDead ? "DEAD" : $"{hp:0}%", Foreground = GetFrozenBrush(m.IsDead ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0xE2, 0xE8, 0xF0)), FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            rightCluster.Children.Add(new TextBlock { Text = $"{glyph} ", Foreground = GetFrozenBrush(statusCol), FontFamily = MonoFont, FontSize = bodyFont - 0.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            rightCluster.Children.Add(new TextBlock { Text = m.IsDead ? "DEAD" : $"{hp:0}%", Foreground = GetFrozenBrush(m.IsDead ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0xE2, 0xE8, 0xF0)), FontFamily = MonoFont, FontSize = bodyFont, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
             DockPanel.SetDock(rightCluster, Dock.Right);
             dp.Children.Add(rightCluster);
 
@@ -7335,8 +8006,8 @@ public partial class MainWindow : Window
             rightVals.Children.Add(new TextBlock
             {
                 Text = $"+{FormatNumber(shield)} ",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+                FontFamily = MonoFont,
                 FontSize = Math.Max(9.5, font - 0.5),
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center
@@ -7349,8 +8020,8 @@ public partial class MainWindow : Window
                 : (!isNarrow && max > 0 && state.GetOptionBool("showExactNumbers", true)
                     ? $"{FormatNumber(cur)} / {FormatNumber(max)} ({pct:0}%)"
                     : $"{pct:0}%"),
-            Foreground = new SolidColorBrush(!hasLiveHp && !editPreview ? Color.FromRgb(0x64, 0x74, 0x8B) : Colors.White),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(!hasLiveHp && !editPreview ? Color.FromRgb(0x64, 0x74, 0x8B) : Colors.White),
+            FontFamily = MonoFont,
             FontSize = font,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -7366,7 +8037,7 @@ public partial class MainWindow : Window
         leftLbl.Children.Add(new TextBlock
         {
             Text = isEn ? "PLAYER HP" : "SPIELER-HP",
-            Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0x86, 0xEF, 0xAC)),
             FontSize = font,
             FontWeight = FontWeights.Bold,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -7395,11 +8066,11 @@ public partial class MainWindow : Window
             var shieldFill = new Border
             {
                 CornerRadius = new CornerRadius(barH / 2.0),
-                Background = new LinearGradientBrush(
+                Background = OverlayVisuals.CreateFrozenLinearGradient(
                     Color.FromArgb(0xC8, 0x38, 0xBD, 0xF8),
                     Color.FromArgb(0xAA, 0xE0, 0xF2, 0xFE),
                     0),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)),
+                BorderBrush = GetFrozenBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)),
                 BorderThickness = new Thickness(0.8),
                 Height = Math.Max(4, barH * 0.44),
                 VerticalAlignment = VerticalAlignment.Top
@@ -7428,8 +8099,8 @@ public partial class MainWindow : Window
         var valTb = new TextBlock
         {
             Text = (!hasLive && !editPreview) ? "--" : $"{pct:0}%",
-            Foreground = new SolidColorBrush(!hasLive && !editPreview ? Color.FromRgb(0x64, 0x74, 0x8B) : Color.FromRgb(0xFE, 0xF0, 0x8A)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(!hasLive && !editPreview ? Color.FromRgb(0x64, 0x74, 0x8B) : Color.FromRgb(0xFE, 0xF0, 0x8A)),
+            FontFamily = MonoFont,
             FontSize = font,
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(6, 0, 0, 0),
@@ -7443,7 +8114,7 @@ public partial class MainWindow : Window
         boltIcon.Margin = new Thickness(0, 0, 5, 0);
         DockPanel.SetDock(boltIcon, Dock.Left);
         leftLbl.Children.Add(boltIcon);
-        leftLbl.Children.Add(new TextBlock { Text = isEn ? "STAMINA" : "AUSDAUER", Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        leftLbl.Children.Add(new TextBlock { Text = isEn ? "STAMINA" : "AUSDAUER", Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
         top.Children.Add(leftLbl);
         root.Children.Add(top);
         Color startCol = (!hasLive && !editPreview) ? Color.FromRgb(0x47, 0x55, 0x69) : pct <= lowWarn ? Color.FromRgb(0xDC, 0x26, 0x26) : Color.FromRgb(0xCA, 0x8A, 0x04);
@@ -7465,7 +8136,7 @@ public partial class MainWindow : Window
             var tgtIdle = OverlayVisuals.BuildVectorBadgeIcon("target", 14, Color.FromRgb(0x64, 0x74, 0x8B));
             tgtIdle.Margin = new Thickness(0, 0, 5, 0);
             idle.Children.Add(tgtIdle);
-            idle.Children.Add(new TextBlock { Text = isEn ? "No Target" : "Kein Ziel", Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = font, FontWeight = FontWeights.SemiBold });
+            idle.Children.Add(new TextBlock { Text = isEn ? "No Target" : "Kein Ziel", Foreground = GetFrozenBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = font, FontWeight = FontWeights.SemiBold });
             root.Children.Add(idle);
             root.Children.Add(MakeProgressBar(0, Math.Clamp(state.H - 28, 7, 14), Color.FromRgb(0x47, 0x55, 0x69), Color.FromRgb(0x64, 0x74, 0x8B)));
             return root;
@@ -7483,7 +8154,7 @@ public partial class MainWindow : Window
         string hpRightText = (!isNarrow && maxHp > 0 && state.GetOptionBool("showExactHp", true))
             ? $"{FormatNumber(curHp)} / {FormatNumber(maxHp)} ({pct:0.0}%)"
             : $"{pct:0.0}%";
-        var pctTb = new TextBlock { Text = hpRightText, Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0x92, 0x3C)), FontFamily = new FontFamily("Consolas"), FontSize = font, FontWeight = FontWeights.Bold, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var pctTb = new TextBlock { Text = hpRightText, Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0x92, 0x3C)), FontFamily = MonoFont, FontSize = font, FontWeight = FontWeights.Bold, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(pctTb, Dock.Right);
         top.Children.Add(pctTb);
 
@@ -7492,7 +8163,7 @@ public partial class MainWindow : Window
         targetIcon.Margin = new Thickness(0, 0, 5, 0);
         DockPanel.SetDock(targetIcon, Dock.Left);
         leftLbl.Children.Add(targetIcon);
-        leftLbl.Children.Add(new TextBlock { Text = name, Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xD7, 0xAA)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        leftLbl.Children.Add(new TextBlock { Text = name, Foreground = GetFrozenBrush(Color.FromRgb(0xFE, 0xD7, 0xAA)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
         top.Children.Add(leftLbl);
         root.Children.Add(top);
         root.Children.Add(MakeProgressBar(pct / 100.0, Math.Clamp(state.H - 28, 8, 18), Color.FromRgb(0xEA, 0x58, 0x0C), Color.FromRgb(0xFB, 0x92, 0x3C)));
@@ -7536,8 +8207,8 @@ public partial class MainWindow : Window
         var stanceTb = new TextBlock
         {
             Text = tp.IsHostile ? "HOSTILE" : "ALLY",
-            Foreground = new SolidColorBrush(tp.IsHostile ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x4A, 0xDE, 0x80)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(tp.IsHostile ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x4A, 0xDE, 0x80)),
+            FontFamily = MonoFont,
             FontSize = 9.5,
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(5, 0, 0, 0),
@@ -7553,7 +8224,7 @@ public partial class MainWindow : Window
             info.Children.Add(new TextBlock
             {
                 Text = $"{tp.ClassName} · {(string.IsNullOrWhiteSpace(tp.ServerName) ? $"S{tp.ServerId}" : tp.ServerName)}",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
                 FontSize = subFont,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 1, 0, 2)
@@ -7596,8 +8267,8 @@ public partial class MainWindow : Window
 
         var box = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0x28, accent.R, accent.G, accent.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, accent.R, accent.G, accent.B)),
+            Background = GetFrozenBrush(Color.FromArgb(0x28, accent.R, accent.G, accent.B)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0x99, accent.R, accent.G, accent.B)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(7),
             Padding = new Thickness(state.W < 250 ? 6 : 9, 5, state.W < 250 ? 6 : 9, 5),
@@ -7613,8 +8284,8 @@ public partial class MainWindow : Window
         var cd = new TextBlock
         {
             Text = TimerScheduleCalculator.FormatCountdown(urgent.Remaining),
-            Foreground = new SolidColorBrush(isLive ? Color.FromRgb(0x86, 0xEF, 0xAC) : Color.FromRgb(0xFD, 0xE0, 0x47)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(isLive ? Color.FromRgb(0x86, 0xEF, 0xAC) : Color.FromRgb(0xFD, 0xE0, 0x47)),
+            FontFamily = MonoFont,
             FontSize = cdFont,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
@@ -7632,7 +8303,7 @@ public partial class MainWindow : Window
             {
                 Width = 6.5,
                 Height = 6.5,
-                Fill = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)),
+                Fill = GetFrozenBrush(Color.FromRgb(0x4A, 0xDE, 0x80)),
                 Margin = new Thickness(0, 0, 5, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -7661,7 +8332,7 @@ public partial class MainWindow : Window
             string subLine = !string.IsNullOrWhiteSpace(urgent.Timer.ServerName) && isLiveServer
                 ? $"{urgent.Timer.Category} · {urgent.Timer.Zone} · {urgent.Timer.ServerName}"
                 : $"{urgent.Timer.Category} · {urgent.Timer.Zone}";
-            mid.Children.Add(new TextBlock { Text = subLine, Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontSize = subFont, TextTrimming = TextTrimming.CharacterEllipsis });
+            mid.Children.Add(new TextBlock { Text = subLine, Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)), FontSize = subFont, TextTrimming = TextTrimming.CharacterEllipsis });
         }
         dp.Children.Add(mid);
         box.Child = dp;
@@ -7716,8 +8387,8 @@ public partial class MainWindow : Window
 
             var strip = new Border
             {
-                Background = new SolidColorBrush(occ.IsActive ? Color.FromArgb(0x28, 0x4A, 0xDE, 0x80) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
-                BorderBrush = new SolidColorBrush(occ.IsActive ? Color.FromArgb(0x77, 0x4A, 0xDE, 0x80) : isSoon ? Color.FromArgb(0x66, 0xFA, 0xCC, 0x15) : isLiveServer ? Color.FromArgb(0x45, 0x22, 0xC5, 0x5E) : Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
+                Background = GetFrozenBrush(occ.IsActive ? Color.FromArgb(0x28, 0x4A, 0xDE, 0x80) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = GetFrozenBrush(occ.IsActive ? Color.FromArgb(0x77, 0x4A, 0xDE, 0x80) : isSoon ? Color.FromArgb(0x66, 0xFA, 0xCC, 0x15) : isLiveServer ? Color.FromArgb(0x45, 0x22, 0xC5, 0x5E) : Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(isNarrow ? 5 : 6, 3, isNarrow ? 5 : 6, 3),
@@ -7729,7 +8400,7 @@ public partial class MainWindow : Window
             {
                 Width = 6.5,
                 Height = 6.5,
-                Fill = new SolidColorBrush(occ.IsActive || isLiveServer ? Color.FromRgb(0x4A, 0xDE, 0x80) : timerColor),
+                Fill = GetFrozenBrush(occ.IsActive || isLiveServer ? Color.FromRgb(0x4A, 0xDE, 0x80) : timerColor),
                 Margin = new Thickness(0, 0, 5, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -7744,8 +8415,8 @@ public partial class MainWindow : Window
             rightCluster.Children.Add(new TextBlock
             {
                 Text = occ.IsActive ? $"LIVE {TimerScheduleCalculator.FormatCountdown(occ.Remaining)}" : TimerScheduleCalculator.FormatCountdown(occ.Remaining),
-                Foreground = new SolidColorBrush(occ.IsActive ? Color.FromRgb(0x4A, 0xDE, 0x80) : isSoon ? Color.FromRgb(0xFA, 0xCC, 0x15) : LightenColor(_accentColor, 0.3)),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(occ.IsActive ? Color.FromRgb(0x4A, 0xDE, 0x80) : isSoon ? Color.FromRgb(0xFA, 0xCC, 0x15) : LightenColor(_accentColor, 0.3)),
+                FontFamily = MonoFont,
                 FontSize = bodyFont,
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center
@@ -7756,7 +8427,7 @@ public partial class MainWindow : Window
             dp.Children.Add(new TextBlock
             {
                 Text = (occ.Timer.Favorite ? "★ " : "") + occ.Timer.Name,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
                 FontSize = bodyFont,
                 FontWeight = FontWeights.SemiBold,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -7793,8 +8464,8 @@ public partial class MainWindow : Window
         var timeTb = new TextBlock
         {
             Text = (hasLiveFlight || editPreview) ? FormatDuration(sec) : (isEn ? "Ready" : "Bereit"),
-            Foreground = new SolidColorBrush(barCol),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(barCol),
+            FontFamily = MonoFont,
             FontSize = font,
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(6, 0, 0, 0),
@@ -7808,7 +8479,7 @@ public partial class MainWindow : Window
         wingIcon.Margin = new Thickness(0, 0, 5, 0);
         DockPanel.SetDock(wingIcon, Dock.Left);
         leftLbl.Children.Add(wingIcon);
-        leftLbl.Children.Add(new TextBlock { Text = isEn ? "FLIGHT TIME" : "FLUGZEIT", Foreground = new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        leftLbl.Children.Add(new TextBlock { Text = isEn ? "FLIGHT TIME" : "FLUGZEIT", Foreground = GetFrozenBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)), FontSize = font, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
         top.Children.Add(leftLbl);
 
         root.Children.Add(top);
@@ -7836,11 +8507,11 @@ public partial class MainWindow : Window
 
         var card = new Border
         {
-            Background = new LinearGradientBrush(
+            Background = OverlayVisuals.CreateFrozenLinearGradient(
                 showNearbyVisual ? Color.FromArgb(0x32, 0x22, 0xD3, 0xEE) : Color.FromArgb(0x18, 0x1E, 0x29, 0x3B),
                 showNearbyVisual ? Color.FromArgb(0x24, 0x7C, 0x3A, 0xED) : Color.FromArgb(0x10, 0x0B, 0x0F, 0x1A),
                 0),
-            BorderBrush = new SolidColorBrush(showNearbyVisual ? Color.FromArgb(0xAA, 0x22, 0xD3, 0xEE) : Color.FromArgb(0x45, 0x64, 0x74, 0x8B)),
+            BorderBrush = GetFrozenBrush(showNearbyVisual ? Color.FromArgb(0xAA, 0x22, 0xD3, 0xEE) : Color.FromArgb(0x45, 0x64, 0x74, 0x8B)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(isNarrow ? 6 : 8, 5, isNarrow ? 6 : 8, 5),
@@ -7864,11 +8535,11 @@ public partial class MainWindow : Window
         // Right: Golden Key Vector Badge (Keys Remaining)
         var keyBadge = new Border
         {
-            Background = new LinearGradientBrush(
+            Background = OverlayVisuals.CreateFrozenLinearGradient(
                 Color.FromArgb(0x36, 0xF5, 0x9E, 0x0B),
                 Color.FromArgb(0x18, 0x78, 0x35, 0x0F),
                 90),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0xBB, 0xFB, 0xBF, 0x24)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0xBB, 0xFB, 0xBF, 0x24)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(6, 4, 6, 4),
@@ -7883,8 +8554,8 @@ public partial class MainWindow : Window
         keyRow.Children.Add(new TextBlock
         {
             Text = keys > 0 ? keys.ToString(CultureInfo.InvariantCulture) : "--",
-            Foreground = new SolidColorBrush(keys > 0 ? Color.FromRgb(0xFE, 0xF0, 0x8A) : Color.FromRgb(0x94, 0xA3, 0xB8)),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(keys > 0 ? Color.FromRgb(0xFE, 0xF0, 0x8A) : Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontFamily = MonoFont,
             FontSize = Math.Clamp(bodyFont + 1, 11.5, 16.0),
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -7895,8 +8566,8 @@ public partial class MainWindow : Window
             keyStack.Children.Add(new TextBlock
             {
                 Text = isEn ? "KEYS" : "KEYS",
-                Foreground = new SolidColorBrush(goldKey),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(goldKey),
+                FontFamily = MonoFont,
                 FontSize = 7.5,
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center
@@ -7927,7 +8598,7 @@ public partial class MainWindow : Window
                 CornerRadius = new CornerRadius(1),
                 Margin = new Thickness(0, 0, 1.5, 0),
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Background = new SolidColorBrush(i < signalBars
+                Background = GetFrozenBrush(i < signalBars
                     ? (showNearbyVisual ? primaryCyan : Color.FromRgb(0x64, 0x74, 0x8B))
                     : Color.FromArgb(0x32, 0x94, 0xA3, 0xB8))
             });
@@ -7940,7 +8611,7 @@ public partial class MainWindow : Window
             Text = showNearbyVisual
                 ? (isEn ? "HIDDEN CUBE NEARBY" : "WÜRFEL IN DER NÄHE")
                 : (isEn ? "HIDDEN CUBES" : "VERSTECKTE WÜRFEL"),
-            Foreground = new SolidColorBrush(showNearbyVisual ? Color.FromRgb(0x67, 0xE8, 0xF9) : Color.FromRgb(0xCB, 0xD5, 0xE1)),
+            Foreground = GetFrozenBrush(showNearbyVisual ? Color.FromRgb(0x67, 0xE8, 0xF9) : Color.FromRgb(0xCB, 0xD5, 0xE1)),
             FontSize = titleFont,
             FontWeight = FontWeights.Bold,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -7955,7 +8626,7 @@ public partial class MainWindow : Window
         center.Children.Add(new TextBlock
         {
             Text = statusLine,
-            Foreground = new SolidColorBrush(showNearbyVisual ? Color.FromRgb(0xF8, 0xFA, 0xFC) : Color.FromRgb(0x94, 0xA3, 0xB8)),
+            Foreground = GetFrozenBrush(showNearbyVisual ? Color.FromRgb(0xF8, 0xFA, 0xFC) : Color.FromRgb(0x94, 0xA3, 0xB8)),
             FontSize = Math.Max(10.0, bodyFont - 0.5),
             FontWeight = showNearbyVisual ? FontWeights.SemiBold : FontWeights.Normal,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -8032,7 +8703,7 @@ public partial class MainWindow : Window
         {
             Text = $"~{FormatNumber(loot.EstimatedKinah * Math.Max(1, loot.Quantity))}",
             Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = subFont,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -8127,7 +8798,7 @@ public partial class MainWindow : Window
             {
                 Text = $"{FormatNumber(it.EstimatedKinah * Math.Max(1, it.Quantity))} K",
                 Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = MonoFont,
                 FontSize = bodyFont,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(6, 0, 0, 0),
@@ -8194,7 +8865,7 @@ public partial class MainWindow : Window
             var dp = new DockPanel { Margin = new Thickness(0, 1.5, 0, 1.5) };
             if (!isNarrow)
             {
-                var cadTb = new TextBlock { Text = t.Cadence.ToUpperInvariant(), Foreground = new SolidColorBrush(t.Cadence == "weekly" ? Color.FromRgb(0xC0, 0x84, 0xFC) : Color.FromRgb(0x38, 0xBD, 0xF8)), FontFamily = new FontFamily("Consolas"), FontSize = 9.5, FontWeight = FontWeights.Bold, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                var cadTb = new TextBlock { Text = t.Cadence.ToUpperInvariant(), Foreground = GetFrozenBrush(t.Cadence == "weekly" ? Color.FromRgb(0xC0, 0x84, 0xFC) : Color.FromRgb(0x38, 0xBD, 0xF8)), FontFamily = MonoFont, FontSize = 9.5, FontWeight = FontWeights.Bold, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(cadTb, Dock.Right);
                 dp.Children.Add(cadTb);
             }
@@ -8202,7 +8873,7 @@ public partial class MainWindow : Window
             dp.Children.Add(new TextBlock
             {
                 Text = (completed ? "☑ " : "▸ ") + t.Title + suffix,
-                Foreground = new SolidColorBrush(completed ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                Foreground = GetFrozenBrush(completed ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xE2, 0xE8, 0xF0)),
                 FontSize = bodyFont,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
@@ -8259,7 +8930,7 @@ public partial class MainWindow : Window
             {
                 Width = r * 2,
                 Height = r * 2,
-                Stroke = new SolidColorBrush(Color.FromArgb(frac > 0.4 ? (byte)0x52 : (byte)0x30, 0x38, 0xBD, 0xF8)),
+                Stroke = GetFrozenBrush(Color.FromArgb(frac > 0.4 ? (byte)0x52 : (byte)0x30, 0x38, 0xBD, 0xF8)),
                 StrokeThickness = frac > 0.4 ? 1.1 : 0.9
             };
             Canvas.SetLeft(ring, cx - r);
@@ -8268,8 +8939,8 @@ public partial class MainWindow : Window
         }
 
         // Crosshairs
-        radarCanvas.Children.Add(new Line { X1 = cx, Y1 = 12, X2 = cx, Y2 = radarH - 12, Stroke = new SolidColorBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)), StrokeThickness = 1 });
-        radarCanvas.Children.Add(new Line { X1 = 12, Y1 = cy, X2 = radarW - 12, Y2 = cy, Stroke = new SolidColorBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)), StrokeThickness = 1 });
+        radarCanvas.Children.Add(new Line { X1 = cx, Y1 = 12, X2 = cx, Y2 = radarH - 12, Stroke = GetFrozenBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)), StrokeThickness = 1 });
+        radarCanvas.Children.Add(new Line { X1 = 12, Y1 = cy, X2 = radarW - 12, Y2 = cy, Stroke = GetFrozenBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)), StrokeThickness = 1 });
 
         // N / E / S / W compass ticks
         double compassFont = ReadableFont(state, 9.0, 8.5, 12.5);
@@ -8278,8 +8949,8 @@ public partial class MainWindow : Window
             var tb = new TextBlock
             {
                 Text = txt,
-                Foreground = new SolidColorBrush(col),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(col),
+                FontFamily = MonoFont,
                 FontSize = compassFont,
                 FontWeight = FontWeights.Bold
             };
@@ -8293,11 +8964,11 @@ public partial class MainWindow : Window
         AddCompassLabel("E", Math.Max(16, radarW - 11), cy - 6, Color.FromRgb(0x64, 0x74, 0x8B));
 
         // Center Self Player Marker (glowing emerald chevron/dot)
-        var selfGlow = new Ellipse { Width = 14, Height = 14, Fill = new SolidColorBrush(Color.FromArgb(0x40, 0x4A, 0xDE, 0x80)) };
+        var selfGlow = new Ellipse { Width = 14, Height = 14, Fill = GetFrozenBrush(Color.FromArgb(0x40, 0x4A, 0xDE, 0x80)) };
         Canvas.SetLeft(selfGlow, cx - 7);
         Canvas.SetTop(selfGlow, cy - 7);
         radarCanvas.Children.Add(selfGlow);
-        var selfDot = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)), Stroke = Brushes.White, StrokeThickness = 1 };
+        var selfDot = new Ellipse { Width = 7, Height = 7, Fill = GetFrozenBrush(Color.FromRgb(0x4A, 0xDE, 0x80)), Stroke = Brushes.White, StrokeThickness = 1 };
         Canvas.SetLeft(selfDot, cx - 3.5);
         Canvas.SetTop(selfDot, cy - 3.5);
         radarCanvas.Children.Add(selfDot);
@@ -8327,8 +8998,8 @@ public partial class MainWindow : Window
                 var diamond = new Polygon
                 {
                     Points = [new Point(5, 0), new Point(10, 5), new Point(5, 10), new Point(0, 5)],
-                    Fill = new SolidColorBrush(nodeCol),
-                    Stroke = new SolidColorBrush(Colors.White),
+                    Fill = GetFrozenBrush(nodeCol),
+                    Stroke = GetFrozenBrush(Colors.White),
                     StrokeThickness = 0.9,
                     ToolTip = $"{art.Name} (L{art.Layer} · {art.OwnerFaction})"
                 };
@@ -8343,7 +9014,7 @@ public partial class MainWindow : Window
                     var artLbl = new TextBlock
                     {
                         Text = shortName,
-                        Foreground = new SolidColorBrush(LightenColor(nodeCol, 0.2)),
+                        Foreground = GetFrozenBrush(LightenColor(nodeCol, 0.2)),
                         FontSize = radarLblFont - 0.5,
                         FontWeight = FontWeights.Bold
                     };
@@ -8365,23 +9036,23 @@ public partial class MainWindow : Window
             double bx = radarW * relCoords[i].Fx;
             double by = radarH * relCoords[i].Fy;
 
-            var blipHalo = new Ellipse { Width = 13, Height = 13, Fill = new SolidColorBrush(Color.FromArgb(0x38, col.R, col.G, col.B)) };
+            var blipHalo = new Ellipse { Width = 13, Height = 13, Fill = GetFrozenBrush(Color.FromArgb(0x38, col.R, col.G, col.B)) };
             Canvas.SetLeft(blipHalo, bx - 3);
             Canvas.SetTop(blipHalo, by - 3);
             radarCanvas.Children.Add(blipHalo);
 
-            var blip = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(col), Stroke = Brushes.White, StrokeThickness = 0.8 };
+            var blip = new Ellipse { Width = 7, Height = 7, Fill = GetFrozenBrush(col), Stroke = Brushes.White, StrokeThickness = 0.8 };
             Canvas.SetLeft(blip, bx);
             Canvas.SetTop(blip, by);
             radarCanvas.Children.Add(blip);
 
-            var lbl = new TextBlock { Text = occ.Timer.Name.Split(' ')[0], Foreground = new SolidColorBrush(col), FontSize = radarLblFont, FontWeight = FontWeights.Bold };
+            var lbl = new TextBlock { Text = occ.Timer.Name.Split(' ')[0], Foreground = GetFrozenBrush(col), FontSize = radarLblFont, FontWeight = FontWeights.Bold };
             Canvas.SetLeft(lbl, Math.Min(radarW - 44, bx + 9));
             Canvas.SetTop(lbl, Math.Max(10, by - 3));
             radarCanvas.Children.Add(lbl);
         }
 
-        root.Children.Add(new Border { CornerRadius = new CornerRadius(7), ClipToBounds = true, BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x38, 0xBD, 0xF8)), BorderThickness = new Thickness(1), Child = radarCanvas });
+        root.Children.Add(new Border { CornerRadius = new CornerRadius(7), ClipToBounds = true, BorderBrush = GetFrozenBrush(Color.FromArgb(0x55, 0x38, 0xBD, 0xF8)), BorderThickness = new Thickness(1), Child = radarCanvas });
         return root;
     }
 
@@ -8412,18 +9083,18 @@ public partial class MainWindow : Window
         }
 
         var dTop = new DockPanel { Margin = new Thickness(0, 1, 0, 2) };
-        var dVal = new TextBlock { Text = $"{dDone}/{dTot}", Foreground = Brushes.White, FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold };
+        var dVal = new TextBlock { Text = $"{dDone}/{dTot}", Foreground = Brushes.White, FontFamily = MonoFont, FontSize = bodyFont, FontWeight = FontWeights.Bold };
         DockPanel.SetDock(dVal, Dock.Right);
         dTop.Children.Add(dVal);
-        dTop.Children.Add(new TextBlock { Text = isEn ? "Daily" : "Täglich", Foreground = new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)), FontSize = bodyFont, FontWeight = FontWeights.Bold });
+        dTop.Children.Add(new TextBlock { Text = isEn ? "Daily" : "Täglich", Foreground = GetFrozenBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)), FontSize = bodyFont, FontWeight = FontWeights.Bold });
         root.Children.Add(dTop);
         root.Children.Add(MakeProgressBar(dTot > 0 ? (double)dDone / dTot : 0.0, 5, Color.FromRgb(0x02, 0x84, 0xC7), Color.FromRgb(0x38, 0xBD, 0xF8)));
 
         var wTop = new DockPanel { Margin = new Thickness(0, 4, 0, 2) };
-        var wVal = new TextBlock { Text = $"{wDone}/{wTot}", Foreground = Brushes.White, FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold };
+        var wVal = new TextBlock { Text = $"{wDone}/{wTot}", Foreground = Brushes.White, FontFamily = MonoFont, FontSize = bodyFont, FontWeight = FontWeights.Bold };
         DockPanel.SetDock(wVal, Dock.Right);
         wTop.Children.Add(wVal);
-        wTop.Children.Add(new TextBlock { Text = isEn ? "Weekly" : "Wöchentlich", Foreground = new SolidColorBrush(Color.FromRgb(0xD8, 0xB4, 0xFE)), FontSize = bodyFont, FontWeight = FontWeights.Bold });
+        wTop.Children.Add(new TextBlock { Text = isEn ? "Weekly" : "Wöchentlich", Foreground = GetFrozenBrush(Color.FromRgb(0xD8, 0xB4, 0xFE)), FontSize = bodyFont, FontWeight = FontWeights.Bold });
         root.Children.Add(wTop);
         root.Children.Add(MakeProgressBar(wTot > 0 ? (double)wDone / wTot : 0.0, 5, Color.FromRgb(0x7C, 0x3A, 0xED), Color.FromRgb(0xC0, 0x84, 0xFC)));
 
@@ -8450,7 +9121,7 @@ public partial class MainWindow : Window
             root.Children.Add(new TextBlock
             {
                 Text = prefix + t.Title + suffix,
-                Foreground = new SolidColorBrush(completed ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                Foreground = GetFrozenBrush(completed ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xCB, 0xD5, 0xE1)),
                 FontSize = bodyFont,
                 Margin = new Thickness(0, 2.5, 0, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -8473,7 +9144,7 @@ public partial class MainWindow : Window
         {
             Text = now.ToString(use24h ? "HH:mm:ss" : "hh:mm:ss tt", CultureInfo.InvariantCulture),
             Foreground = Brushes.White,
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = mainFont,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -8483,8 +9154,8 @@ public partial class MainWindow : Window
             sp.Children.Add(new TextBlock
             {
                 Text = $"  {utc:HH:mm} UTC",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                FontFamily = MonoFont,
                 FontSize = subFont,
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -8594,7 +9265,7 @@ public partial class MainWindow : Window
             {
                 Text = statText,
                 Foreground = GetFrozenBrush(lowCp ? Color.FromRgb(0xF5, 0x9E, 0x0B) : statusCol),
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = MonoFont,
                 FontSize = bodyFont,
                 FontWeight = FontWeights.Bold,
                 Margin = new Thickness(6, 0, 0, 0),
@@ -8658,7 +9329,7 @@ public partial class MainWindow : Window
                     CornerRadius = new CornerRadius(1),
                     Margin = new Thickness(0, 0, 2, 0),
                     VerticalAlignment = VerticalAlignment.Bottom,
-                    Background = new SolidColorBrush(i < activeBars ? pingColor : Color.FromArgb(0x35, 0x94, 0xA3, 0xB8))
+                    Background = GetFrozenBrush(i < activeBars ? pingColor : Color.FromArgb(0x35, 0x94, 0xA3, 0xB8))
                 });
             }
             sp.Children.Add(bars);
@@ -8667,8 +9338,8 @@ public partial class MainWindow : Window
         sp.Children.Add(new TextBlock
         {
             Text = pingMs > 0 ? $"{pingMs} ms" : "-- ms",
-            Foreground = new SolidColorBrush(pingColor),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(pingColor),
+            FontFamily = MonoFont,
             FontSize = mainFont,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -8680,8 +9351,8 @@ public partial class MainWindow : Window
             sp.Children.Add(new TextBlock
             {
                 Text = $" {region}",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                FontFamily = MonoFont,
                 FontSize = subFont,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(2, 1, 0, 0)
@@ -8734,9 +9405,9 @@ public partial class MainWindow : Window
                 Width = avatarSize,
                 Height = avatarSize,
                 CornerRadius = new CornerRadius(Math.Max(6, avatarSize * 0.22)),
-                BorderBrush = new LinearGradientBrush(LightenColor(clsColor, 0.35), clsColor, 45),
+                BorderBrush = OverlayVisuals.CreateFrozenLinearGradient(LightenColor(clsColor, 0.35), clsColor, 45),
                 BorderThickness = new Thickness(1.5),
-                Background = new SolidColorBrush(Color.FromRgb(0x0D, 0x13, 0x22)),
+                Background = GetFrozenBrush(Color.FromRgb(0x0D, 0x13, 0x22)),
                 ClipToBounds = true
             };
             var portraitImg = new Image { Source = portraitBmp, Stretch = Stretch.UniformToFill };
@@ -8777,8 +9448,8 @@ public partial class MainWindow : Window
         var pingTb = new TextBlock
         {
             Text = pingMs > 0 ? $"{pingMs} ms" : "-- ms",
-            Foreground = new SolidColorBrush(pingColor),
-            FontFamily = new FontFamily("Consolas"),
+            Foreground = GetFrozenBrush(pingColor),
+            FontFamily = MonoFont,
             FontSize = subFont,
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(6, 0, 0, 0),
@@ -8794,8 +9465,8 @@ public partial class MainWindow : Window
             rightTags.Children.Add(new TextBlock
             {
                 Text = $" · Lv.{level}",
-                Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
-                FontFamily = new FontFamily("Consolas"),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                FontFamily = MonoFont,
                 FontSize = subFont,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -8861,7 +9532,7 @@ public partial class MainWindow : Window
             {
                 Text = rightBadge,
                 Foreground = GetFrozenBrush(LightenColor(accent, 0.25)),
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = MonoFont,
                 FontSize = Math.Clamp(fontSize, 10.5, 14.5),
                 FontWeight = FontWeights.Bold,
                 Margin = new Thickness(6, 0, 0, 0),
@@ -8938,7 +9609,7 @@ public partial class MainWindow : Window
         {
             Text = text,
             Foreground = GetFrozenBrush(LightenColor(color, 0.35)),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = Math.Clamp(fontSize, 10.0, 14.0),
             FontWeight = FontWeights.Bold
         }
@@ -8962,7 +9633,7 @@ public partial class MainWindow : Window
         {
             Text = val,
             Foreground = GetFrozenBrush(LightenColor(color, 0.2)),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = Math.Clamp(fontSize, 10.5, 16.0),
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -8992,7 +9663,7 @@ public partial class MainWindow : Window
             Children =
             {
                 new TextBlock { Text = label, Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontSize = 8.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center },
-                new TextBlock { Text = value, Foreground = GetFrozenBrush(color), FontFamily = new FontFamily("Consolas"), FontSize = Math.Clamp(valueFontSize, 10.5, 17.0), FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center }
+                new TextBlock { Text = value, Foreground = GetFrozenBrush(color), FontFamily = MonoFont, FontSize = Math.Clamp(valueFontSize, 10.5, 17.0), FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center }
             }
         }
     };
@@ -9017,7 +9688,7 @@ public partial class MainWindow : Window
 
     private static void AddRightValue(Grid grid, int col, string text, Color color, double size, FontWeight weight)
     {
-        var tb = new TextBlock { Text = text, Foreground = GetFrozenBrush(color), FontFamily = new FontFamily("Consolas"), FontSize = size, FontWeight = weight, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var tb = new TextBlock { Text = text, Foreground = GetFrozenBrush(color), FontFamily = MonoFont, FontSize = size, FontWeight = weight, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(tb, col);
         grid.Children.Add(tb);
     }
@@ -9049,7 +9720,7 @@ public partial class MainWindow : Window
             {
                 Text = GetClassAbbreviation(string.IsNullOrWhiteSpace(className) ? "A2" : className),
                 Foreground = GetFrozenBrush(LightenColor(classColor, 0.35)),
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = MonoFont,
                 FontSize = Math.Max(8.0, size * 0.42),
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -9793,7 +10464,7 @@ public partial class MainWindow : Window
         {
             Text = "00:00",
             Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = 18.5,
             FontWeight = FontWeights.Bold,
             HorizontalAlignment = HorizontalAlignment.Right
@@ -9802,7 +10473,7 @@ public partial class MainWindow : Window
         {
             Text = "SPAWNT IN",
             Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = 8.5,
             FontWeight = FontWeights.Bold,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -9824,7 +10495,7 @@ public partial class MainWindow : Window
         {
             Text = isTest ? $"{badgeLabel} · TEST" : badgeLabel,
             Foreground = GetFrozenBrush(bright),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = 8.5,
             FontWeight = FontWeights.Bold
         };
@@ -10570,7 +11241,7 @@ public partial class MainWindow : Window
         {
             Text = $"{(int)Math.Round(curScale * 100)}%",
             Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = MonoFont,
             FontSize = 10,
             FontWeight = FontWeights.Bold
         };

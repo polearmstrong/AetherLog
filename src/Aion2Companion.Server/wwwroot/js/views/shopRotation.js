@@ -27,37 +27,37 @@ let modalKeyHandler = null;
 
 const LIMIT_CATEGORIES = [
   { id: 'energy', iconFile: 'Icon_Item_Odenergy_A_001.png', color: '#38bdf8', de: 'Odyle / Odella-Energie & Crafting', en: 'Odyle / Odella Energy & Crafting', shortDe: 'Energie', shortEn: 'Energy' },
-  { id: 'nightmare', iconFile: 'Icon_Item_Dungeon_Reward_Tickt_A_02.png', color: '#a78bfa', de: 'Nightmare Shop', en: 'Nightmare Shop', shortDe: 'Nightmare', shortEn: 'Nightmare' },
+  { id: 'nightmare', iconFile: 'Icon_Ticket_Entrance_BossChallenge_001.png', color: '#a78bfa', de: 'Nightmare Shop', en: 'Nightmare Shop', shortDe: 'Nightmare', shortEn: 'Nightmare' },
   { id: 'abyss', iconFile: 'Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_003.png', color: '#f43f5e', de: 'Abyss Trade Shop', en: 'Abyss Trade Shop', shortDe: 'Abyss', shortEn: 'Abyss' },
-  { id: 'shugo', iconFile: 'Icon_Item_Usable_Candy_ShugoPD_02.png', color: '#f59e0b', de: 'Shugo Festival & Schlüssel', en: 'Shugo Festival & Keys', shortDe: 'Shugo', shortEn: 'Shugo' },
+  { id: 'shugo', iconFile: 'Icon_Currency_Treasure_Key_Legend_004.png', color: '#f59e0b', de: 'Shugo Festival & Schlüssel', en: 'Shugo Festival & Keys', shortDe: 'Shugo', shortEn: 'Shugo' },
   { id: 'supply', iconFile: 'Icon_Item_QuestScroll_A_001.png', color: '#2dd4bf', de: 'Befehle, Versorgung & Legion', en: 'Commands, Supply & Legion', shortDe: 'Versorgung', shortEn: 'Supply' },
   { id: 'custom', iconFile: 'Icon_Currency_Box_Normal_Legend_01.png', color: '#94a3b8', de: 'Eigene Limits', en: 'Custom Limits', shortDe: 'Eigene', shortEn: 'Custom' }
 ];
 
 const LIMIT_ITEM_ICON_FALLBACKS = {
   'shop-energy-morph-char': 'Icon_Recipe_Conversion_001.png',
-  'shop-energy-morph-server': 'Icon_Item_Gather_Od_A_u_001.png',
+  'shop-energy-morph-server': 'Icon_Item_Odenergy_A_002.png',
   'shop-energy-wind-breeze': 'Icon_Item_Odenergy_A_001.png',
   'shop-energy-daily-cap': 'Icon_Item_Odenergy_A_001.png',
   'shop-nightmare-stigma': 'Icon_StigmaShard.png',
-  'shop-nightmare-daevanion': 'Icon_Item_Usable_Potion_Skillpoint_007.png',
-  'shop-nightmare-soul-codex': 'Icon_Arcana_Parchment_u_PveSet2.png',
-  'shop-nightmare-attempts': 'Icon_Item_Dungeon_Reward_Tickt_A_02.png',
+  'shop-nightmare-daevanion': 'Icon_Item_Usable_Potion_Skillpoint_004.png',
+  'shop-nightmare-soul-codex': 'Icon_Item_Currency_Soulbind_Retry_A_001.png',
+  'shop-nightmare-attempts': 'Icon_Ticket_Entrance_BossChallenge_001.png',
   'shop-abyss-stigma': 'Icon_StigmaShard.png',
   'shop-abyss-potential': 'Icon_Item_Usable_Enchant_Surpass_A_004.png',
   'shop-abyss-manastones': 'Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_001.png',
   'shop-abyss-soulstones': 'Icon_Item_Usable_Enchant_SoulStone_Abyss_A_r_001.png',
   'shop-shugo-stigma': 'Icon_StigmaShard.png',
   'shop-shugo-soul-crystals': 'Icon_Item_Soulcrystal_All.png',
-  'shop-shugo-keys': 'Icon_Item_Currency_Drop_Junk_A_r_076.png',
-  'shop-shugo-dim-keys': 'Icon_Item_Dungeon_Reward_Tickt_A_01.png',
+  'shop-shugo-keys': 'Icon_Currency_Treasure_Key_Legend_004.png',
+  'shop-shugo-dim-keys': 'Icon_Currency_Treasure_Key_Legend_002.png',
   'shop-supply-command-scrolls': 'Icon_Item_QuestScroll_A_001.png',
-  'shop-supply-duty-missions': 'Icon_Item_QuestScroll_Christmas_Event_A_c_001.png',
+  'shop-supply-duty-missions': 'Icon_Item_QuestScroll_A_001.png',
   'shop-supply-requests': 'Icon_Currency_Box_AchievementGroup_step_4.png'
 };
 
 const TAB_ICON_FILES = {
-  atelier: 'Icon_GF_Xmas_04_Torso.png',
+  atelier: 'Icon_GM_Xmas_06_Torso.png',
   event: 'Icon_Season2.png',
   limits: 'Icon_Item_Odenergy_A_001.png'
 };
@@ -583,6 +583,17 @@ function ensureScopedStyles() {
       background: rgba(245, 158, 11, 0.26);
       transform: translateY(-1px);
     }
+    .a2-shop-card.is-emote .a2-shop-card-art {
+      background:
+        radial-gradient(circle at 50% 42%, rgba(45, 212, 191, 0.22), rgba(15, 28, 36, 0.94) 68%),
+        linear-gradient(180deg, rgba(16, 26, 36, 0.98) 0%, rgba(9, 15, 24, 0.99) 100%);
+    }
+    .a2-shop-card.is-emote .a2-shop-card-art img {
+      width: 92px;
+      height: 92px;
+      object-fit: contain;
+      filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.5));
+    }
     .sr-modal-backdrop {
       position: fixed;
       inset: 0;
@@ -957,6 +968,7 @@ function renderShowcaseCard(item, ctx) {
     'a2-shop-card',
     item.owned ? 'is-owned' : '',
     item.soldOut ? 'is-soldout' : '',
+    item.slotKey === 'emote' || item.subCategory === 'emotes' ? 'is-emote' : '',
     inspectable ? 'sr-card-inspectable' : ''
   ].filter(Boolean).join(' ');
 

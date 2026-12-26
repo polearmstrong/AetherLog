@@ -132,25 +132,113 @@ namespace Aion2Companion.Server.Services
             return false;
         }
 
+        private static bool MatchesMyCharacter(AccountCharacterDto entry, DetectedCharacterDto? myChar)
+        {
+            if (entry is null || myChar is null)
+                return false;
+
+            var myId = (myChar.Profile?.Id ?? "").Trim();
+            var myName = (myChar.Name ?? "").Trim();
+            if (!string.IsNullOrEmpty(myId) && string.Equals(entry.Id, myId, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrEmpty(myName) && string.Equals(entry.Name, myName, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
+        }
+
+        private static bool IsPollutedNonOwnedEntry(AccountCharacterDto? entry, DetectedCharacterDto? myChar)
+        {
+            if (entry is null)
+                return true;
+
+            var src = (entry.Source ?? "").Trim();
+            if (string.IsNullOrEmpty(src))
+                return false;
+
+            if (string.Equals(src, "character-history", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(src, "armory-alt", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (string.Equals(src, "pvp-session", StringComparison.OrdinalIgnoreCase))
+            {
+                return !MatchesMyCharacter(entry, myChar);
+            }
+
+            return false;
+        }
+
+        private DetectedCharacterDto? TryReadMyCharacter()
+        {
+            try
+            {
+                return _store.Read(MyCharacterFileName, () => new DetectedCharacterDto());
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private bool RemoveFromChecklistsByIdOrName(string? id, string? name)
+        {
+            var removedAny = false;
+            try
+            {
+                var cl = _checklists.GetChecklists();
+                var matches = cl.Characters
+                    .Where(c => c is not null && (
+                        (!string.IsNullOrWhiteSpace(id) && (
+                            string.Equals(c.Id, id.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(c.Name, id.Trim(), StringComparison.OrdinalIgnoreCase))) ||
+                        (!string.IsNullOrWhiteSpace(name) && (
+                            string.Equals(c.Id, name.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(c.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))))
+                    .Select(c => c.Id)
+                    .Where(cid => !string.IsNullOrWhiteSpace(cid))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                foreach (var cid in matches)
+                {
+                    _checklists.DeleteCharacter(cid);
+                    removedAny = true;
+                }
+            }
+            catch { }
+
+            return removedAny;
+        }
+
         public int PurgeDemoAndInvalidEntries()
         {
             int removedCount = 0;
-            var removedIds = new List<string>();
+            var removedDemoIds = new List<string>();
+            var removedAll = new List<(string Id, string Name)>();
             AccountCharacterDto? promoted = null;
+            var myChar = TryReadMyCharacter();
 
             _store.Update(FileName, () => new List<AccountCharacterDto>(), list =>
             {
-                var bad = list.Where(c => c is null || IsDemoOrInvalidCharacter(c.Id, c.Name)).ToList();
+                var bad = list
+                    .Where(c => c is null || IsDemoOrInvalidCharacter(c.Id, c.Name) || IsPollutedNonOwnedEntry(c, myChar))
+                    .ToList();
                 if (bad.Count == 0)
                     return list;
 
                 foreach (var b in bad)
                 {
-                    if (b is not null && !string.IsNullOrWhiteSpace(b.Id))
-                        removedIds.Add(b.Id);
+                    if (b is null) continue;
+                    var bid = (b.Id ?? "").Trim();
+                    var bname = (b.Name ?? "").Trim();
+                    removedAll.Add((bid, bname));
+                    if (!string.IsNullOrWhiteSpace(bid) && IsDemoOrInvalidCharacter(b.Id, b.Name))
+                        removedDemoIds.Add(bid);
                 }
 
-                removedCount = list.RemoveAll(c => c is null || IsDemoOrInvalidCharacter(c.Id, c.Name));
+                removedCount = list.RemoveAll(c =>
+                    c is null || IsDemoOrInvalidCharacter(c.Id, c.Name) || IsPollutedNonOwnedEntry(c, myChar));
 
                 if (list.Count > 0 && !list.Any(c => c.IsActive))
                 {
@@ -166,9 +254,15 @@ namespace Aion2Companion.Server.Services
                 return list;
             });
 
-            foreach (var rid in removedIds)
+            foreach (var rid in removedDemoIds)
             {
                 try { _armory.UnpinCharacter(rid); } catch { }
+            }
+
+            foreach (var (rid, rname) in removedAll)
+            {
+                // Also remove purged demo/polluted non-owned characters from checklists.json so they never re-hydrate
+                RemoveFromChecklistsByIdOrName(rid, rname);
             }
 
             if (promoted is not null)
@@ -189,25 +283,27 @@ namespace Aion2Companion.Server.Services
         }
 
         /// <summary>
-        /// Returns all account characters as enriched AccountCharacterDto objects with
+        /// Returns all own-account characters as enriched AccountCharacterDto objects with
         /// LastSeenUtc, LastZone, Location, Kina, BoundKina, AbyssPoints, OdyleEnergy (+15/3h),
         /// and synced ChecklistCounters ready for JSON serialization to /api/me/roster and the Checklist Matrix.
-        /// Auto-hydrates characters from my-character.json, roster.json, checklists.json,
-        /// pvp.json / pvp-state.json, and character-history.json so alts are never lost.
+        /// Strictly keeps ONLY genuine own-account characters (my-character.json, live self-packet detection,
+        /// manual user-added characters, verified account-roster/checklists entries) — NEVER adds inspected
+        /// other players from character-history.json, pinned Armory profiles, or pvp-session logs.
         /// </summary>
         public List<AccountCharacterDto> GetRosterDtos()
         {
+            var myChar = TryReadMyCharacter();
             var list = _store.Read(FileName, () => new List<AccountCharacterDto>());
-            if (list.Any(c => c is null || IsDemoOrInvalidCharacter(c.Id, c.Name)))
+            if (list.Any(c => c is null || IsDemoOrInvalidCharacter(c.Id, c.Name) || IsPollutedNonOwnedEntry(c, myChar)))
             {
                 PurgeDemoAndInvalidEntries();
                 list = _store.Read(FileName, () => new List<AccountCharacterDto>());
             }
 
-            var hydrated = AutoHydrateDiscoveredCharacters(list);
+            var hydrated = AutoHydrateDiscoveredCharacters(list, myChar);
 
             var filtered = hydrated
-                .Where(c => c is not null && !IsDemoOrInvalidCharacter(c.Id, c.Name))
+                .Where(c => c is not null && !IsDemoOrInvalidCharacter(c.Id, c.Name) && !IsPollutedNonOwnedEntry(c, myChar))
                 .OrderByDescending(c => c.IsActive)
                 .ThenByDescending(c => c.CombatPower)
                 .ThenByDescending(c => c.LastSeenUtc, StringComparer.Ordinal)
@@ -640,10 +736,12 @@ namespace Aion2Companion.Server.Services
                     list.RemoveAt(idx);
                     removed = true;
 
-                    if (wasActive && list.Count > 0)
+                    if ((wasActive || !list.Any(c => c.IsActive)) && list.Count > 0)
                     {
                         var next = list
-                            .OrderByDescending(c => c.LastSeenUtc, StringComparer.Ordinal)
+                            .OrderByDescending(c => !c.Id.StartsWith("pkt-", StringComparison.OrdinalIgnoreCase))
+                            .ThenByDescending(c => c.CombatPower)
+                            .ThenByDescending(c => c.LastSeenUtc, StringComparer.Ordinal)
                             .First();
                         next.IsActive = true;
                         promotedActive = next;
@@ -652,6 +750,11 @@ namespace Aion2Companion.Server.Services
 
                 return list;
             });
+
+            // Also remove from checklists.json (even if the character existed only in checklists.json)
+            var removedFromChecklists = RemoveFromChecklistsByIdOrName(removedId ?? needle, removedName ?? needle);
+            if (removedFromChecklists)
+                removed = true;
 
             if (removed)
             {
@@ -751,10 +854,11 @@ namespace Aion2Companion.Server.Services
             return null;
         }
 
-        private List<AccountCharacterDto> AutoHydrateDiscoveredCharacters(List<AccountCharacterDto> baseRoster)
+        private List<AccountCharacterDto> AutoHydrateDiscoveredCharacters(List<AccountCharacterDto> baseRoster, DetectedCharacterDto? myChar = null)
         {
+            myChar ??= TryReadMyCharacter();
             var result = baseRoster
-                .Where(c => c is not null && !IsDemoOrInvalidCharacter(c.Id, c.Name))
+                .Where(c => c is not null && !IsDemoOrInvalidCharacter(c.Id, c.Name) && !IsPollutedNonOwnedEntry(c, myChar))
                 .ToList();
             bool addedAny = false;
             var newlyAddedForChecklists = new List<AccountCharacterDto>();
@@ -823,7 +927,7 @@ namespace Aion2Companion.Server.Services
                 return candidate;
             }
 
-            // 1. Legacy roster.json (if present alongside account-roster.json)
+            // 1. Legacy roster.json (if present alongside account-roster.json — only genuine non-polluted entries)
             try
             {
                 var legacyPath = Path.Combine(_store.DataDirectory, LegacyRosterFileName);
@@ -833,17 +937,15 @@ namespace Aion2Companion.Server.Services
                     foreach (var lc in legacyList)
                     {
                         if (lc is not null)
-                            MergeOrAdd(lc, allowAdd: true);
+                            MergeOrAdd(lc, allowAdd: !IsPollutedNonOwnedEntry(lc, myChar));
                     }
                 }
             }
             catch { }
 
-            // 2. Active detected character from my-character.json
-            DetectedCharacterDto? myChar = null;
+            // 2. Active detected character from my-character.json (genuine own-account source)
             try
             {
-                myChar = _store.Read(MyCharacterFileName, () => new DetectedCharacterDto());
                 if (myChar is not null && !string.IsNullOrWhiteSpace(myChar.Name))
                 {
                     var p = myChar.Profile;
@@ -869,7 +971,7 @@ namespace Aion2Companion.Server.Services
             }
             catch { }
 
-            // 3. Characters present in checklists.json
+            // 3. Characters present in checklists.json (user-managed own-account checklist characters)
             try
             {
                 var cl = _checklists.GetChecklists();
@@ -892,7 +994,7 @@ namespace Aion2Companion.Server.Services
             }
             catch { }
 
-            // 4. Characters played in pvp.json and pvp-state.json (Abyss sessions & Arena matches)
+            // 4. pvp.json and pvp-state.json — enrich metadata ONLY for characters ALREADY in own roster (allowAdd: false!)
             foreach (var pvpFile in new[] { PvpFileName, PvpStateFileName })
             {
                 try
@@ -928,13 +1030,14 @@ namespace Aion2Companion.Server.Services
                             Region = _store.GetSettings().DefaultRegion ?? "eu",
                             Source = "pvp-session",
                             LastSeenUtc = DateTime.UtcNow.ToString("O")
-                        }, allowAdd: true);
+                        }, allowAdd: false);
                     }
                 }
                 catch { }
             }
 
-            // 5. character-history.json (enrich known roster chars + hydrate pinned own-account alts so alts are never lost)
+            // 5. character-history.json — enrich metadata ONLY for characters ALREADY in own roster (allowAdd: false!)
+            // NEVER add inspected other players or Armory-pinned players into My Account Characters!
             try
             {
                 var histPath = Path.Combine(_store.DataDirectory, CharacterHistoryFileName);
@@ -985,8 +1088,7 @@ namespace Aion2Companion.Server.Services
                                 ? pinMatch.Faction
                                 : (hServerId >= 1000 && hServerId < 2000 ? "Elyos" : "Asmodian");
 
-                            // Hydrate into roster if already known, pinned as an alt, or tracked across multiple snapshots
-                            bool isAccountAlt = pinMatch is not null || snapshotCount >= 2;
+                            // Strictly allowAdd: false — enrich metadata ONLY for own characters already in roster
                             MergeOrAdd(new AccountCharacterDto
                             {
                                 Id = !string.IsNullOrWhiteSpace(pinMatch?.Id) ? pinMatch.Id : BuildSyntheticId(hName, hServerId),
@@ -1000,9 +1102,9 @@ namespace Aion2Companion.Server.Services
                                 CombatPower = Math.Max(hCp, pinMatch?.CombatPower ?? 0),
                                 ItemLevel = hIlvl,
                                 ProfileImageUrl = FirstNonEmpty(hImg, pinMatch?.ProfileImageUrl),
-                                Source = pinMatch is not null ? "armory-alt" : "character-history",
+                                Source = "character-history",
                                 LastSeenUtc = FirstNonEmpty(hTs, DateTime.UtcNow.ToString("O"))
-                            }, allowAdd: isAccountAlt);
+                            }, allowAdd: false);
                         }
                     }
                 }

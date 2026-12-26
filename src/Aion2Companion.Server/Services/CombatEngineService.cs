@@ -58,6 +58,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     private double _frozenDurationSeconds;
     private ulong _activeBossEntityId;
     private bool _activeBossIsDummy;
+    private ulong _lastKilledBossEntityId;
+    private bool _bossKilledHold;
+    private DateTime _bossKilledHoldUtc = DateTime.MinValue;
     private long _bossMaxHp = 72_000_000;
     private long _bossCurrentHp = 72_000_000;
     private long _packetsCaptured;
@@ -684,6 +687,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 _streamSynchronized = true;
                 _activeBossEntityId = 990001;
                 _currentTargetEntityId = 990001;
+                _lastKilledBossEntityId = 0;
+                _bossKilledHold = false;
+                _bossKilledHoldUtc = DateTime.MinValue;
                 _activeBossIsDummy = name.Contains("Dummy", StringComparison.OrdinalIgnoreCase) ||
                                      name.Contains("Punching Bag", StringComparison.OrdinalIgnoreCase) ||
                                      name.Contains("Training", StringComparison.OrdinalIgnoreCase);
@@ -828,6 +834,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                             {
                                 var dmg = (long)(skill.BasePower * (0.82 + rng.NextDouble() * 0.38) * (isCrit ? 1.75 : 1.0) * (isDouble ? 1.35 : 1.0));
                                 long multiDmg = isMulti ? (long)(dmg * 0.24) : 0;
+                                bool simBack = rng.NextDouble() < 0.42;
+                                bool simFront = !simBack && rng.NextDouble() < (member.Role == "Tank" ? 0.62 : 0.20);
                                 member.RecordDamage(
                                     simSkillCode,
                                     skill.Name,
@@ -837,7 +845,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                                     baseDamage: dmg,
                                     multihitDamage: multiDmg,
                                     multihitCount: isMulti ? 2 : 0,
-                                    isBackAttack: rng.NextDouble() < 0.42,
+                                    isBackAttack: simBack,
+                                    isFrontAttack: simFront,
                                     isDoubleDamage: isDouble);
                                 _bossCurrentHp = Math.Max(0, _bossCurrentHp - (dmg + multiDmg));
 
@@ -884,7 +893,12 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                                         SkillIconUrl = simIconUrl,
                                         Amount = dmg + multiDmg,
                                         Type = "damage",
-                                        IsCrit = isCrit
+                                        IsCrit = isCrit,
+                                        IsBackAttack = simBack,
+                                        IsFrontAttack = simFront,
+                                        IsDoubleDamage = isDouble,
+                                        MultihitCount = isMulti ? 2 : 0,
+                                        AttackAngle = simBack ? "Back" : (simFront ? "Front" : "Normal")
                                     });
                                 }
                             }
@@ -897,6 +911,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     {
                         _bossCurrentHp = 0;
                         _frozenDurationSeconds = Math.Max(1.0, (DateTime.UtcNow - _startedUtc).TotalSeconds);
+                        _lastKilledBossEntityId = _activeBossEntityId;
+                        _bossKilledHold = true;
+                        _bossKilledHoldUtc = DateTime.UtcNow;
                         _active = false;
                         _inCombat = false;
                         _mode = "idle";
@@ -1102,6 +1119,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 _streamSynchronized = false;
                 _activeBossEntityId = 0;
                 _activeBossIsDummy = false;
+                _lastKilledBossEntityId = 0;
+                _bossKilledHold = false;
+                _bossKilledHoldUtc = DateTime.MinValue;
                 _startedUtc = DateTime.UtcNow;
                 _firstHitUtc = DateTime.MinValue;
                 _lastHitUtc = DateTime.MinValue;
@@ -2054,6 +2074,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             return;
 
         bool routedToIncoming = false;
+        bool startedNewCombat = false;
         Aion2DamageEvent effectiveEv = ev;
         Aion2PvpCombatSignal? pvpSignal = null;
         CombatSnapshotDto? archivedTrashBeforeBoss = null;
@@ -2061,6 +2082,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         lock (_stateLock)
         {
             var now = DateTime.UtcNow;
+
+            // Ignore trailing post-death hits or ticks targeting a boss that was just killed
+            if (_lastKilledBossEntityId != 0 && effectiveEv.TargetId == _lastKilledBossEntityId)
+                return;
 
             if (effectiveEv.PowerScalar is >= 1_000 and <= 200_000)
             {
@@ -2078,12 +2103,34 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     ? effectiveEv.ClassName
                     : _catalog.GetClassBySkillCode(effectiveEv.SkillCode);
 
-                // Resolve orphan summons (e.g. Cleric Divine Aura 17153452, Spiritmaster Spirit 1607165)
-                // directly to their real player owner so ghost "Cleric #8892" rows never appear!
-                bool looksLikeOrphanSummon = !effectiveEv.IsHeal &&
-                                             (effectiveEv.IsSummon || _catalog.IsKnownSummonSkill(effectiveEv.SkillCode)) &&
-                                             !HasRealPlayerNameLocked(effectiveEv.ActorId);
-                if (looksLikeOrphanSummon)
+                // Resolve orphan healing summons (Cleric healing servants/totems/auras) AND damage summons
+                // directly to their real player owner so ghost "Cleric #3044" / "Cleric #7486" rows NEVER appear!
+                bool isUnnamedHeal = effectiveEv.IsHeal && !HasRealPlayerNameLocked(effectiveEv.ActorId);
+                bool looksLikeOrphanDamageSummon = !effectiveEv.IsHeal &&
+                                                   (effectiveEv.IsSummon || _catalog.IsKnownSummonSkill(effectiveEv.SkillCode)) &&
+                                                   !HasRealPlayerNameLocked(effectiveEv.ActorId);
+
+                if (isUnnamedHeal)
+                {
+                    ulong resolvedOwner = TryResolveOrphanSummonOwnerLocked(effectiveEv.ActorId, skillClass ?? "Cleric", effectiveEv.PowerScalar);
+                    if (resolvedOwner == 0)
+                        resolvedOwner = TryResolveNamedHealerOwnerLocked(effectiveEv.ActorId, skillClass);
+
+                    if (resolvedOwner > 0 && resolvedOwner != effectiveEv.ActorId)
+                    {
+                        _orphanSummonToOwner[effectiveEv.ActorId] = resolvedOwner;
+                        MergeCombatantIntoOwnerLocked(effectiveEv.ActorId, resolvedOwner);
+                        effectiveEv = effectiveEv with { ActorId = resolvedOwner, IsSummon = false };
+                        if (_entityClasses.TryGetValue(resolvedOwner, out var ownerCls) && !string.IsNullOrWhiteSpace(ownerCls))
+                            skillClass = ownerCls;
+                    }
+                    else if (effectiveEv.ActorId != _selfEntityId && !HasRealPlayerNameLocked(effectiveEv.ActorId))
+                    {
+                        // Drop unresolved orphan healing summon cleanly so fake "Cleric #XXXX" combatants are NEVER created!
+                        return;
+                    }
+                }
+                else if (looksLikeOrphanDamageSummon)
                 {
                     ulong resolvedOwner = TryResolveOrphanSummonOwnerLocked(effectiveEv.ActorId, skillClass, effectiveEv.PowerScalar);
                     if (resolvedOwner > 0 && resolvedOwner != effectiveEv.ActorId && resolvedOwner != effectiveEv.TargetId)
@@ -2102,7 +2149,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     skillClass = cachedActorCls;
                 }
 
-                if (!string.IsNullOrWhiteSpace(skillClass) && !_mobs.ContainsKey(effectiveEv.ActorId) && !looksLikeOrphanSummon)
+                if (!string.IsNullOrWhiteSpace(skillClass) && !_mobs.ContainsKey(effectiveEv.ActorId) && !looksLikeOrphanDamageSummon)
                 {
                     RegisterKnownPlayerLocked(effectiveEv.ActorId, skillClass);
                     if (string.IsNullOrWhiteSpace(effectiveEv.ClassName))
@@ -2159,6 +2206,24 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     targetName = $"Ziel #{effectiveEv.TargetId % 10000}";
                 }
 
+                // Post-Kill Hold: freeze & hold the completed Boss Kill DPS until a NEW Boss is engaged
+                // (or a fresh fight starts after the 25s post-kill inspection window)
+                if (_bossKilledHold && !_inCombat)
+                {
+                    if (effectiveEv.IsHeal)
+                        return;
+
+                    bool isNewBossAttack = targetIsBoss && effectiveEv.TargetId != _lastKilledBossEntityId;
+                    bool holdWindowElapsed = _bossKilledHoldUtc != DateTime.MinValue &&
+                                             (now - _bossKilledHoldUtc).TotalSeconds >= 25.0;
+                    if (!isNewBossAttack && !holdWindowElapsed)
+                        return;
+
+                    _bossKilledHold = false;
+                    _lastKilledBossEntityId = 0;
+                    _bossKilledHoldUtc = DateTime.MinValue;
+                }
+
                 // Auto-split encounter when transitioning from trash mobs onto a true Dungeon/Raid Boss
                 // so trash walk-time never dilutes Boss DPS!
                 if (_inCombat && !effectiveEv.IsHeal && targetIsBoss && !targetIsDummy &&
@@ -2196,11 +2261,15 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     _lastHitUtc = now;
                     _frozenDurationSeconds = 0;
                     _inCombat = true;
+                    _bossKilledHold = false;
+                    _lastKilledBossEntityId = 0;
+                    _bossKilledHoldUtc = DateTime.MinValue;
                     _activeBossEntityId = 0;
                     _activeBossIsDummy = false;
                     _bossMaxHp = 0;
                     _bossCurrentHp = 0;
                     _statusMessage = $"Kampf aktiv (Port {_lockedPort})";
+                    startedNewCombat = true;
                 }
 
                 _lastCombatEventUtc = now;
@@ -2396,6 +2465,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                         Type = "damage",
                         IsCrit = effectiveEv.IsCrit,
                         IsBackAttack = effectiveEv.IsBackAttack,
+                        IsFrontAttack = effectiveEv.IsFrontAttack,
                         IsDoubleDamage = effectiveEv.IsDoubleDamage,
                         MultihitCount = effectiveEv.MultihitCount,
                         AttackAngle = effectiveEv.AttackAngle
@@ -2434,6 +2504,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         if (archivedTrashBeforeBoss is not null)
             ArchiveSnapshot(archivedTrashBeforeBoss);
 
+        if (startedNewCombat)
+            RequestImmediateTelemetryBroadcast();
+
         if (routedToIncoming)
         {
             OnIncomingDamage(effectiveEv);
@@ -2452,7 +2525,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         if (hashIdx <= 0) return false;
         var prefix = name[..hashIdx].Trim();
         return prefix is "Player" or "Enemy" or "Gladiator" or "Templar" or "Assassin" or "Ranger"
-            or "Sorcerer" or "Spiritmaster" or "Cleric" or "Chanter" or "Brawler" or "Unknown" or "Ziel";
+            or "Sorcerer" or "Spiritmaster" or "Cleric" or "Chanter" or "Brawler" or "Unknown" or "Ziel"
+            or "Summon" or "Entity";
     }
 
     private bool HasRealPlayerNameLocked(ulong entityId) =>
@@ -2528,6 +2602,55 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         return 0;
     }
 
+    private ulong TryResolveNamedHealerOwnerLocked(ulong excludeEntityId, string? preferredClass)
+    {
+        string[] classPriority = string.Equals(preferredClass, "Chanter", StringComparison.OrdinalIgnoreCase)
+            ? new[] { "Chanter", "Cleric" }
+            : new[] { "Cleric", "Chanter" };
+
+        foreach (var targetCls in classPriority)
+        {
+            ulong bestCombatantId = 0;
+            long bestHeal = -1;
+            long bestDmg = -1;
+            foreach (var c in _combatants.Values)
+            {
+                if (!TryParseEntityIdFromKey(c.Id, out var eid) || eid == 0 || eid == excludeEntityId)
+                    continue;
+                if (!HasRealPlayerNameLocked(eid) && IsPlaceholderName(c.Name))
+                    continue;
+                if (!string.Equals(c.ClassName, targetCls, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (c.TotalHealing > bestHeal || (c.TotalHealing == bestHeal && c.TotalDamage > bestDmg))
+                {
+                    bestHeal = c.TotalHealing;
+                    bestDmg = c.TotalDamage;
+                    bestCombatantId = eid;
+                }
+            }
+            if (bestCombatantId != 0)
+                return bestCombatantId;
+
+            foreach (var pm in _partyMembers)
+            {
+                if (pm.EntityId != 0 && pm.EntityId != excludeEntityId &&
+                    !IsPlaceholderName(pm.Name) &&
+                    string.Equals(pm.ClassName, targetCls, StringComparison.OrdinalIgnoreCase))
+                {
+                    return pm.EntityId;
+                }
+            }
+
+            if (_selfEntityId != 0 && _selfEntityId != excludeEntityId &&
+                string.Equals(_detectedSelfClass, targetCls, StringComparison.OrdinalIgnoreCase))
+            {
+                return _selfEntityId;
+            }
+        }
+
+        return 0;
+    }
+
     private void MergeCombatantIntoOwnerLocked(ulong summonId, ulong ownerId)
     {
         if (summonId == 0 || ownerId == 0 || summonId == ownerId) return;
@@ -2539,6 +2662,19 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         if (_combatants.TryGetValue(ownerKey, out var owner))
         {
             owner.MergeFrom(ghost);
+            _combatants.Remove(summonKey);
+        }
+        else if (HasRealPlayerNameLocked(ownerId))
+        {
+            string ownerName = ownerId == _selfEntityId && !string.IsNullOrWhiteSpace(_detectedSelfName)
+                ? _detectedSelfName
+                : (_entityPlayers.TryGetValue(ownerId, out var op) ? op.Name : $"Player #{ownerId % 10000}");
+            string ownerCls = GetEntityClassLocked(ownerId) ?? ghost.ClassName;
+            if (string.IsNullOrWhiteSpace(ownerCls)) ownerCls = "Unknown";
+            bool ownerIsSelf = ownerId == _selfEntityId && _selfEntityId != 0;
+            var createdOwner = new LiveCombatant(ownerKey, ownerName, ownerCls, ResolveRole(ownerCls), ownerIsSelf);
+            createdOwner.MergeFrom(ghost);
+            _combatants[ownerKey] = createdOwner;
             _combatants.Remove(summonKey);
         }
     }
@@ -2632,6 +2768,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
 
     public void OnRemainHp(Aion2RemainHpEvent ev)
     {
+        CombatSnapshotDto? toArchive = null;
+        CombatSnapshotDto? frozenBroadcast = null;
         (int MobCode, string BossName)? killedFieldBoss = null;
         (string ActivityType, string DetailLabel)? observedActivity = null;
 
@@ -2645,18 +2783,23 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 : null;
             long curHp = (long)Math.Min(ev.CurrentHp, (ulong)long.MaxValue);
 
-            if (_entityHp.TryGetValue(ev.EntityId, out var prevHp))
+            if (ev.HasCurrentHp || maxHpLong.HasValue)
             {
-                long nextCur = ev.HasCurrentHp ? curHp : prevHp.Current;
-                long nextMax = maxHpLong ?? Math.Max(prevHp.Max, nextCur);
-                if (nextMax < nextCur) nextMax = nextCur;
-                _entityHp[ev.EntityId] = (nextCur, Math.Max(1, nextMax));
-            }
-            else
-            {
-                long nextCur = ev.HasCurrentHp ? curHp : (maxHpLong ?? 0);
-                long nextMax = maxHpLong ?? Math.Max(1, nextCur);
-                _entityHp[ev.EntityId] = (nextCur, Math.Max(1, nextMax));
+                if (_entityHp.TryGetValue(ev.EntityId, out var prevHp))
+                {
+                    long nextCur = ev.HasCurrentHp ? curHp : (prevHp.Current > 0 ? prevHp.Current : (maxHpLong ?? prevHp.Max));
+                    long nextMax = maxHpLong ?? Math.Max(prevHp.Max, nextCur);
+                    if (nextMax < nextCur) nextMax = nextCur;
+                    if (nextMax > 0)
+                        _entityHp[ev.EntityId] = (nextCur, nextMax);
+                }
+                else
+                {
+                    long nextCur = ev.HasCurrentHp ? curHp : (maxHpLong ?? 0);
+                    long nextMax = maxHpLong ?? nextCur;
+                    if (nextMax > 0)
+                        _entityHp[ev.EntityId] = (nextCur, nextMax);
+                }
             }
 
             if (_selfEntityId != 0 && ev.EntityId == _selfEntityId)
@@ -2673,26 +2816,35 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
 
             if (_mobs.TryGetValue(ev.EntityId, out var mob))
             {
-                bool shouldTrackBossBar = mob.IsBoss ||
-                                          _activeBossEntityId == ev.EntityId ||
-                                          (_activeBossEntityId == 0 && (_inCombat || _targetBuckets.ContainsKey(ev.EntityId)));
+                ulong updatedMax = maxHpLong.HasValue
+                    ? (ulong)maxHpLong.Value
+                    : Math.Max(mob.MaxHp, ev.HasCurrentHp ? ev.CurrentHp : mob.MaxHp);
+                if (updatedMax != mob.MaxHp)
+                    _mobs[ev.EntityId] = (mob.MobCode, mob.Name, mob.IsBoss, mob.IsDummy, mob.IsAbyss, updatedMax);
+
+                bool shouldTrackBossBar = !_bossKilledHold &&
+                                          (mob.IsBoss ||
+                                           _activeBossEntityId == ev.EntityId ||
+                                           (_activeBossEntityId == 0 && (_inCombat || _targetBuckets.ContainsKey(ev.EntityId))));
                 if (shouldTrackBossBar)
                 {
                     _activeBossEntityId = ev.EntityId;
                     _activeBossIsDummy = mob.IsDummy;
-                    ulong updatedMax = maxHpLong.HasValue
-                        ? (ulong)maxHpLong.Value
-                        : Math.Max(mob.MaxHp, ev.HasCurrentHp ? ev.CurrentHp : mob.MaxHp);
-                    if (updatedMax != mob.MaxHp)
-                        _mobs[ev.EntityId] = (mob.MobCode, mob.Name, mob.IsBoss, mob.IsDummy, mob.IsAbyss, updatedMax);
+                    long nextBossMax = (long)Math.Min(updatedMax, (ulong)long.MaxValue);
+                    if (nextBossMax > 0)
+                        _bossMaxHp = nextBossMax;
 
-                    _bossMaxHp = (long)Math.Min(updatedMax, (ulong)long.MaxValue);
                     if (ev.HasCurrentHp)
                     {
                         _bossCurrentHp = curHp;
                         if (_bossMaxHp < curHp)
                             _bossMaxHp = curHp;
                     }
+                    else if (_bossMaxHp > 0 && _bossCurrentHp == 0)
+                    {
+                        _bossCurrentHp = _bossMaxHp;
+                    }
+
                     if (!string.IsNullOrWhiteSpace(mob.Name))
                         _encounterName = mob.Name;
                 }
@@ -2701,18 +2853,50 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 {
                     killedFieldBoss = TryClaimFieldBossKillLocked(ev.EntityId, mob.MobCode);
                     observedActivity = TryClaimBossOrActivityKill(ev.EntityId, mob.MobCode, mob.Name, mob.IsBoss, mob.IsDummy);
+
+                    // Instant Boss-Death Capture Freeze if 0x8D00 HP=0 arrives before/without 0x8D04 EntityDeath
+                    if (mob.IsBoss && !mob.IsDummy && _inCombat && !_bossKilledHold &&
+                        _activeBossEntityId == ev.EntityId && ev.EntityId != 0)
+                    {
+                        var deathUtc = DateTime.UtcNow;
+                        _bossCurrentHp = 0;
+                        _frozenDurationSeconds = _firstHitUtc != DateTime.MinValue && _lastHitUtc != DateTime.MinValue
+                            ? Math.Max(1.0, (_lastHitUtc - _firstHitUtc).TotalSeconds)
+                            : Math.Max(1.0, (deathUtc - _startedUtc).TotalSeconds);
+                        _inCombat = false;
+                        _lastKilledBossEntityId = ev.EntityId;
+                        _bossKilledHold = true;
+                        _bossKilledHoldUtc = deathUtc;
+                        _statusMessage = $"Boss besiegt: {CleanEncounterDisplayName(_encounterName)} — Log pausiert (bereit für nächsten Boss)";
+                        toArchive = BuildSnapshot();
+                        frozenBroadcast = toArchive;
+                    }
                 }
             }
-            else if (_activeBossEntityId == ev.EntityId)
+            else if (!_bossKilledHold && _activeBossEntityId == ev.EntityId)
             {
                 if (maxHpLong.HasValue)
+                {
                     _bossMaxHp = maxHpLong.Value;
-                if (ev.HasCurrentHp && _bossMaxHp > 0)
-                    _bossCurrentHp = Math.Min(_bossMaxHp, curHp);
+                    if (!ev.HasCurrentHp && _bossCurrentHp == 0)
+                        _bossCurrentHp = _bossMaxHp;
+                }
+                if (ev.HasCurrentHp)
+                {
+                    if (_bossMaxHp < curHp)
+                        _bossMaxHp = curHp;
+                    if (_bossMaxHp > 0)
+                        _bossCurrentHp = Math.Min(_bossMaxHp, curHp);
+                }
             }
 
             PruneEntityMapsLocked();
         }
+
+        if (frozenBroadcast is not null)
+            Broadcast(frozenBroadcast);
+        if (toArchive is not null)
+            ArchiveSnapshot(toArchive);
 
         SafeInvoke(RemainHpObserved, ev);
         if (killedFieldBoss.HasValue)
@@ -2756,7 +2940,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 existingBucket.UpdateMobMetadata(ev.MobName, ev.MobCode, isBoss, isDummy, isAbyss);
             }
 
-            if (isBoss || _activeBossEntityId == ev.EntityId)
+            if (!_bossKilledHold && (isBoss || _activeBossEntityId == ev.EntityId))
             {
                 _activeBossEntityId = ev.EntityId;
                 _activeBossIsDummy = isDummy;
@@ -2879,6 +3063,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     public void OnEntityDeath(Aion2EntityDeathEvent ev)
     {
         CombatSnapshotDto? toArchive = null;
+        CombatSnapshotDto? frozenBroadcast = null;
         (int MobCode, string BossName)? killedFieldBoss = null;
         (string ActivityType, string DetailLabel)? observedActivity = null;
 
@@ -2911,20 +3096,34 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 }
             }
 
-            if (_activeBossEntityId == ev.EntityId && ev.EntityId != 0)
+            if (_activeBossEntityId == ev.EntityId && ev.EntityId != 0 && !_activeBossIsDummy)
             {
+                var deathUtc = DateTime.UtcNow;
                 _bossCurrentHp = 0;
+                _lastKilledBossEntityId = ev.EntityId;
+                _bossKilledHold = true;
+                _bossKilledHoldUtc = deathUtc;
+
                 if (_inCombat)
                 {
                     _frozenDurationSeconds = _firstHitUtc != DateTime.MinValue && _lastHitUtc != DateTime.MinValue
                         ? Math.Max(1.0, (_lastHitUtc - _firstHitUtc).TotalSeconds)
-                        : Math.Max(1.0, (DateTime.UtcNow - _startedUtc).TotalSeconds);
+                        : Math.Max(1.0, (deathUtc - _startedUtc).TotalSeconds);
                     _inCombat = false;
+                    _statusMessage = $"Boss besiegt: {CleanEncounterDisplayName(_encounterName)} — Log pausiert (bereit für nächsten Boss)";
                     toArchive = BuildSnapshot();
+                    frozenBroadcast = toArchive;
                 }
-                _statusMessage = $"Boss besiegt: {_encounterName}!";
+                else
+                {
+                    _statusMessage = $"Boss besiegt: {CleanEncounterDisplayName(_encounterName)} — Log pausiert (bereit für nächsten Boss)";
+                    frozenBroadcast = BuildSnapshot();
+                }
             }
         }
+
+        if (frozenBroadcast is not null)
+            Broadcast(frozenBroadcast);
 
         if (toArchive is not null)
             ArchiveSnapshot(toArchive);
@@ -5048,7 +5247,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 : selfCombatant?.ClassName ?? "";
 
             // Boss & Target health
-            double bossPct = _bossMaxHp > 0 ? Math.Round(Math.Clamp(_bossCurrentHp * 100.0 / _bossMaxHp, 0.0, 100.0), 1) : 100.0;
+            double bossPct = ComputeBossHpPercentLocked(duration);
             var bossHealth = new EntityHealthDto
             {
                 EntityId = _activeBossEntityId,
@@ -5056,8 +5255,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 CurrentHp = _bossCurrentHp,
                 MaxHp = _bossMaxHp,
                 Percent = bossPct,
-                IsBoss = !_activeBossIsDummy && _bossMaxHp > 0,
-                IsActive = _inCombat || _bossMaxHp > 0
+                IsBoss = !_activeBossIsDummy && _bossMaxHp > 100,
+                IsActive = _inCombat || _bossKilledHold || _bossMaxHp > 100
             };
 
             EntityHealthDto targetHealth;
@@ -5109,15 +5308,25 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 targetHealth = bossHealth;
             }
 
-            // Build merged real Party Roster (explicit 0x9702 party members + live co-combatants + Self, zero fake entries!)
+            // Build merged real Party Roster (explicit 0x9702 party members + live co-combatants + Self, zero fake/ghost summons!)
             var mergedRoster = new List<PartyMemberTelemetryDto>();
             var seenRosterIds = new HashSet<ulong>();
             var seenRosterNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool hasRealNamedPlayer = !string.IsNullOrWhiteSpace(selfDisplayName) ||
+                                      _partyMembers.Any(m => !IsPlaceholderName(m.Name)) ||
+                                      _combatants.Values.Any(c => !IsPlaceholderName(c.Name));
 
             foreach (var pm in _partyMembers)
             {
-                if (pm.EntityId != 0 && _mobs.ContainsKey(pm.EntityId))
+                if (pm.EntityId != 0 && (_mobs.ContainsKey(pm.EntityId) || _orphanSummonToOwner.ContainsKey(pm.EntityId)))
                     continue;
+                if (hasRealNamedPlayer && IsPlaceholderName(pm.Name) && !pm.IsSelf)
+                {
+                    LiveCombatant? pmComb = null;
+                    if (pm.EntityId != 0) _combatants.TryGetValue($"ent-{pm.EntityId}", out pmComb);
+                    if (pmComb is null || pmComb.TotalDamage == 0)
+                        continue;
+                }
                 if (pm.EntityId != 0 && !seenRosterIds.Add(pm.EntityId))
                     continue;
                 if (!string.IsNullOrWhiteSpace(pm.Name) && !seenRosterNames.Add(pm.Name))
@@ -5163,6 +5372,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
 
                     ulong eid = TryParseEntityIdFromKey(c.Id, out var parsedEid) ? parsedEid : 0;
                     if (eid != 0 && (_mobs.ContainsKey(eid) || _orphanSummonToOwner.ContainsKey(eid)))
+                        continue;
+                    if (hasRealNamedPlayer && IsPlaceholderName(c.Name) && !c.IsSelf && c.TotalDamage == 0)
                         continue;
                     if (eid != 0 && seenRosterIds.Contains(eid))
                         continue;
@@ -5468,6 +5679,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     .Select(t => t.ToDto())
                     .ToList(),
                 CombatantsExtended = _combatants.Values
+                    .Where(c => !(hasRealNamedPlayer && IsPlaceholderName(c.Name) && !c.IsSelf && c.TotalDamage == 0))
                     .OrderByDescending(c => c.TotalDamage)
                     .Select(c => c.ToExtendedDto(safeDuration, _catalog))
                     .ToList(),
@@ -5586,6 +5798,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             _lastHitUtc = DateTime.MinValue;
             _lastCombatEventUtc = DateTime.MinValue;
             _frozenDurationSeconds = 0;
+            _lastKilledBossEntityId = 0;
+            _bossKilledHold = false;
+            _bossKilledHoldUtc = DateTime.MinValue;
             _inCombat = wasActive && prevMode == "simulator";
             _bossCurrentHp = _bossMaxHp;
 
@@ -5662,8 +5877,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         }
 
         var cleanEncounter = CleanEncounterDisplayName(snap.EncounterName);
-        var top = snap.Combatants.OrderByDescending(c => c.Dps).FirstOrDefault();
-        var selfCombatant = snap.Combatants.FirstOrDefault(c => c.IsSelf);
+        var cleanCombatants = FilterGhostCombatants(snap.Combatants, Math.Max(1.0, snap.DurationSeconds));
+        var top = cleanCombatants.OrderByDescending(c => c.Dps).FirstOrDefault();
+        var selfCombatant = cleanCombatants.FirstOrDefault(c => c.IsSelf);
         var bannerClass = !string.IsNullOrWhiteSpace(selfCombatant?.ClassName)
             ? selfCombatant.ClassName
             : (!string.IsNullOrWhiteSpace(top?.ClassName) ? top.ClassName : selfClass);
@@ -5688,7 +5904,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             TopPlayerName = top?.Name ?? "-",
             TopPlayerClass = top?.ClassName ?? bannerClass,
             TopPlayerDps = top?.Dps ?? 0,
-            Combatants = snap.Combatants
+            Combatants = cleanCombatants
         };
 
         _store.Update("combat-history.json", () => new List<EncounterSummaryDto>(), list =>
@@ -5816,6 +6032,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
 
     private double ComputeEffectiveDurationLocked()
     {
+        if (_bossKilledHold && _frozenDurationSeconds > 0)
+            return _frozenDurationSeconds;
+
         if (_mode == "simulator" && _inCombat)
             return Math.Max(1.0, (DateTime.UtcNow - _startedUtc).TotalSeconds);
 
@@ -5826,6 +6045,72 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         return _frozenDurationSeconds;
     }
 
+    private double ComputeBossHpPercentLocked(double durationSeconds)
+    {
+        if (_bossKilledHold)
+            return 0.0;
+
+        // If _bossMaxHp hasn't been received from an HP packet yet (0 or tiny bogus placeholder), never flash 0.1%
+        if (_bossMaxHp <= 100)
+            return 100.0;
+
+        if (_bossCurrentHp <= 0 && _inCombat && durationSeconds <= 3.0)
+            return 100.0;
+
+        double rawPct = Math.Clamp(_bossCurrentHp * 100.0 / _bossMaxHp, 0.0, 100.0);
+        if (_inCombat && rawPct < 1.0 && _bossMaxHp < 10_000 && durationSeconds < 5.0)
+            return 100.0;
+
+        return Math.Round(rawPct, 1);
+    }
+
+    private static List<CombatantDto> FilterGhostCombatants(List<CombatantDto> rawCombatants, double safeDuration)
+    {
+        if (rawCombatants.Count == 0)
+            return rawCombatants;
+
+        bool hasRealNamedPlayer = rawCombatants.Any(c => !IsPlaceholderName(c.Name));
+        if (!hasRealNamedPlayer)
+            return rawCombatants;
+
+        var kept = new List<CombatantDto>(rawCombatants.Count);
+        long residualGhostHealing = 0;
+
+        foreach (var c in rawCombatants)
+        {
+            if (IsPlaceholderName(c.Name) && !c.IsSelf && c.TotalDamage == 0)
+            {
+                residualGhostHealing += Math.Max(0, c.TotalHealing);
+                continue;
+            }
+            kept.Add(c);
+        }
+
+        if (residualGhostHealing > 0 && kept.Count > 0)
+        {
+            var namedHealer = kept
+                .Where(c => !IsPlaceholderName(c.Name) &&
+                            string.Equals(c.ClassName, "Cleric", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(c => c.TotalHealing)
+                .ThenByDescending(c => c.TotalDamage)
+                .FirstOrDefault()
+                ?? kept
+                    .Where(c => !IsPlaceholderName(c.Name) &&
+                                string.Equals(c.ClassName, "Chanter", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(c => c.TotalHealing)
+                    .ThenByDescending(c => c.TotalDamage)
+                    .FirstOrDefault();
+
+            if (namedHealer is not null)
+            {
+                namedHealer.TotalHealing += residualGhostHealing;
+                namedHealer.Hps = Math.Round(namedHealer.TotalHealing / Math.Max(1.0, safeDuration), 1);
+            }
+        }
+
+        return kept;
+    }
+
     private CombatSnapshotDto BuildSnapshot()
     {
         double duration = ComputeEffectiveDurationLocked();
@@ -5833,15 +6118,15 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         double safeDuration = Math.Max(1.0, duration);
         long partyDamage = _combatants.Values.Sum(c => c.TotalDamage);
 
-        var combatants = _combatants.Values
+        var rawCombatants = _combatants.Values
             .Select(c => c.ToDto(safeDuration, partyDamage))
             .OrderByDescending(c => c.TotalDamage)
             .ThenByDescending(c => c.TotalHealing)
             .ToList();
 
-        double bossPct = _bossMaxHp > 0
-            ? Math.Round(Math.Clamp(_bossCurrentHp * 100.0 / _bossMaxHp, 0.0, 100.0), 1)
-            : 100.0;
+        var combatants = FilterGhostCombatants(rawCombatants, safeDuration);
+
+        double bossPct = ComputeBossHpPercentLocked(duration);
 
         var selfClass = !string.IsNullOrWhiteSpace(_detectedSelfClass)
             ? _detectedSelfClass
@@ -5852,6 +6137,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             Mode = _mode,
             Active = _active,
             InCombat = _inCombat,
+            BossKilledHold = _bossKilledHold,
+            BossKilledAtUtc = _bossKilledHold && _bossKilledHoldUtc != DateTime.MinValue
+                ? _bossKilledHoldUtc.ToString("O")
+                : "",
             EncounterName = CleanEncounterDisplayName(_encounterName),
             ActiveDevice = _activeDevice,
             LockedPort = _lockedPort,
@@ -6023,6 +6312,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         public int MultihitCount { get; private set; }
         public int BackAttacks { get; private set; }
         public int FrontAttacks { get; private set; }
+        public long FrontAttackDamage { get; private set; }
         public int DoubleHits { get; private set; }
         public int PerfectHits { get; private set; }
         public int Parries { get; private set; }
@@ -6058,6 +6348,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             MultihitCount += other.MultihitCount;
             BackAttacks += other.BackAttacks;
             FrontAttacks += other.FrontAttacks;
+            FrontAttackDamage += other.FrontAttackDamage;
             DoubleHits += other.DoubleHits;
             PerfectHits += other.PerfectHits;
             Parries += other.Parries;
@@ -6075,8 +6366,14 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     if (string.IsNullOrWhiteSpace(sk.IconUrl) && !string.IsNullOrWhiteSpace(skOther.IconUrl)) sk.IconUrl = skOther.IconUrl;
                 }
                 sk.TotalDamage += skOther.TotalDamage;
+                sk.MultihitDamage += skOther.MultihitDamage;
+                sk.MultihitCount += skOther.MultihitCount;
                 sk.Hits += skOther.Hits;
                 sk.Crits += skOther.Crits;
+                sk.BackAttacks += skOther.BackAttacks;
+                sk.FrontAttacks += skOther.FrontAttacks;
+                sk.FrontAttackDamage += skOther.FrontAttackDamage;
+                sk.DoubleHits += skOther.DoubleHits;
                 if (skOther.MaxHit > sk.MaxHit) sk.MaxHit = skOther.MaxHit;
             }
         }
@@ -6113,7 +6410,11 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 MultihitCount += multihitCount;
             }
             if (isBackAttack) BackAttacks++;
-            if (isFrontAttack) FrontAttacks++;
+            if (isFrontAttack)
+            {
+                FrontAttacks++;
+                FrontAttackDamage += amount;
+            }
             if (isDoubleDamage) DoubleHits++;
             if (isPerfect) PerfectHits++;
             if (isParry) Parries++;
@@ -6135,6 +6436,11 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             sk.Hits++;
             if (isCrit) sk.Crits++;
             if (isBackAttack) sk.BackAttacks++;
+            if (isFrontAttack)
+            {
+                sk.FrontAttacks++;
+                sk.FrontAttackDamage += amount;
+            }
             if (isDoubleDamage) sk.DoubleHits++;
             if (amount > sk.MaxHit) sk.MaxHit = amount;
         }
@@ -6161,6 +6467,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             BackAttacks = BackAttacks,
             BackAttackPercent = Hits > 0 ? Math.Round(BackAttacks * 100.0 / Hits, 1) : 0,
             FrontAttacks = FrontAttacks,
+            FrontAttackPercent = Hits > 0 ? Math.Round(FrontAttacks * 100.0 / Hits, 1) : 0,
+            FrontAttackDamage = FrontAttackDamage,
             DoubleHits = DoubleHits,
             DoubleHitPercent = Hits > 0 ? Math.Round(DoubleHits * 100.0 / Hits, 1) : 0,
             PerfectHits = PerfectHits,
@@ -6182,6 +6490,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     Hits = s.Hits,
                     Crits = s.Crits,
                     BackAttacks = s.BackAttacks,
+                    FrontAttacks = s.FrontAttacks,
+                    FrontAttackPercent = s.Hits > 0 ? Math.Round(s.FrontAttacks * 100.0 / s.Hits, 1) : 0,
+                    FrontAttackDamage = s.FrontAttackDamage,
                     DoubleHits = s.DoubleHits,
                     MaxHit = s.MaxHit,
                     SharePercent = TotalDamage > 0
@@ -6210,6 +6521,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             BackAttacks = BackAttacks,
             BackAttackPercent = Hits > 0 ? Math.Round(BackAttacks * 100.0 / Hits, 1) : 0,
             FrontAttacks = FrontAttacks,
+            FrontAttackPercent = Hits > 0 ? Math.Round(FrontAttacks * 100.0 / Hits, 1) : 0,
+            FrontAttackDamage = FrontAttackDamage,
             DoubleHits = DoubleHits,
             DoubleHitPercent = Hits > 0 ? Math.Round(DoubleHits * 100.0 / Hits, 1) : 0,
             PerfectHits = PerfectHits,
@@ -6228,6 +6541,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         public int Hits { get; set; }
         public int Crits { get; set; }
         public int BackAttacks { get; set; }
+        public int FrontAttacks { get; set; }
+        public long FrontAttackDamage { get; set; }
         public int DoubleHits { get; set; }
         public long MaxHit { get; set; }
         public LiveSkill(int skillCode, string name, string iconUrl)
@@ -6681,6 +6996,8 @@ namespace Aion2Companion.Server.Models
         public int BackAttacks { get; set; }
         public double BackAttackPercent { get; set; }
         public int FrontAttacks { get; set; }
+        public double FrontAttackPercent { get; set; }
+        public long FrontAttackDamage { get; set; }
         public int DoubleHits { get; set; }
         public double DoubleHitPercent { get; set; }
         public int PerfectHits { get; set; }

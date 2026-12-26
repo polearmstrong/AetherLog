@@ -122,7 +122,7 @@ public sealed class ShopRotationService
             NotesEn: "Featured Winter Atelier full cosmetic armor set (bound upon purchase).",
             NotesDe: "Empfohlenes Winter-Atelier-Komplettset (beim Kauf gebunden).",
             MatchAliases: new[] { "Holiday Checkered Coat", "Festlicher Karomantel" },
-            VerifiedIconFile: "Icon_GF_Xmas_04_Torso.png",
+            VerifiedIconFile: "Icon_GM_Xmas_06_Torso.png",
             Pieces: new[]
             {
                 new SetPieceTemplate(
@@ -132,7 +132,7 @@ public sealed class ShopRotationService
                     Slot: "Skin: Set Bundle",
                     SlotDe: "Skin: Set-Paket",
                     Rarity: "Heroic",
-                    IconFile: "Icon_GF_Xmas_04_Torso.png",
+                    IconFile: "Icon_GM_Xmas_06_Torso.png",
                     Description: "Official Aion 2 client catalog Skin Set bundle (#535510229). Individual wearable sub-item IDs are not separately indexed in the client item table yet; opening unlocks the full Holiday Checkered Coat appearance directly in your Closet.",
                     DescriptionDe: "Offizielles Aion 2 Client-Katalog Skin-Set-Paket (#535510229). Einzelne Teile-IDs sind in der Client-Datenbank derzeit nicht separat hinterlegt; beim Öffnen wird das komplette Erscheinungsbild direkt im Kleiderschrank freigeschaltet.",
                     IsBundleRecord: true)
@@ -161,15 +161,15 @@ public sealed class ShopRotationService
             NotesEn: "Full 6-piece Winter Atelier costume set featuring festive reindeer accents.",
             NotesDe: "6-teiliges Winter-Atelier-Kostümset im Stil des Schneeflockenrentiers.",
             MatchAliases: new[] { "Snowy Reindeer Festival", "Fest des Schneeflockenrentiers" },
-            VerifiedIconFile: "Icon_GF_Xmas_01_Torso.png",
+            VerifiedIconFile: "Icon_GM_Xmas_01_Torso.png",
             Pieces: new[]
             {
-                new SetPieceTemplate(535810850, "Snowy Reindeer Festival (Skin: Helm)", "Fest des Schneeflockenrentiers (Skin: Helm)", "Helm", "Helm", "Heroic", "Icon_GF_Xmas_01_Helmet.png", "Official Aion 2 catalog helm appearance (#535810850, Bound).", "Offizielle Aion 2 Katalog-Helm-Erscheinung (#535810850, Gebunden)."),
-                new SetPieceTemplate(535810848, "Snowy Reindeer Festival (Skin: Breastplate)", "Fest des Schneeflockenrentiers (Skin: Brustpanzer)", "Breastplate", "Brustpanzer", "Heroic", "Icon_GF_Xmas_01_Torso.png", "Official Aion 2 catalog breastplate appearance (#535810848, Bound).", "Offizielle Aion 2 Katalog-Brustpanzer-Erscheinung (#535810848, Gebunden)."),
-                new SetPieceTemplate(535810849, "Snowy Reindeer Festival (Skin: Greaves)", "Fest des Schneeflockenrentiers (Skin: Beinschutz)", "Greaves", "Beinschutz", "Heroic", "Icon_GF_Xmas_01_Pants.png", "Official Aion 2 catalog greaves appearance (#535810849, Bound).", "Offizielle Aion 2 Katalog-Beinschutz-Erscheinung (#535810849, Gebunden)."),
-                new SetPieceTemplate(535810852, "Snowy Reindeer Festival (Skin: Gloves)", "Fest des Schneeflockenrentiers (Skin: Handschuhe)", "Gloves", "Handschuhe", "Heroic", "Icon_GF_Xmas_01_Gloves.png", "Official Aion 2 catalog gloves appearance (#535810852, Bound).", "Offizielle Aion 2 Katalog-Handschuh-Erscheinung (#535810852, Gebunden)."),
-                new SetPieceTemplate(535810853, "Snowy Reindeer Festival (Skin: Boots)", "Fest des Schneeflockenrentiers (Skin: Stiefel)", "Boots", "Stiefel", "Heroic", "Icon_GF_Xmas_01_Boots.png", "Official Aion 2 catalog boots appearance (#535810853, Bound).", "Offizielle Aion 2 Katalog-Stiefel-Erscheinung (#535810853, Gebunden)."),
-                new SetPieceTemplate(535810854, "Snowy Reindeer Festival (Skin: Cloak)", "Fest des Schneeflockenrentiers (Skin: Umhang)", "Cloak", "Umhang", "Heroic", "Icon_GF_Xmas_01_Cape.png", "Official Aion 2 catalog cloak appearance (#535810854, Bound).", "Offizielle Aion 2 Katalog-Umhang-Erscheinung (#535810854, Gebunden).")
+                new SetPieceTemplate(535810850, "Snowy Reindeer Festival (Skin: Helm)", "Fest des Schneeflockenrentiers (Skin: Helm)", "Helm", "Helm", "Heroic", "Icon_GM_Xmas_01_Helmet.png", "Official Aion 2 catalog helm appearance (#535810850, Bound).", "Offizielle Aion 2 Katalog-Helm-Erscheinung (#535810850, Gebunden)."),
+                new SetPieceTemplate(535810848, "Snowy Reindeer Festival (Skin: Breastplate)", "Fest des Schneeflockenrentiers (Skin: Brustpanzer)", "Breastplate", "Brustpanzer", "Heroic", "Icon_GM_Xmas_01_Torso.png", "Official Aion 2 catalog breastplate appearance (#535810848, Bound).", "Offizielle Aion 2 Katalog-Brustpanzer-Erscheinung (#535810848, Gebunden)."),
+                new SetPieceTemplate(535810849, "Snowy Reindeer Festival (Skin: Greaves)", "Fest des Schneeflockenrentiers (Skin: Beinschutz)", "Greaves", "Beinschutz", "Heroic", "Icon_GM_Xmas_01_Pants.png", "Official Aion 2 catalog greaves appearance (#535810849, Bound).", "Offizielle Aion 2 Katalog-Beinschutz-Erscheinung (#535810849, Gebunden)."),
+                new SetPieceTemplate(535810852, "Snowy Reindeer Festival (Skin: Gloves)", "Fest des Schneeflockenrentiers (Skin: Handschuhe)", "Gloves", "Handschuhe", "Heroic", "Icon_GM_Xmas_01_Gloves.png", "Official Aion 2 catalog gloves appearance (#535810852, Bound).", "Offizielle Aion 2 Katalog-Handschuh-Erscheinung (#535810852, Gebunden)."),
+                new SetPieceTemplate(535810853, "Snowy Reindeer Festival (Skin: Boots)", "Fest des Schneeflockenrentiers (Skin: Stiefel)", "Boots", "Stiefel", "Heroic", "Icon_GM_Xmas_01_Boots.png", "Official Aion 2 catalog boots appearance (#535810853, Bound).", "Offizielle Aion 2 Katalog-Stiefel-Erscheinung (#535810853, Gebunden)."),
+                new SetPieceTemplate(535810854, "Snowy Reindeer Festival (Skin: Cloak)", "Fest des Schneeflockenrentiers (Skin: Umhang)", "Cloak", "Umhang", "Heroic", "Icon_GM_Xmas_01_Cape.png", "Official Aion 2 catalog cloak appearance (#535810854, Bound).", "Offizielle Aion 2 Katalog-Umhang-Erscheinung (#535810854, Gebunden).")
             }),
         new(
             Id: "rot-set-snowy-holiday",
@@ -195,15 +195,15 @@ public sealed class ShopRotationService
             NotesEn: "Full 6-piece Winter Atelier outfit set in snowy holiday styling.",
             NotesDe: "6-teiliges Winter-Atelier-Komplettset im verschneiten Winterfest-Look.",
             MatchAliases: new[] { "Snowy Holiday", "Verschneites Winterfest" },
-            VerifiedIconFile: "Icon_GF_Xmas_02_Torso.png",
+            VerifiedIconFile: "Icon_GM_Xmas_02_Torso.png",
             Pieces: new[]
             {
-                new SetPieceTemplate(535810857, "Snowy Holiday (Skin: Helm)", "Verschneites Winterfest (Skin: Helm)", "Helm", "Helm", "Heroic", "Icon_GF_Xmas_02_Helmet.png", "Official Aion 2 catalog helm appearance (#535810857, Bound).", "Offizielle Aion 2 Katalog-Helm-Erscheinung (#535810857, Gebunden)."),
-                new SetPieceTemplate(535810855, "Snowy Holiday (Skin: Breastplate)", "Verschneites Winterfest (Skin: Brustpanzer)", "Breastplate", "Brustpanzer", "Heroic", "Icon_GF_Xmas_02_Torso.png", "Official Aion 2 catalog breastplate appearance (#535810855, Bound).", "Offizielle Aion 2 Katalog-Brustpanzer-Erscheinung (#535810855, Gebunden)."),
-                new SetPieceTemplate(535810856, "Snowy Holiday (Skin: Greaves)", "Verschneites Winterfest (Skin: Beinschutz)", "Greaves", "Beinschutz", "Heroic", "Icon_GF_Xmas_02_Pants.png", "Official Aion 2 catalog greaves appearance (#535810856, Bound).", "Offizielle Aion 2 Katalog-Beinschutz-Erscheinung (#535810856, Gebunden)."),
-                new SetPieceTemplate(535810859, "Snowy Holiday (Skin: Gloves)", "Verschneites Winterfest (Skin: Handschuhe)", "Gloves", "Handschuhe", "Heroic", "Icon_GF_Xmas_02_Gloves.png", "Official Aion 2 catalog gloves appearance (#535810859, Bound).", "Offizielle Aion 2 Katalog-Handschuh-Erscheinung (#535810859, Gebunden)."),
-                new SetPieceTemplate(535810860, "Snowy Holiday (Skin: Boots)", "Verschneites Winterfest (Skin: Stiefel)", "Boots", "Stiefel", "Heroic", "Icon_GF_Xmas_02_Boots.png", "Official Aion 2 catalog boots appearance (#535810860, Bound).", "Offizielle Aion 2 Katalog-Stiefel-Erscheinung (#535810860, Gebunden)."),
-                new SetPieceTemplate(535810861, "Snowy Holiday (Skin: Cloak)", "Verschneites Winterfest (Skin: Umhang)", "Cloak", "Umhang", "Heroic", "Icon_GF_Xmas_02_Cape.png", "Official Aion 2 catalog cloak appearance (#535810861, Bound).", "Offizielle Aion 2 Katalog-Umhang-Erscheinung (#535810861, Gebunden).")
+                new SetPieceTemplate(535810857, "Snowy Holiday (Skin: Helm)", "Verschneites Winterfest (Skin: Helm)", "Helm", "Helm", "Heroic", "Icon_GM_Xmas_02_Helmet.png", "Official Aion 2 catalog helm appearance (#535810857, Bound).", "Offizielle Aion 2 Katalog-Helm-Erscheinung (#535810857, Gebunden)."),
+                new SetPieceTemplate(535810855, "Snowy Holiday (Skin: Breastplate)", "Verschneites Winterfest (Skin: Brustpanzer)", "Breastplate", "Brustpanzer", "Heroic", "Icon_GM_Xmas_02_Torso.png", "Official Aion 2 catalog breastplate appearance (#535810855, Bound).", "Offizielle Aion 2 Katalog-Brustpanzer-Erscheinung (#535810855, Gebunden)."),
+                new SetPieceTemplate(535810856, "Snowy Holiday (Skin: Greaves)", "Verschneites Winterfest (Skin: Beinschutz)", "Greaves", "Beinschutz", "Heroic", "Icon_GM_Xmas_02_Pants.png", "Official Aion 2 catalog greaves appearance (#535810856, Bound).", "Offizielle Aion 2 Katalog-Beinschutz-Erscheinung (#535810856, Gebunden)."),
+                new SetPieceTemplate(535810859, "Snowy Holiday (Skin: Gloves)", "Verschneites Winterfest (Skin: Handschuhe)", "Gloves", "Handschuhe", "Heroic", "Icon_GM_Xmas_02_Gloves.png", "Official Aion 2 catalog gloves appearance (#535810859, Bound).", "Offizielle Aion 2 Katalog-Handschuh-Erscheinung (#535810859, Gebunden)."),
+                new SetPieceTemplate(535810860, "Snowy Holiday (Skin: Boots)", "Verschneites Winterfest (Skin: Stiefel)", "Boots", "Stiefel", "Heroic", "Icon_GM_Xmas_02_Boots.png", "Official Aion 2 catalog boots appearance (#535810860, Bound).", "Offizielle Aion 2 Katalog-Stiefel-Erscheinung (#535810860, Gebunden)."),
+                new SetPieceTemplate(535810861, "Snowy Holiday (Skin: Cloak)", "Verschneites Winterfest (Skin: Umhang)", "Cloak", "Umhang", "Heroic", "Icon_GM_Xmas_02_Cape.png", "Official Aion 2 catalog cloak appearance (#535810861, Bound).", "Offizielle Aion 2 Katalog-Umhang-Erscheinung (#535810861, Gebunden).")
             }),
         new(
             Id: "rot-set-winter-wonderland",
@@ -229,13 +229,13 @@ public sealed class ShopRotationService
             NotesEn: "4-piece Winter Atelier seasonal outfit set with crystalline frost trim.",
             NotesDe: "4-teiliges saisonales Winter-Atelier-Outfit mit Winterblumen-Details.",
             MatchAliases: new[] { "Winter Wonderland", "Winterfest-Winterblume" },
-            VerifiedIconFile: "Icon_GF_Xmas_03_Torso.png",
+            VerifiedIconFile: "Icon_GM_Xmas_03_Torso.png",
             Pieces: new[]
             {
-                new SetPieceTemplate(535811079, "Winter Wonderland (Skin: Breastplate)", "Winterfest-Winterblume (Skin: Brustpanzer)", "Breastplate", "Brustpanzer", "Heroic", "Icon_GF_Xmas_03_Torso.png", "Official Aion 2 catalog breastplate appearance (#535811079, Bound).", "Offizielle Aion 2 Katalog-Brustpanzer-Erscheinung (#535811079, Gebunden)."),
-                new SetPieceTemplate(535811080, "Winter Wonderland (Skin: Greaves)", "Winterfest-Winterblume (Skin: Beinschutz)", "Greaves", "Beinschutz", "Heroic", "Icon_GF_Xmas_03_Pants.png", "Official Aion 2 catalog greaves appearance (#535811080, Bound).", "Offizielle Aion 2 Katalog-Beinschutz-Erscheinung (#535811080, Gebunden)."),
-                new SetPieceTemplate(535811083, "Winter Wonderland (Skin: Gloves)", "Winterfest-Winterblume (Skin: Handschuhe)", "Gloves", "Handschuhe", "Heroic", "Icon_GF_Xmas_03_Gloves.png", "Official Aion 2 catalog gloves appearance (#535811083, Bound).", "Offizielle Aion 2 Katalog-Handschuh-Erscheinung (#535811083, Gebunden)."),
-                new SetPieceTemplate(535811084, "Winter Wonderland (Skin: Boots)", "Winterfest-Winterblume (Skin: Stiefel)", "Boots", "Stiefel", "Heroic", "Icon_GF_Xmas_03_Boots.png", "Official Aion 2 catalog boots appearance (#535811084, Bound).", "Offizielle Aion 2 Katalog-Stiefel-Erscheinung (#535811084, Gebunden).")
+                new SetPieceTemplate(535811079, "Winter Wonderland (Skin: Breastplate)", "Winterfest-Winterblume (Skin: Brustpanzer)", "Breastplate", "Brustpanzer", "Heroic", "Icon_GM_Xmas_03_Torso.png", "Official Aion 2 catalog breastplate appearance (#535811079, Bound).", "Offizielle Aion 2 Katalog-Brustpanzer-Erscheinung (#535811079, Gebunden)."),
+                new SetPieceTemplate(535811080, "Winter Wonderland (Skin: Greaves)", "Winterfest-Winterblume (Skin: Beinschutz)", "Greaves", "Beinschutz", "Heroic", "Icon_GM_Xmas_03_Pants.png", "Official Aion 2 catalog greaves appearance (#535811080, Bound).", "Offizielle Aion 2 Katalog-Beinschutz-Erscheinung (#535811080, Gebunden)."),
+                new SetPieceTemplate(535811083, "Winter Wonderland (Skin: Gloves)", "Winterfest-Winterblume (Skin: Handschuhe)", "Gloves", "Handschuhe", "Heroic", "Icon_GM_Xmas_03_Gloves.png", "Official Aion 2 catalog gloves appearance (#535811083, Bound).", "Offizielle Aion 2 Katalog-Handschuh-Erscheinung (#535811083, Gebunden)."),
+                new SetPieceTemplate(535811084, "Winter Wonderland (Skin: Boots)", "Winterfest-Winterblume (Skin: Stiefel)", "Boots", "Stiefel", "Heroic", "Icon_GM_Xmas_03_Boots.png", "Official Aion 2 catalog boots appearance (#535811084, Bound).", "Offizielle Aion 2 Katalog-Stiefel-Erscheinung (#535811084, Gebunden).")
             }),
         new(
             Id: "rot-set-snowbutton-suit",
@@ -261,7 +261,7 @@ public sealed class ShopRotationService
             NotesEn: "Winter Atelier Snowbutton tailored cosmetic suit set.",
             NotesDe: "Winter-Atelier-Kostümset im Schneeknopf-Stil.",
             MatchAliases: new[] { "Snowbutton Suit", "Schneeknopf-Anzug" },
-            VerifiedIconFile: "Icon_GF_Xmas_06_Torso.png",
+            VerifiedIconFile: "Icon_GM_Xmas_04_Torso.png",
             Pieces: new[]
             {
                 new SetPieceTemplate(
@@ -271,7 +271,7 @@ public sealed class ShopRotationService
                     Slot: "Skin: Set Bundle",
                     SlotDe: "Skin: Set-Paket",
                     Rarity: "Heroic",
-                    IconFile: "Icon_GF_Xmas_06_Torso.png",
+                    IconFile: "Icon_GM_Xmas_04_Torso.png",
                     Description: "Official Aion 2 client catalog Skin Set bundle (#535510227). Individual wearable sub-item IDs are not separately indexed in the client item table yet; opening unlocks the full Snowbutton Suit appearance directly in your Closet.",
                     DescriptionDe: "Offizielles Aion 2 Client-Katalog Skin-Set-Paket (#535510227). Einzelne Teile-IDs sind in der Client-Datenbank derzeit nicht separat hinterlegt; beim Öffnen wird das komplette Erscheinungsbild direkt im Kleiderschrank freigeschaltet.",
                     IsBundleRecord: true)
@@ -302,18 +302,18 @@ public sealed class ShopRotationService
             NotesEn: "Class-matched Winter Welcome weapon appearance skin across all 9 weapon types.",
             NotesDe: "Klassenpassender Waffen-Skin der Winter-Kollektion für alle 9 Waffentypen.",
             MatchAliases: new[] { "Winter Welcome", "Frohe Feiertage" },
-            VerifiedIconFile: "Icon_WP_GS_Winter_01.png",
+            VerifiedIconFile: "Icon_WP_GS_Xmas_01.png",
             Pieces: new[]
             {
-                new SetPieceTemplate(535711268, "Winter Welcome (Skin: Greatsword)", "Frohe Feiertage (Skin: Großschwert)", "Greatsword", "Großschwert", "Unique", "Icon_WP_GS_Winter_01.png", "Gladiator / Templar two-handed greatsword weapon skin (#535711268, Bound).", "Großschwert-Waffen-Skin für Gladiator / Templer (#535711268, Gebunden)."),
-                new SetPieceTemplate(535711269, "Winter Welcome (Skin: Longsword)", "Frohe Feiertage (Skin: Langschwert)", "Longsword", "Langschwert", "Unique", "Icon_WP_SW_Winter_01.png", "Templar / Gladiator longsword weapon skin (#535711269, Bound).", "Langschwert-Waffen-Skin für Templer / Gladiator (#535711269, Gebunden)."),
-                new SetPieceTemplate(535711270, "Winter Welcome (Skin: Dagger)", "Frohe Feiertage (Skin: Dolch)", "Dagger", "Dolch", "Unique", "Icon_WP_DA_Winter_01.png", "Assassin dagger weapon skin (#535711270, Bound).", "Dolch-Waffen-Skin für Assassine (#535711270, Gebunden)."),
-                new SetPieceTemplate(535711271, "Winter Welcome (Skin: Bow)", "Frohe Feiertage (Skin: Bogen)", "Bow", "Bogen", "Unique", "Icon_WP_BW_Winter_01.png", "Ranger bow weapon skin (#535711271, Bound).", "Bogen-Waffen-Skin für Jäger (#535711271, Gebunden)."),
-                new SetPieceTemplate(535711272, "Winter Welcome (Skin: Spellbook)", "Frohe Feiertage (Skin: Grimoire)", "Spellbook", "Grimoire", "Unique", "Icon_WP_MB_Winter_01.png", "Sorcerer spellbook weapon skin (#535711272, Bound).", "Grimoire-Waffen-Skin für Zauberer (#535711272, Gebunden)."),
-                new SetPieceTemplate(535711273, "Winter Welcome (Skin: Orb)", "Frohe Feiertage (Skin: Orb)", "Orb", "Orb", "Unique", "Icon_WP_OR_Winter_01.png", "Spiritmaster orb weapon skin (#535711273, Bound).", "Orb-Waffen-Skin für Beschwörer (#535711273, Gebunden)."),
-                new SetPieceTemplate(535711274, "Winter Welcome (Skin: Mace)", "Frohe Feiertage (Skin: Streitkolben)", "Mace", "Streitkolben", "Unique", "Icon_WP_MA_Winter_01.png", "Cleric mace weapon skin (#535711274, Bound).", "Streitkolben-Waffen-Skin für Kleriker (#535711274, Gebunden)."),
-                new SetPieceTemplate(535711275, "Winter Welcome (Skin: Staff)", "Frohe Feiertage (Skin: Stab)", "Staff", "Stab", "Unique", "Icon_WP_ST_Winter_01.png", "Chanter staff weapon skin (#535711275, Bound).", "Stab-Waffen-Skin für Kantor (#535711275, Gebunden)."),
-                new SetPieceTemplate(535711276, "Winter Welcome (Skin: Fist)", "Frohe Feiertage (Skin: Faust)", "Fist", "Faust", "Unique", "Icon_WP_GT_Winter_01.png", "Brawler fist / gauntlet weapon skin (#535711276, Bound).", "Faust-Waffen-Skin für Raufbold (#535711276, Gebunden).")
+                new SetPieceTemplate(535711268, "Winter Welcome (Skin: Greatsword)", "Frohe Feiertage (Skin: Großschwert)", "Greatsword", "Großschwert", "Unique", "Icon_WP_GS_Xmas_01.png", "Gladiator / Templar two-handed greatsword weapon skin (#535711268, Bound).", "Großschwert-Waffen-Skin für Gladiator / Templer (#535711268, Gebunden)."),
+                new SetPieceTemplate(535711269, "Winter Welcome (Skin: Longsword)", "Frohe Feiertage (Skin: Langschwert)", "Longsword", "Langschwert", "Unique", "Icon_WP_SW_Xmas_01.png", "Templar / Gladiator longsword weapon skin (#535711269, Bound).", "Langschwert-Waffen-Skin für Templer / Gladiator (#535711269, Gebunden)."),
+                new SetPieceTemplate(535711270, "Winter Welcome (Skin: Dagger)", "Frohe Feiertage (Skin: Dolch)", "Dagger", "Dolch", "Unique", "Icon_WP_DA_Xmas_01.png", "Assassin dagger weapon skin (#535711270, Bound).", "Dolch-Waffen-Skin für Assassine (#535711270, Gebunden)."),
+                new SetPieceTemplate(535711271, "Winter Welcome (Skin: Bow)", "Frohe Feiertage (Skin: Bogen)", "Bow", "Bogen", "Unique", "Icon_WP_BW_Xmas_01.png", "Ranger bow weapon skin (#535711271, Bound).", "Bogen-Waffen-Skin für Jäger (#535711271, Gebunden)."),
+                new SetPieceTemplate(535711272, "Winter Welcome (Skin: Spellbook)", "Frohe Feiertage (Skin: Grimoire)", "Spellbook", "Grimoire", "Unique", "Icon_WP_MB_Xmas_01.png", "Sorcerer spellbook weapon skin (#535711272, Bound).", "Grimoire-Waffen-Skin für Zauberer (#535711272, Gebunden)."),
+                new SetPieceTemplate(535711273, "Winter Welcome (Skin: Orb)", "Frohe Feiertage (Skin: Orb)", "Orb", "Orb", "Unique", "Icon_WP_OR_Xmas_01.png", "Spiritmaster orb weapon skin (#535711273, Bound).", "Orb-Waffen-Skin für Beschwörer (#535711273, Gebunden)."),
+                new SetPieceTemplate(535711274, "Winter Welcome (Skin: Mace)", "Frohe Feiertage (Skin: Streitkolben)", "Mace", "Streitkolben", "Unique", "Icon_WP_MA_Xmas_01.png", "Cleric mace weapon skin (#535711274, Bound).", "Streitkolben-Waffen-Skin für Kleriker (#535711274, Gebunden)."),
+                new SetPieceTemplate(535711275, "Winter Welcome (Skin: Staff)", "Frohe Feiertage (Skin: Stab)", "Staff", "Stab", "Unique", "Icon_WP_ST_Xmas_01.png", "Chanter staff weapon skin (#535711275, Bound).", "Stab-Waffen-Skin für Kantor (#535711275, Gebunden)."),
+                new SetPieceTemplate(535711276, "Winter Welcome (Skin: Fist)", "Frohe Feiertage (Skin: Faust)", "Fist", "Faust", "Unique", "Icon_WP_GT_Xmas_01.png", "Brawler fist / gauntlet weapon skin (#535711276, Bound).", "Faust-Waffen-Skin für Raufbold (#535711276, Gebunden).")
             }),
         new(
             Id: "rot-wing-festive-ribbon",
@@ -441,7 +441,7 @@ public sealed class ShopRotationService
             NotesEn: "Single winter neck accessory skin (300 Quna, 1 per server).",
             NotesDe: "Einzelner Winter-Halsketten-Skin (300 Quna, 1 pro Server).",
             MatchAliases: new[] { "White Fur Ribbon", "Weißfell-Schleife" },
-            VerifiedIconFile: "Icon_ACC_NL_0084.png"),
+            VerifiedIconFile: "Icon_ACC_NL_Xmas_03.png"),
         new(
             Id: "rot-skin-snowflake-crystal-earrings",
             CatalogItemId: 535910364,
@@ -466,7 +466,7 @@ public sealed class ShopRotationService
             NotesEn: "Snowflake crystal earring cosmetic skin (300 Quna, 1 per server).",
             NotesDe: "Schneekristall-Ohrring-Skin (300 Quna, 1 pro Server).",
             MatchAliases: new[] { "Snowflake Crystal (Skin: Earrings)", "Snowflake Crystal (Earrings)", "Schneekristall (Skin: Ohrring)" },
-            VerifiedIconFile: "Icon_ACC_ER_0047.png"),
+            VerifiedIconFile: "Icon_ACC_ER_Xmas_04.png"),
         new(
             Id: "rot-skin-snowflake-crystal-necklace",
             CatalogItemId: 535910365,
@@ -491,7 +491,7 @@ public sealed class ShopRotationService
             NotesEn: "Snowflake crystal necklace cosmetic skin (300 Quna, 1 per server).",
             NotesDe: "Schneekristall-Halsketten-Skin (300 Quna, 1 pro Server).",
             MatchAliases: new[] { "Snowflake Crystal (Skin: Necklace)", "Snowflake Crystal (Necklace)", "Schneekristall (Skin: Halskette)" },
-            VerifiedIconFile: "Icon_ACC_NL_0047.png"),
+            VerifiedIconFile: "Icon_ACC_NL_Xmas_04.png"),
         new(
             Id: "rot-skin-holiday-silk-hat",
             CatalogItemId: 536010051,
@@ -516,7 +516,7 @@ public sealed class ShopRotationService
             NotesEn: "Festive silk top-hat headpiece skin (300 Quna, 1 per server).",
             NotesDe: "Festlicher Winterfest-Zylinder als Helm-Skin (300 Quna, 1 pro Server).",
             MatchAliases: new[] { "Holiday Silk Hat", "Winterfest-Zylinder" },
-            VerifiedIconFile: "Icon_AR_Part_GM_TradHat_06.png"),
+            VerifiedIconFile: "Icon_AR_Part_GM_XmasHat_05.png"),
         new(
             Id: "rot-skin-holiday-white-bunny",
             CatalogItemId: 536010052,
@@ -541,7 +541,7 @@ public sealed class ShopRotationService
             NotesEn: "White winter bunny ears helm skin (300 Quna, 1 per server).",
             NotesDe: "Weißes Winterfestkaninchen-Helm-Skin (300 Quna, 1 pro Server).",
             MatchAliases: new[] { "Holiday White Bunny", "Weißes Winterfestkaninchen" },
-            VerifiedIconFile: "Icon_GF_Xmas_04_Helmet.png"),
+            VerifiedIconFile: "Icon_AR_Part_GM_XmasHat_06.png"),
         new(
             Id: "rot-skin-holiday-knit-cap",
             CatalogItemId: 536010111,
@@ -566,7 +566,7 @@ public sealed class ShopRotationService
             NotesEn: "Cozy winter knit cap headpiece skin (300 Quna, 1 per server).",
             NotesDe: "Festliche Strickmütze als Helm-Skin (300 Quna, 1 pro Server).",
             MatchAliases: new[] { "Holiday Knit Cap", "Festliche Strickmütze" },
-            VerifiedIconFile: "Icon_GF_Xmas_02_Helmet.png"),
+            VerifiedIconFile: "Icon_AR_Part_GM_XmasHat_07_Helmet.png"),
         new(
             Id: "rot-skin-reindeer-hat",
             CatalogItemId: 536010112,
@@ -591,7 +591,7 @@ public sealed class ShopRotationService
             NotesEn: "Festive reindeer antler headpiece skin (300 Quna, 1 per server).",
             NotesDe: "Rentier-Kopfbedeckung als Helm-Skin (300 Quna, 1 pro Server).",
             MatchAliases: new[] { "Reindeer Hat", "Rentier-Kopfbedeckung" },
-            VerifiedIconFile: "Icon_GF_Xmas_01_Helmet.png"),
+            VerifiedIconFile: "Icon_AR_Part_GM_XmasHat_08_Helmet.png"),
         new(
             Id: "rot-skin-warm-ski-cap",
             CatalogItemId: 536010113,
@@ -616,7 +616,7 @@ public sealed class ShopRotationService
             NotesEn: "Warm winter ski cap helm skin — auto-detected if equipped in PlayNC Skins.",
             NotesDe: "Warme Skimütze als Helm-Skin — wird bei PlayNC-Skins automatisch erkannt.",
             MatchAliases: new[] { "Warm Ski Cap", "Warme Skimütze" },
-            VerifiedIconFile: "Icon_GM_Xmas_06_Helmet.png"),
+            VerifiedIconFile: "Icon_AR_Part_GM_XmasHat_09_Helmet.png"),
 
         // ==================== ATELIER -> EMOTES (300 QUNA) ====================
         new(
@@ -643,7 +643,7 @@ public sealed class ShopRotationService
             NotesEn: "Seasonal sparkling winter night emote (300 Quna, 1 per character).",
             NotesDe: "Saisonales Winternacht-Emote (300 Quna, 1 pro Charakter).",
             MatchAliases: new[] { "Sparkling Winter Night", "Funkelnde Winternacht" },
-            VerifiedIconFile: "Icon_Item_Currency_Get_Title_Event_A_r_001.png"),
+            VerifiedIconFile: "Icon_Item_Social_Christmas_02.png"),
         new(
             Id: "rot-emote-march-on-white-snow",
             CatalogItemId: 534200024,
@@ -668,7 +668,7 @@ public sealed class ShopRotationService
             NotesEn: "Playful snow-marching character emote (300 Quna, 1 per character).",
             NotesDe: "Winterliches Schneemarsch-Emote (300 Quna, 1 pro Charakter).",
             MatchAliases: new[] { "March on White Snow", "Marsch durch den Schnee" },
-            VerifiedIconFile: "ICON_CO_SKILL_003.png"),
+            VerifiedIconFile: "Icon_Item_Social_Christmas_01.png"),
         new(
             Id: "rot-emote-gaze",
             CatalogItemId: 534200001,
@@ -693,7 +693,7 @@ public sealed class ShopRotationService
             NotesEn: "Atelier pose emote (300 Quna, 1 per character).",
             NotesDe: "Atelier-Posen-Emote (300 Quna, 1 pro Charakter).",
             MatchAliases: new[] { "Emote: Gaze", "Emote: Blickfang" },
-            VerifiedIconFile: "ICON_CO_SKILL_009.png"),
+            VerifiedIconFile: "Icon_Item_SocialAction_A_001.png"),
         new(
             Id: "rot-emote-intrigued",
             CatalogItemId: 534200002,
@@ -718,7 +718,7 @@ public sealed class ShopRotationService
             NotesEn: "Atelier expression emote (300 Quna, 1 per character).",
             NotesDe: "Atelier-Ausdrucks-Emote (300 Quna, 1 pro Charakter).",
             MatchAliases: new[] { "Emote: Intrigued", "Emote: Stimmungsvoll" },
-            VerifiedIconFile: "ICON_CO_SKILL_010.png"),
+            VerifiedIconFile: "Icon_Item_SocialAction_A_002.png"),
         new(
             Id: "rot-emote-sentimental",
             CatalogItemId: 534200003,
@@ -743,7 +743,7 @@ public sealed class ShopRotationService
             NotesEn: "Atelier expression emote (300 Quna, 1 per character).",
             NotesDe: "Atelier-Ausdrucks-Emote (300 Quna, 1 pro Charakter).",
             MatchAliases: new[] { "Emote: Sentimental", "Emote: Vorfreude" },
-            VerifiedIconFile: "ICON_CO_SKILL_011.png"),
+            VerifiedIconFile: "Icon_Item_SocialAction_A_003.png"),
         new(
             Id: "rot-emote-ready",
             CatalogItemId: 534200004,
@@ -768,7 +768,7 @@ public sealed class ShopRotationService
             NotesEn: "Combat-ready stance emote (300 Quna, 1 per character).",
             NotesDe: "Kampfbereitschafts-Emote (300 Quna, 1 pro Charakter).",
             MatchAliases: new[] { "Emote: Ready", "Emote: Bereit" },
-            VerifiedIconFile: "ICON_CO_SKILL_001.png"),
+            VerifiedIconFile: "Icon_Item_SocialAction_A_004.png"),
         new(
             Id: "rot-emote-doubt",
             CatalogItemId: 534200005,
@@ -793,7 +793,7 @@ public sealed class ShopRotationService
             NotesEn: "Atelier expression emote (300 Quna, 1 per character).",
             NotesDe: "Atelier-Ausdrucks-Emote (300 Quna, 1 pro Charakter).",
             MatchAliases: new[] { "Emote: Doubt", "Emote: Zögern" },
-            VerifiedIconFile: "ICON_CO_SKILL_002.png"),
+            VerifiedIconFile: "Icon_Item_SocialAction_A_005.png"),
         new(
             Id: "rot-emote-disdain",
             CatalogItemId: 534200006,
@@ -818,7 +818,7 @@ public sealed class ShopRotationService
             NotesEn: "Atelier expression emote (300 Quna, 1 per character).",
             NotesDe: "Atelier-Ausdrucks-Emote (300 Quna, 1 pro Charakter).",
             MatchAliases: new[] { "Emote: Disdain", "Emote: Überheblich" },
-            VerifiedIconFile: "ICON_CO_SKILL_004.png"),
+            VerifiedIconFile: "Icon_Item_Social_Pose006.png"),
 
         // ==================== EVENT SHOP TAB ====================
         new(

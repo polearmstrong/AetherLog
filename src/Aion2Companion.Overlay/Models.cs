@@ -256,9 +256,31 @@ public sealed class CombatSnapshotDto
     public string DetectedSelfClass { get; set; } = "";
     public int DetectedSelfCombatPower { get; set; }
     public bool GameProcessDetected { get; set; }
+    public bool BossKilledHold { get; set; }
+    public string BossKilledAtUtc { get; set; } = "";
     public List<CombatantDto> Combatants { get; set; } = [];
     public List<CombatLogEventDto> RecentEvents { get; set; } = [];
     public string? StatusMessage { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+}
+
+public sealed class OverlayEncounterHistoryDto
+{
+    public string Id { get; set; } = "";
+    public string TimestampUtc { get; set; } = "";
+    public string EncounterName { get; set; } = "";
+    public string BossName { get; set; } = "";
+    public string InstanceName { get; set; } = "";
+    public string Mode { get; set; } = "";
+    public double DurationSeconds { get; set; }
+    public long PartyTotalDamage { get; set; }
+    public double PartyDps { get; set; }
+    public string TopPlayerName { get; set; } = "";
+    public string TopPlayerClass { get; set; } = "";
+    public double TopPlayerDps { get; set; }
+    public List<CombatantDto> Combatants { get; set; } = [];
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
@@ -280,6 +302,8 @@ public sealed class CombatantDto
     public double CritPercent { get; set; }
     public double MultihitPercent { get; set; }
     public double BackAttackPercent { get; set; }
+    public double FrontAttackPercent { get; set; }
+    public long FrontAttackDamage { get; set; }
     public long MaxHit { get; set; }
     public int Hits { get; set; }
     public int Crits { get; set; }

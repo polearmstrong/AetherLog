@@ -255,13 +255,15 @@ function ensurePreBuilderDaevStyles() {
     `;
     document.head.appendChild(shared);
   }
-  const oldPbStyle = document.getElementById('aetherlog-pb-styles-v717');
-  if (oldPbStyle) oldPbStyle.remove();
-  if (document.getElementById('aetherlog-pb-styles-v718')) return;
+  for (const oldPbId of ['aetherlog-pb-styles-v717', 'aetherlog-pb-styles-v718']) {
+    const oldPbStyle = document.getElementById(oldPbId);
+    if (oldPbStyle) oldPbStyle.remove();
+  }
+  if (document.getElementById('aetherlog-pb-styles-v719')) return;
   const style = document.createElement('style');
-  style.id = 'aetherlog-pb-styles-v718';
+  style.id = 'aetherlog-pb-styles-v719';
   style.textContent = `
-    /* AetherLog v7.18 — Pre-Builder Sleek Top Progress Bar, Active-Skill Specialties & 5 Authentic In-Game Title Styles */
+    /* AetherLog v7.19 — Pre-Builder Sleek Top Progress Bar, Active-Skill Specialties & 1:1 Authentic In-Game Title Styles (ZERO Emojis) */
     .pb-sync-bar {
       position: relative;
       height: 3px;
@@ -307,71 +309,93 @@ function ensurePreBuilderDaevStyles() {
     .pb-spec-drawer-item.is-selected { border-color: rgba(251, 191, 36, 0.68); background: rgba(245, 158, 11, 0.14); }
     .pb-spec-drawer-item.is-unlocked:hover { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.1); }
     .pb-spec-drawer-item.is-locked { opacity: 0.48; cursor: not-allowed; }
-    /* Authentic Aion 2 In-Game Title Styles (v7.18): Banners, Notched Plaques & Frameless Text */
+    /* Authentic Aion 2 1:1 In-Game Title Styles (v7.19): 3 Overlapping-Emblem Banners, 2 Notched Plaques & Frameless Text — ZERO Emojis */
     .a2-title-banner {
-      position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px;
-      border-radius: 5px; vertical-align: middle; max-width: 100%; box-sizing: border-box;
-      border: 1.5px solid var(--tb-border, #d4a84f);
-      background: var(--tb-bg, linear-gradient(180deg, #3c2b17 0%, #24190d 58%, #160e07 100%));
-      box-shadow: inset 0 0 0 1px var(--tb-inner, rgba(253, 224, 130, 0.36)), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 3px 10px rgba(0, 0, 0, 0.58), 0 0 12px var(--tb-glow, rgba(245, 158, 11, 0.24));
+      position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 28px; padding: 3px 15px 3px 13px; margin: 2px 11px;
+      border-radius: 4px; vertical-align: middle; max-width: calc(100% - 22px); box-sizing: border-box;
+      border: 1.5px solid var(--tb-border, #d4a24c);
+      background: var(--tb-bg, linear-gradient(180deg, #422c14 0%, #26180b 48%, #150c05 100%));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.72), 0 3px 12px rgba(0, 0, 0, 0.65), 0 0 15px var(--tb-glow, rgba(217, 148, 45, 0.3));
+      overflow: visible !important; isolation: isolate;
     }
-    .a2-title-banner.is-size-compact { padding: 2px 8px 2px 6px; gap: 5px; }
-    .a2-title-banner-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; }
+    .a2-title-banner::before {
+      content: '' !important; position: absolute; inset: 2px; border-radius: 2.5px;
+      border: 1px solid var(--tb-inner, rgba(253, 224, 130, 0.44)); pointer-events: none; z-index: 0;
+    }
+    .a2-title-banner::after {
+      content: '' !important; position: absolute; inset: 1px; border-radius: 3px;
+      background: var(--tb-sheen, linear-gradient(106deg, transparent 6%, rgba(245, 180, 60, 0.14) 20%, rgba(254, 240, 138, 0.24) 27%, transparent 40%, rgba(251, 191, 36, 0.12) 64%, transparent 84%));
+      pointer-events: none; z-index: 0;
+    }
+    .a2-title-banner.is-size-compact { min-height: 24px; padding: 2px 12px 2px 11px; margin: 2px 10px; gap: 5px; max-width: calc(100% - 20px); }
+    .a2-title-banner-icon {
+      position: relative; z-index: 3; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 0; pointer-events: none;
+      filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 6px var(--tb-icon-glow, rgba(56, 189, 248, 0.44)));
+    }
+    .a2-title-banner-icon--left { margin-left: -18px; margin-top: -3px; margin-bottom: -3px; }
+    .a2-title-banner-icon--right { margin-right: -20px; margin-top: -4px; margin-bottom: -4px; }
     .a2-title-banner-text {
-      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
-      font-size: 0.8rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.18;
-      color: var(--tb-text, #ff9f43);
-      text-shadow: -1px -1px 0 rgba(10, 6, 4, 0.96), 1px -1px 0 rgba(10, 6, 4, 0.96), -1px 1px 0 rgba(10, 6, 4, 0.96), 1px 1px 0 rgba(10, 6, 4, 0.96), 0 2px 5px rgba(0, 0, 0, 0.88);
+      position: relative; z-index: 2;
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', 'Times New Roman', serif;
+      font-size: 0.82rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.18;
+      color: var(--tb-text, #fb923c);
+      text-shadow: -1px -1px 0 var(--tb-stroke, #170802), 1px -1px 0 var(--tb-stroke, #170802), -1px 1px 0 var(--tb-stroke, #170802), 1px 1px 0 var(--tb-stroke, #170802), 0 2px 5px rgba(0, 0, 0, 0.92), 0 0 9px var(--tb-text-glow, rgba(249, 115, 22, 0.34));
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .a2-title-banner.is-size-compact .a2-title-banner-text { font-size: 0.75rem; }
+    .a2-title-banner.is-size-compact .a2-title-banner-text { font-size: 0.77rem; }
     .a2-title-banner--transcendence {
-      --tb-border: #d9aa52; --tb-inner: rgba(253, 224, 130, 0.42);
-      --tb-bg: linear-gradient(180deg, #3e2b16 0%, #24180c 56%, #160e06 100%);
-      --tb-text: #ff9f43; --tb-glow: rgba(245, 158, 11, 0.28);
+      --tb-border: #d4a24c; --tb-inner: rgba(253, 224, 130, 0.45);
+      --tb-bg: linear-gradient(180deg, #422c14 0%, #26180b 48%, #150c05 100%);
+      --tb-sheen: linear-gradient(106deg, transparent 6%, rgba(245, 180, 60, 0.14) 20%, rgba(254, 240, 138, 0.26) 27%, transparent 40%, rgba(251, 191, 36, 0.12) 64%, transparent 84%);
+      --tb-text: #fb923c; --tb-stroke: #170802; --tb-text-glow: rgba(249, 115, 22, 0.36); --tb-glow: rgba(217, 148, 45, 0.3); --tb-icon-glow: rgba(56, 189, 248, 0.48);
     }
     .a2-title-banner--abyss-marshal {
-      --tb-border: #b8a3e8; --tb-inner: rgba(233, 213, 255, 0.42);
-      --tb-bg: linear-gradient(180deg, #322147 0%, #1d132c 56%, #120b1d 100%);
-      --tb-text: #e8ecf8; --tb-glow: rgba(192, 132, 252, 0.34);
+      --tb-border: #c4b5e8; --tb-inner: rgba(233, 213, 255, 0.42);
+      --tb-bg: linear-gradient(180deg, #31234a 0%, #1d1430 50%, #100b1d 100%);
+      --tb-sheen: linear-gradient(108deg, transparent 8%, rgba(216, 180, 254, 0.14) 24%, rgba(255, 255, 255, 0.22) 32%, transparent 46%, rgba(192, 132, 252, 0.16) 70%, transparent 88%);
+      --tb-text: #f1f5ff; --tb-stroke: #120820; --tb-text-glow: rgba(216, 180, 254, 0.42); --tb-glow: rgba(168, 85, 247, 0.34); --tb-icon-glow: rgba(232, 121, 249, 0.52);
     }
     .a2-title-banner--winter-event {
-      --tb-border: #e5b865; --tb-inner: rgba(254, 240, 138, 0.38);
-      --tb-bg: linear-gradient(90deg, #3f1420 0%, #1c3125 50%, #3d141f 100%);
-      --tb-text: #c7f9cc; --tb-glow: rgba(239, 68, 68, 0.28);
+      --tb-border: #d9b05b; --tb-inner: rgba(253, 230, 138, 0.38);
+      --tb-bg: linear-gradient(92deg, #43121b 0%, #271a19 18%, #133226 50%, #271a19 82%, #43121b 100%);
+      --tb-sheen: linear-gradient(108deg, transparent 10%, rgba(94, 234, 212, 0.12) 30%, rgba(254, 240, 138, 0.18) 44%, transparent 60%, rgba(248, 113, 113, 0.14) 80%, transparent 94%);
+      --tb-text: #5eead4; --tb-stroke: #071c16; --tb-text-glow: rgba(94, 234, 212, 0.34); --tb-glow: rgba(217, 176, 91, 0.28); --tb-icon-glow: rgba(251, 191, 36, 0.46);
     }
     .a2-title-plaque {
-      --plaque-bg: #3b1c22; --plaque-bg-end: #241015; --plaque-border: #e88b8b; --plaque-inner-border: rgba(245, 165, 165, 0.58);
-      --plaque-text: #67e8f9; --plaque-glow: rgba(232, 139, 139, 0.32);
-      position: relative; display: inline-flex; align-items: center; padding: 2px; background: var(--plaque-border);
+      --plaque-bg: #3b2326; --plaque-bg-end: #241316; --plaque-border: #d88c8c; --plaque-inner-border: rgba(216, 140, 140, 0.64);
+      --plaque-text: #22e5d3; --plaque-stroke: #07191c; --plaque-glow: rgba(216, 140, 140, 0.32);
+      position: relative; display: inline-flex; align-items: center; padding: 2px !important; background: var(--plaque-border) !important;
       clip-path: polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px);
-      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 8px var(--plaque-glow)); vertical-align: middle; max-width: 100%;
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 8px var(--plaque-glow)); vertical-align: middle; max-width: 100%; box-sizing: border-box;
     }
+    .a2-title-plaque::before, .a2-title-plaque::after { content: none !important; display: none !important; }
     .a2-title-plaque-inner {
-      display: inline-flex; align-items: center; gap: 5px; padding: 3px 11px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 3px 12px;
       background: linear-gradient(180deg, var(--plaque-bg) 0%, var(--plaque-bg-end) 100%);
-      box-shadow: inset 0 0 0 1px var(--plaque-inner-border), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      box-shadow: inset 0 0 0 1px var(--plaque-inner-border), inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(0, 0, 0, 0.5);
       clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
     }
     .a2-title-plaque-text {
-      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
-      font-size: 0.78rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.15; color: var(--plaque-text);
-      text-shadow: -1px -1px 0 rgba(12,6,8,0.96), 1px -1px 0 rgba(12,6,8,0.96), -1px 1px 0 rgba(12,6,8,0.96), 1px 1px 0 rgba(12,6,8,0.96), 0 2px 4px rgba(0,0,0,0.88);
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', 'Times New Roman', serif !important;
+      font-size: 0.78rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.18; color: var(--plaque-text) !important;
+      text-shadow: -1px -1px 0 var(--plaque-stroke, #07191c), 1px -1px 0 var(--plaque-stroke, #07191c), -1px 1px 0 var(--plaque-stroke, #07191c), 1px 1px 0 var(--plaque-stroke, #07191c), 0 2px 4px rgba(0,0,0,0.9) !important;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .a2-title-plaque--divine { --plaque-bg:#3b1c22; --plaque-bg-end:#241015; --plaque-border:#e88b8b; --plaque-inner-border:rgba(245,165,165,0.62); --plaque-text:#67e8f9; --plaque-glow:rgba(232,139,139,0.34); }
-    .a2-title-plaque--gold, .a2-title-plaque--unique, .a2-title-plaque--heroic { --plaque-bg:#352c16; --plaque-bg-end:#1e190c; --plaque-border:#e5bc5f; --plaque-inner-border:rgba(253,224,130,0.58); --plaque-text:#f8e6a8; --plaque-glow:rgba(245,180,45,0.32); }
+    .a2-title-plaque--divine { --plaque-bg:#3b2326; --plaque-bg-end:#241316; --plaque-border:#d88c8c; --plaque-inner-border:rgba(216,140,140,0.64); --plaque-text:#22e5d3; --plaque-stroke:#07191c; --plaque-glow:rgba(216,140,140,0.32); }
+    .a2-title-plaque--gold, .a2-title-plaque--unique, .a2-title-plaque--heroic { --plaque-bg:#24221a; --plaque-bg-end:#161510; --plaque-border:#c8a962; --plaque-inner-border:rgba(200,169,98,0.58); --plaque-text:#efe0b0; --plaque-stroke:#171307; --plaque-glow:rgba(200,169,98,0.28); }
     .a2-title-frameless {
-      display: inline-flex; align-items: center; gap: 5px; padding: 1px 2px; background: none; border: none;
-      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
-      font-size: 0.82rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.2;
-      color: var(--tf-color, #5eead4);
-      text-shadow: -1px -1px 0 rgba(4,10,16,0.94), 1px -1px 0 rgba(4,10,16,0.94), -1px 1px 0 rgba(4,10,16,0.94), 1px 1px 0 rgba(4,10,16,0.94), 0 0 10px var(--tf-glow, rgba(45,212,191,0.45));
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 3px; background: transparent !important; border: none !important; box-shadow: none !important;
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', 'Times New Roman', serif;
+      font-size: 0.84rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.22;
+      color: var(--tf-color, #5eead4) !important;
+      text-shadow: -1px -1px 0 rgba(4,10,16,0.96), 1px -1px 0 rgba(4,10,16,0.96), -1px 1px 0 rgba(4,10,16,0.96), 1px 1px 0 rgba(4,10,16,0.96), 0 0 11px var(--tf-glow, rgba(45,212,191,0.48)) !important;
       vertical-align: middle; max-width: 100%;
     }
     .a2-title-frameless--rare { --tf-color: #6ee7b7; --tf-glow: rgba(52, 211, 153, 0.44); }
-    .a2-title-frameless--special { --tf-color: #5eead4; --tf-glow: rgba(45, 212, 191, 0.48); }
-    .a2-title-frameless--common { --tf-color: #67e8f9; --tf-glow: rgba(56, 189, 248, 0.42); }
+    .a2-title-frameless--special { --tf-color: #5eead4; --tf-glow: rgba(45, 212, 191, 0.5); }
+    .a2-title-frameless--legend { --tf-color: #38bdf8; --tf-glow: rgba(56, 189, 248, 0.48); }
+    .a2-title-frameless--common { --tf-color: #67e8f9; --tf-glow: rgba(56, 189, 248, 0.44); }
   `;
   document.head.appendChild(style);
 }
@@ -392,17 +416,24 @@ function resolvePlayNcLang(ctx) {
   return resolveEffectiveLang(ctx) === 'en' ? 'en-US' : 'de-DE';
 }
 
-const PB_TITLE_RX_WINTER = /winter|holiday|christmas|solorius|festival|festtag|weihnacht|snowfall|schnee|neujahr|new\s*year|feiertag|202\d\s+winter/i;
+const PB_TITLE_RX_WINTER = /winter|holiday|christmas|solorius|festival|festtag|weihnacht|snowfall|schnee|neujahr|new\s*year|feiertag|202\d\s+winter|frost|yule/i;
 const PB_TITLE_RX_ABYSS_MARSHAL = /abyss\s*\[?season|marshal|marschall|commander|kommandant|oberbefehlshaber|governor|gouverneur|statthalter|supreme|erhaben|great\s*general|großgeneral|\bgeneral\b|star\s*officer|sternenoffizier|guardian\s*general|wächtergeneral|warlord|kriegsherr/i;
 const PB_TITLE_RX_TRANSCENDENCE = /transcendence|transzendenz|\[season\s*\d+\]|\[saison\s*\d+\]|season\s*\d+\s*(conqueror|champion|master|clear|hero|legend|sanctuary|transcend)/i;
 const PB_TITLE_RX_PLAQUE_DIVINE = /divine\s*skill|himmlische\s*kunst|g[öo]ttliche|divine|ludra|first\s*sealer|erste[rn]?\s*versiegler|world\s*first|welterst|first\s*clear|erstbezwinger/i;
 const PB_TITLE_RX_PLAQUE_GOLD = /guiding\s*light|leitlicht|empyrean|sovereign|herrscher|immortal|unsterblich|conqueror|eroberer|sanctuary|sanktuarium|dragon\s*lord|drachenlord/i;
 const PB_TITLE_RX_FRAMELESS = /vanguard\s+of\s+atreia|dweller\s+of\s+the\s+abyssal\s+forge/i;
+const PB_TITLE_RX_STRIP_EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0E\uFE0F]/gu;
+
+let _pbTitleSvgUid = 0;
+
+function sanitizePbTitleText(raw) {
+  return String(raw || '').replace(PB_TITLE_RX_STRIP_EMOJI, '').replace(/\s{2,}/g, ' ').trim();
+}
 
 function classifyPbInGameTitle(titleName, titleGrade, titlesArray) {
-  const cleanName = String(titleName || '').trim();
+  const cleanName = sanitizePbTitleText(titleName);
   const matched = Array.isArray(titlesArray)
-    ? titlesArray.find((ti) => String(ti?.name || '').trim().toLowerCase() === cleanName.toLowerCase())
+    ? titlesArray.find((ti) => sanitizePbTitleText(ti?.name).toLowerCase() === cleanName.toLowerCase())
     : null;
   const resolvedGrade = matched?.grade || titleGrade || 'Common';
   const r = strictRarity(resolvedGrade);
@@ -410,78 +441,119 @@ function classifyPbInGameTitle(titleName, titleGrade, titlesArray) {
   if (PB_TITLE_RX_WINTER.test(cleanName)) return { style: 'banner', variant: 'winter-event', tag: 'EVENT', rarity: r, matched };
   if (PB_TITLE_RX_ABYSS_MARSHAL.test(cleanName)) return { style: 'banner', variant: 'abyss-marshal', tag: 'ABYSS', rarity: r, matched };
   if (PB_TITLE_RX_TRANSCENDENCE.test(cleanName)) return { style: 'banner', variant: 'transcendence', tag: 'SEASON', rarity: r, matched };
-  if (PB_TITLE_RX_PLAQUE_DIVINE.test(cleanName) || /mythic/i.test(String(resolvedGrade))) return { style: 'plaque', variant: 'divine', tag: 'DIVINE', rarity: r, matched };
   if (PB_TITLE_RX_FRAMELESS.test(cleanName)) return { style: 'frameless', variant: r.key, tag: r.label, rarity: r, matched };
+  if (PB_TITLE_RX_PLAQUE_DIVINE.test(cleanName) || /mythic/i.test(String(resolvedGrade))) return { style: 'plaque', variant: 'divine', tag: 'DIVINE', rarity: r, matched };
   if (PB_TITLE_RX_PLAQUE_GOLD.test(cleanName) || r.key === 'heroic' || r.key === 'unique') return { style: 'plaque', variant: 'gold', tag: r.label, rarity: r, matched };
-  return { style: 'frameless', variant: r.key, tag: r.label, rarity: r, matched };
+  const framelessVar = /legend/i.test(String(resolvedGrade)) ? 'legend' : r.key;
+  return { style: 'frameless', variant: framelessVar, tag: r.label, rarity: r, matched };
 }
 
 function renderPbBannerSvg(variant, side) {
+  const uid = ++_pbTitleSvgUid;
   if (variant === 'transcendence') {
     if (side === 'left') {
-      return `<svg viewBox="0 0 20 22" width="16" height="18" fill="none" aria-hidden="true">
+      return `<svg viewBox="0 0 28 32" width="20" height="23" fill="none" aria-hidden="true">
         <defs>
-          <linearGradient id="pbtg" x1="10" y1="2" x2="10" y2="20" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#bae6fd"/><stop offset="48%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#1d4ed8"/>
+          <radialGradient id="pbtj_${uid}" cx="42%" cy="34%" r="64%">
+            <stop offset="0%" stop-color="#f0f9ff"/><stop offset="32%" stop-color="#38bdf8"/><stop offset="72%" stop-color="#0284c7"/><stop offset="100%" stop-color="#1e3a8a"/>
+          </radialGradient>
+          <linearGradient id="pbtg_${uid}" x1="14" y1="1" x2="14" y2="31" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#fef08a"/><stop offset="48%" stop-color="#d4a24c"/><stop offset="100%" stop-color="#7c4d12"/>
           </linearGradient>
         </defs>
-        <path d="M10 1.4C10 1.4 17.2 9.4 17.2 14.2C17.2 18.2 14 20.8 10 20.8C6 20.8 2.8 18.2 2.8 14.2C2.8 9.4 10 1.4 10 1.4Z" fill="url(#pbtg)" stroke="#f6c76b" stroke-width="1.5"/>
-        <path d="M8.5 8.5C7.1 10.6 6.4 12.6 6.8 14.4" stroke="#f0f9ff" stroke-width="1.3" stroke-linecap="round" opacity="0.9"/>
+        <path d="M14 1.2L22.8 13.8C25.2 17.4 25.4 22.4 22.6 26.2C20.2 29.2 17.2 30.8 14 30.8C10.8 30.8 7.8 29.2 5.4 26.2C2.6 22.4 2.8 17.4 5.2 13.8L14 1.2Z" fill="#2b1b0a" stroke="url(#pbtg_${uid})" stroke-width="1.6"/>
+        <path d="M14 3.6C14 3.6 21.8 13.6 21.8 19.6C21.8 24.4 18.4 28.2 14 28.2C9.6 28.2 6.2 24.4 6.2 19.6C6.2 13.6 14 3.6 14 3.6Z" fill="url(#pbtj_${uid})" stroke="#fde68a" stroke-width="1.05"/>
+        <path d="M14 6.5L18.4 17.6L14 25.8L9.6 17.6L14 6.5Z" fill="rgba(224,242,254,0.28)"/>
+        <path d="M11.6 11.4C9.8 14.3 9 17.1 9.6 19.8" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" opacity="0.92"/>
+        <path d="M5.4 19.5L2.4 20.8L5.8 22.4M22.6 19.5L25.6 20.8L22.2 22.4" stroke="#f6c76b" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>`;
     }
-    return `<svg viewBox="0 0 26 20" width="21" height="16" fill="none" aria-hidden="true">
-      <path d="M2 15.5C6.5 14.5 11.5 10.8 17.5 3.2C20 2.6 22.8 2.2 24.4 2.4C22.4 5.8 19.2 8.8 15.6 10.6C18.6 9.8 21.6 8.8 23.6 7.8C21 11.4 16.4 14 11.4 15.2C14.4 15.1 17.2 14.5 19.6 13.6C15.8 16.8 10.2 18 3.6 17.4L2 15.5Z" fill="#38bdf8" stroke="#f5c451" stroke-width="1.2" stroke-linejoin="round"/>
-      <path d="M5.5 14.6C10.5 12.8 15.2 9.2 20.2 4.6" stroke="#fde68a" stroke-width="1" stroke-linecap="round"/>
+    return `<svg viewBox="0 0 40 28" width="28" height="21" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="pbtw_${uid}" x1="3" y1="22" x2="37" y2="3" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#0369a1"/><stop offset="38%" stop-color="#38bdf8"/><stop offset="76%" stop-color="#bae6fd"/><stop offset="100%" stop-color="#f0f9ff"/>
+        </linearGradient>
+        <linearGradient id="pbtwg_${uid}" x1="2" y1="20" x2="34" y2="4" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#92400e"/><stop offset="50%" stop-color="#f5c451"/><stop offset="100%" stop-color="#fef08a"/>
+        </linearGradient>
+      </defs>
+      <path d="M2.5 20.8C9.2 19.4 16.4 14.2 25.4 3.4C29.4 2.2 34.4 1.8 38.2 2.5C34.8 7.4 29.8 11.4 24.4 13.8C29 12.6 33.4 11.1 36.6 9.5C32.4 14.6 25.8 18.2 18.4 19.8C22.8 19.5 27 18.6 30.8 17.2C25.4 21.8 16.8 24.1 6.2 23.4L2.5 20.8Z" fill="url(#pbtw_${uid})" stroke="url(#pbtwg_${uid})" stroke-width="1.35" stroke-linejoin="round"/>
+      <path d="M6.4 19.6C13.8 17.1 21.4 12.2 29.2 5.4" stroke="#fef08a" stroke-width="1.25" stroke-linecap="round"/>
+      <path d="M3.2 19.2L7.8 16.6L6.6 22.8Z" fill="#f5c451" stroke="#fef08a" stroke-width="0.8"/>
     </svg>`;
   }
   if (variant === 'abyss-marshal') {
     if (side === 'left') {
-      return `<svg viewBox="0 0 22 22" width="17" height="17" fill="none" aria-hidden="true">
+      return `<svg viewBox="0 0 30 30" width="21" height="21" fill="none" aria-hidden="true">
         <defs>
-          <linearGradient id="pbamg" x1="11" y1="2" x2="11" y2="20" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#f5d0fe"/><stop offset="50%" stop-color="#a855f7"/><stop offset="100%" stop-color="#581c87"/>
+          <linearGradient id="pbamg_${uid}" x1="15" y1="2" x2="15" y2="28" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#ffffff"/><stop offset="32%" stop-color="#e879f9"/><stop offset="68%" stop-color="#9333ea"/><stop offset="100%" stop-color="#3b0764"/>
+          </linearGradient>
+          <linearGradient id="pbams_${uid}" x1="15" y1="1" x2="15" y2="29" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#f8fafc"/><stop offset="50%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#64748b"/>
           </linearGradient>
         </defs>
-        <polygon points="11,1.6 19.4,11 11,20.4 2.6,11" fill="url(#pbamg)" stroke="#e2e8f0" stroke-width="1.4"/>
-        <polygon points="11,5.2 15.6,11 11,16.8 6.4,11" fill="rgba(250,232,255,0.42)" stroke="#e9d5ff" stroke-width="0.9"/>
+        <polygon points="15,1.4 27.6,15 15,28.6 2.4,15" fill="#1b102d" stroke="url(#pbams_${uid})" stroke-width="1.6"/>
+        <polygon points="15,4.2 24.4,15 15,25.8 5.6,15" fill="url(#pbamg_${uid})" stroke="#f5d0fe" stroke-width="1"/>
+        <polygon points="15,7.8 20.6,15 15,22.2 9.4,15" fill="rgba(255,255,255,0.3)" stroke="#ffffff" stroke-width="0.85"/>
+        <path d="M15 10.6L16.4 13.6L19.4 15L16.4 16.4L15 19.4L13.6 16.4L10.6 15L13.6 13.6Z" fill="#ffffff"/>
       </svg>`;
     }
-    return `<svg viewBox="0 0 26 20" width="21" height="16" fill="none" aria-hidden="true">
+    return `<svg viewBox="0 0 40 28" width="28" height="21" fill="none" aria-hidden="true">
       <defs>
-        <linearGradient id="pbamw" x1="2" y1="16" x2="24" y2="3" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#ffffff"/><stop offset="55%" stop-color="#f0abfc"/><stop offset="100%" stop-color="#c026d3"/>
+        <linearGradient id="pbamw_${uid}" x1="2" y1="22" x2="38" y2="3" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff"/><stop offset="44%" stop-color="#f5d0fe"/><stop offset="76%" stop-color="#d946ef"/><stop offset="100%" stop-color="#a21caf"/>
         </linearGradient>
       </defs>
-      <path d="M2 15.5C6.8 14.2 12 10.6 17.8 3C20.2 2.4 23 2.1 24.4 2.5C22.4 5.9 19 8.9 15.4 10.6C18.5 9.8 21.4 8.9 23.4 7.9C20.8 11.4 16.4 14.1 11.4 15.2C14.3 15 17 14.4 19.3 13.6C15.5 16.8 10 18 3.6 17.4L2 15.5Z" fill="url(#pbamw)" stroke="#e2e8f0" stroke-width="1.05" stroke-linejoin="round"/>
+      <path d="M2.5 20.8C9.2 19.3 16.6 14 25.6 3.2C29.6 2.1 34.4 1.8 38.2 2.6C34.8 7.6 29.8 11.6 24.4 14C29 12.8 33.4 11.3 36.4 9.7C32.2 14.8 25.6 18.4 18.2 20C22.6 19.7 26.8 18.7 30.6 17.3C25.2 22 16.6 24.2 6.2 23.4L2.5 20.8Z" fill="url(#pbamw_${uid})" stroke="#e2e8f0" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M6.4 19.6C14 17 21.6 12 29.2 5.4" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" opacity="0.92"/>
+      <path d="M3.2 19.2L7.8 16.8L6.6 22.8Z" fill="#e2e8f0" stroke="#ffffff" stroke-width="0.8"/>
     </svg>`;
   }
   if (side === 'left') {
-    return `<svg viewBox="0 0 24 22" width="18" height="17" fill="none" aria-hidden="true">
-      <path d="M9.4 7.6C6.6 8.4 4.8 11 4.2 14.4L11 16.2C11.7 13 11.4 9.8 9.4 7.6Z" fill="#f5b942" stroke="#fef08a" stroke-width="1.1"/>
-      <path d="M14.6 7.6C17.4 8.4 19.2 11 19.8 14.4L13 16.2C12.3 13 12.6 9.8 14.6 7.6Z" fill="#eab308" stroke="#fef08a" stroke-width="1.1"/>
-      <circle cx="7.4" cy="16.4" r="1.4" fill="#fde047"/><circle cx="16.6" cy="16.4" r="1.4" fill="#fde047"/>
-      <path d="M12 6.8C9.8 4.4 6.8 4.6 7.4 7.2C8 9 10.4 8.2 12 6.8ZM12 6.8C14.2 4.4 17.2 4.6 16.6 7.2C16 9 13.6 8.2 12 6.8Z" fill="#ef4444" stroke="#fecaca" stroke-width="0.9"/>
-      <circle cx="12" cy="6.8" r="1.5" fill="#dc2626"/>
+    return `<svg viewBox="0 0 32 30" width="23" height="21" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="pbwb_${uid}" x1="8" y1="9" x2="14" y2="25" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#fef08a"/><stop offset="48%" stop-color="#eab308"/><stop offset="100%" stop-color="#92400e"/>
+        </linearGradient>
+        <linearGradient id="pbwr_${uid}" x1="16" y1="4" x2="16" y2="14" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#f87171"/><stop offset="52%" stop-color="#dc2626"/><stop offset="100%" stop-color="#7f1d1d"/>
+        </linearGradient>
+      </defs>
+      <path d="M7.5 11.4C4.2 10.2 2.4 12.4 4.2 15.2C5.4 16.2 7.2 15.4 8.6 14Z" fill="#15803d" stroke="#4ade80" stroke-width="0.7"/>
+      <path d="M24.5 11.4C27.8 10.2 29.6 12.4 27.8 15.2C26.6 16.2 24.8 15.4 23.4 14Z" fill="#15803d" stroke="#4ade80" stroke-width="0.7"/>
+      <path d="M12.6 10.2C8.6 11.3 6.2 15 5.2 20.4L14.8 23C15.8 18 15.3 13.4 12.6 10.2Z" fill="url(#pbwb_${uid})" stroke="#fef08a" stroke-width="1.15" stroke-linejoin="round"/>
+      <path d="M19.4 10.2C23.4 11.3 25.8 15 26.8 20.4L17.2 23C16.2 18 16.7 13.4 19.4 10.2Z" fill="url(#pbwb_${uid})" stroke="#fef08a" stroke-width="1.15" stroke-linejoin="round"/>
+      <circle cx="9.8" cy="23.1" r="1.9" fill="#fde047" stroke="#92400e" stroke-width="0.8"/>
+      <circle cx="22.2" cy="23.1" r="1.9" fill="#fde047" stroke="#92400e" stroke-width="0.8"/>
+      <path d="M16 9.2C12.8 5.2 8.2 5.6 9 9.2C9.8 11.8 13.4 10.8 16 9.2ZM16 9.2C19.2 5.2 23.8 5.6 23 9.2C22.2 11.8 18.6 10.8 16 9.2Z" fill="url(#pbwr_${uid})" stroke="#fecaca" stroke-width="0.95" stroke-linejoin="round"/>
+      <circle cx="16" cy="9.2" r="2.1" fill="#dc2626" stroke="#fde68a" stroke-width="0.9"/>
     </svg>`;
   }
-  return `<svg viewBox="0 0 22 22" width="17" height="17" fill="none" aria-hidden="true">
-    <rect x="9" y="2" width="4" height="3" rx="0.8" fill="#fbbf24"/>
-    <circle cx="11" cy="13" r="6.8" fill="#dc2626" stroke="#fde047" stroke-width="1.3"/>
-    <path d="M11 8.5V17.5M6.8 13H15.2M8.1 10.1L13.9 15.9M13.9 10.1L8.1 15.9" stroke="#fef08a" stroke-width="1.15" stroke-linecap="round"/>
-    <circle cx="11" cy="13" r="1.6" fill="#ffffff"/>
+  return `<svg viewBox="0 0 28 30" width="21" height="22" fill="none" aria-hidden="true">
+    <defs>
+      <radialGradient id="pbwo_${uid}" cx="38%" cy="34%" r="65%">
+        <stop offset="0%" stop-color="#fca5a5"/><stop offset="42%" stop-color="#dc2626"/><stop offset="85%" stop-color="#7f1d1d"/><stop offset="100%" stop-color="#450a0a"/>
+      </radialGradient>
+    </defs>
+    <circle cx="14" cy="3.2" r="1.8" stroke="#fde047" stroke-width="1.2"/>
+    <rect x="11" y="4.8" width="6" height="3.4" rx="1" fill="#eab308" stroke="#fef08a" stroke-width="0.85"/>
+    <circle cx="14" cy="17.8" r="9.4" fill="url(#pbwo_${uid})" stroke="#f5c451" stroke-width="1.45"/>
+    <path d="M14 11.4V24.2M7.6 17.8H20.4M9.6 13.4L18.4 22.2M18.4 13.4L9.6 22.2" stroke="#fef08a" stroke-width="1.15" stroke-linecap="round" opacity="0.9"/>
+    <circle cx="14" cy="17.8" r="2.1" fill="#ffffff" stroke="#fde047" stroke-width="0.8"/>
   </svg>`;
 }
 
 function renderPbTitlePlaque(titleName, titleGrade, titlesArray) {
-  const cleanName = String(titleName || '').trim();
+  const cleanName = sanitizePbTitleText(titleName);
   if (!cleanName) return '';
   const info = classifyPbInGameTitle(cleanName, titleGrade, titlesArray);
   const tip = esc(`${cleanName} (${info.tag})`);
   if (info.style === 'banner') {
     return `<span class="a2-title-banner a2-title-banner--${info.variant} is-size-compact" title="${tip}">
-      <span class="a2-title-banner-icon">${renderPbBannerSvg(info.variant, 'left')}</span>
+      <span class="a2-title-banner-icon a2-title-banner-icon--left">${renderPbBannerSvg(info.variant, 'left')}</span>
       <span class="a2-title-banner-text">${esc(cleanName)}</span>
-      <span class="a2-title-banner-icon">${renderPbBannerSvg(info.variant, 'right')}</span>
+      <span class="a2-title-banner-icon a2-title-banner-icon--right">${renderPbBannerSvg(info.variant, 'right')}</span>
     </span>`;
   }
   if (info.style === 'plaque') {
@@ -1885,6 +1957,7 @@ const ui = {
   mode: 'pve',
   importedCharName: '',
   importedChar: null,
+  previewTitleName: '',
   syncingChar: false,
   // Skills & Active-Skill Specialties state (ONLY Active Skills!)
   skills: [],
@@ -2348,6 +2421,7 @@ function hydrateProfileIntoUi(profile) {
   if (!profile) return;
   ui.importedChar = profile;
   ui.importedCharName = profile.name || '';
+  ui.previewTitleName = '';
   if (AION2_CLASSES.includes(profile.className)) {
     ui.className = profile.className;
   }
@@ -4332,7 +4406,36 @@ function draw(container, ctx) {
           <p class="view-subtitle">${t('Teste interaktive Daevanion-Konstellationen, Skillpunkte, Aktive Spezialitäten, 6-Slot Arkanas & Soul Binding Rerolls — bevor du Kinah ausgibst.', 'Simulate interactive Daevanion constellations, Skill Points, Active Specialties, 6-slot Arcanas & Soul Binding rerolls before spending Kinah.')}</p>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          ${ui.importedChar?.title ? renderPbTitlePlaque(ui.importedChar.title, ui.importedChar.titleGrade, ui.importedChar.titles) : ''}
+          ${(() => {
+            const availTitles = [];
+            const seenT = new Set();
+            if (ui.importedChar?.title) {
+              const n = sanitizePbTitleText(ui.importedChar.title);
+              if (n && !seenT.has(n.toLowerCase())) {
+                seenT.add(n.toLowerCase());
+                availTitles.push({ name: n, grade: ui.importedChar.titleGrade || 'Common' });
+              }
+            }
+            if (Array.isArray(ui.importedChar?.titles)) {
+              for (const ti of ui.importedChar.titles) {
+                const n = sanitizePbTitleText(ti?.name);
+                if (n && !seenT.has(n.toLowerCase())) {
+                  seenT.add(n.toLowerCase());
+                  availTitles.push({ name: n, grade: ti?.grade || 'Common' });
+                }
+              }
+            }
+            const activeTitleObj = availTitles.find((x) => x.name.toLowerCase() === String(ui.previewTitleName || '').toLowerCase()) || availTitles[0] || null;
+            if (!activeTitleObj) return '';
+            return `
+              <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${renderPbTitlePlaque(activeTitleObj.name, activeTitleObj.grade, ui.importedChar?.titles)}
+                ${availTitles.length > 1 ? `
+                  <select class="select" data-pb-title-select title="${esc(t('In-Game Titel-Vorschau wechseln', 'Switch in-game title preview'))}" style="max-width:170px;font-size:0.74em;padding:2px 6px;">
+                    ${availTitles.map((ti) => `<option value="${esc(ti.name)}" ${ti.name === activeTitleObj.name ? 'selected' : ''}>${esc(ti.name)}</option>`).join('')}
+                  </select>` : ''}
+              </div>`;
+          })()}
           ${isBusy ? `<span class="pill mono" style="font-size:0.74em;color:#7dd3fc;border-color:rgba(56,189,248,0.4);">↻ ${t('Aktualisiere Live…', 'Refreshing live…')}</span>` : ''}
           <button type="button" class="btn btn-primary btn-cta" data-pb-import-me>
             ✨ ${myName ? t(`Von ${myName} importieren`, `Import from ${myName}`) : t('Meinen Charakter importieren', 'Import My Character')}
@@ -4434,6 +4537,11 @@ function bindEvents(container, ctx) {
     importFromMyCharacter(container, ctx, false);
   });
 
+  container.querySelector('[data-pb-title-select]')?.addEventListener('change', (e) => {
+    ui.previewTitleName = String(e.target.value || '');
+    draw(container, ctx);
+  });
+
   container.querySelector('[data-pb-kisk-refresh]')?.addEventListener('click', () => {
     loadKiskBenchmark(container, ctx, true);
   });
@@ -4442,6 +4550,7 @@ function bindEvents(container, ctx) {
     ui.className = e.target.value;
     ui.importedChar = null;
     ui.importedCharName = '';
+    ui.previewTitleName = '';
     ui.selectedDraftId = '';
     ui.skills = buildDefaultSkillsList(ui.className);
     ui.skillSpecialties = loadLocalSpecialtiesForContext(`class:${ui.className}`);

@@ -88,9 +88,9 @@ public sealed class ShopTrackerService
     private static readonly CategoryMeta[] BuiltInCategories =
     {
         new("energy", "Odyle / Odella-Energie & Crafting", "Odyle / Odella Energy & Crafting", "Icon_Item_Odenergy_A_001.png"),
-        new("nightmare", "Nightmare Shop", "Nightmare Shop", "Icon_Item_Dungeon_Reward_Tickt_A_02.png"),
+        new("nightmare", "Nightmare Shop", "Nightmare Shop", "Icon_Ticket_Entrance_BossChallenge_001.png"),
         new("abyss", "Abyss Trade Shop", "Abyss Trade Shop", "Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_003.png"),
-        new("shugo", "Shugo Festival & Schlüssel", "Shugo Festival & Keys", "Icon_Item_Usable_Candy_ShugoPD_02.png"),
+        new("shugo", "Shugo Festival & Schlüssel", "Shugo Festival & Keys", "Icon_Currency_Treasure_Key_Legend_004.png"),
         new("supply", "Befehle, Versorgung & Legion", "Commands, Supply & Legion", "Icon_Item_QuestScroll_A_001.png")
     };
 
@@ -126,7 +126,7 @@ public sealed class ShopTrackerService
             CurrencyDe: "Herstellungsmaterial",
             NotesEn: "Shared weekly Substance Morph quota across all characters on the same server (16 per server).",
             NotesDe: "Serverweit geteiltes Substanzumwandlungs-Kontingent für alle Charaktere auf demselben Server (16 pro Server).",
-            IconFile: "Icon_Item_Gather_Od_A_u_001.png"),
+            IconFile: "Icon_Item_Odenergy_A_002.png"),
         new(
             Id: "shop-energy-wind-breeze",
             Category: "energy",
@@ -188,7 +188,7 @@ public sealed class ShopTrackerService
             CurrencyDe: "Phantasma-Fragmente",
             NotesEn: "Weekly Daevanion Crystals for Empyrean Lord Daevanion boards (5 per char).",
             NotesDe: "Wöchentliche Daevanion-Kristalle für Empyrean-Lord-Daevanion-Boards (5 pro Char).",
-            IconFile: "Icon_Item_Usable_Potion_Skillpoint_007.png"),
+            IconFile: "Icon_Item_Usable_Potion_Skillpoint_004.png"),
         new(
             Id: "shop-nightmare-soul-codex",
             Category: "nightmare",
@@ -203,7 +203,7 @@ public sealed class ShopTrackerService
             CurrencyDe: "Phantasma-Fragmente",
             NotesEn: "Weekly Soul Codex entries from Nightmare Trade Shop (5 per char).",
             NotesDe: "Wöchentliche Seelenkodex-Einträge aus dem Nightmare-Tauschshop (5 pro Char).",
-            IconFile: "Icon_Arcana_Parchment_u_PveSet2.png"),
+            IconFile: "Icon_Item_Currency_Soulbind_Retry_A_001.png"),
         new(
             Id: "shop-nightmare-attempts",
             Category: "nightmare",
@@ -218,7 +218,7 @@ public sealed class ShopTrackerService
             CurrencyDe: "Nightmare-Eintritte",
             NotesEn: "2 daily attempts added (max stack 14) — clear regularly to avoid capping.",
             NotesDe: "2 tägliche Versuche (max. 14 stapelbar) — regelmäßig abschließen.",
-            IconFile: "Icon_Item_Dungeon_Reward_Tickt_A_02.png"),
+            IconFile: "Icon_Ticket_Entrance_BossChallenge_001.png"),
 
         // ==================== ABYSS TRADE SHOP ====================
         new(
@@ -327,7 +327,7 @@ public sealed class ShopTrackerService
             CurrencyDe: "Festival-Schlüssel",
             NotesEn: "Spend daily Shugo Festival Instance keys (2 per char).",
             NotesDe: "Tägliche Shugo-Festival-Instanz-Schlüssel nutzen (2 pro Char).",
-            IconFile: "Icon_Item_Currency_Drop_Junk_A_r_076.png"),
+            IconFile: "Icon_Currency_Treasure_Key_Legend_004.png"),
         new(
             Id: "shop-shugo-dim-keys",
             Category: "shugo",
@@ -342,7 +342,7 @@ public sealed class ShopTrackerService
             CurrencyDe: "Invasions-Schlüssel",
             NotesEn: "Spend daily Dimensional Invasion keys (2 per char).",
             NotesDe: "Tägliche Schlüssel für die Dimensionsinvasion nutzen (2 pro Char).",
-            IconFile: "Icon_Item_Dungeon_Reward_Tickt_A_01.png"),
+            IconFile: "Icon_Currency_Treasure_Key_Legend_002.png"),
 
         // ==================== SUPPLY (Commands, Supply & Legion) ====================
         new(
@@ -374,7 +374,7 @@ public sealed class ShopTrackerService
             CurrencyDe: "Tageskontingent",
             NotesEn: "Complete 5 daily Duty Board missions before 07:00 UTC reset.",
             NotesDe: "5 tägliche Dienstmissionen vor dem 07:00-UTC-Reset abschließen.",
-            IconFile: "Icon_Item_QuestScroll_Christmas_Event_A_c_001.png"),
+            IconFile: "Icon_Item_QuestScroll_A_001.png"),
         new(
             Id: "shop-supply-requests",
             Category: "supply",

@@ -211,6 +211,57 @@ function ensureDashboardCompactStyles() {
       opacity: 0.4;
       cursor: not-allowed;
     }
+    .dash-cdn-icon {
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
+      object-fit: contain;
+      flex-shrink: 0;
+      vertical-align: middle;
+    }
+    .dash-char-chip {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      overflow: hidden;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .dash-char-chip.active {
+      border-color: rgba(var(--accent-rgb, 129, 140, 248), 0.72);
+      background: rgba(var(--accent-rgb, 129, 140, 248), 0.18);
+    }
+    .dash-char-chip-main {
+      border: none;
+      background: transparent;
+      color: var(--text-primary);
+      padding: 3px 7px 3px 8px;
+      font-size: 0.73rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+    .dash-char-chip-main:hover {
+      color: #fff;
+    }
+    .dash-char-remove-btn {
+      border: none;
+      border-left: 1px solid rgba(148, 163, 184, 0.16);
+      background: transparent;
+      color: var(--text-muted, #94a3b8);
+      padding: 3px 7px 3px 6px;
+      font-size: 0.66rem;
+      line-height: 1;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .dash-char-remove-btn:hover {
+      background: rgba(239, 68, 68, 0.22);
+      color: #fca5a5;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -271,13 +322,103 @@ function resolveAuthoritativeClassName(charObj, ctx) {
   );
 }
 
+const PLAYNC_CDN_BASE = 'https://assets.playnccdn.com/static-aion2-gamedata/resources/';
+
+function sanitizePlayNcIconUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (/fizz-download\.playnccdn\.com/i.test(s)) return '';
+  if (s.startsWith('http://') || s.startsWith('https://')) {
+    return s.replace('/resources/Item/ETC/', '/resources/');
+  }
+  const clean = s.replace(/^\/+/, '').replace(/^Item\/ETC\//i, '');
+  return `${PLAYNC_CDN_BASE}${clean.endsWith('.png') ? clean : `${clean}.png`}`;
+}
+
+function renderDashCdnIcon(iconUrl, alt = '', size = 16) {
+  const safe = sanitizePlayNcIconUrl(iconUrl);
+  if (!safe) return '';
+  return `<img src="${escapeHtml(safe)}" alt="${escapeHtml(alt)}" width="${size}" height="${size}" class="dash-cdn-icon" style="width:${size}px;height:${size}px;" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
+}
+
 const SHOP_CATEGORIES = [
-  { id: 'energy', icon: '⚡', labelDe: 'Odyle / Odella-Energie & Crafting', labelEn: 'Odyle / Odella Energy & Crafting', shortDe: 'Odyle / Crafting', shortEn: 'Odyle / Crafting', color: '#38bdf8' },
-  { id: 'nightmare', icon: '🌙', labelDe: 'Nightmare Shop', labelEn: 'Nightmare Shop', shortDe: 'Nightmare', shortEn: 'Nightmare', color: '#a78bfa' },
-  { id: 'abyss', icon: '🔥', labelDe: 'Abyss Trade Shop', labelEn: 'Abyss Trade Shop', shortDe: 'Abyss', shortEn: 'Abyss', color: '#f97316' },
-  { id: 'shugo', icon: '🦝', labelDe: 'Shugo Festival & Schlüssel', labelEn: 'Shugo Festival & Keys', shortDe: 'Shugo', shortEn: 'Shugo', color: '#fbbf24' },
-  { id: 'supply', icon: '📦', labelDe: 'Befehle, Versorgung & Legion', labelEn: 'Commands, Supply & Legion', shortDe: 'Versorgung', shortEn: 'Supply', color: '#34d399' }
+  { id: 'energy', iconUrl: `${PLAYNC_CDN_BASE}Icon_Item_Odenergy_A_001.png`, labelDe: 'Odyle / Odella-Energie & Crafting', labelEn: 'Odyle / Odella Energy & Crafting', shortDe: 'Odyle / Crafting', shortEn: 'Odyle / Crafting', color: '#38bdf8' },
+  { id: 'nightmare', iconUrl: `${PLAYNC_CDN_BASE}Icon_Ticket_Entrance_BossChallenge_001.png`, labelDe: 'Nightmare Shop', labelEn: 'Nightmare Shop', shortDe: 'Nightmare', shortEn: 'Nightmare', color: '#a78bfa' },
+  { id: 'abyss', iconUrl: `${PLAYNC_CDN_BASE}Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_001.png`, labelDe: 'Abyss Trade Shop', labelEn: 'Abyss Trade Shop', shortDe: 'Abyss', shortEn: 'Abyss', color: '#f97316' },
+  { id: 'shugo', iconUrl: `${PLAYNC_CDN_BASE}Icon_Currency_Treasure_Key_Legend_004.png`, labelDe: 'Shugo Festival & Schlüssel', labelEn: 'Shugo Festival & Keys', shortDe: 'Shugo', shortEn: 'Shugo', color: '#fbbf24' },
+  { id: 'supply', iconUrl: `${PLAYNC_CDN_BASE}Icon_Item_QuestScroll_A_001.png`, labelDe: 'Befehle, Versorgung & Legion', labelEn: 'Commands, Supply & Legion', shortDe: 'Versorgung', shortEn: 'Supply', color: '#34d399' }
 ];
+
+// Exact 1:1 verified PlayNC CDN icons matching ShopTrackerService.cs & #256
+const SHOP_ITEM_ICON_MAP = {
+  'shop-energy-morph-char': `${PLAYNC_CDN_BASE}Icon_Recipe_Conversion_001.png`,
+  'shop-energy-morph-server': `${PLAYNC_CDN_BASE}Icon_Item_Gather_Od_A_u_001.png`,
+  'shop-energy-wind-breeze': `${PLAYNC_CDN_BASE}Icon_Item_Odenergy_A_001.png`,
+  'shop-energy-daily-cap': `${PLAYNC_CDN_BASE}Icon_Item_Odenergy_A_001.png`,
+  'shop-nightmare-stigma': `${PLAYNC_CDN_BASE}Icon_StigmaShard.png`,
+  'shop-nightmare-daevanion': `${PLAYNC_CDN_BASE}Icon_Item_Usable_Potion_Skillpoint_007.png`,
+  'shop-nightmare-soul-codex': `${PLAYNC_CDN_BASE}Icon_Item_Currency_Soulbind_Retry_A_001.png`,
+  'shop-nightmare-attempts': `${PLAYNC_CDN_BASE}Icon_Ticket_Entrance_BossChallenge_001.png`,
+  'shop-abyss-stigma': `${PLAYNC_CDN_BASE}Icon_StigmaShard.png`,
+  'shop-abyss-potential': `${PLAYNC_CDN_BASE}Icon_Item_Usable_Enchant_Surpass_A_004.png`,
+  'shop-abyss-manastones': `${PLAYNC_CDN_BASE}Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_001.png`,
+  'shop-abyss-soulstones': `${PLAYNC_CDN_BASE}Icon_Item_Usable_Enchant_SoulStone_Abyss_A_r_001.png`,
+  'shop-shugo-stigma': `${PLAYNC_CDN_BASE}Icon_StigmaShard.png`,
+  'shop-shugo-soul-crystals': `${PLAYNC_CDN_BASE}Icon_Item_Soulcrystal_All.png`,
+  'shop-shugo-keys': `${PLAYNC_CDN_BASE}Icon_Currency_Treasure_Key_Legend_004.png`,
+  'shop-shugo-dim-keys': `${PLAYNC_CDN_BASE}Icon_Currency_Treasure_Key_Legend_002.png`,
+  'shop-supply-command-scrolls': `${PLAYNC_CDN_BASE}Icon_Item_QuestScroll_A_001.png`,
+  'shop-supply-duty-missions': `${PLAYNC_CDN_BASE}Icon_Item_QuestScroll_Christmas_Event_A_c_001.png`,
+  'shop-supply-requests': `${PLAYNC_CDN_BASE}Icon_Currency_Box_AchievementGroup_step_4.png`
+};
+
+// Exact 1:1 verified PlayNC CDN icons matching checklists.js & TimerChecklistService.cs
+const CHECKLIST_TASK_ICON_MAP = {
+  'tsk-daily-odyle': `${PLAYNC_CDN_BASE}Icon_Item_Odenergy_A_001.png`,
+  'tsk-daily-nightmare': `${PLAYNC_CDN_BASE}Icon_Ticket_Entrance_BossChallenge_001.png`,
+  'tsk-weekly-unknown-fissure': `${PLAYNC_CDN_BASE}Icon_Ticket_Entrance_DailyDungeon_001.png`,
+  'tsk-weekly-ascension': `${PLAYNC_CDN_BASE}Icon_Ticket_Entrance_Awaken_001.png`,
+  'tsk-daily-shugo': `${PLAYNC_CDN_BASE}Icon_Currency_Treasure_Key_Legend_004.png`,
+  'tsk-daily-dim-key': `${PLAYNC_CDN_BASE}Icon_Currency_Treasure_Key_Legend_002.png`,
+  'tsk-daily-duty': `${PLAYNC_CDN_BASE}Icon_Item_QuestScroll_A_001.png`,
+  'tsk-daily-supply': `${PLAYNC_CDN_BASE}Icon_Currency_Box_AchievementGroup_step_4.png`,
+  'tsk-daily-expedition': `${PLAYNC_CDN_BASE}Icon_Add_Ticket_Dungeon_002.png`,
+  'tsk-daily-transcendence': `${PLAYNC_CDN_BASE}Icon_Add_Ticket_Dungeon_001.png`,
+  'tsk-daily-daevapass': `${PLAYNC_CDN_BASE}icon_battlepass.png`,
+  'tsk-weekly-ludra': `${PLAYNC_CDN_BASE}Icon_Add_Ticket_Dungeon_002.png`,
+  'tsk-weekly-siege': `${PLAYNC_CDN_BASE}Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_001.png`,
+  'tsk-weekly-corridor-root': `${PLAYNC_CDN_BASE}Icon_Item_Currency_AbyssTicket_A_c_002.png`,
+  'tsk-weekly-corridor-sulfur': `${PLAYNC_CDN_BASE}Icon_Item_Currency_AbyssTicket_A_c_003.png`,
+  'tsk-weekly-corridor-siel': `${PLAYNC_CDN_BASE}Icon_Item_Currency_AbyssTicekt_A_c_001.png`,
+  'tsk-weekly-corridor-heart': `${PLAYNC_CDN_BASE}Icon_Item_Currency_AbyssTicket_A_c_004.png`
+};
+
+function resolveShopItemIconUrl(item, catMeta) {
+  const fromBackend = sanitizePlayNcIconUrl(item?.iconUrl);
+  if (fromBackend) return fromBackend;
+  const fromMap = SHOP_ITEM_ICON_MAP[String(item?.id || '').toLowerCase()];
+  if (fromMap) return fromMap;
+  return catMeta?.iconUrl || `${PLAYNC_CDN_BASE}Icon_Currency_Box_Normal_Legend_01.png`;
+}
+
+function resolveChecklistTaskIconUrl(tk) {
+  const id = String(tk?.id || '').toLowerCase();
+  if (CHECKLIST_TASK_ICON_MAP[id]) return CHECKLIST_TASK_ICON_MAP[id];
+  const fromBackend = sanitizePlayNcIconUrl(tk?.iconUrl);
+  if (fromBackend) return fromBackend;
+  const title = String(tk?.title || '').toLowerCase();
+  if (title.includes('odyle') || title.includes('odella')) return `${PLAYNC_CDN_BASE}Icon_Item_Odenergy_A_001.png`;
+  if (title.includes('nightmare') || title.includes('albtraum')) return `${PLAYNC_CDN_BASE}Icon_Ticket_Entrance_BossChallenge_001.png`;
+  if (title.includes('fissure') || title.includes('riss')) return `${PLAYNC_CDN_BASE}Icon_Ticket_Entrance_DailyDungeon_001.png`;
+  if (title.includes('ascension') || title.includes('aszensus')) return `${PLAYNC_CDN_BASE}Icon_Ticket_Entrance_Awaken_001.png`;
+  if (title.includes('shugo')) return `${PLAYNC_CDN_BASE}Icon_Currency_Treasure_Key_Legend_004.png`;
+  if (title.includes('dimensional') || title.includes('invasion')) return `${PLAYNC_CDN_BASE}Icon_Currency_Treasure_Key_Legend_002.png`;
+  if (title.includes('hidden cube') || title.includes('kubus')) return `${PLAYNC_CDN_BASE}Icon_Item_Currency_Treasure_Key_A_s_001.png`;
+  if (title.includes('abyss') || title.includes('siege') || title.includes('reshanta')) return `${PLAYNC_CDN_BASE}Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_001.png`;
+  if (title.includes('daeva pass')) return `${PLAYNC_CDN_BASE}icon_battlepass.png`;
+  if (title.includes('supply') || title.includes('versorgung')) return `${PLAYNC_CDN_BASE}Icon_Currency_Box_AchievementGroup_step_4.png`;
+  return `${PLAYNC_CDN_BASE}Icon_Item_QuestScroll_A_001.png`;
+}
 
 function computeNextDailyResetMs(nowMs = Date.now()) {
   const d = new Date(nowMs);
@@ -350,6 +491,7 @@ function normalizeShopTracker(raw, ctx) {
       remaining,
       completed,
       notes: String(it?.notes || it?.note || it?.description || ''),
+      iconUrl: String(it?.iconUrl || ''),
       isCustom: Boolean(it?.isCustom || it?.custom),
       autoTracked: Boolean(it?.autoTracked),
       lastAutoTrackedUtc: String(it?.lastAutoTrackedUtc || ''),
@@ -538,27 +680,34 @@ function renderActiveCharacterCard(ctx) {
           </div>
         </div>
 
-        ${roster.length > 1 ? `
+        ${roster.length > 0 ? `
           <div style="padding-top:0.55rem; border-top:1px solid var(--border-subtle);">
             <div class="muted" style="font-size:0.68rem; text-transform:uppercase; letter-spacing:0.05em; font-weight:700; margin-bottom:0.35rem;">
-              ${ctx.t('Aktiven Charakter wechseln', 'Switch Active Character')}
+              ${roster.length > 1 ? ctx.t('Aktiven Charakter wechseln', 'Switch Active Character') : ctx.t('Meine Account-Charaktere', 'My Account Characters')}
             </div>
             <div class="flex gap-sm flex-wrap" style="gap:0.35rem;">
               ${roster.slice(0, 6).map((ch) => {
                 const isCur = String(ch.name || '').trim().toLowerCase() === activeLower;
                 const cCls = resolveAuthoritativeClassName(ch, ctx);
                 return `
-                  <button type="button"
-                    class="pill-btn ${isCur ? 'active' : ''}"
-                    data-action="dash-switch-char"
-                    data-char-name="${escapeHtml(ch.name)}"
-                    data-char-id="${escapeHtml(ch.id || '')}"
-                    data-server-id="${escapeHtml(ch.serverId || '')}"
-                    data-region="${escapeHtml(ch.region || '')}"
-                    style="padding:3px 8px; font-size:0.73rem; gap:5px; display:inline-flex; align-items:center;">
-                    ${renderClassIcon(cCls || 'Gladiator', 14)}
-                    <span>${escapeHtml(ch.name)}</span>
-                  </button>`;
+                  <span class="dash-char-chip ${isCur ? 'active' : ''}">
+                    <button type="button"
+                      class="dash-char-chip-main"
+                      data-action="dash-switch-char"
+                      data-char-name="${escapeHtml(ch.name)}"
+                      data-char-id="${escapeHtml(ch.id || '')}"
+                      data-server-id="${escapeHtml(ch.serverId || '')}"
+                      data-region="${escapeHtml(ch.region || '')}">
+                      ${renderClassIcon(cCls || 'Gladiator', 14)}
+                      <span>${escapeHtml(ch.name)}</span>
+                    </button>
+                    <button type="button"
+                      class="dash-char-remove-btn"
+                      data-action="dash-remove-char"
+                      data-char-name="${escapeHtml(ch.name)}"
+                      data-char-id="${escapeHtml(ch.id || '')}"
+                      title="${escapeHtml(ctx.t(`${ch.name} aus Account-Charakteren entfernen`, `Remove ${ch.name} from My Account Characters`))}">✕</button>
+                  </span>`;
               }).join('')}
             </div>
           </div>
@@ -832,6 +981,7 @@ function renderChecklistsWidgetBody(ctx) {
         const max = Math.max(1, Number(tk.maxCount) || 1);
         const cur = Number(progress[`${activeChecklistCharId}:${tk.id}`]) || 0;
         const done = cur >= max;
+        const iconUrl = resolveChecklistTaskIconUrl(tk);
         return `
           <button
             class="panel flex-between"
@@ -840,8 +990,9 @@ function renderChecklistsWidgetBody(ctx) {
             data-task-id="${escapeHtml(tk.id)}"
             data-char-id="${escapeHtml(activeChecklistCharId)}"
           >
-            <div class="flex gap-sm" style="min-width:0;">
+            <div class="flex gap-sm" style="min-width:0; align-items:center;">
               <span style="font-size:0.88rem; color:${done ? 'var(--success)' : 'var(--text-muted)'};">${done ? '☑' : '☐'}</span>
+              ${renderDashCdnIcon(iconUrl, tk.title, 18)}
               <span style="font-size:0.79rem; ${done ? 'text-decoration:line-through; color:var(--text-muted);' : 'color:var(--text-primary);'} overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(tk.title)}</span>
             </div>
             <span class="mono" style="font-size:0.72rem; color:${done ? 'var(--success)' : 'var(--text-secondary)'}; flex-shrink:0;">${cur}/${max}</span>
@@ -922,9 +1073,10 @@ function renderArmoryWidgetBody(ctx) {
                 <div class="muted" style="font-size:0.7rem;">${escapeHtml([clsName, normalizeServerName(ch.serverName || ch.server || ''), ch.level ? `Lv.${ch.level}` : ''].filter(Boolean).join(' · '))}</div>
               </div>
             </div>
-            <div class="flex gap-sm">
+            <div class="flex gap-sm" style="align-items:center;">
               <span class="mono" style="font-weight:700; font-size:0.78rem; color:var(--accent);">${ctx.formatNumber(ch.combatPower || 0)}</span>
               <button class="btn btn-xs" data-action="inspect-char" data-char-id="${escapeHtml(ch.id)}" data-server-id="${escapeHtml(ch.serverId || '')}" data-region="${escapeHtml(ch.region || '')}">${ctx.t('Prüfen', 'Inspect')}</button>
+              ${roster.length > 0 ? `<button type="button" class="btn btn-xs btn-ghost" data-action="dash-remove-char" data-char-id="${escapeHtml(ch.id || '')}" data-char-name="${escapeHtml(ch.name || '')}" style="color:#fca5a5;padding:2px 6px;" title="${escapeHtml(ctx.t(`${ch.name} aus Account-Charakteren entfernen`, `Remove ${ch.name} from My Account Characters`))}">🗑</button>` : ''}
             </div>
           </div>
         `;
@@ -1002,13 +1154,17 @@ function renderShopItemCard(item, catMeta, ctx) {
   ].filter(Boolean).join(' · ');
 
   const subMeta = [item.shopName, item.currency].filter(Boolean).join(' · ');
+  const itemIconUrl = resolveShopItemIconUrl(item, catMeta);
 
   return `
     <article class="dash-shop-slim-row ${item.completed ? 'is-done' : ''} ${item.scope === 'server' ? 'is-server' : ''}" data-shop-item-id="${escapeHtml(item.id)}" title="${escapeHtml(tooltipLines)}">
       <div class="dash-shop-slim-top">
-        <span class="dash-shop-slim-name" style="${item.completed ? 'text-decoration:line-through; color:var(--text-muted);' : 'color:var(--text-primary);'}">
-          ${escapeHtml(item.name)}
-        </span>
+        <div class="flex" style="gap:6px; align-items:center; min-width:0; flex:1;">
+          ${renderDashCdnIcon(itemIconUrl, item.name, 18)}
+          <span class="dash-shop-slim-name" style="${item.completed ? 'text-decoration:line-through; color:var(--text-muted);' : 'color:var(--text-primary);'}">
+            ${escapeHtml(item.name)}
+          </span>
+        </div>
         <div class="flex" style="gap:4px; align-items:center; flex-shrink:0;">
           ${scopeTag}
           ${cadenceTag}
@@ -1094,11 +1250,12 @@ function renderShopTrackerWidgetBody(ctx) {
   }
 
   const filterPills = [
-    { id: 'all', label: ctx.t('Alle', 'All'), count: data.totalCount },
-    { id: 'open', label: ctx.t('Offen', 'Open'), count: data.openCount },
+    { id: 'all', iconUrl: '', label: ctx.t('Alle', 'All'), count: data.totalCount },
+    { id: 'open', iconUrl: '', label: ctx.t('Offen', 'Open'), count: data.openCount },
     ...SHOP_CATEGORIES.map(c => ({
       id: c.id,
-      label: `${c.icon} ${ctx.t(c.shortDe, c.shortEn)}`,
+      iconUrl: c.iconUrl,
+      label: ctx.t(c.shortDe, c.shortEn),
       count: catCounts[c.id]?.open ?? 0,
       total: catCounts[c.id]?.total ?? 0
     }))
@@ -1149,7 +1306,8 @@ function renderShopTrackerWidgetBody(ctx) {
             ? `${fp.count}/${fp.total}`
             : String(fp.count);
           return `
-            <button type="button" class="pill-btn ${isActive ? 'active' : ''}" data-shop-filter="${escapeHtml(fp.id)}">
+            <button type="button" class="pill-btn ${isActive ? 'active' : ''}" data-shop-filter="${escapeHtml(fp.id)}" style="display:inline-flex;align-items:center;gap:4px;">
+              ${fp.iconUrl ? renderDashCdnIcon(fp.iconUrl, fp.label, 14) : ''}
               <span>${escapeHtml(fp.label)}</span>
               <span class="mono" style="opacity:0.8; font-size:0.68rem;">(${badgeText})</span>
             </button>
@@ -1170,8 +1328,8 @@ function renderShopTrackerWidgetBody(ctx) {
             return `
               <div style="margin-bottom:4px;">
                 <div class="dash-shop-cat-heading">
-                  <div class="flex" style="gap:5px; align-items:center;">
-                    <span>${cat.icon}</span>
+                  <div class="flex" style="gap:6px; align-items:center;">
+                    ${renderDashCdnIcon(cat.iconUrl, ctx.t(cat.labelDe, cat.labelEn), 17)}
                     <strong style="color:${cat.color};">${ctx.t(cat.labelDe, cat.labelEn)}</strong>
                   </div>
                   <span class="mono muted" style="font-size:0.69rem;">${stats.done}/${stats.total} ${ctx.t('erledigt', 'done')}</span>
@@ -1341,7 +1499,10 @@ export function renderDashboard(container, ctx) {
         ` : ''}
 
         <div class="card-header" style="margin-bottom:0.35rem;">
-          <h2 class="card-title" style="font-size:0.9rem;">🏪 ${escapeHtml(widgetTitle(shopWidget, ctx))}</h2>
+          <h2 class="card-title" style="font-size:0.9rem; display:inline-flex; align-items:center; gap:6px;">
+            ${renderDashCdnIcon(`${PLAYNC_CDN_BASE}Icon_Item_Odenergy_A_001.png`, 'Odyle', 18)}
+            <span>${escapeHtml(widgetTitle(shopWidget, ctx))}</span>
+          </h2>
           ${renderWidgetHeaderAction(shopWidget, ctx)}
         </div>
 
@@ -1583,6 +1744,56 @@ function bindDashboardEvents(container, ctx) {
         renderDashboard(container, ctx);
       } catch (err) {
         ctx.notify?.(err?.message || ctx.t('Charakterwechsel fehlgeschlagen', 'Failed to switch character'), 'error');
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-action="dash-remove-char"]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const charName = (btn.dataset.charName || '').trim();
+      const charId = (btn.dataset.charId || '').trim();
+      const targetKey = charId || charName;
+      if (!targetKey) return;
+
+      const label = charName || charId;
+      const confirmMsg = ctx.t(
+        `„${label}“ wirklich aus „Meine Account-Charaktere“ entfernen?`,
+        `Remove "${label}" from My Account Characters?`
+      );
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(confirmMsg)) {
+        return;
+      }
+
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/me/roster/${encodeURIComponent(targetKey)}`, {
+          method: 'DELETE',
+          headers: { 'Accept': 'application/json' }
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = await res.json().catch(() => null);
+        if (Array.isArray(payload?.roster)) {
+          ctx.state.roster = payload.roster;
+        } else if (Array.isArray(ctx.state.roster)) {
+          const lowName = charName.toLowerCase();
+          const lowId = charId.toLowerCase();
+          ctx.state.roster = ctx.state.roster.filter(
+            (r) => String(r.name || '').trim().toLowerCase() !== lowName && String(r.id || '').trim().toLowerCase() !== lowId
+          );
+        }
+        if (typeof ctx.refreshAll === 'function') {
+          await ctx.refreshAll();
+        }
+        ctx.notify?.(
+          ctx.t(`🗑 ${label} aus Account-Charakteren entfernt.`, `🗑 Removed ${label} from Account Characters.`),
+          'info',
+          2800
+        );
+        renderDashboard(container, ctx);
+      } catch (err) {
+        btn.disabled = false;
+        ctx.notify?.(err?.message || ctx.t('Charakter konnte nicht entfernt werden.', 'Failed to remove character.'), 'error');
       }
     });
   });

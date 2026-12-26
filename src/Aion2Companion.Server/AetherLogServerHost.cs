@@ -46,7 +46,7 @@ public sealed class SetAutostartRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.18.0";
+    public const string AppVersion = "7.19.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -792,10 +792,11 @@ public static class AetherLogServerHost
             return Results.Ok(await me.SwitchActiveAsync(key, ct, lang));
         });
 
-        app.MapDelete("/api/me/roster/{id}", (string id, AccountRosterService roster) =>
+        app.MapDelete("/api/me/roster/{*id}", (string id, AccountRosterService roster) =>
         {
-            var removed = roster.RemoveCharacter(id);
-            return Results.Ok(new { ok = removed, id, roster = roster.GetRoster() });
+            var decodedId = Uri.UnescapeDataString(id ?? "").Trim();
+            var removed = roster.RemoveCharacter(decodedId);
+            return Results.Ok(new { ok = removed, id = decodedId, roster = roster.GetRosterDtos() });
         });
 
         app.MapPost("/api/me/bind", async (string? lang, BindMyCharacterRequest req, CharacterSyncService me, CancellationToken ct) =>

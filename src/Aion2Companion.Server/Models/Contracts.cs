@@ -175,7 +175,7 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.18.0";
+    public string AppVersion { get; set; } = "7.19.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();
@@ -627,6 +627,9 @@ public class SkillBreakdownDto
     public int Hits { get; set; }
     public int Crits { get; set; }
     public int BackAttacks { get; set; }
+    public int FrontAttacks { get; set; }
+    public double FrontAttackPercent { get; set; }
+    public long FrontAttackDamage { get; set; }
     public int DoubleHits { get; set; }
     public long MaxHit { get; set; }
     public double SharePercent { get; set; }
@@ -653,6 +656,8 @@ public class CombatantDto
     public int BackAttacks { get; set; }
     public double BackAttackPercent { get; set; }
     public int FrontAttacks { get; set; }
+    public double FrontAttackPercent { get; set; }
+    public long FrontAttackDamage { get; set; }
     public int DoubleHits { get; set; }
     public double DoubleHitPercent { get; set; }
     public int PerfectHits { get; set; }
@@ -675,6 +680,7 @@ public class CombatLogEventDto
     public string Type { get; set; } = "damage"; // damage | heal | buff
     public bool IsCrit { get; set; }
     public bool IsBackAttack { get; set; }
+    public bool IsFrontAttack { get; set; }
     public bool IsDoubleDamage { get; set; }
     public int MultihitCount { get; set; }
     public string AttackAngle { get; set; } = "Normal";
@@ -689,6 +695,8 @@ public class CombatSnapshotDto
     public int LockedPort { get; set; }
     public bool StreamSynchronized { get; set; }
     public bool InCombat { get; set; }
+    public bool BossKilledHold { get; set; }
+    public string BossKilledAtUtc { get; set; } = "";
     public double DurationSeconds { get; set; }
     public long PartyTotalDamage { get; set; }
     public double PartyDps { get; set; }

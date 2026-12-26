@@ -38,6 +38,9 @@ public sealed class OverlayClient : IDisposable
     private string? _lastLayoutsJson;
     private string? _lastCharacterJson;
     private string? _lastPingJson;
+    private string? _lastHistoryJson;
+    private int _lastSnapshotInCombat;
+    private int _lastSnapshotBossHold;
 
     public string BaseUrl { get; }
 
@@ -74,6 +77,7 @@ public sealed class OverlayClient : IDisposable
     }
 
     public event Action<CombatSnapshotDto>? SnapshotReceived;
+    public event Action<List<OverlayEncounterHistoryDto>>? HistoryUpdated;
     public event Action<LiveTelemetryDto>? TelemetryUpdated;
     public event Action<PvpOverlayStateDto>? PvpUpdated;
     public event Action<AbyssLootOverlayDto>? AbyssLootReceived;
@@ -133,6 +137,7 @@ public sealed class OverlayClient : IDisposable
         Volatile.Write(ref _lastLayoutsJson, null);
         Volatile.Write(ref _lastCharacterJson, null);
         Volatile.Write(ref _lastPingJson, null);
+        Volatile.Write(ref _lastHistoryJson, null);
     }
 
     public async Task ForceRefreshAsync(CancellationToken ct = default)
@@ -144,14 +149,15 @@ public sealed class OverlayClient : IDisposable
 
         ResetPollCaches();
 
-        var tasks = new List<Task>(8)
+        var tasks = new List<Task>(9)
         {
             PollSettingsAsync(ct, force: true),
             PollWidgetLayoutAsync(ct, force: true),
             PollTimersAsync(ct, force: true),
             PollLayoutsAsync(ct, force: true),
             PollCharacterAsync(ct, force: true),
-            PollLivePingAsync(ct, force: true)
+            PollLivePingAsync(ct, force: true),
+            PollCombatHistoryAsync(ct, force: true)
         };
 
         if (_fetchPvp)
@@ -481,6 +487,35 @@ public sealed class OverlayClient : IDisposable
         }
     }
 
+    public async Task<List<OverlayEncounterHistoryDto>> GetCombatHistoryAsync(CancellationToken ct = default)
+    {
+        if (_disposed)
+        {
+            return [];
+        }
+
+        try
+        {
+            using var response = await _restClient.GetAsync("api/combat/history", ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return [];
+            }
+
+            var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var history = JsonSerializer.Deserialize<List<OverlayEncounterHistoryDto>>(json, JsonOptions) ?? [];
+            Volatile.Write(ref _lastHistoryJson, json);
+            HistoryUpdated?.Invoke(history);
+            return history;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public Task RefreshCombatHistoryAsync(CancellationToken ct = default) => PollCombatHistoryAsync(ct, force: true);
+
     public Task RefreshLayoutsAsync(CancellationToken ct = default) => PollLayoutsAsync(ct);
 
     public Task RefreshPingAsync(CancellationToken ct = default) => PollLivePingAsync(ct);
@@ -503,6 +538,7 @@ public sealed class OverlayClient : IDisposable
             {
                 await FetchInitialCombatStateAsync(ct).ConfigureAwait(false);
                 await PollTelemetryAsync(ct).ConfigureAwait(false);
+                _ = Task.Run(() => PollCombatHistoryAsync(ct, force: true), CancellationToken.None);
 
                 using var request = new HttpRequestMessage(HttpMethod.Get, "api/combat/stream");
                 request.Headers.Accept.Clear();
@@ -763,10 +799,11 @@ public sealed class OverlayClient : IDisposable
                 }
                 case "boss-killed":
                 {
-                    // Refresh live timers immediately when a Field/Abyss Boss dies via Npcap
+                    // Refresh live timers & archived fight history immediately when a Boss dies via Npcap
                     if (!_disposed && !ct.IsCancellationRequested)
                     {
                         _ = Task.Run(() => PollTimersAsync(ct), CancellationToken.None);
+                        _ = Task.Run(() => PollCombatHistoryAsync(ct, force: true), CancellationToken.None);
                     }
                     return;
                 }
@@ -777,7 +814,7 @@ public sealed class OverlayClient : IDisposable
                     var snapshot = JsonSerializer.Deserialize<CombatSnapshotDto>(json, JsonOptions);
                     if (snapshot is not null)
                     {
-                        SnapshotReceived?.Invoke(snapshot);
+                        NotifySnapshotAndCheckHistoryRefresh(snapshot, ct);
                     }
                     return;
                 }
@@ -845,7 +882,7 @@ public sealed class OverlayClient : IDisposable
             var snapshot = JsonSerializer.Deserialize<CombatSnapshotDto>(json, JsonOptions);
             if (snapshot is not null)
             {
-                SnapshotReceived?.Invoke(snapshot);
+                NotifySnapshotAndCheckHistoryRefresh(snapshot, ct);
             }
         }
         catch
@@ -908,6 +945,11 @@ public sealed class OverlayClient : IDisposable
                     {
                         tasks.Add(PollChecklistsAsync(ct));
                     }
+                }
+
+                if (cycle % 4 == 0)
+                {
+                    tasks.Add(PollCombatHistoryAsync(ct));
                 }
 
                 if (cycle % 5 == 0)
@@ -1134,6 +1176,53 @@ public sealed class OverlayClient : IDisposable
             {
                 Volatile.Write(ref _lastPingJson, json);
                 PingUpdated?.Invoke(ping);
+            }
+        }
+        catch
+        {
+            // Non-fatal
+        }
+    }
+
+    private void NotifySnapshotAndCheckHistoryRefresh(CombatSnapshotDto snapshot, CancellationToken ct)
+    {
+        int nextInCombat = snapshot.InCombat ? 1 : 0;
+        int prevInCombat = Interlocked.Exchange(ref _lastSnapshotInCombat, nextInCombat);
+        int nextBossHold = snapshot.BossKilledHold ? 1 : 0;
+        int prevBossHold = Interlocked.Exchange(ref _lastSnapshotBossHold, nextBossHold);
+
+        SnapshotReceived?.Invoke(snapshot);
+
+        // Whenever combat ends (true -> false) or BossKilledHold engages (false -> true), refresh archived fight history!
+        if (((prevInCombat == 1 && nextInCombat == 0) || (prevBossHold == 0 && nextBossHold == 1))
+            && !_disposed
+            && !ct.IsCancellationRequested)
+        {
+            _ = Task.Run(() => PollCombatHistoryAsync(ct, force: true), CancellationToken.None);
+        }
+    }
+
+    private async Task PollCombatHistoryAsync(CancellationToken ct, bool force = false)
+    {
+        try
+        {
+            using var response = await _restClient.GetAsync("api/combat/history", ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return;
+            }
+
+            var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!force && string.Equals(json, Volatile.Read(ref _lastHistoryJson), StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var history = JsonSerializer.Deserialize<List<OverlayEncounterHistoryDto>>(json, JsonOptions);
+            if (history is not null)
+            {
+                Volatile.Write(ref _lastHistoryJson, json);
+                HistoryUpdated?.Invoke(history);
             }
         }
         catch

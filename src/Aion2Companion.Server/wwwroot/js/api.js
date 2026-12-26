@@ -1,8 +1,8 @@
-// Typed REST + SSE client wrapper for AetherLog v7.18.0 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.19.0 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
-export const APP_VERSION = '7.18.0';
+export const APP_VERSION = '7.19.0';
 const API_BASE = '';
 let _inFlightRequests = 0;
 
@@ -101,11 +101,13 @@ export const api = {
   // Health, My Account Roster & Settings
   getHealth: () => request('/api/health'),
   getMe: (lang) => request(`/api/me${buildQuery({ lang: resolveLang(lang) })}`),
+  getCharacterMe: (lang) => request(`/api/character/me${buildQuery({ lang: resolveLang(lang) })}`),
   getRoster: () => request('/api/me/roster'),
   switchMe: (payload) => {
     const body = typeof payload === 'string' ? { name: payload } : (payload || {});
     return request(`/api/me/switch${buildQuery({ lang: resolveLang(body.lang) })}`, { method: 'POST', body });
   },
+  removeAccountCharacter: (idOrName) => request(`/api/me/roster/${encodeURIComponent(idOrName)}`, { method: 'DELETE' }),
   removeRosterChar: (id) => request(`/api/me/roster/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   bindMe: (payload) => request(`/api/me/bind${buildQuery({ lang: resolveLang(payload?.lang) })}`, { method: 'POST', body: payload }),
   refreshMe: (lang) => request(`/api/me/refresh${buildQuery({ lang: resolveLang(lang) })}`, { method: 'POST' }),

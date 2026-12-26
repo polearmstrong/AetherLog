@@ -1,6 +1,6 @@
-// AetherLog v7.18 Main Application Bootstrap & Coordinator
+// AetherLog v7.19 Main Application Bootstrap & Coordinator
 
-import { api } from './api.js';
+import { api, APP_VERSION } from './api.js';
 import {
   state,
   applyTheme,
@@ -399,23 +399,29 @@ function renderMeSwitcherDropdown() {
           ? `<img src="${escapeHtml(imgUrl)}" alt="" class="me-switcher-roster-img" referrerpolicy="no-referrer" style="border-color:${col};" />`
           : `<span class="me-switcher-roster-fallback" style="border-color:${col};">${renderClassIcon(clsName, 22)}</span>`;
 
+        const removeKey = ch.id || ch.name;
+        const removeLabel = t(`„${ch.name}“ aus der Liste entfernen`, `Remove "${ch.name}" from character list`);
+
         return `
-          <button type="button" class="me-switcher-item ${isCurrent ? 'active' : ''}" data-switch-char="${escapeHtml(ch.name)}" data-switch-server="${escapeHtml(ch.serverId || '')}" data-switch-region="${escapeHtml(ch.region || 'eu')}">
-            <div class="flex gap-sm" style="min-width:0; align-items:center;">
-              ${avatar}
-              <div style="min-width:0;">
-                <div class="flex gap-sm" style="align-items:center;">
-                  <strong style="font-size:0.82rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(ch.name)}</strong>
-                  ${isCurrent ? `<span class="badge badge-live" style="padding:0.05rem 0.35rem; font-size:0.62rem;">${t('Aktiv', 'Active')}</span>` : ''}
-                </div>
-                <div class="muted flex gap-sm" style="font-size:0.7rem; gap:4px; align-items:center;">
-                  ${clsName ? renderClassIcon(clsName, 13) : ''}
-                  <span>${escapeHtml(clsName || '-')}${ch.level ? ` · Lv.${ch.level}` : ''} · ${reg} ${escapeHtml(ch.serverName || '')}</span>
+          <div class="me-switcher-row ${isCurrent ? 'active' : ''}">
+            <button type="button" class="me-switcher-item ${isCurrent ? 'active' : ''}" data-switch-char="${escapeHtml(ch.name)}" data-switch-server="${escapeHtml(ch.serverId || '')}" data-switch-region="${escapeHtml(ch.region || 'eu')}">
+              <div class="flex gap-sm" style="min-width:0; align-items:center;">
+                ${avatar}
+                <div style="min-width:0;">
+                  <div class="flex gap-sm" style="align-items:center;">
+                    <strong style="font-size:0.82rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(ch.name)}</strong>
+                    ${isCurrent ? `<span class="badge badge-live" style="padding:0.05rem 0.35rem; font-size:0.62rem;">${t('Aktiv', 'Active')}</span>` : ''}
+                  </div>
+                  <div class="muted flex gap-sm" style="font-size:0.7rem; gap:4px; align-items:center;">
+                    ${clsName ? renderClassIcon(clsName, 13) : ''}
+                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(clsName || '-')}${ch.level ? ` · Lv.${ch.level}` : ''} · ${reg} ${escapeHtml(ch.serverName || '')}</span>
+                  </div>
                 </div>
               </div>
-            </div>
-            ${ch.combatPower ? `<span class="mono muted" style="font-size:0.72rem; flex-shrink:0;">${formatNumber(ch.combatPower)}</span>` : ''}
-          </button>
+              ${ch.combatPower ? `<span class="mono muted" style="font-size:0.72rem; flex-shrink:0;">${formatNumber(ch.combatPower)}</span>` : ''}
+            </button>
+            <button type="button" class="sidebar-char-remove-btn" data-remove-char="${escapeHtml(removeKey)}" data-remove-char-name="${escapeHtml(ch.name)}" title="${escapeHtml(removeLabel)}" aria-label="${escapeHtml(removeLabel)}">✕</button>
+          </div>
         `;
       }).join('')
     : `<div class="muted" style="padding:0.6rem 0.52rem; font-size:0.76rem; line-height:1.45;">
@@ -479,6 +485,86 @@ function renderMeSwitcherDropdown() {
         );
       } catch (err) {
         notify(err?.message || t('Wechsel fehlgeschlagen', 'Switch failed'), 'error');
+      }
+    });
+  });
+
+  menu.querySelectorAll('[data-remove-char]').forEach((delBtn) => {
+    delBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      const removeKey = delBtn.dataset.removeChar;
+      const charName = delBtn.dataset.removeCharName || removeKey;
+      if (!removeKey) return;
+      delBtn.disabled = true;
+      try {
+        const res = await api.removeAccountCharacter(removeKey);
+        const langCode = getPlayNcLang();
+        const [rosterRes, meRes, checklistsRes] = await Promise.allSettled([
+          api.getRoster(),
+          api.getCharacterMe(langCode),
+          api.getChecklists(langCode)
+        ]);
+        if (rosterRes.status === 'fulfilled' && Array.isArray(rosterRes.value)) {
+          state.roster = rosterRes.value;
+        } else if (Array.isArray(res?.roster)) {
+          state.roster = res.roster;
+        } else {
+          state.roster = (state.roster || []).filter(
+            (c) => String(c.id || '').toLowerCase() !== String(removeKey).toLowerCase() &&
+                   String(c.name || '').toLowerCase() !== String(charName).toLowerCase()
+          );
+        }
+
+        if (meRes.status === 'fulfilled' && meRes.value) {
+          state.myCharacter = meRes.value;
+        } else {
+          try {
+            const fallbackMe = await api.getMe(langCode);
+            if (fallbackMe) state.myCharacter = fallbackMe;
+          } catch {}
+        }
+
+        // If the removed character was previously active and no replacement is marked active, sync cleanly
+        const stillMatchesRemoved = state.myCharacter?.name &&
+          String(state.myCharacter.name).toLowerCase() === String(charName).toLowerCase() &&
+          !(state.roster || []).some((c) => String(c.name || '').toLowerCase() === String(charName).toLowerCase());
+        if (stillMatchesRemoved) {
+          const nextActive = (state.roster || []).find((c) => c.isActive) || (state.roster || [])[0];
+          if (nextActive) {
+            try {
+              const switched = await api.switchMe({
+                name: nextActive.name,
+                serverId: nextActive.serverId || 0,
+                region: nextActive.region || 'eu'
+              });
+              if (switched) state.myCharacter = switched;
+            } catch {}
+          } else {
+            state.myCharacter = { detected: false, name: '' };
+          }
+        }
+
+        if (checklistsRes.status === 'fulfilled' && checklistsRes.value) {
+          state.checklists = checklistsRes.value;
+        }
+
+        lastPrewarmKey = '';
+        renderSidebarCharacterCard();
+        renderMeSwitcherDropdown();
+        positionSidebarCharPopover();
+        syncShellChrome();
+        if (state.activeView === 'dashboard' || state.activeView === 'checklists') {
+          renderActiveView();
+        }
+        notify(
+          t(`Charakter „${charName}“ entfernt`, `Removed character "${charName}"`),
+          'success',
+          2600
+        );
+      } catch (err) {
+        delBtn.disabled = false;
+        notify(err?.message || t('Entfernen fehlgeschlagen', 'Failed to remove character'), 'error');
       }
     });
   });
@@ -1652,7 +1738,7 @@ function bindShellEvents() {
     navigate('servers');
   });
 
-  // Topbar Dedicated Patcher / Updater Modal Trigger & Clickable v7.18 Changelog Badge
+  // Topbar Dedicated Patcher / Updater Modal Trigger & Clickable v7.19 Changelog Badge
   document.getElementById('topbar-updater-badge')?.addEventListener('click', (e) => {
     if (!state.updateStatus?.updateAvailable) {
       e.stopPropagation();
@@ -1936,7 +2022,7 @@ function syncUpdaterButtonChrome() {
   if (!btn || !iconEl || !labelEl || !badgeEl) return;
 
   const u = state.updateStatus;
-  const curVer = u?.currentVersion || state.health?.version || '7.18.0';
+  const curVer = u?.currentVersion || state.health?.version || '7.19.0';
   const shortVer = curVer.split('.').slice(0, 2).join('.');
   const hasUpdate = Boolean(u?.updateAvailable);
   const st = u?.state || 'idle';
@@ -2006,7 +2092,7 @@ function renderPatcherModal() {
   root.setAttribute('aria-hidden', 'false');
 
   const u = state.updateStatus || {};
-  const curVer = u.currentVersion || state.health?.version || '7.18.0';
+  const curVer = u.currentVersion || state.health?.version || '7.19.0';
   const latestVer = u.latestVersion || curVer;
   const latestTag = u.releaseTag || `v${latestVer}`;
   const isAdminClient = Boolean(state.health?.isAdminClient);
@@ -2250,20 +2336,25 @@ function renderUpdateBanner() {
   });
 }
 
+function getCurrentChangelogVersion() {
+  return String(state.health?.version || APP_VERSION || CHANGELOG_VERSION || '7.19.0').trim();
+}
+
 function dismissChangelogBanner() {
-  markChangelogSeen(CHANGELOG_VERSION);
+  markChangelogSeen(getCurrentChangelogVersion());
 }
 
 function renderChangelogWhatsNewBanner() {
   const root = document.getElementById('changelog-banner-root');
   if (!root) return;
+  const bannerVersion = getCurrentChangelogVersion();
   let seen = '';
   try {
     seen = String(window.localStorage?.getItem(SEEN_CHANGELOG_STORAGE_KEY) || '').trim();
   } catch {
-    seen = CHANGELOG_VERSION;
+    seen = bannerVersion;
   }
-  if (seen === CHANGELOG_VERSION) {
+  if (seen === bannerVersion) {
     root.innerHTML = '';
     return;
   }
@@ -2274,8 +2365,8 @@ function renderChangelogWhatsNewBanner() {
         <span class="a2-changelog-banner-spark" aria-hidden="true">✨</span>
         <span class="a2-changelog-banner-text">
           ${t(
-            `Neu in AetherLog v${CHANGELOG_VERSION} — Changelog ansehen`,
-            `New in AetherLog v${CHANGELOG_VERSION} — View Changelog`
+            `Neu in AetherLog v${bannerVersion} — Changelog ansehen`,
+            `New in AetherLog v${bannerVersion} — View Changelog`
           )}
         </span>
       </div>
@@ -2289,11 +2380,11 @@ function renderChangelogWhatsNewBanner() {
   `;
 
   root.querySelector('#btn-changelog-banner-open')?.addEventListener('click', () => {
-    markChangelogSeen(CHANGELOG_VERSION);
+    markChangelogSeen(bannerVersion);
     navigate('changelog');
   });
   root.querySelector('#btn-changelog-banner-dismiss')?.addEventListener('click', () => {
-    markChangelogSeen(CHANGELOG_VERSION);
+    markChangelogSeen(bannerVersion);
   });
 }
 
@@ -2543,7 +2634,7 @@ function startGuidedTour({ skipAsk = false } = {}) {
 }
 
 function syncEditionAndVersionChrome() {
-  const ver = state.health?.version || '7.18.0';
+  const ver = state.health?.version || '7.19.0';
   const shortVer = ver.split('.').slice(0, 2).join('.');
   const isAdminClient = Boolean(state.health?.isAdminClient);
   const sub = document.getElementById('sidebar-version-sub');

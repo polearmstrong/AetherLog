@@ -5,13 +5,13 @@ using System.Text.RegularExpressions;
 namespace Aion2Companion.Server.Services;
 
 /// <summary>
-/// Serves rich, accurate, bilingual (DE &amp; EN) AetherLog patch notes for v7.18.0 down to v7.9.0,
+/// Serves rich, accurate, bilingual (DE &amp; EN) AetherLog patch notes for v7.19.0 down to v7.9.0,
 /// optionally enriched with live GitHub Releases metadata from polearmstrong/AetherLog (15-min cache,
 /// graceful offline fallback).
 /// </summary>
 public sealed class ChangelogService : IDisposable
 {
-    public const string CurrentVersion = "7.18.0";
+    public const string CurrentVersion = "7.19.0";
     public const string GitHubOwner = "polearmstrong";
     public const string GitHubRepo = "AetherLog";
     private const string GitHubReleasesApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases?per_page=15";
@@ -279,6 +279,54 @@ public sealed class ChangelogService : IDisposable
     {
         return
         [
+            BuildReleaseDto(
+                version: "7.19.0",
+                tag: "v7.19.0",
+                releaseDate: "2026-04-13",
+                title: isEn
+                    ? "Ghost-Free DPS & Boss-Kill Hold, Overlay Fight History, Front Attack % & Authentic Icon Audit"
+                    : "Geisterfreies DPS & Boss-Kill-Hold, Overlay-Kampfverlauf, Front-Attack-% & Original-Icon-Audit",
+                summary: isEn
+                    ? "Precision combat & HUD upgrade eliminating ghost Cleric summons and party-check glitches, freezing DPS capture on boss death with built-in Overlay Fight History browsing, inline Combat History details with Front Attack %, a clean own-account character roster with manual removal, and a strict original Aion 2 icon audit."
+                    : "Präzisions-Update für Kampf-Analyse & HUD: Geister-Beschwörungen und Party-Check-Fehler beseitigt, sofortiges DPS-Einfrieren beim Boss-Kill inkl. Overlay-Kampfverlauf, Inline-Kampfdetails mit Front-Attack-%, saubere eigene Charakterliste mit manuellem Entfernen sowie ein striktes Original-Aion-2-Icon-Audit.",
+                releaseUrl: $"{GitHubReleasesPageUrl}/tag/v7.19.0",
+                source: "curated",
+                features: isEn
+                    ? [
+                        "Instant Boss-Death Capture Freeze & Auto-Restart: combat capture holds cleanly the moment a boss dies so you can inspect your final DPS peacefully, then automatically resets and restarts on the next boss pull.",
+                        "Built-in Overlay Fight History Browser (◀ / LIVE / ▶ / 📜): browse past boss kills and full party DPS/Crit/Multi-Hit/HPS breakdowns right inside the in-game DPS overlay.",
+                        "Inline Combat History Details: clicking any encounter card expands its full telemetry breakdown directly beneath that card with a richer KPI strip (Duration, Party DPS, Total Damage, Party HPS, Crit/Multi/Back/Front %, Top Hit).",
+                        "Front Attack % & Front Damage telemetry added alongside Crit, Back, Double, and Multi-Hit in Live DPS and Combat History skill drawers.",
+                        "Manual Remove Character option (✕) right inside the Sidebar Switch Active Character popover and Checklists matrix so you can curate your account roster anytime."
+                    ]
+                    : [
+                        "Sofortiger Boss-Kill-Freeze & Auto-Neustart: die Kampfaufzeichnung friert beim Tod des Bosses sofort ein, damit du dein finales DPS in Ruhe prüfen kannst, und startet beim nächsten Boss-Pull automatisch sauber neu.",
+                        "Integrierter Overlay-Kampfverlauf (◀ / LIVE / ▶ / 📜): blättere direkt im In-Game-DPS-Overlay durch vergangene Boss-Kills samt vollständiger Gruppen-DPS-, Crit-, Multi-Hit- und HPS-Übersicht.",
+                        "Inline-Kampfverlauf-Details: ein Klick auf eine Kampf-Karte klappt die Detailanalyse direkt unter der geklickten Karte auf — inkl. übersichtlicher Telemetrie-Leiste (Dauer, Gruppen-DPS, Gesamtschaden, Gruppen-HPS, Crit/Multi/Back/Front %, Max-Hit).",
+                        "Front-Attack-% & Front-Schaden direkt neben Crit, Back, Double und Multi-Hit in den Live-DPS- und Kampfverlauf-Skill-Drawern.",
+                        "Manuelles Charakter-Entfernen (✕) direkt im Sidebar-Charakterwechsler („Meine Account-Charaktere“) sowie in der Checklisten-Matrix."
+                    ],
+                fixes: isEn
+                    ? [
+                        "Ghost-free DPS & Party Check: Cleric healing servants/totems are attributed cleanly to their real healer instead of spawning phantom Cleric #XXXX combatants.",
+                        "Fixed Party 7/6 overflow counter, false red ✕ dead status on active live DPS teammates, duplicate ⚔ ⚔ / ✓ ✓ status icons, and clipped party leader names in the Overlay.",
+                        "Clean Own-Account Character Roster: stopped inspected Armory players and third-party PvP/history records from polluting Switch Active Character, keeping only your genuinely played account characters."
+                    ]
+                    : [
+                        "Geisterfreies DPS & Party-Check: Heil-Beschwörungen/Totems von Klerikern werden sauber dem echten Heiler zugerechnet, sodass keine Phantom-Einträge wie Cleric #XXXX mehr entstehen.",
+                        "Behoben: Party-7/6-Zähler, fälschliches rotes ✕ (Tot) bei aktiven Gruppenmitgliedern, doppelte ⚔ ⚔- / ✓ ✓-Symbole sowie abgeschnittene Gruppenleiter-Namen im Overlay.",
+                        "Saubere eigene Charakterliste: inspizierte Armory-Fremdspieler und fremde PvP-/Verlaufsdaten landen nicht mehr in „Meine Account-Charaktere“ — dort erscheinen ausschließlich deine eigenen Charaktere."
+                    ],
+                uiAssets: isEn
+                    ? [
+                        "Strict Original Aion 2 Icon Audit across Emotes, Checklists (Nightmare Attempt Count, Unknown Fissure Entry Count, Ascension Trial, Shugo & Dimensional Keys, Odyle Energy, Corridors), Shop Rotation, Wiki & Dashboard — zero mismatched weapon/Ludra tickets or fabricated icons.",
+                        "New amber-teal Front Attack metric chip styling, smooth inline encounter detail expansion drawer, and hover-crimson character removal button in the Sidebar switcher."
+                    ]
+                    : [
+                        "Striktes Original-Aion-2-Icon-Audit für Emotes, Checklisten (Nightmare, Unknown Fissure, Ascension Trial, Shugo- & Dimensions-Schlüssel, Odyle-Energie, Korridore), Shop-Rotation, Wiki & Dashboard — ohne falsche Ludra-Tickets oder erfundene Icons.",
+                        "Neuer Bernstein-Türkis-Chip für Front Attack %, sanft ausklappendes Inline-Detail-Panel im Kampfverlauf sowie dezenter Rot-Hover-Entfernen-Button im Sidebar-Charakterwechsler."
+                    ]),
+
             BuildReleaseDto(
                 version: "7.18.0",
                 tag: "v7.18.0",

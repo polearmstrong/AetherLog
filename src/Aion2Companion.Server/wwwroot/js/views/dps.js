@@ -1,5 +1,5 @@
-// AetherLog v7.12 — Live DPS/HPS Meter (Real Class Icons, Base vs Multi-Hit, Crit/Back/Double%, Official PlayNC Skill Icons),
-// Visual Combat History (Class Icon Banners), kisk.app Live Meta & Skill Specialty Meta & Protocol Editor
+// AetherLog v7.19 — Live DPS/HPS Meter (Real Class Icons, Base vs Multi-Hit, Crit/Back/Front/Double%, Official PlayNC Skill Icons),
+// Inline Visual Combat History (Class Icon Banners + Encounter Telemetry KPI Strip), kisk.app Live Meta & Skill Specialty Meta & Protocol Editor
 
 const ENCOUNTERS = [
   'Abyssal Forge: Ludra (10-Player Sanctuary)',
@@ -130,6 +130,33 @@ function getT(ctx) {
 const DUMMY_NAME_RX = /scarecrow|dummy|puppe|vogelscheuche|target\s*dummy|training\s*(dummy|scarecrow|target)/i;
 const NPC_NAME_RX = /\b(boss|mob|npc|guard|turret|minion|summon|totem|construct|warder|sentinel)\b/i;
 const UNRESOLVED_ENTITY_RX = /^(entity|player|target|unknown|templar|gladiator|assassin|ranger|sorcerer|spiritmaster|cleric|chanter|brawler)\s*#(\d+)$/i;
+const GHOST_PLACEHOLDER_RX = /^(Cleric|Templar|Gladiator|Assassin|Ranger|Sorcerer|Spiritmaster|Chanter|Brawler|Player|Enemy)\s*#\d+$/i;
+
+function filterGhostCombatants(list) {
+  const arr = Array.isArray(list) ? list : [];
+  if (arr.length === 0) return [];
+  const hasRealNamedPlayer = arr.some((c) => {
+    const n = String(c?.name || '').trim();
+    if (!n || GHOST_PLACEHOLDER_RX.test(n)) return false;
+    return !getNpcDummyInfo(c?.className, n).isNonPlayer;
+  });
+  if (!hasRealNamedPlayer) return arr;
+  return arr.filter((c) => {
+    const n = String(c?.name || '').trim();
+    if (!GHOST_PLACEHOLDER_RX.test(n)) return true;
+    const dmg = Number(c?.totalDamage || 0);
+    const skills = Array.isArray(c?.topSkills) ? c.topSkills : (Array.isArray(c?.skills) ? c.skills : []);
+    return !(dmg === 0 && skills.length === 0);
+  });
+}
+
+function getHistoryGridColumns() {
+  if (typeof window === 'undefined') return 3;
+  const w = window.innerWidth || 1280;
+  if (w <= 780) return 1;
+  if (w <= 1080) return 2;
+  return 3;
+}
 
 function getNpcDummyInfo(cls, name = '') {
   const c = String(cls || '').trim().toLowerCase();
@@ -245,6 +272,9 @@ function renderSkillIcon(iconUrl, skillName, size = 20) {
 function getModeMeta(snapshot, t) {
   const mode = (snapshot?.mode || 'idle').toLowerCase();
   const active = Boolean(snapshot?.active);
+  if (snapshot?.bossKilledHold && !snapshot?.inCombat) {
+    return { label: `✓ ${t('BOSS GEHALTEN', 'BOSS HELD')}`, color: '#34d399', bg: 'rgba(16,185,129,0.18)', border: 'rgba(52,211,153,0.52)' };
+  }
   if (mode === 'npcap' && active) {
     return { label: 'LIVE NPCAP', color: '#22c55e', bg: 'rgba(34,197,94,0.14)', border: 'rgba(34,197,94,0.42)' };
   }
@@ -306,13 +336,21 @@ function resolveSelfClass(snapshot, ctx) {
 }
 
 function computeAdvancedCombatStats(c) {
-  const total = Number(c.totalDamage || 0);
-  const multiDmg = Number(c.multihitDamage ?? c.multiHitDamage ?? 0);
-  const baseDmg = Number(c.baseDamage ?? (multiDmg > 0 ? Math.max(0, total - multiDmg) : total));
-  const multiPct = total > 0 && multiDmg > 0 ? (multiDmg / total) * 100 : Number(c.multiHitPercent ?? c.multihitPercent ?? 0);
-  const backPct = Number(c.backAttackPercent ?? (c.hits > 0 && c.backAttacks ? (c.backAttacks / c.hits) * 100 : 0));
-  const doublePct = Number(c.doubleHitPercent ?? c.doubleDamagePercent ?? (c.hits > 0 && c.doubleHits ? (c.doubleHits / c.hits) * 100 : 0));
-  return { baseDmg, multiDmg, multiPct, backPct, doublePct };
+  const total = Number(c?.totalDamage || 0);
+  const hits = Number(c?.hits || 0);
+  const multiDmg = Number(c?.multihitDamage ?? c?.multiHitDamage ?? 0);
+  const baseDmg = Number(c?.baseDamage ?? (multiDmg > 0 ? Math.max(0, total - multiDmg) : total));
+  const multiPct = total > 0 && multiDmg > 0 ? (multiDmg / total) * 100 : Number(c?.multiHitPercent ?? c?.multihitPercent ?? 0);
+  const backAttacks = Number(c?.backAttacks ?? 0);
+  const backPct = Number(c?.backAttackPercent ?? (hits > 0 && backAttacks > 0 ? (backAttacks / hits) * 100 : 0));
+  const frontAttacks = Number(c?.frontAttacks ?? 0);
+  const frontDmg = Number(c?.frontAttackDamage ?? c?.frontDamage ?? 0);
+  const frontPctRaw = c?.frontAttackPercent ?? c?.frontPercent;
+  const frontPct = (frontPctRaw !== undefined && frontPctRaw !== null && Number(frontPctRaw) > 0)
+    ? Number(frontPctRaw)
+    : (hits > 0 && frontAttacks > 0 ? (frontAttacks / hits) * 100 : Number(frontPctRaw || 0));
+  const doublePct = Number(c?.doubleHitPercent ?? c?.doubleDamagePercent ?? (hits > 0 && c?.doubleHits ? (c.doubleHits / hits) * 100 : 0));
+  return { baseDmg, multiDmg, multiPct, backAttacks, backPct, frontAttacks, frontDmg, frontPct, doublePct };
 }
 
 function renderRankMedallion(idx) {
@@ -331,6 +369,16 @@ function renderSkillDrawerHtml(combatant, ctx, isHistory = false) {
   skills.sort((a, b) => (b.totalDamage || 0) - (a.totalDamage || 0));
   const maxSkillDmg = Math.max(1, ...skills.map((s) => Number(s.totalDamage || 0)));
   const adv = computeAdvancedCombatStats(combatant);
+  const hitsTotal = Number(combatant.hits || 0);
+  const backTip = [
+    t('Rücken-Angriff (Back Attack)', 'Back Attack'),
+    adv.backAttacks > 0 ? `${adv.backAttacks}${hitsTotal > 0 ? ` / ${hitsTotal}` : ''} ${t('Treffer', 'hits')}` : ''
+  ].filter(Boolean).join(' · ');
+  const frontTip = [
+    t('Front-Angriff (Front-Schaden)', 'Front Attack (Front Damage)'),
+    adv.frontAttacks > 0 ? `${adv.frontAttacks}${hitsTotal > 0 ? ` / ${hitsTotal}` : ''} ${t('Treffer', 'hits')}` : '',
+    adv.frontDmg > 0 ? `${t('Front-Schaden', 'Front Dmg')}: ${fmtNum(ctx, adv.frontDmg)}` : ''
+  ].filter(Boolean).join(' · ');
 
   return `
     <div class="drawer dps-skill-drawer" style="margin-top:12px;border-left:3px solid ${color};border-top:1px solid ${color}44;padding:14px 16px;">
@@ -351,7 +399,8 @@ function renderSkillDrawerHtml(combatant, ctx, isHistory = false) {
           <span class="dps-metric-chip">${t('Basis', 'Base')} <strong>${fmtNum(ctx, adv.baseDmg)}</strong></span>
           <span class="dps-metric-chip">Multi-Hit <strong style="color:#38bdf8;">${fmtNum(ctx, adv.multiDmg)}</strong>${adv.multiPct > 0 ? ` (${adv.multiPct.toFixed(1)}%)` : ''}</span>
           <span class="dps-metric-chip">Crit <strong style="color:#f59e0b;">${Number(combatant.critPercent || 0).toFixed(1)}%</strong></span>
-          <span class="dps-metric-chip">Back <strong style="color:#c084fc;">${adv.backPct.toFixed(1)}%</strong></span>
+          <span class="dps-metric-chip" title="${esc(backTip)}">Back <strong style="color:#c084fc;">${adv.backPct.toFixed(1)}%</strong></span>
+          <span class="dps-metric-chip dps-chip-front" title="${esc(frontTip)}">Front <strong style="color:#2dd4bf;">${adv.frontPct.toFixed(1)}%</strong></span>
           <span class="dps-metric-chip">Double <strong style="color:#4ade80;">${adv.doublePct.toFixed(1)}%</strong></span>
           <button type="button" class="btn btn-ghost btn-sm" data-close-drawer="${isHistory ? 'history' : 'live'}" title="${t('Schließen', 'Close')}">✕</button>
         </div>
@@ -392,14 +441,28 @@ function renderSkillDrawerHtml(combatant, ctx, isHistory = false) {
                   const share = Number(s.sharePercent || 0);
                   const barPct = Math.min(100, (Number(s.totalDamage || 0) / maxSkillDmg) * 100);
                   const sMulti = Number(s.multihitDamage ?? s.multiHitDamage ?? 0);
+                  const sFrontHits = Number(s.frontAttacks || 0);
+                  const sFrontDmg = Number(s.frontAttackDamage ?? s.frontDamage ?? 0);
+                  const sBackHits = Number(s.backAttacks || 0);
+                  const sFrontPct = Number(s.frontAttackPercent ?? (hits > 0 && sFrontHits > 0 ? (sFrontHits / hits) * 100 : 0));
+                  const sFrontTip = sFrontHits > 0
+                    ? `${t('Front-Angriffe', 'Front Attacks')}: ${sFrontHits}${hits > 0 ? `/${hits}` : ''} (${sFrontPct.toFixed(1)}%)${sFrontDmg > 0 ? ` · ${t('Front-Schaden', 'Front Dmg')}: ${fmtNum(ctx, sFrontDmg)}` : ''}`
+                    : '';
+                  const sPosTip = [
+                    sFrontTip,
+                    sBackHits > 0 ? `${t('Rücken-Angriffe', 'Back Attacks')}: ${sBackHits}${hits > 0 ? `/${hits}` : ''} (${hits > 0 ? ((sBackHits / hits) * 100).toFixed(1) : '0.0'}%)` : ''
+                  ].filter(Boolean).join(' · ');
                   return `
                     <tr>
                       <td>
                         <div style="display:flex;align-items:center;gap:9px;">
                           ${renderSkillIcon(s.iconUrl, s.skillName, 24)}
-                          <div style="min-width:0;">
+                          <div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                             <strong style="font-size:0.87rem;color:#f8fafc;">${esc(s.skillName)}</strong>
-                            ${s.skillCode ? `<span class="mono text-muted" style="font-size:0.7rem;margin-left:5px;">#${s.skillCode}</span>` : ''}
+                            ${s.skillCode ? `<span class="mono text-muted" style="font-size:0.7rem;">#${s.skillCode}</span>` : ''}
+                            ${sFrontHits > 0
+                              ? `<span class="badge dps-chip-front mono" style="font-size:0.64rem;padding:1px 6px;background:rgba(45,212,191,0.14);color:#2dd4bf;border:1px solid rgba(45,212,191,0.42);" title="${esc(sFrontTip)}">Front ${sFrontPct.toFixed(0)}% (${sFrontHits})</span>`
+                              : ''}
                           </div>
                         </div>
                       </td>
@@ -412,7 +475,7 @@ function renderSkillDrawerHtml(combatant, ctx, isHistory = false) {
                           <span class="mono" style="min-width:42px;text-align:right;font-size:0.8rem;font-weight:700;">${share.toFixed(1)}%</span>
                         </div>
                       </td>
-                      <td class="mono" style="text-align:right;">${hits}</td>
+                      <td class="mono" style="text-align:right;" title="${esc(sPosTip)}">${hits}</td>
                       <td class="mono" style="text-align:right;color:#f59e0b;font-weight:700;">${critPct}%</td>
                       <td class="mono" style="text-align:right;color:#38bdf8;">${sMulti > 0 ? fmtNum(ctx, sMulti) : '—'}</td>
                       <td class="mono" style="text-align:right;font-weight:700;">${fmtNum(ctx, s.maxHit)}</td>
@@ -429,7 +492,7 @@ function renderSkillDrawerHtml(combatant, ctx, isHistory = false) {
 function renderMeterTableHtml(snapshot, ctx) {
   const t = ctx.t || ((de) => de);
   const cols = getOverlayCols(ctx);
-  const list = sortCombatants(snapshot?.combatants, ui.metric);
+  const list = sortCombatants(filterGhostCombatants(snapshot?.combatants), ui.metric);
 
   if (list.length === 0) {
     return `
@@ -460,6 +523,7 @@ function renderMeterTableHtml(snapshot, ctx) {
             ${cols.showTotalColumn ? `<th style="text-align:right;">${t('Gesamt (Basis/Multi)', 'Total (Base/Multi)')}</th>` : ''}
             ${cols.showCritColumn ? `<th style="text-align:right;">Crit%</th>` : ''}
             <th style="text-align:right;">Back%</th>
+            <th style="text-align:right;">Front%</th>
             <th style="text-align:right;">Double%</th>
             <th style="text-align:right;">Max Hit</th>
           </tr>
@@ -509,6 +573,7 @@ function renderMeterTableHtml(snapshot, ctx) {
                   </td>` : ''}
                 ${cols.showCritColumn ? `<td class="mono" style="text-align:right;color:#fbbf24;font-weight:700;">${Number(c.critPercent || 0).toFixed(1)}%</td>` : ''}
                 <td class="mono" style="text-align:right;color:#c084fc;font-weight:600;">${adv.backPct.toFixed(1)}%</td>
+                <td class="mono" style="text-align:right;color:#2dd4bf;font-weight:600;" title="${esc(adv.frontDmg > 0 ? `${t('Front-Schaden', 'Front Dmg')}: ${fmtNum(ctx, adv.frontDmg)}` : `${adv.frontAttacks} ${t('Front-Treffer', 'front hits')}`)}">${adv.frontPct.toFixed(1)}%</td>
                 <td class="mono" style="text-align:right;color:#4ade80;font-weight:600;">${adv.doublePct.toFixed(1)}%</td>
                 <td class="mono" style="text-align:right;font-weight:700;">${fmtNum(ctx, c.maxHit)}</td>
               </tr>`;
@@ -549,6 +614,9 @@ function renderLogEventsHtml(snapshot, ctx) {
     const backBadge = ev.isBackAttack
       ? `<span class="badge" style="background:rgba(192,132,252,0.16);color:#d8b4fe;border:1px solid rgba(192,132,252,0.48);font-size:0.65rem;">BACK</span>`
       : '';
+    const frontBadge = (ev.isFrontAttack || String(ev.attackAngle || '').toLowerCase() === 'front')
+      ? `<span class="badge dps-chip-front" style="background:rgba(45,212,191,0.16);color:#2dd4bf;border:1px solid rgba(45,212,191,0.48);font-size:0.65rem;">FRONT</span>`
+      : '';
     const doubleBadge = ev.isDoubleDamage
       ? `<span class="badge" style="background:rgba(74,222,128,0.16);color:#4ade80;border:1px solid rgba(74,222,128,0.48);font-size:0.65rem;">DOUBLE</span>`
       : '';
@@ -567,7 +635,7 @@ function renderLogEventsHtml(snapshot, ctx) {
             ${renderSkillIcon(ev.skillIconUrl, ev.skill, 20)}
             <span style="color:#e2e8f0;">${esc(ev.skill)}</span>
           </span>
-          ${critBadge}${doubleBadge}${backBadge}${multiBadge}
+          ${critBadge}${doubleBadge}${backBadge}${frontBadge}${multiBadge}
         </div>
         <span class="dps-dmg-badge" style="color:${amountColor};border-color:${badgeBorder};">
           ${isHeal ? '+' : ''}${fmtNum(ctx, ev.amount)}
@@ -660,14 +728,75 @@ function renderNpcapPanelHtml(snapshot, ctx) {
   `;
 }
 
+function computeEncounterTelemetry(enc, list) {
+  const safeList = Array.isArray(list) ? list : [];
+  const partyDps = Number(enc?.partyDps || safeList.reduce((acc, c) => acc + Number(c.dps || 0), 0));
+  const partyTotalDamage = Number(enc?.partyTotalDamage || safeList.reduce((acc, c) => acc + Number(c.totalDamage || 0), 0));
+  const partyHps = safeList.reduce((acc, c) => acc + Number(c.hps || 0), 0);
+
+  const dmgDealers = safeList.filter((c) => Number(c.totalDamage || 0) > 0 || Number(c.hits || 0) > 0);
+  const sample = dmgDealers.length > 0 ? dmgDealers : safeList;
+  const totalHits = sample.reduce((acc, c) => acc + Number(c.hits || 0), 0);
+  const sumCrits = sample.reduce((acc, c) => acc + Number(c.crits || 0), 0);
+  const sumBackHits = sample.reduce((acc, c) => acc + Number(c.backAttacks || 0), 0);
+  const sumFrontHits = sample.reduce((acc, c) => acc + Number(c.frontAttacks || 0), 0);
+  const sumTotalDmg = sample.reduce((acc, c) => acc + Number(c.totalDamage || 0), 0);
+  const sumMultiDmg = sample.reduce((acc, c) => acc + computeAdvancedCombatStats(c).multiDmg, 0);
+
+  const avgOf = (fn) => (sample.length > 0 ? sample.reduce((acc, c) => acc + fn(c), 0) / sample.length : 0);
+
+  const avgCritPct = totalHits > 0 && sumCrits > 0
+    ? (sumCrits / totalHits) * 100
+    : avgOf((c) => Number(c.critPercent || 0));
+  const avgMultiPct = sumTotalDmg > 0 && sumMultiDmg > 0
+    ? (sumMultiDmg / sumTotalDmg) * 100
+    : avgOf((c) => computeAdvancedCombatStats(c).multiPct);
+  const avgBackPct = totalHits > 0 && sumBackHits > 0
+    ? (sumBackHits / totalHits) * 100
+    : avgOf((c) => computeAdvancedCombatStats(c).backPct);
+  const avgFrontPct = totalHits > 0 && sumFrontHits > 0
+    ? (sumFrontHits / totalHits) * 100
+    : avgOf((c) => computeAdvancedCombatStats(c).frontPct);
+
+  let topMaxHit = 0;
+  let topMaxHitPlayer = '';
+  for (const c of safeList) {
+    const mh = Number(c.maxHit || 0);
+    if (mh > topMaxHit) {
+      topMaxHit = mh;
+      topMaxHitPlayer = String(c.name || '').trim();
+    }
+  }
+
+  return {
+    partyDps,
+    partyTotalDamage,
+    partyHps,
+    combatantCount: safeList.length,
+    avgCritPct,
+    avgMultiPct,
+    avgBackPct,
+    avgFrontPct,
+    topMaxHit,
+    topMaxHitPlayer
+  };
+}
+
 function renderHistoryTabHtml(ctx) {
   const t = ctx.t || ((de) => de);
   if (ui.historyLoading) {
     return `<div class="card muted" style="padding:28px;text-align:center;">${t('Lade Kampf-Historie…', 'Loading combat history…')}</div>`;
   }
   const items = Array.isArray(ui.history) ? ui.history : [];
-  const selected = items.find((h) => h.id === ui.selectedHistoryId) || null;
+  const selectedIdx = items.findIndex((h) => h.id === ui.selectedHistoryId);
+  const selected = selectedIdx >= 0 ? items[selectedIdx] : null;
+  const gridCols = getHistoryGridColumns();
+  ui.historyGridCols = gridCols;
+  const insertAfterIdx = selectedIdx >= 0
+    ? Math.min(items.length - 1, Math.floor(selectedIdx / gridCols) * gridCols + (gridCols - 1))
+    : -1;
   const fallbackCls = ctx.state?.myCharacter?.profile?.className || ctx.state?.myCharacter?.className || 'Gladiator';
+  const locale = ctx.state?.settings?.language === 'en' ? 'en-US' : 'de-DE';
 
   return `
     <div class="stack gap-md">
@@ -675,7 +804,7 @@ function renderHistoryTabHtml(ctx) {
         <div class="card-header">
           <div>
             <h3 class="card-title">🏆 ${t('Visuelle Kampf-Historie', 'Visual Combat History')} <span class="pill mono">${items.length}</span></h3>
-            <p class="card-subtitle">${t('Jede Begegnung mit echtem Aion 2 Klassen-Icon im Banner. Klicke eine Karte für den kompletten Skill-Breakdown.', 'Every saved encounter displays your real Aion 2 Class PNG icon on the banner. Click any card for full skill breakdown.')}</p>
+            <p class="card-subtitle">${t('Jede Begegnung mit echtem Aion 2 Klassen-Icon im Banner. Klicke eine Karte, um die Details direkt darunter aufzuklappen.', 'Every saved encounter displays your real Aion 2 Class PNG icon on the banner. Click any card to expand details directly beneath it.')}</p>
           </div>
           <div class="flex gap-sm flex-wrap">
             ${items.length > 0 ? `<button type="button" class="btn btn-sm btn-cta" data-export-logs>⬇ ${t('Logs exportieren (JSON)', 'Export Logs (JSON)')}</button>` : ''}
@@ -689,10 +818,11 @@ function renderHistoryTabHtml(ctx) {
               <div style="font-weight:700;color:var(--text-primary);margin-bottom:4px;">${t('Noch keine archivierten Kämpfe', 'No archived encounters yet')}</div>
               <div class="muted" style="font-size:0.83rem;">${t('Kämpfe über 3 Sekunden werden beim Kampfende oder über „Reset & Speichern“ automatisch archiviert.', 'Encounters longer than 3 seconds are automatically archived when combat ends or on Reset & Save.')}</div>
             </div>`
-          : `<div class="grid-3" style="gap:12px;">
-              ${items.map((h) => {
-                const selfPlayer = (h.combatants || []).find((c) => c.isSelf && !getNpcDummyInfo(c.className, c.name).isNonPlayer);
-                const firstPlayer = (h.combatants || []).find((c) => !getNpcDummyInfo(c.className, c.name).isNonPlayer);
+          : `<div class="grid-3" data-history-grid style="gap:12px;">
+              ${items.map((h, idx) => {
+                const cleanCombatants = filterGhostCombatants(h.combatants);
+                const selfPlayer = cleanCombatants.find((c) => c.isSelf && !getNpcDummyInfo(c.className, c.name).isNonPlayer);
+                const firstPlayer = cleanCombatants.find((c) => !getNpcDummyInfo(c.className, c.name).isNonPlayer);
                 const topNpc = getNpcDummyInfo(h.topPlayerClass, h.topPlayerName);
                 const bannerClass = selfPlayer?.className
                   || (!topNpc.isNonPlayer && h.topPlayerClass ? h.topPlayerClass : '')
@@ -701,62 +831,67 @@ function renderHistoryTabHtml(ctx) {
                 const topColor = getClassColor(ctx, bannerClass);
                 const banner = h.bannerColor || topColor || '#6366f1';
                 const isDummy = Boolean(h.isDummy || DUMMY_NAME_RX.test(`${h.encounterName || ''} ${h.bossName || ''}`));
+                const isBossKill = !isDummy && Boolean(h.bossKilled || h.bossKilledHold || (h.bossName && !/^(aion\s*2\s*live|live|bereit|ready)$/i.test(String(h.bossName).trim())));
                 const isOpen = ui.selectedHistoryId === h.id;
-                const dt = h.timestampUtc ? new Date(h.timestampUtc).toLocaleString(ctx.state?.settings?.language === 'en' ? 'en-US' : 'de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '';
+                const dt = h.timestampUtc ? new Date(h.timestampUtc).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) : '';
                 const bossTitle = h.bossName || h.encounterName || 'Aion 2 Live';
                 const instTitle = h.instanceName || (isDummy ? t('Trainings-Arena', 'Training Arena') : t('Live Begegnung', 'Live Encounter'));
                 const topClsCol = topNpc.isNonPlayer ? '#94a3b8' : getClassColor(ctx, h.topPlayerClass || bannerClass);
 
-                return `
+                const cardHtml = `
                   <div class="dps-history-card" data-history-inspect="${esc(h.id)}" style="border-color:${isOpen ? banner : 'rgba(148,163,184,0.2)'};box-shadow:${isOpen ? `0 0 0 1px ${banner}, 0 14px 34px ${banner}30` : ''};">
-                    <div style="position:relative;padding:14px 15px;background:linear-gradient(135deg, ${banner}42 0%, rgba(15,23,42,0.94) 72%);border-bottom:1px solid rgba(255,255,255,0.08);">
-                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;">
-                        <span class="pill" style="font-size:0.69rem;border-color:${banner}77;background:rgba(9,13,22,0.72);color:#e2e8f0;">${esc(instTitle)}</span>
-                        <span class="pill mono" style="font-size:0.67rem;text-transform:uppercase;background:rgba(9,13,22,0.72);">${esc(h.mode || 'live')}</span>
+                    <div style="position:relative;padding:13px 14px;background:linear-gradient(135deg, ${banner}42 0%, rgba(15,23,42,0.94) 72%);border-bottom:1px solid rgba(255,255,255,0.08);">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:9px;flex-wrap:wrap;">
+                        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;">
+                          <span class="pill" style="font-size:0.68rem;border-color:${banner}77;background:rgba(9,13,22,0.72);color:#e2e8f0;max-width:165px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(instTitle)}">${esc(instTitle)}</span>
+                          ${isBossKill
+                            ? `<span class="badge" style="font-size:0.64rem;background:rgba(34,197,94,0.18);color:#86efac;border:1px solid rgba(34,197,94,0.48);">☠ ${t('Boss-Kill', 'Boss Kill')}</span>`
+                            : isDummy
+                              ? `<span class="badge" style="font-size:0.64rem;background:rgba(56,189,248,0.18);color:#7dd3fc;border:1px solid rgba(56,189,248,0.48);">🎯 Dummy</span>`
+                              : `<span class="pill mono" style="font-size:0.64rem;text-transform:uppercase;background:rgba(9,13,22,0.72);">${esc(h.mode || 'live')}</span>`}
+                        </div>
+                        <span class="pill mono" style="font-size:0.71rem;font-weight:700;background:rgba(9,13,22,0.82);border-color:rgba(148,163,184,0.34);color:#f8fafc;">⏱ ${fmtDur(ctx, h.durationSeconds)}</span>
                       </div>
                       <div style="display:flex;align-items:center;gap:11px;">
-                        <div style="width:48px;height:48px;border-radius:12px;display:grid;place-items:center;background:rgba(9,13,22,0.88);border:1.5px solid ${topColor};box-shadow:0 0 16px ${topColor}36;flex-shrink:0;overflow:hidden;">
-                          <img src="${esc(getClassIcon(bannerClass, h.playerClassIconUrl, ctx))}" alt="${esc(bannerClass)}" width="38" height="38" style="width:38px;height:38px;object-fit:contain;" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='/assets/classes/gladiator.png';}else{this.style.display='none';}" />
+                        <div style="width:46px;height:46px;border-radius:11px;display:grid;place-items:center;background:rgba(9,13,22,0.88);border:1.5px solid ${topColor};box-shadow:0 0 16px ${topColor}36;flex-shrink:0;overflow:hidden;">
+                          <img src="${esc(getClassIcon(bannerClass, h.playerClassIconUrl, ctx))}" alt="${esc(bannerClass)}" width="36" height="36" style="width:36px;height:36px;object-fit:contain;" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='/assets/classes/gladiator.png';}else{this.style.display='none';}" />
                         </div>
                         <div style="min-width:0;flex:1;">
                           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                            <div style="font-weight:800;font-size:0.96rem;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(bossTitle)}">${esc(bossTitle)}</div>
-                            <span class="badge" style="background:${topColor}26;color:${topColor};border:1px solid ${topColor}66;font-size:0.65rem;">${esc(bannerClass)}</span>
+                            <div style="font-weight:800;font-size:0.95rem;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(bossTitle)}">${esc(bossTitle)}</div>
+                            <span class="badge" style="background:${topColor}26;color:${topColor};border:1px solid ${topColor}66;font-size:0.64rem;">${esc(bannerClass)}</span>
                           </div>
-                          <div class="text-muted mono" style="font-size:0.74rem;margin-top:3px;">${esc(dt)} · ⏱ ${fmtDur(ctx, h.durationSeconds)}</div>
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px;font-size:0.72rem;" class="text-muted mono">
+                            <span>${esc(dt)}</span>
+                            <span title="${esc(t('Spieler im Kampf', 'Combatants in encounter'))}">👥 ${cleanCombatants.length}</span>
+                          </div>
                         </div>
                       </div>
-                      ${isDummy ? `
-                        <div style="margin-top:9px;">
-                          <span class="badge" style="background:rgba(56,189,248,0.18);color:#7dd3fc;border:1px solid rgba(56,189,248,0.5);font-size:0.69rem;">
-                            ✓ ${t('Puppen-Referenz-Abgleich (QuestLog-Check)', 'Dummy Reference Check (QuestLog-Parity)')}
-                          </span>
-                        </div>` : ''}
                     </div>
 
-                    <div style="padding:12px 15px;display:flex;flex-direction:column;gap:10px;flex:1;">
+                    <div style="padding:11px 14px;display:flex;flex-direction:column;gap:9px;flex:1;">
                       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                         <div class="dps-kpi-tile" style="padding:7px 10px;">
                           <div class="dps-kpi-label">${t('Party DPS', 'Party DPS')}</div>
-                          <div class="mono" style="font-weight:800;font-size:1rem;color:var(--accent);margin-top:2px;">${fmtNum(ctx, h.partyDps)}</div>
+                          <div class="mono" style="font-weight:800;font-size:0.98rem;color:var(--accent);margin-top:2px;">${fmtNum(ctx, h.partyDps)}</div>
                         </div>
                         <div class="dps-kpi-tile" style="padding:7px 10px;">
-                          <div class="dps-kpi-label">${t('Gesamt', 'Total Dmg')}</div>
-                          <div class="mono" style="font-weight:700;font-size:0.94rem;color:#f8fafc;margin-top:2px;">${fmtNum(ctx, h.partyTotalDamage)}</div>
+                          <div class="dps-kpi-label">${t('Gesamtschaden', 'Total Damage')}</div>
+                          <div class="mono" style="font-weight:700;font-size:0.93rem;color:#f8fafc;margin-top:2px;">${fmtNum(ctx, h.partyTotalDamage)}</div>
                         </div>
                       </div>
 
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:0.78rem;">
                         <span class="text-muted">${t('Top DPS', 'Top DPS')}:</span>
-                        <span class="badge ${topNpc.isNonPlayer ? 'badge-npc' : ''}" style="${topNpc.isNonPlayer ? 'font-size:0.73rem;' : `background:${topClsCol}1e;color:${topClsCol};border:1px solid ${topClsCol}55;font-size:0.73rem;`}display:inline-flex;align-items:center;gap:5px;">
+                        <span class="badge ${topNpc.isNonPlayer ? 'badge-npc' : ''}" style="${topNpc.isNonPlayer ? 'font-size:0.72rem;' : `background:${topClsCol}1e;color:${topClsCol};border:1px solid ${topClsCol}55;font-size:0.72rem;`}display:inline-flex;align-items:center;gap:5px;max-width:75%;overflow:hidden;">
                           ${renderCombatantAvatar(h.topPlayerClass || bannerClass, h.topPlayerName || '', 15, '', ctx)}
-                          <span>${esc(h.topPlayerName || '-')} · ${fmtNum(ctx, h.topPlayerDps)}</span>
+                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(h.topPlayerName || '-')} · ${fmtNum(ctx, h.topPlayerDps)}</span>
                         </span>
                       </div>
 
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;margin-top:auto;border-top:1px solid rgba(148,163,184,0.12);">
                         <button type="button" class="btn btn-sm ${isOpen ? 'btn-primary' : ''}" data-history-inspect="${esc(h.id)}" style="flex:1;">
-                          ${isOpen ? `▾ ${t('Details geöffnet', 'Viewing Details')}` : `🔎 ${t('Analysieren', 'Inspect')}`}
+                          ${isOpen ? `▲ ${t('Details geöffnet', 'Viewing Details')}` : `🔎 ${t('Analysieren', 'Inspect')}`}
                         </button>
                         <button type="button" class="btn btn-danger btn-sm" data-history-delete="${esc(h.id)}" title="${t('Kampf löschen', 'Delete encounter')}">
                           🗑
@@ -764,22 +899,31 @@ function renderHistoryTabHtml(ctx) {
                       </div>
                     </div>
                   </div>`;
+
+                if (selected && idx === insertAfterIdx) {
+                  return `${cardHtml}
+                    <div class="dps-inline-detail-slot" data-history-inline-detail="${esc(selected.id)}" style="grid-column: 1 / -1;">
+                      ${renderHistoryDetailHtml(selected, ctx)}
+                    </div>`;
+                }
+                return cardHtml;
               }).join('')}
             </div>`
         }
       </div>
-
-      ${selected ? renderHistoryDetailHtml(selected, ctx) : ''}
     </div>
   `;
 }
 
 function renderHistoryDetailHtml(enc, ctx) {
   const t = ctx.t || ((de) => de);
-  const list = sortCombatants(enc.combatants, 'dps');
+  const locale = ctx.state?.settings?.language === 'en' ? 'en-US' : 'de-DE';
+  const cleanCombatants = filterGhostCombatants(enc.combatants);
+  const list = sortCombatants(cleanCombatants, 'dps');
   const maxDps = Math.max(1, ...list.map((c) => Number(c.dps || 0)));
   const activePlayer = list.find((c) => c.id === ui.selectedHistoryPlayerId) || list[0] || null;
   const isDummy = Boolean(enc.isDummy || DUMMY_NAME_RX.test(`${enc.encounterName || ''} ${enc.bossName || ''}`));
+  const isBossKill = !isDummy && Boolean(enc.bossKilled || enc.bossKilledHold || (enc.bossName && !/^(aion\s*2\s*live|live|bereit|ready)$/i.test(String(enc.bossName).trim())));
   const selfP = list.find((c) => c.isSelf && !getNpcDummyInfo(c.className, c.name).isNonPlayer);
   const firstP = list.find((c) => !getNpcDummyInfo(c.className, c.name).isNonPlayer);
   const topNpcEnc = getNpcDummyInfo(enc.topPlayerClass, enc.topPlayerName);
@@ -788,20 +932,77 @@ function renderHistoryDetailHtml(enc, ctx) {
     || firstP?.className
     || ctx.state?.myCharacter?.profile?.className
     || 'Gladiator';
+  const accentCol = getClassColor(ctx, bannerClass);
+  const exactDt = enc.timestampUtc
+    ? new Date(enc.timestampUtc).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'medium' })
+    : '—';
+  const stats = computeEncounterTelemetry(enc, list);
 
   return `
-    <div class="card" style="border-color:rgba(var(--accent-rgb),0.48);">
-      <div class="card-header">
-        <div class="flex-wrap" style="gap:8px;">
-          ${renderClassIconImg(bannerClass, 28, '', ctx)}
-          <h3 class="card-title">${esc(enc.bossName || enc.encounterName || 'Aion 2 Live')}</h3>
-          ${enc.instanceName ? `<span class="pill">${esc(enc.instanceName)}</span>` : ''}
-          <span class="dps-metric-chip">⏱ <strong>${fmtDur(ctx, enc.durationSeconds)}</strong></span>
-          <span class="dps-metric-chip">Party DPS <strong style="color:var(--accent);">${fmtNum(ctx, enc.partyDps)}</strong></span>
-          ${isDummy ? `<span class="badge badge-accent">✓ ${t('Puppen-Referenz-Abgleich', 'Dummy Reference Check')}</span>` : ''}
+    <div class="card" style="margin:0;border-color:${accentCol}70;box-shadow:0 12px 32px rgba(0,0,0,0.36);background:rgba(10,15,28,0.96);">
+      <div class="card-header" style="margin-bottom:12px;">
+        <div class="flex-wrap" style="gap:9px;align-items:center;">
+          ${renderClassIconImg(bannerClass, 30, '', ctx)}
+          <div>
+            <div class="flex-wrap" style="gap:7px;align-items:center;">
+              <h3 class="card-title" style="margin:0;">${esc(enc.bossName || enc.encounterName || 'Aion 2 Live')}</h3>
+              ${enc.instanceName ? `<span class="pill">${esc(enc.instanceName)}</span>` : ''}
+              ${isBossKill ? `<span class="badge" style="background:rgba(34,197,94,0.18);color:#86efac;border:1px solid rgba(34,197,94,0.48);">☠ ${t('Boss-Kill', 'Boss Kill')}</span>` : ''}
+              ${isDummy ? `<span class="badge badge-accent">✓ ${t('Puppen-Referenz-Abgleich', 'Dummy Reference Check')}</span>` : ''}
+            </div>
+            <div class="text-muted mono" style="font-size:0.74rem;margin-top:3px;">
+              🗓 ${esc(exactDt)} · ⏱ ${t('Dauer', 'Duration')} <strong style="color:#f8fafc;">${fmtDur(ctx, enc.durationSeconds)}</strong> · ${esc(String(enc.mode || 'live').toUpperCase())}
+            </div>
+          </div>
         </div>
         <button type="button" class="btn btn-sm" data-history-close>✕ ${t('Schließen', 'Close')}</button>
       </div>
+
+      <!-- Scannable Encounter Summary KPI Strip -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:8px;margin-bottom:14px;">
+        <div class="dps-kpi-tile" style="padding:8px 10px;">
+          <span class="dps-kpi-label">⏱ ${t('Dauer', 'Duration')}</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#f8fafc;">${fmtDur(ctx, enc.durationSeconds)}</span>
+        </div>
+        <div class="dps-kpi-tile is-accent" style="padding:8px 10px;">
+          <span class="dps-kpi-label">⚡ Party DPS</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:var(--accent);">${fmtNum(ctx, stats.partyDps)}</span>
+        </div>
+        <div class="dps-kpi-tile" style="padding:8px 10px;">
+          <span class="dps-kpi-label">💥 ${t('Gesamtschaden', 'Total Damage')}</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#f8fafc;">${fmtNum(ctx, stats.partyTotalDamage)}</span>
+        </div>
+        <div class="dps-kpi-tile" style="padding:8px 10px;" title="${esc(t('Gruppen-Heilung pro Sekunde', 'Party Healing per Second'))}">
+          <span class="dps-kpi-label">💚 ${t('Heilung/s', 'Party HPS')}</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#4ade80;">${fmtNum(ctx, stats.partyHps)}</span>
+        </div>
+        <div class="dps-kpi-tile" style="padding:8px 10px;">
+          <span class="dps-kpi-label">👥 ${t('Spieler', 'Combatants')}</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#e2e8f0;">${stats.combatantCount}</span>
+        </div>
+        <div class="dps-kpi-tile" style="padding:8px 10px;">
+          <span class="dps-kpi-label">★ ${t('Ø Crit', 'Avg Crit')}</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#fbbf24;">${stats.avgCritPct.toFixed(1)}%</span>
+        </div>
+        <div class="dps-kpi-tile" style="padding:8px 10px;">
+          <span class="dps-kpi-label">✦ ${t('Ø Multi-Hit', 'Avg Multi-Hit')}</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#38bdf8;">${stats.avgMultiPct.toFixed(1)}%</span>
+        </div>
+        <div class="dps-kpi-tile" style="padding:8px 10px;">
+          <span class="dps-kpi-label">🗡 ${t('Ø Back', 'Avg Back')}</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#c084fc;">${stats.avgBackPct.toFixed(1)}%</span>
+        </div>
+        <div class="dps-kpi-tile" style="padding:8px 10px;">
+          <span class="dps-kpi-label">🛡 ${t('Ø Front', 'Avg Front')}</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#2dd4bf;">${stats.avgFrontPct.toFixed(1)}%</span>
+        </div>
+        <div class="dps-kpi-tile" style="padding:8px 10px;" title="${esc(stats.topMaxHitPlayer ? `${t('Höchster Treffer von', 'Top hit by')} ${stats.topMaxHitPlayer}` : 'Top Max Hit')}">
+          <span class="dps-kpi-label">🔥 Top Max Hit</span>
+          <span class="dps-kpi-val mono" style="font-size:0.96rem;color:#fb923c;">${fmtNum(ctx, stats.topMaxHit)}</span>
+          ${stats.topMaxHitPlayer ? `<span class="text-muted" style="font-size:0.66rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(stats.topMaxHitPlayer)}</span>` : ''}
+        </div>
+      </div>
+
       <div style="overflow-x:auto;">
         <table class="dps-meter-table">
           <thead>
@@ -812,6 +1013,8 @@ function renderHistoryDetailHtml(enc, ctx) {
               <th style="text-align:right;">HPS</th>
               <th style="text-align:right;">${t('Gesamt', 'Total')}</th>
               <th style="text-align:right;">Crit%</th>
+              <th style="text-align:right;">Back%</th>
+              <th style="text-align:right;">Front%</th>
               <th style="text-align:right;">Max Hit</th>
             </tr>
           </thead>
@@ -821,6 +1024,7 @@ function renderHistoryDetailHtml(enc, ctx) {
               const color = npc.isNonPlayer ? '#64748b' : getClassColor(ctx, c.className);
               const pct = (Number(c.dps || 0) / maxDps) * 100;
               const isSel = activePlayer?.id === c.id;
+              const adv = computeAdvancedCombatStats(c);
               return `
                 <tr data-history-player="${esc(c.id)}" style="cursor:pointer;background:${buildBarBackground(color, pct, 'gradient')}, rgba(11,16,29,0.88);box-shadow:${isSel ? `inset 4px 0 0 ${color}, 0 0 0 1px ${color}` : `inset 3px 0 0 ${color}aa`};">
                   <td>${renderRankMedallion(i)}</td>
@@ -835,6 +1039,8 @@ function renderHistoryDetailHtml(enc, ctx) {
                   <td class="mono" style="text-align:right;color:#4ade80;font-weight:700;">${fmtNum(ctx, c.hps)}</td>
                   <td class="mono" style="text-align:right;">${fmtNum(ctx, c.totalDamage)}</td>
                   <td class="mono" style="text-align:right;color:#fbbf24;font-weight:700;">${Number(c.critPercent || 0).toFixed(1)}%</td>
+                  <td class="mono" style="text-align:right;color:#c084fc;font-weight:600;">${adv.backPct.toFixed(1)}%</td>
+                  <td class="mono" style="text-align:right;color:#2dd4bf;font-weight:600;" title="${esc(adv.frontDmg > 0 ? `${t('Front-Schaden', 'Front Dmg')}: ${fmtNum(ctx, adv.frontDmg)}` : `${adv.frontAttacks} ${t('Front-Treffer', 'front hits')}`)}">${adv.frontPct.toFixed(1)}%</td>
                   <td class="mono" style="text-align:right;font-weight:700;">${fmtNum(ctx, c.maxHit)}</td>
                 </tr>`;
             }).join('')}
@@ -1877,11 +2083,34 @@ function wireHistoryEvents(container, ctx) {
       if (e.target.closest('[data-history-delete]')) return;
       e.stopPropagation();
       const id = el.getAttribute('data-history-inspect');
-      ui.selectedHistoryId = ui.selectedHistoryId === id ? null : id;
+      const isOpening = ui.selectedHistoryId !== id;
+      ui.selectedHistoryId = isOpening ? id : null;
       ui.selectedHistoryPlayerId = null;
       renderSubTabContent(container, ctx);
+      if (isOpening && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          const detailEl = container.querySelector('[data-history-inline-detail]');
+          if (detailEl && typeof detailEl.scrollIntoView === 'function') {
+            detailEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        });
+      }
     };
   });
+
+  if (typeof window !== 'undefined') {
+    if (ui._historyResizeHandler) {
+      window.removeEventListener('resize', ui._historyResizeHandler);
+    }
+    ui._historyResizeHandler = () => {
+      if (!container?.isConnected || ui.subTab !== 'history' || !ui.selectedHistoryId) return;
+      const nextCols = getHistoryGridColumns();
+      if (nextCols !== ui.historyGridCols) {
+        renderSubTabContent(container, ctx);
+      }
+    };
+    window.addEventListener('resize', ui._historyResizeHandler, { passive: true });
+  }
 
   container.querySelector('[data-history-close]')?.addEventListener('click', () => {
     ui.selectedHistoryId = null;
@@ -2101,7 +2330,7 @@ function renderSubTabContent(container, ctx) {
               <button type="button" class="tab-btn ${ui.metric === 'damage' ? 'active' : ''}" data-dps-metric="damage">${t('Gesamt', 'Total')}</button>
             </div>
           </div>
-          <span class="text-muted" style="font-size:0.75rem;">${t('Base vs. Multi-Hit · Crit% · Back% · Double% · PlayNC Skill-Icons', 'Base vs. Multi-Hit · Crit% · Back% · Double% · Official PlayNC Skill Icons')}</span>
+          <span class="text-muted" style="font-size:0.75rem;">${t('Base vs. Multi-Hit · Crit% · Back% · Front% · Double% · PlayNC Skill-Icons', 'Base vs. Multi-Hit · Crit% · Back% · Front% · Double% · Official PlayNC Skill Icons')}</span>
         </div>
         <div data-live="meterBody">${renderMeterTableHtml(snap, ctx)}</div>
         <div data-live="skillDrawer">${(() => {

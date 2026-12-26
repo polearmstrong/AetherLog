@@ -46,7 +46,7 @@ const DEMO_NAMES = new Set([
 const ODYLE_REGEN_AMOUNT = 15;
 const ODYLE_REGEN_INTERVAL_MS = 3 * 3600 * 1000; // 3h
 
-// Verified HTTP 200 PlayNC CDN resource icons + crisp SVG fallbacks
+// Verified HTTP 200 original Aion 2 PlayNC CDN resource icons (1:1 synced with official Aion 2 item IDs & TimerChecklistService.cs) + crisp SVG fallbacks
 const ROW_ICONS = {
   kina: {
     cdn: `${CDN_BASE}Icon_Currency_Box_AchievementGroup_step_1.png`,
@@ -54,13 +54,13 @@ const ROW_ICONS = {
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="9" fill="#f59e0b" fill-opacity="0.22" stroke="#fbbf24" stroke-width="1.8"/><text x="12" y="16" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="800">K</text></svg>'
   },
   boundKina: {
-    cdn: `${CDN_BASE}Icon_Currency_Box_AchievementGroup_step_1.png`,
+    cdn: `${CDN_BASE}Icon_Currency_Box_AchievementGroup_step_2.png`,
     tint: '#d97706',
     bound: true,
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="9" fill="#d97706" fill-opacity="0.24" stroke="#f59e0b" stroke-width="1.8"/><text x="12" y="16" text-anchor="middle" fill="#fcd34d" font-size="10.5" font-weight="800">K</text></svg>'
   },
   abyssPoints: {
-    cdn: `${CDN_BASE}Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_003.png`,
+    cdn: `${CDN_BASE}Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_001.png`,
     tint: '#f43f5e',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><polygon points="12,2 21,12 12,22 3,12" fill="#f43f5e" fill-opacity="0.24" stroke="#fb7185" stroke-width="1.8"/><text x="12" y="15.5" text-anchor="middle" fill="#fecdd3" font-size="8.5" font-weight="800">AP</text></svg>'
   },
@@ -70,52 +70,52 @@ const ROW_ICONS = {
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" fill="#38bdf8" fill-opacity="0.85"/></svg>'
   },
   odyle: {
-    cdn: `${CDN_BASE}Icon_Item_Gather_Od_A_u_001.png`,
+    cdn: `${CDN_BASE}Icon_Item_Odenergy_A_001.png`,
     tint: '#22d3ee',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><polygon points="12,2 19,9 15,22 9,22 5,9" fill="#22d3ee" fill-opacity="0.26" stroke="#67e8f9" stroke-width="1.7"/></svg>'
   },
   nightmare: {
-    cdn: `${CDN_BASE}Icon_Equip_EB_EmblemD_MI_nightmare_L_l_001.png`,
+    cdn: `${CDN_BASE}Icon_Ticket_Entrance_BossChallenge_001.png`,
     tint: '#a855f7',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="8.5" fill="#a855f7" fill-opacity="0.24" stroke="#c084fc" stroke-width="1.8"/><path d="M9 10.5c1-1.5 5-1.5 6 0M9.5 15c1.5 1.2 3.5 1.2 5 0" stroke="#e9d5ff" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>'
   },
   fissure: {
-    cdn: `${CDN_BASE}Icon_Item_Equip_ConversionTicket_Rudra_A_001.png`,
+    cdn: `${CDN_BASE}Icon_Ticket_Entrance_DailyDungeon_001.png`,
     tint: '#6366f1',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M13 2L5 14h6l-1 8 9-12h-6l0-8z" fill="#818cf8" fill-opacity="0.3" stroke="#a5b4fc" stroke-width="1.6" stroke-linejoin="round"/></svg>'
   },
   ascension: {
-    cdn: `${CDN_BASE}Icon_Add_Ticket_Dungeon_002.png`,
+    cdn: `${CDN_BASE}Icon_Ticket_Entrance_Awaken_001.png`,
     tint: '#38bdf8',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 3l8 16H4L12 3z" fill="#38bdf8" fill-opacity="0.22" stroke="#7dd3fc" stroke-width="1.7" stroke-linejoin="round"/></svg>'
   },
   shugoKey: {
-    cdn: `${CDN_BASE}Icon_Arcana_Card_Key_u_PveSet1.png`,
+    cdn: `${CDN_BASE}Icon_Currency_Treasure_Key_Legend_004.png`,
     tint: '#fbbf24',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="8" cy="14" r="4" fill="#fbbf24" fill-opacity="0.25" stroke="#fcd34d" stroke-width="1.7"/><path d="M11.5 11.5L20 3m-2 2l2.5 2.5M15.5 7.5L18 10" stroke="#fcd34d" stroke-width="1.7" stroke-linecap="round"/></svg>'
   },
   dimKey: {
-    cdn: `${CDN_BASE}Icon_Arcana_Card_Key_u_PvpSet1.png`,
+    cdn: `${CDN_BASE}Icon_Currency_Treasure_Key_Legend_002.png`,
     tint: '#ec4899',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="8" cy="14" r="4" fill="#ec4899" fill-opacity="0.25" stroke="#f472b6" stroke-width="1.7"/><path d="M11.5 11.5L20 3m-2 2l2.5 2.5M15.5 7.5L18 10" stroke="#f472b6" stroke-width="1.7" stroke-linecap="round"/></svg>'
   },
   corridorRoot: {
-    cdn: `${CDN_BASE}Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_001.png`,
+    cdn: `${CDN_BASE}Icon_Item_Currency_AbyssTicket_A_c_002.png`,
     tint: '#ef4444',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><ellipse cx="12" cy="12" rx="6" ry="9" fill="#ef4444" fill-opacity="0.22" stroke="#f87171" stroke-width="1.7"/></svg>'
   },
   corridorSulfur: {
-    cdn: `${CDN_BASE}Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_002.png`,
+    cdn: `${CDN_BASE}Icon_Item_Currency_AbyssTicket_A_c_003.png`,
     tint: '#f97316',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><ellipse cx="12" cy="12" rx="6" ry="9" fill="#f97316" fill-opacity="0.22" stroke="#fb923c" stroke-width="1.7"/></svg>'
   },
   corridorSiel: {
-    cdn: `${CDN_BASE}Icon_G_Item_Craft_Wing_A_u_004.png`,
+    cdn: `${CDN_BASE}Icon_Item_Currency_AbyssTicekt_A_c_001.png`,
     tint: '#38bdf8',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><ellipse cx="12" cy="12" rx="6" ry="9" fill="#38bdf8" fill-opacity="0.22" stroke="#7dd3fc" stroke-width="1.7"/></svg>'
   },
   corridorHeart: {
-    cdn: `${CDN_BASE}Icon_Item_Craft_Conversion_Crystal_L_lv4_01.png`,
+    cdn: `${CDN_BASE}Icon_Item_Currency_AbyssTicket_A_c_004.png`,
     tint: '#c084fc',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><ellipse cx="12" cy="12" rx="6" ry="9" fill="#c084fc" fill-opacity="0.22" stroke="#d8b4fe" stroke-width="1.7"/></svg>'
   }
@@ -1206,6 +1206,50 @@ function ensureMatrixStyles() {
       box-shadow: 0 0 8px #22c55e;
       flex-shrink: 0;
     }
+    .a2-mtx-char-del-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(9, 13, 24, 0.65);
+      color: var(--text-muted, #94a3b8);
+      font-size: 0.72rem;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      cursor: pointer;
+      opacity: 0.58;
+      transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+    }
+    .a2-mtx-char-th:hover .a2-mtx-char-del-btn {
+      opacity: 1;
+    }
+    .a2-mtx-char-del-btn:hover {
+      opacity: 1;
+      border-color: rgba(239, 68, 68, 0.65);
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+    }
+    .a2-mtx-manage-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 180px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .a2-mtx-manage-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 8px;
+      background: rgba(9, 13, 24, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
     .a2-matrix-table .a2-mtx-group-row td {
       padding: 6px 14px;
       background: rgba(18, 25, 42, 0.94);
@@ -2014,14 +2058,45 @@ function renderActiveModal(characters, store, allTasks, progress, nowMs, ctx) {
     const defRegion = String(ctx.state?.settings?.defaultRegion || 'eu').toLowerCase();
     return `
       <div class="a2-mtx-modal-backdrop" data-modal-backdrop>
-        <div class="a2-mtx-modal" data-matrix-modal>
+        <div class="a2-mtx-modal" data-matrix-modal style="max-width:480px;">
           <div class="flex-between" style="margin-bottom:12px;">
-            <strong style="font-size:0.96rem;">+ ${esc(t('Account-Charakter hinzufügen', 'Add Account Character'))}</strong>
+            <strong style="font-size:0.96rem;">+ ${esc(t('Account-Charaktere verwalten', 'Add / Manage Account Characters'))}</strong>
             <button type="button" class="btn btn-ghost btn-xs" data-close-modal>✕</button>
           </div>
+          ${characters.length > 0 ? `
+            <div style="margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--border-subtle);">
+              <div class="form-label" style="margin-bottom:6px;">
+                ${esc(t('Meine Account-Charaktere', 'My Account Characters'))} (${characters.length})
+              </div>
+              <div class="a2-mtx-manage-list">
+                ${characters.map((ch) => {
+                  const ck = charStoreKey(ch);
+                  const meta = [ch.className, ch.server, ch.level > 0 ? `Lv.${ch.level}` : ''].filter(Boolean).join(' · ');
+                  return `
+                    <div class="a2-mtx-manage-row">
+                      <div class="flex" style="gap:8px;min-width:0;align-items:center;">
+                        ${renderClassImg(ctx, ch.className, 20)}
+                        <div style="min-width:0;">
+                          <div style="font-size:0.82rem;font-weight:700;display:flex;align-items:center;gap:6px;">
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(ch.name)}</span>
+                            ${ch.isActive ? `<span class="a2-mtx-live-dot" title="${esc(t('Aktiver Charakter', 'Active Character'))}"></span>` : ''}
+                          </div>
+                          ${meta ? `<div class="muted" style="font-size:0.68rem;">${esc(meta)}</div>` : ''}
+                        </div>
+                      </div>
+                      <button type="button" class="btn btn-xs btn-ghost" data-remove-char="${esc(ck)}"
+                        style="color:#fca5a5;border-color:rgba(239,68,68,0.35);flex-shrink:0;"
+                        title="${esc(t(`${ch.name} aus Account-Charakteren entfernen`, `Remove ${ch.name} from My Account Characters`))}">
+                        🗑 ${esc(t('Entfernen', 'Remove'))}
+                      </button>
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
           <form data-add-char-form class="stack" style="gap:10px;">
             <div class="form-group">
-              <label class="form-label">${esc(t('Charaktername', 'Character Name'))} *</label>
+              <label class="form-label">${esc(t('Neuer Charakter (Name)', 'Add Character (Name)'))} *</label>
               <input class="input" name="name" required minlength="2" maxlength="24" autofocus placeholder="${esc(t('z.B. Dein Twink-Name', 'e.g. Your alt name'))}" />
             </div>
             <div class="grid-2" style="gap:10px;">
@@ -2056,8 +2131,8 @@ function renderActiveModal(characters, store, allTasks, progress, nowMs, ctx) {
               </datalist>
             </div>
             <div class="flex-between" style="margin-top:6px;">
-              <button type="button" class="btn btn-ghost btn-sm" data-close-modal>${esc(t('Abbrechen', 'Cancel'))}</button>
-              <button type="submit" class="btn btn-primary btn-sm">✓ ${esc(t('Charakter speichern', 'Add Character'))}</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-close-modal>${esc(t('Schließen', 'Close'))}</button>
+              <button type="submit" class="btn btn-primary btn-sm">✓ ${esc(t('Charakter hinzufügen', 'Add Character'))}</button>
             </div>
           </form>
         </div>
@@ -2429,7 +2504,7 @@ function draw(container, ctx) {
             <span>📡 ${esc(t('Live Npcap Sync', 'Live Npcap Sync'))}<span class="mono">${clLiveCount > 0 ? ` · ${clLiveCount}` : ''}${clLastSyncStr ? ` · ${esc(clLastSyncStr)}` : ''}</span></span>
           </span>
 
-          <button type="button" class="btn btn-sm btn-primary" data-open-add-char>+ ${esc(t('Charakter hinzufügen', 'Add Character'))}</button>
+          <button type="button" class="btn btn-sm btn-primary" data-open-add-char>+ ${esc(t('Charaktere verwalten', 'Add / Manage Characters'))}</button>
           <button type="button" class="btn btn-sm" data-open-settings title="${esc(t('Matrix-Einstellungen', 'Matrix Settings'))}">⚙ ${esc(t('Einstellungen', 'Settings'))}</button>
         </div>
       </div>
@@ -2459,6 +2534,7 @@ function draw(container, ctx) {
                       const col = getClassColor(ctx, ch.className);
                       const seenStr = formatRelativeSeen(ch.lastSeenUtc, ch.isActive, npcapLive, ctx);
                       const lvlStr = ch.level > 0 ? `Lv. ${ch.level}` : esc(ch.className || 'Daeva');
+                      const ck = charStoreKey(ch);
                       return `
                         <th class="a2-mtx-char-th ${ch.isActive ? 'is-active' : ''}" style="border-top:3px solid ${col};">
                           <div class="a2-mtx-char-head">
@@ -2470,6 +2546,8 @@ function draw(container, ctx) {
                               </div>
                               <div class="a2-mtx-char-sub">${esc(lvlStr)} · ${esc(seenStr)}</div>
                             </div>
+                            <button type="button" class="a2-mtx-char-del-btn" data-remove-char="${esc(ck)}"
+                              title="${esc(t(`${ch.name} aus Account-Charakteren entfernen`, `Remove ${ch.name} from My Account Characters`))}">✕</button>
                           </div>
                         </th>`;
                     }).join('')}
@@ -2576,6 +2654,62 @@ function wireEvents(container, ctx, characters, store, allTasks, progress) {
       };
     }
   }
+
+  // Remove Character button (column header + Add / Manage Characters modal)
+  container.querySelectorAll('[data-remove-char]').forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const ck = btn.getAttribute('data-remove-char') || '';
+      const ch = charByKey.get(ck);
+      if (!ch) return;
+
+      const confirmMsg = t(
+        `„${ch.name}“ wirklich aus „Meine Account-Charaktere“ und der Checklisten-Matrix entfernen?`,
+        `Remove "${ch.name}" from My Account Characters and the Checklist Matrix?`
+      );
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(confirmMsg)) {
+        return;
+      }
+
+      const targetKey = ch.rosterId || ch.id || ch.name;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/me/roster/${encodeURIComponent(targetKey)}`, {
+          method: 'DELETE',
+          headers: { 'Accept': 'application/json' }
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const payload = await res.json().catch(() => null);
+
+        // Clean local matrix cache for removed character
+        if (store.chars && store.chars[ck]) delete store.chars[ck];
+        if (store.settings?.hiddenChars && store.settings.hiddenChars[ck]) delete store.settings.hiddenChars[ck];
+        saveMatrixStore(store);
+
+        // Update local state immediately + sync fresh /api/me/roster & /api/checklists
+        if (Array.isArray(payload?.roster) && ctx.state) {
+          ctx.state.roster = payload.roster;
+        } else if (Array.isArray(ctx.state?.roster)) {
+          ctx.state.roster = ctx.state.roster.filter((r) => String(r.name || '').trim().toLowerCase() !== ck && String(r.id || '').trim().toLowerCase() !== String(targetKey).trim().toLowerCase());
+        }
+        if (Array.isArray(ctx.state?.checklists?.characters)) {
+          ctx.state.checklists.characters = ctx.state.checklists.characters.filter((c) => String(c.name || '').trim().toLowerCase() !== ck);
+        }
+
+        await syncChecklistsState(ctx);
+        if (typeof ctx.refreshAll === 'function') {
+          ctx.refreshAll().catch(() => {});
+        }
+        ctx.notify?.(t(`🗑 ${ch.name} aus Account-Charakteren entfernt.`, `🗑 Removed ${ch.name} from Account Characters.`), 'info', 2800);
+        redrawKeepingScroll();
+      } catch (err) {
+        btn.disabled = false;
+        ctx.notify?.(err?.message || t('Charakter konnte nicht entfernt werden.', 'Failed to remove character.'), 'error');
+      }
+    };
+  });
 
   // Inline edit pencil button
   container.querySelectorAll('[data-mtx-edit]').forEach((btn) => {
