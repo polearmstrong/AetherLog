@@ -46,6 +46,37 @@ public static class OverlayVisuals
     private static readonly Geometry ChestGeometry = ParseFrozenGeometry("M 3,8.5 C 3,6.5 5,5 8,5 L 16,5 C 19,5 21,6.5 21,8.5 L 21,18.5 C 21,19.8 19.8,20.5 18.5,20.5 L 5.5,20.5 C 4.2,20.5 3,19.8 3,18.5 Z");
     private static readonly Geometry ClockHandsGeometry = ParseFrozenGeometry("M 12,7 L 12,12 L 15.8,14.2");
 
+    // v7.14 Spawn Pop-up Toast Vector Geometries (Field Boss, World Boss, Event — frozen, zero BlurEffect)
+    private static readonly Geometry FieldBossHornsGeometry = ParseFrozenGeometry(
+        "M 11,14 C 5.5,11.5 3.5,6.5 6.5,2.5 C 7.2,6.5 9.8,9 14.5,10.5 Z M 37,14 C 42.5,11.5 44.5,6.5 41.5,2.5 C 40.8,6.5 38.2,9 33.5,10.5 Z");
+    private static readonly Geometry FieldBossSkullGeometry = ParseFrozenGeometry(
+        "M 24,7.5 C 15.5,7.5 10.5,13 10.5,20.5 C 10.5,25.5 13,29.5 16.5,31.5 L 16.5,37.5 L 31.5,37.5 L 31.5,31.5 C 35,29.5 37.5,25.5 37.5,20.5 C 37.5,13 32.5,7.5 24,7.5 Z");
+    private static readonly Geometry FieldBossBladesGeometry = ParseFrozenGeometry(
+        "M 6,41 L 15.5,31.5 M 42,41 L 32.5,31.5 M 8.5,35.5 L 12.5,39.5 M 39.5,35.5 L 35.5,39.5");
+    private static readonly Geometry FieldBossJawTeethGeometry = ParseFrozenGeometry(
+        "M 20.5,33 L 20.5,37.5 M 24,33 L 24,37.5 M 27.5,33 L 27.5,37.5");
+    private static readonly Geometry FieldBossEyeLeftGeometry = ParseFrozenGeometry("M 15.2,20.5 L 21.5,22.5 L 18.0,25.5 Z");
+    private static readonly Geometry FieldBossEyeRightGeometry = ParseFrozenGeometry("M 32.8,20.5 L 26.5,22.5 L 30.0,25.5 Z");
+
+    private static readonly Geometry WorldBossWingsGeometry = ParseFrozenGeometry(
+        "M 11,31 C 5,27 3,20 4.5,13.5 C 7.5,17 10.5,19 14,19.5 C 11,22 10.5,26.5 13,31 Z M 37,31 C 43,27 45,20 43.5,13.5 C 40.5,17 37.5,19 34,19.5 C 37,22 37.5,26.5 35,31 Z");
+    private static readonly Geometry WorldBossCrownGeometry = ParseFrozenGeometry(
+        "M 10,33 L 8.5,16.5 L 16.5,23.5 L 24,9.5 L 31.5,23.5 L 39.5,16.5 L 38,33 Z");
+    private static readonly Geometry WorldBossCrownBaseGeometry = ParseFrozenGeometry(
+        "M 11,35.5 L 37,35.5 L 37,39 L 11,39 Z");
+    private static readonly PointCollection WorldBossCenterGemPoints = FreezePoints(
+        new Point(24, 21), new Point(28, 26), new Point(24, 31), new Point(20, 26));
+
+    private static readonly Geometry EventPortalArcGeometry = ParseFrozenGeometry(
+        "M 24,5 A 19,19 0 1 1 5.8,29.5");
+    private static readonly PointCollection EventStarOuterPoints = FreezePoints(
+        new Point(24, 6), new Point(28, 18.5), new Point(41, 24), new Point(28, 29.5),
+        new Point(24, 42), new Point(20, 29.5), new Point(7, 24), new Point(20, 18.5));
+    private static readonly PointCollection EventStarInnerPoints = FreezePoints(
+        new Point(24, 14), new Point(26.8, 21.2), new Point(34, 24), new Point(26.8, 26.8),
+        new Point(24, 34), new Point(21.2, 26.8), new Point(14, 24), new Point(21.2, 21.2));
+    private static readonly DoubleCollection EventPortalDashArray = FreezeDashArray(3.5, 2.5);
+
     // Pre-built, frozen static PointCollections & DashArrays
     private static readonly DoubleCollection RadarDashArray = FreezeDashArray(4, 3);
 
@@ -446,6 +477,228 @@ public static class OverlayVisuals
             Width = safeSize,
             Height = safeSize,
             Stretch = Stretch.Uniform,
+            Child = canvas
+        };
+    }
+
+    /// <summary>
+    /// Crisp, high-contrast vector category emblem for the Live Boss / Event Spawn Pop-up Toast:
+    /// Field Boss (crimson/amber horned boss skull + crossed blades),
+    /// World Boss (ornate golden winged dragon crown + ruby gem),
+    /// Event (luminous cyan/violet Aether star + rift portal rings).
+    /// 100% frozen geometries &amp; brushes, zero DropShadowEffect/BlurEffect.
+    /// </summary>
+    public static FrameworkElement BuildTimerPopupCategoryIcon(TimerPopupKind kind, double size, bool spawned)
+    {
+        double safeSize = SafeDimension(size, 36, 16, 96);
+        var canvas = new Canvas { Width = 48, Height = 48 };
+
+        switch (kind)
+        {
+            case TimerPopupKind.FieldBoss:
+            {
+                Color primary = spawned ? Color.FromRgb(0xFB, 0x71, 0x85) : Color.FromRgb(0xEF, 0x44, 0x44);
+                Color accent = Color.FromRgb(0xF5, 0x9E, 0x0B);
+
+                var aura = new Ellipse
+                {
+                    Width = 46,
+                    Height = 46,
+                    Fill = CreateFrozenRadialGradient3(
+                        WithAlpha(accent, spawned ? (byte)0x90 : (byte)0x55), 0.0,
+                        WithAlpha(primary, spawned ? (byte)0x52 : (byte)0x28), 0.58,
+                        Color.FromArgb(0x00, primary.R, primary.G, primary.B), 1.0)
+                };
+                Canvas.SetLeft(aura, 1);
+                Canvas.SetTop(aura, 1);
+                canvas.Children.Add(aura);
+
+                // Crossed blades behind skull
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = FieldBossBladesGeometry,
+                    Stroke = CreateFrozenLinearGradient(Color.FromRgb(0xFE, 0xF3, 0xC7), accent, new Point(0, 0), new Point(1, 1)),
+                    StrokeThickness = 2.6,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+
+                // Demon/Boss horns
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = FieldBossHornsGeometry,
+                    Fill = CreateFrozenLinearGradient(Color.FromRgb(0xFD, 0xE6, 0x8A), Color.FromRgb(0xEA, 0x58, 0x0C), new Point(0.5, 0), new Point(0.5, 1)),
+                    Stroke = GetFrozenBrush(Color.FromRgb(0xFF, 0xFB, 0xEB)),
+                    StrokeThickness = 0.75,
+                    StrokeLineJoin = PenLineJoin.Round
+                });
+
+                // Boss Skull
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = FieldBossSkullGeometry,
+                    Fill = CreateFrozenLinearGradient(
+                        spawned ? Color.FromRgb(0xFF, 0xE4, 0xE6) : Color.FromRgb(0xFC, 0xA5, 0xA5),
+                        Color.FromRgb(0x99, 0x1B, 0x1B),
+                        new Point(0.3, 0),
+                        new Point(0.7, 1)),
+                    Stroke = GetFrozenBrush(Color.FromRgb(0xFE, 0xCA, 0xCA)),
+                    StrokeThickness = 1.05,
+                    StrokeLineJoin = PenLineJoin.Round
+                });
+
+                // Glowing eyes
+                var eyeBrush = GetFrozenBrush(spawned ? Color.FromRgb(0xFF, 0xFB, 0xEB) : Color.FromRgb(0xFD, 0xE0, 0x47));
+                canvas.Children.Add(new System.Windows.Shapes.Path { Data = FieldBossEyeLeftGeometry, Fill = eyeBrush });
+                canvas.Children.Add(new System.Windows.Shapes.Path { Data = FieldBossEyeRightGeometry, Fill = eyeBrush });
+
+                // Jaw teeth grooves
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = FieldBossJawTeethGeometry,
+                    Stroke = GetFrozenBrush(Color.FromRgb(0x1E, 0x09, 0x0E)),
+                    StrokeThickness = 1.5
+                });
+                break;
+            }
+
+            case TimerPopupKind.WorldBoss:
+            {
+                Color goldBright = Color.FromRgb(0xFE, 0xF0, 0x8A);
+                Color goldMid = Color.FromRgb(0xF5, 0x9E, 0x0B);
+                Color goldDeep = Color.FromRgb(0xB4, 0x53, 0x09);
+
+                var aura = new Ellipse
+                {
+                    Width = 46,
+                    Height = 46,
+                    Fill = CreateFrozenRadialGradient3(
+                        WithAlpha(goldBright, spawned ? (byte)0x9C : (byte)0x5C), 0.0,
+                        WithAlpha(goldMid, spawned ? (byte)0x55 : (byte)0x2A), 0.58,
+                        Color.FromArgb(0x00, goldMid.R, goldMid.G, goldMid.B), 1.0)
+                };
+                Canvas.SetLeft(aura, 1);
+                Canvas.SetTop(aura, 1);
+                canvas.Children.Add(aura);
+
+                // Ornate flared dragon wings flanking the crown
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = WorldBossWingsGeometry,
+                    Fill = CreateFrozenLinearGradient(goldBright, goldDeep, new Point(0, 0), new Point(1, 1)),
+                    Stroke = GetFrozenBrush(Color.FromRgb(0xFF, 0xFB, 0xEB)),
+                    StrokeThickness = 0.75,
+                    StrokeLineJoin = PenLineJoin.Round
+                });
+
+                // Ornate multi-spired golden sovereign crown
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = WorldBossCrownGeometry,
+                    Fill = CreateFrozenLinearGradient(goldBright, goldMid, new Point(0.5, 0), new Point(0.5, 1)),
+                    Stroke = GetFrozenBrush(Color.FromRgb(0xFF, 0xFB, 0xEB)),
+                    StrokeThickness = 1.1,
+                    StrokeLineJoin = PenLineJoin.Round
+                });
+
+                // Crown base band
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = WorldBossCrownBaseGeometry,
+                    Fill = CreateFrozenLinearGradient(goldMid, goldDeep, new Point(0, 0), new Point(1, 0)),
+                    Stroke = GetFrozenBrush(goldBright),
+                    StrokeThickness = 0.8
+                });
+
+                // Radiant center ruby/amber gem
+                canvas.Children.Add(new Polygon
+                {
+                    Points = WorldBossCenterGemPoints,
+                    Fill = CreateFrozenLinearGradient(
+                        spawned ? Colors.White : Color.FromRgb(0xFD, 0xA4, 0xAF),
+                        Color.FromRgb(0xDC, 0x26, 0x26),
+                        new Point(0.5, 0),
+                        new Point(0.5, 1)),
+                    Stroke = GetFrozenBrush(Color.FromRgb(0xFF, 0xFB, 0xEB)),
+                    StrokeThickness = 0.9
+                });
+
+                // Crown spire pearls
+                var pearlBrush = GetFrozenBrush(Colors.White);
+                var pTop = new Ellipse { Width = 3.8, Height = 3.8, Fill = pearlBrush };
+                Canvas.SetLeft(pTop, 22.1); Canvas.SetTop(pTop, 6.8);
+                canvas.Children.Add(pTop);
+                break;
+            }
+
+            default: // Event (luminous cyan/violet star + rift portal emblem)
+            {
+                Color cyan = Color.FromRgb(0x38, 0xBD, 0xF8);
+                Color violet = Color.FromRgb(0xA8, 0x55, 0xF7);
+
+                var aura = new Ellipse
+                {
+                    Width = 46,
+                    Height = 46,
+                    Fill = CreateFrozenRadialGradient3(
+                        WithAlpha(cyan, spawned ? (byte)0x99 : (byte)0x5C), 0.0,
+                        WithAlpha(violet, spawned ? (byte)0x55 : (byte)0x2E), 0.60,
+                        Color.FromArgb(0x00, violet.R, violet.G, violet.B), 1.0)
+                };
+                Canvas.SetLeft(aura, 1);
+                Canvas.SetTop(aura, 1);
+                canvas.Children.Add(aura);
+
+                // Dashed outer rift portal ring
+                var outerRing = new Ellipse
+                {
+                    Width = 38,
+                    Height = 38,
+                    Stroke = GetFrozenBrush(WithAlpha(violet, spawned ? (byte)0xEE : (byte)0xBB)),
+                    StrokeThickness = 1.6,
+                    StrokeDashArray = EventPortalDashArray
+                };
+                Canvas.SetLeft(outerRing, 5);
+                Canvas.SetTop(outerRing, 5);
+                canvas.Children.Add(outerRing);
+
+                // Swirling inner portal arc
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = EventPortalArcGeometry,
+                    Stroke = CreateFrozenLinearGradient(Color.FromRgb(0xE0, 0xF2, 0xFE), cyan, new Point(0, 0), new Point(1, 1)),
+                    StrokeThickness = 1.8,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+
+                // Luminous 4-point Aether star
+                canvas.Children.Add(new Polygon
+                {
+                    Points = EventStarOuterPoints,
+                    Fill = CreateFrozenLinearGradient(Color.FromRgb(0xE0, 0xF2, 0xFE), violet, new Point(0.2, 0), new Point(0.8, 1)),
+                    Stroke = GetFrozenBrush(Color.FromRgb(0xEC, 0xFE, 0xFF)),
+                    StrokeThickness = 1.0,
+                    StrokeLineJoin = PenLineJoin.Round
+                });
+
+                // Bright white-cyan core star
+                canvas.Children.Add(new Polygon
+                {
+                    Points = EventStarInnerPoints,
+                    Fill = GetFrozenBrush(spawned ? Colors.White : Color.FromArgb(0xEE, 0xEC, 0xFE, 0xFF))
+                });
+                break;
+            }
+        }
+
+        return new Viewbox
+        {
+            Width = safeSize,
+            Height = safeSize,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
             Child = canvas
         };
     }

@@ -73,6 +73,7 @@ public partial class MainWindow : Window
     private readonly OverlayIconLoader _iconLoader;
     private readonly GameStateDetector _gameStateDetector;
     private readonly DispatcherTimer _tickTimer;
+    private readonly DispatcherTimer _timerPopupAnimTimer;
     private readonly DispatcherTimer _settingsSaveDebounceTimer;
     private readonly DispatcherTimer _widgetSaveDebounceTimer;
     private readonly DispatcherTimer _iconRefreshDebounceTimer;
@@ -80,6 +81,11 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, ToggleButton> _widgetToggleButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _stylePresetButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WidgetHost> _widgetHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<ActiveTimerPopupEntry> _activeTimerPopups = [];
+    private readonly HashSet<string> _dismissedTimerPopupCycles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _dismissedTimerPopupOrder = new();
+    private int _testPopupCycleIndex;
+    private DateTime _lastLocalTestPopupUtc = DateTime.MinValue;
 
     private Win32Interop.HotkeyRegistration? _hotkeyRegistration;
     private HwndSource? _hwndSource;
@@ -199,6 +205,7 @@ public partial class MainWindow : Window
         _client.SettingsPushed += OnSettingsPushed;
         _client.WidgetLayoutUpdated += OnWidgetLayoutUpdated;
         _client.TimersUpdated += OnTimersUpdated;
+        _client.TimerPopupReceived += OnTimerPopupReceived;
         _client.ChecklistsUpdated += OnChecklistsUpdated;
         _client.LayoutsUpdated += OnLayoutsUpdated;
         _client.PingUpdated += OnPingUpdated;
@@ -213,7 +220,17 @@ public partial class MainWindow : Window
         {
             Interval = TimeSpan.FromSeconds(1)
         };
-        _tickTimer.Tick += (_, _) => RenderTimeSensitiveWidgets();
+        _tickTimer.Tick += (_, _) =>
+        {
+            UpdateTimerPopupsTick();
+            RenderTimeSensitiveWidgets();
+        };
+
+        _timerPopupAnimTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(65)
+        };
+        _timerPopupAnimTimer.Tick += (_, _) => AnimateActiveTimerPopups();
 
         _settingsSaveDebounceTimer = new DispatcherTimer
         {
@@ -365,6 +382,8 @@ public partial class MainWindow : Window
             _lastAppliedCanvasVisibility = Visibility.Collapsed;
             _lastAppliedCanvasOpacity = 0.0;
             EditBackdropLayer.Visibility = Visibility.Collapsed;
+            TimerPopupToastHost.Visibility = Visibility.Collapsed;
+            _timerPopupAnimTimer.Stop();
 
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero)
@@ -398,6 +417,7 @@ public partial class MainWindow : Window
             ApplyClickThroughState(_isClickThrough, raiseEvent: false, renderWidgets: true);
             UpdateGamePillVisibility();
             UpdateAutoHideVisualState(animate: false);
+            SyncTimerPopupHostVisibility();
         }
 
         UpdateTrayMenuLabels();
@@ -532,6 +552,7 @@ public partial class MainWindow : Window
     {
         _isClosed = true;
         _tickTimer.Stop();
+        _timerPopupAnimTimer.Stop();
         _settingsSaveDebounceTimer.Stop();
         _widgetSaveDebounceTimer.Stop();
         _iconRefreshDebounceTimer.Stop();
@@ -559,6 +580,7 @@ public partial class MainWindow : Window
         _client.SettingsPushed -= OnSettingsPushed;
         _client.WidgetLayoutUpdated -= OnWidgetLayoutUpdated;
         _client.TimersUpdated -= OnTimersUpdated;
+        _client.TimerPopupReceived -= OnTimerPopupReceived;
         _client.ChecklistsUpdated -= OnChecklistsUpdated;
         _client.LayoutsUpdated -= OnLayoutsUpdated;
         _client.PingUpdated -= OnPingUpdated;
@@ -1121,7 +1143,7 @@ public partial class MainWindow : Window
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayBadgeIcon,
-            Text = "AetherLog v7.13 HUD (Alt+E für Controls)",
+            Text = "AetherLog v7.14 HUD (Alt+E für Controls)",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -1147,7 +1169,8 @@ public partial class MainWindow : Window
 
         if (_trayVisibilityItem is not null)
         {
-            _trayVisibilityItem.Text = Visibility == Visibility.Visible
+            bool isEffectivelyVisible = !_isOverlayDisabledByUser && (_settings.Overlay?.Enabled ?? true);
+            _trayVisibilityItem.Text = isEffectivelyVisible
                 ? $"Overlay ausblenden ({ActiveVisibilityHotkeyLabel})"
                 : $"Overlay anzeigen ({ActiveVisibilityHotkeyLabel})";
         }
@@ -1264,6 +1287,10 @@ public partial class MainWindow : Window
                 _lastAppliedCanvasVisibility = Visibility.Collapsed;
                 _lastAppliedCanvasOpacity = 0.0;
             }
+            if (TimerPopupToastHost.Visibility != Visibility.Collapsed)
+            {
+                TimerPopupToastHost.Visibility = Visibility.Collapsed;
+            }
             return;
         }
 
@@ -1335,6 +1362,8 @@ public partial class MainWindow : Window
             OverlayCanvas.Visibility = targetVis;
             _lastAppliedCanvasVisibility = targetVis;
         }
+
+        SyncTimerPopupHostVisibility();
 
         if (opacityChanged)
         {
@@ -1497,13 +1526,19 @@ public partial class MainWindow : Window
 
     private void SetActiveControlsTab(string tab)
     {
-        _activeControlsTab = string.Equals(tab, "global", StringComparison.OrdinalIgnoreCase) ? "global" : "widgets";
+        string norm = (tab ?? "widgets").Trim().ToLowerInvariant();
+        _activeControlsTab = norm is "timers" or "global" ? norm : "widgets";
         bool isWidgets = _activeControlsTab == "widgets";
+        bool isTimers = _activeControlsTab == "timers";
+        bool isGlobal = _activeControlsTab == "global";
+
         WidgetsTabContent.Visibility = isWidgets ? Visibility.Visible : Visibility.Collapsed;
-        GlobalTabContent.Visibility = isWidgets ? Visibility.Collapsed : Visibility.Visible;
+        TimersTabContent.Visibility = isTimers ? Visibility.Visible : Visibility.Collapsed;
+        GlobalTabContent.Visibility = isGlobal ? Visibility.Visible : Visibility.Collapsed;
 
         StyleControlsTabButton(TabWidgetsBtn, isWidgets);
-        StyleControlsTabButton(TabGlobalBtn, !isWidgets);
+        StyleControlsTabButton(TabTimersBtn, isTimers);
+        StyleControlsTabButton(TabGlobalBtn, isGlobal);
         ControlsScrollBody.ScrollToTop();
     }
 
@@ -2537,10 +2572,213 @@ public partial class MainWindow : Window
                 EnsureDivider();
                 AddBoolOpt("showExactHp", "Show Exact HP", true);
                 break;
+            case "timers":
             case "event-alerts":
+            {
                 EnsureDivider();
-                AddBoolOpt("favoritesOnly", "Favorites Only (★)", false);
+                var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+                bool isEn = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase);
+
+                AddBoolOpt("favoritesOnly", isEn ? "Favorites Only (★)" : "Nur Favoriten (★)",
+                    string.Equals(widgetId, "timers", StringComparison.OrdinalIgnoreCase) && ov.ShowFavoriteTimersOnly);
+
+                rootStack.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = GetFrozenBrush(Color.FromArgb(0x33, 0x94, 0xA3, 0xB8)),
+                    Margin = new Thickness(0, 6, 0, 5)
+                });
+                rootStack.Children.Add(new TextBlock
+                {
+                    Text = isEn ? "SPAWN POP-UP ALERTS" : "SPAWN POP-UP ALERTS",
+                    Foreground = GetFrozenBrush(Color.FromRgb(0xF5, 0x9E, 0x0B)),
+                    FontSize = 9,
+                    FontWeight = FontWeights.Bold,
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+
+                void ApplyGlobalTimerChange(bool debounce = false)
+                {
+                    _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+                    SyncDrawerControlsFromSettings();
+                    UpdateTimerPopupsTick();
+                    RenderWidgetIfEnabled("timers");
+                    RenderWidgetIfEnabled("event-alerts");
+                    if (debounce)
+                    {
+                        ScheduleDebouncedSettingsSave();
+                    }
+                    else
+                    {
+                        PersistSettingsAndWidgetsIfSynced();
+                    }
+                }
+
+                CheckBox MakeGlobalCheck(string label, bool initial, Action<bool> onChanged)
+                {
+                    var cb = new CheckBox
+                    {
+                        Content = label,
+                        IsChecked = initial,
+                        Foreground = GetFrozenBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                        FontSize = 10,
+                        Margin = new Thickness(0, 2, 0, 2)
+                    };
+                    cb.Checked += (_, _) => { onChanged(true); ApplyGlobalTimerChange(); };
+                    cb.Unchecked += (_, _) => { onChanged(false); ApplyGlobalTimerChange(); };
+                    return cb;
+                }
+
+                rootStack.Children.Add(MakeGlobalCheck(
+                    isEn ? "Spawn Pop-up Alerts" : "Spawn Pop-up Alerts",
+                    ov.TimerPopupEnabled,
+                    v => ov.TimerPopupEnabled = v));
+
+                // Lead time segmented row (1m / 3m / 5m / 10m)
+                rootStack.Children.Add(new TextBlock
+                {
+                    Text = isEn ? "Lead Time" : "Vorlaufzeit / Lead Time",
+                    Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    FontSize = 9,
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(0, 5, 0, 3)
+                });
+                var leadGrid = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 5) };
+                var leadButtons = new List<(Button Btn, int Secs)>();
+                int[] leadOpts = [60, 180, 300, 600];
+                string[] leadLabels = ["1m", "3m", "5m", "10m"];
+                for (int i = 0; i < leadOpts.Length; i++)
+                {
+                    int secVal = leadOpts[i];
+                    var b = new Button
+                    {
+                        Style = (Style)FindResource("SegmentButtonStyle"),
+                        Content = leadLabels[i],
+                        Padding = new Thickness(3, 2.5, 3, 2.5),
+                        FontSize = 9,
+                        Margin = new Thickness(0, 0, i < leadOpts.Length - 1 ? 2 : 0, 0)
+                    };
+                    leadButtons.Add((b, secVal));
+                    b.Click += (_, _) =>
+                    {
+                        ov.TimerPopupLeadSeconds = secVal;
+                        foreach (var item in leadButtons)
+                        {
+                            StyleSegmentButton(item.Btn, ov.TimerPopupLeadSeconds == item.Secs);
+                        }
+                        ApplyGlobalTimerChange();
+                    };
+                    StyleSegmentButton(b, ov.TimerPopupLeadSeconds == secVal);
+                    leadGrid.Children.Add(b);
+                }
+                rootStack.Children.Add(leadGrid);
+
+                // Stay after spawn segmented row (30s / 45s / 60s)
+                rootStack.Children.Add(new TextBlock
+                {
+                    Text = isEn ? "Stay After Spawn" : "Anzeigedauer nach Spawn",
+                    Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    FontSize = 9,
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(0, 2, 0, 3)
+                });
+                var stayGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 5) };
+                var stayButtons = new List<(Button Btn, int Secs)>();
+                int[] stayOpts = [30, 45, 60];
+                string[] stayLabels = ["30s", "45s", "60s"];
+                for (int i = 0; i < stayOpts.Length; i++)
+                {
+                    int secVal = stayOpts[i];
+                    var b = new Button
+                    {
+                        Style = (Style)FindResource("SegmentButtonStyle"),
+                        Content = stayLabels[i],
+                        Padding = new Thickness(3, 2.5, 3, 2.5),
+                        FontSize = 9,
+                        Margin = new Thickness(0, 0, i < stayOpts.Length - 1 ? 3 : 0, 0)
+                    };
+                    stayButtons.Add((b, secVal));
+                    b.Click += (_, _) =>
+                    {
+                        ov.TimerPopupStayAfterSpawnSeconds = secVal;
+                        foreach (var item in stayButtons)
+                        {
+                            StyleSegmentButton(item.Btn, ov.TimerPopupStayAfterSpawnSeconds == item.Secs);
+                        }
+                        ApplyGlobalTimerChange();
+                    };
+                    StyleSegmentButton(b, ov.TimerPopupStayAfterSpawnSeconds == secVal);
+                    stayGrid.Children.Add(b);
+                }
+                rootStack.Children.Add(stayGrid);
+
+                // Category checkboxes
+                rootStack.Children.Add(MakeGlobalCheck("Field Bosses", ov.TimerPopupFieldBosses, v => ov.TimerPopupFieldBosses = v));
+                rootStack.Children.Add(MakeGlobalCheck("World Bosses", ov.TimerPopupWorldBosses, v => ov.TimerPopupWorldBosses = v));
+                rootStack.Children.Add(MakeGlobalCheck("Events", ov.TimerPopupEvents, v => ov.TimerPopupEvents = v));
+
+                // Voice Alerts + Volume slider
+                rootStack.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = GetFrozenBrush(Color.FromArgb(0x28, 0x94, 0xA3, 0xB8)),
+                    Margin = new Thickness(0, 5, 0, 4)
+                });
+                rootStack.Children.Add(MakeGlobalCheck("Voice Alerts", _settings.VoiceAlertsEnabled, v => _settings.VoiceAlertsEnabled = v));
+
+                double curVol = Math.Clamp(_settings.VoiceVolume, 0.0, 1.0);
+                var volRow = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                var volValText = new TextBlock
+                {
+                    Text = $"{(int)Math.Round(curVol * 100)}%",
+                    Foreground = GetFrozenBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.Bold
+                };
+                DockPanel.SetDock(volValText, Dock.Right);
+                volRow.Children.Add(volValText);
+                volRow.Children.Add(new TextBlock
+                {
+                    Text = isEn ? "Voice Volume" : "Voice Lautstärke",
+                    Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                    FontSize = 9.5
+                });
+                rootStack.Children.Add(volRow);
+
+                var volSlider = new Slider
+                {
+                    Style = (Style)FindResource("DarkSliderStyle"),
+                    Minimum = 0.0,
+                    Maximum = 1.0,
+                    TickFrequency = 0.05,
+                    IsSnapToTickEnabled = true,
+                    Value = curVol,
+                    Margin = new Thickness(0, 0, 0, 6)
+                };
+                volSlider.ValueChanged += (_, args) =>
+                {
+                    _settings.VoiceVolume = Math.Clamp(Math.Round(args.NewValue, 2), 0.0, 1.0);
+                    volValText.Text = $"{(int)Math.Round(_settings.VoiceVolume * 100)}%";
+                    ApplyGlobalTimerChange(debounce: true);
+                };
+                rootStack.Children.Add(volSlider);
+
+                var testBtn = new Button
+                {
+                    Style = (Style)FindResource("DoneButtonStyle"),
+                    Background = GetFrozenBrush(Color.FromRgb(0xD9, 0x77, 0x06)),
+                    BorderBrush = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+                    Content = "🔔 Test Spawn Popup",
+                    FontSize = 10,
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 2, 0, 0),
+                    ToolTip = isEn ? "Preview 6s countdown & spawn glow" : "Startet 6s Countdown & Spawn-Glow Vorschau"
+                };
+                testBtn.Click += (_, _) => TriggerTestSpawnPopup();
+                rootStack.Children.Add(testBtn);
                 break;
+            }
             case "checklist":
             case "tracker":
                 EnsureDivider();
@@ -2562,15 +2800,30 @@ public partial class MainWindow : Window
                 break;
         }
 
+        double canvasW = OverlayCanvas.ActualWidth > 100 ? OverlayCanvas.ActualWidth : Width;
+        double canvasH = OverlayCanvas.ActualHeight > 100 ? OverlayCanvas.ActualHeight : Height;
+        bool isTimerPopover = string.Equals(widgetId, "timers", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(widgetId, "event-alerts", StringComparison.OrdinalIgnoreCase);
+        double popWidth = isTimerPopover ? 260 : 236;
+        double estimatedH = isTimerPopover ? 490 : 310;
+
+        var popoverScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            MaxHeight = Math.Max(260, canvasH - 36),
+            Content = rootStack
+        };
+
         var popover = new Border
         {
-            Width = 236,
+            Width = popWidth,
             Background = GetFrozenBrush(Color.FromArgb(0xF6, 0x0B, 0x11, 0x20)),
             BorderBrush = GetFrozenBrush(Color.FromArgb(0xDD, 0xFB, 0xBF, 0x24)),
             BorderThickness = new Thickness(1.2),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(11, 9, 11, 10),
-            Child = rootStack
+            Child = popoverScroll
         };
 
         double hostLeft = Canvas.GetLeft(host.OuterContainer);
@@ -2579,13 +2832,11 @@ public partial class MainWindow : Window
         if (double.IsNaN(hostTop)) hostTop = 20;
 
         double hostW = host.CardSurface.Width > 0 ? host.CardSurface.Width : widget.W;
-        double canvasW = OverlayCanvas.ActualWidth > 100 ? OverlayCanvas.ActualWidth : Width;
-        double canvasH = OverlayCanvas.ActualHeight > 100 ? OverlayCanvas.ActualHeight : Height;
 
         double popLeft = hostLeft + hostW + 10;
-        if (popLeft + 244 > canvasW)
-            popLeft = Math.Max(10, hostLeft - 246);
-        double popTop = Math.Clamp(hostTop, 10, Math.Max(10, canvasH - 310));
+        if (popLeft + popWidth + 8 > canvasW)
+            popLeft = Math.Max(10, hostLeft - popWidth - 10);
+        double popTop = Math.Clamp(hostTop, 10, Math.Max(10, canvasH - estimatedH));
 
         Canvas.SetLeft(popover, popLeft);
         Canvas.SetTop(popover, popTop);
@@ -2815,6 +3066,15 @@ public partial class MainWindow : Window
             incoming.Overlay.ShowDpsModule = cur.ShowDpsModule;
             incoming.Overlay.ShowTimerModule = cur.ShowTimerModule;
             incoming.Overlay.ShowFavoriteTimersOnly = cur.ShowFavoriteTimersOnly;
+            incoming.Overlay.TimerPopupEnabled = cur.TimerPopupEnabled;
+            incoming.Overlay.TimerPopupLeadSeconds = cur.TimerPopupLeadSeconds;
+            incoming.Overlay.TimerPopupStayAfterSpawnSeconds = cur.TimerPopupStayAfterSpawnSeconds;
+            incoming.Overlay.TimerPopupFieldBosses = cur.TimerPopupFieldBosses;
+            incoming.Overlay.TimerPopupWorldBosses = cur.TimerPopupWorldBosses;
+            incoming.Overlay.TimerPopupEvents = cur.TimerPopupEvents;
+            incoming.VoiceAlertsEnabled = _settings.VoiceAlertsEnabled;
+            incoming.VoiceVolume = _settings.VoiceVolume;
+            incoming.AlertLeadMinutes = _settings.AlertLeadMinutes;
             incoming.Overlay.ShowSkillIcons = cur.ShowSkillIcons;
             incoming.Overlay.ShowTotalColumn = cur.ShowTotalColumn;
             incoming.Overlay.ShowCritColumn = cur.ShowCritColumn;
@@ -2856,6 +3116,7 @@ public partial class MainWindow : Window
         {
             if (_isClosed) return;
             _timers = timers;
+            UpdateTimerPopupsTick();
             RenderWidgetIfEnabled("timers");
             RenderWidgetIfEnabled("event-alerts");
             RenderWidgetIfEnabled("tracker-map");
@@ -3543,10 +3804,128 @@ public partial class MainWindow : Window
         ov.ShowClassBadge = ToggleClassBadge.IsChecked == true;
 
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        SyncDrawerControlsFromSettings();
+        UpdateTimerPopupsTick();
         RenderWidgetIfEnabled("damage-meter");
         RenderWidgetIfEnabled("timers");
         RenderWidgetIfEnabled("event-alerts");
         PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void TimerPopupSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.TimerPopupEnabled = TimerPopupEnabledToggle.IsChecked == true;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        UpdateTimerPopupsTick();
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void TimerPopupLeadButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls || sender is not Button btn || btn.Tag is not string raw || !int.TryParse(raw, out int seconds))
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.TimerPopupLeadSeconds = Math.Clamp(seconds, 30, 1800);
+        UpdateTimerPopupLeadButtons(ov.TimerPopupLeadSeconds);
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        UpdateTimerPopupsTick();
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void TimerPopupStayButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls || sender is not Button btn || btn.Tag is not string raw || !int.TryParse(raw, out int seconds))
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.TimerPopupStayAfterSpawnSeconds = Math.Clamp(seconds, 15, 180);
+        UpdateTimerPopupStayButtons(ov.TimerPopupStayAfterSpawnSeconds);
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        UpdateTimerPopupsTick();
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void TimerPopupCategoryToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.TimerPopupFieldBosses = TogglePopupFieldBosses.IsChecked == true;
+        ov.TimerPopupWorldBosses = TogglePopupWorldBosses.IsChecked == true;
+        ov.TimerPopupEvents = TogglePopupEvents.IsChecked == true;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        UpdateTimerPopupsTick();
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void TimerPopupFavToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.ShowFavoriteTimersOnly = ToggleTimersTabFavOnly.IsChecked == true;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        SyncDrawerControlsFromSettings();
+        UpdateTimerPopupsTick();
+        RenderWidgetIfEnabled("timers");
+        RenderWidgetIfEnabled("event-alerts");
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void VoiceAlertsToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        _settings.VoiceAlertsEnabled = VoiceAlertsToggle.IsChecked == true;
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        PersistSettingsAndWidgetsIfSynced();
+    }
+
+    private void VoiceVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || _isUpdatingDrawerControls)
+        {
+            return;
+        }
+
+        double vol = Math.Clamp(Math.Round(e.NewValue, 2), 0.0, 1.0);
+        _settings.VoiceVolume = vol;
+        VoiceVolumeValueText.Text = $"{(int)Math.Round(vol * 100)}%";
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        ScheduleDebouncedSettingsSave();
+    }
+
+    private void TestTimerPopupButton_Click(object sender, RoutedEventArgs e)
+    {
+        TriggerTestSpawnPopup();
+    }
+
+    private void TestTimerPopupCategoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string cat)
+        {
+            TriggerTestSpawnPopup(cat);
+        }
     }
 
     private void SwitchToggle_Click(object sender, RoutedEventArgs e)
@@ -3792,6 +4171,19 @@ public partial class MainWindow : Window
             ToggleHpsCol.IsChecked = ov.ShowHpsColumn;
             ToggleClassBadge.IsChecked = ov.ShowClassBadge;
 
+            TimerPopupEnabledToggle.IsChecked = ov.TimerPopupEnabled;
+            TogglePopupFieldBosses.IsChecked = ov.TimerPopupFieldBosses;
+            TogglePopupWorldBosses.IsChecked = ov.TimerPopupWorldBosses;
+            TogglePopupEvents.IsChecked = ov.TimerPopupEvents;
+            ToggleTimersTabFavOnly.IsChecked = ov.ShowFavoriteTimersOnly;
+            UpdateTimerPopupLeadButtons(ov.TimerPopupLeadSeconds);
+            UpdateTimerPopupStayButtons(ov.TimerPopupStayAfterSpawnSeconds);
+
+            VoiceAlertsToggle.IsChecked = _settings.VoiceAlertsEnabled;
+            double voiceVol = Math.Clamp(_settings.VoiceVolume, 0.0, 1.0);
+            VoiceVolumeSlider.Value = voiceVol;
+            VoiceVolumeValueText.Text = $"{(int)Math.Round(voiceVol * 100)}%";
+
             SnapToGridToggle.IsChecked = ov.SnapToGrid;
             ShowGameButtonToggle.IsChecked = ov.ShowGameButton;
 
@@ -3821,6 +4213,23 @@ public partial class MainWindow : Window
         StyleSegmentButton(Rate250Btn, rateMs is > 150 and <= 350);
         StyleSegmentButton(Rate500Btn, rateMs is > 350 and <= 750);
         StyleSegmentButton(Rate1000Btn, rateMs > 750);
+    }
+
+    private void UpdateTimerPopupLeadButtons(int leadSeconds)
+    {
+        int safe = leadSeconds <= 0 ? 180 : leadSeconds;
+        StyleSegmentButton(TimerLead60Btn, safe <= 90);
+        StyleSegmentButton(TimerLead180Btn, safe is > 90 and <= 240);
+        StyleSegmentButton(TimerLead300Btn, safe is > 240 and <= 450);
+        StyleSegmentButton(TimerLead600Btn, safe > 450);
+    }
+
+    private void UpdateTimerPopupStayButtons(int staySeconds)
+    {
+        int safe = staySeconds <= 0 ? 45 : staySeconds;
+        StyleSegmentButton(TimerStay30Btn, safe <= 37);
+        StyleSegmentButton(TimerStay45Btn, safe is > 37 and <= 52);
+        StyleSegmentButton(TimerStay60Btn, safe > 52);
     }
 
     private void UpdateAutoHideSegmentButtons(string? mode)
@@ -3949,7 +4358,7 @@ public partial class MainWindow : Window
             Topmost = desiredTopmost;
         }
 
-        if (IsLoaded && ((Visibility == Visibility.Visible) != ov.Enabled))
+        if (IsLoaded && (_isOverlayDisabledByUser == ov.Enabled))
         {
             ApplyOverlayEnabledState(ov.Enabled, persist: false);
         }
@@ -7628,5 +8037,879 @@ public partial class MainWindow : Window
         return ts.TotalHours >= 1
             ? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
             : $"{ts.Minutes:D2}:{ts.Seconds:D2}";
+    }
+
+    // ==================== v7.14 LIVE ANIMATED BOSS / EVENT SPAWN POP-UP TOAST ENGINE ====================
+
+    private sealed class ActiveTimerPopupEntry
+    {
+        public required string CycleKey { get; init; }
+        public required string TimerId { get; init; }
+        public required string Title { get; set; }
+        public required string Zone { get; set; }
+        public required string ServerName { get; set; }
+        public required TimerPopupKind Kind { get; set; }
+        public DateTime SpawnUtc { get; set; }
+        public int LeadSeconds { get; set; } = 180;
+        public int StayAfterSpawnSeconds { get; set; } = 45;
+        public bool IsTest { get; init; }
+        public bool IsSpawnedVisual { get; set; }
+        public DateTime EnteredSpawnGlowUtc { get; set; } = DateTime.MinValue;
+
+        public required Border RootBorder { get; init; }
+        public required Border GlowOuterBorder { get; init; }
+        public required Border GlowWashOverlay { get; init; }
+        public required Border IconHaloBorder { get; init; }
+        public required Grid IconHostGrid { get; init; }
+        public required Border PhaseBadgeBorder { get; init; }
+        public required TextBlock PhaseBadgeText { get; init; }
+        public required TextBlock TitleText { get; init; }
+        public required TextBlock ZoneText { get; init; }
+        public required TextBlock CountdownText { get; init; }
+        public required TextBlock CountdownSubText { get; init; }
+        public required ColumnDefinition ProgressFillCol { get; init; }
+        public required ColumnDefinition ProgressEmptyCol { get; init; }
+        public required Border ProgressFillBorder { get; init; }
+    }
+
+    private void OnTimerPopupReceived(TimerPopupPayload payload)
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed) return;
+            var nowUtc = DateTime.UtcNow;
+
+            // Avoid duplicate double toast when Overlay's own Test button already spawned the local toast
+            if (payload.IsTest
+                && (nowUtc - _lastLocalTestPopupUtc).TotalSeconds < 2.0
+                && _activeTimerPopups.Any(p => p.IsTest))
+            {
+                return;
+            }
+
+            var ov = _settings.Overlay ?? new OverlaySettingsDto();
+            var kind = TimerScheduleCalculator.ClassifyPopupKind(
+                payload.Category,
+                payload.IsFieldBoss,
+                payload.IsWorldBoss,
+                payload.IsEvent);
+
+            if (!payload.IsTest)
+            {
+                if (!ov.TimerPopupEnabled || !IsTimerPopupCategoryAllowed(ov, kind))
+                {
+                    return;
+                }
+            }
+
+            ShowOrUpdateTimerPopupFromPayload(payload, kind, nowUtc);
+        });
+    }
+
+    private void TriggerTestSpawnPopup(string? explicitCategory = null)
+    {
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        string categorySlug;
+        if (!string.IsNullOrWhiteSpace(explicitCategory))
+        {
+            categorySlug = explicitCategory.Trim().ToLowerInvariant();
+        }
+        else
+        {
+            var enabledCats = new List<string>(3);
+            if (ov.TimerPopupFieldBosses) enabledCats.Add("field-boss");
+            if (ov.TimerPopupWorldBosses) enabledCats.Add("world-boss");
+            if (ov.TimerPopupEvents) enabledCats.Add("event");
+            if (enabledCats.Count == 0)
+            {
+                enabledCats.Add("field-boss");
+                enabledCats.Add("world-boss");
+                enabledCats.Add("event");
+            }
+
+            categorySlug = enabledCats[_testPopupCycleIndex % enabledCats.Count];
+            _testPopupCycleIndex++;
+        }
+
+        bool isEn = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase);
+        var (kind, sampleTitle, sampleZone) = categorySlug switch
+        {
+            "world-boss" => (TimerPopupKind.WorldBoss, isEn ? "Ereshkigal World Boss" : "Weltboss: Ereshkigal", isEn ? "Reshanta · Upper Abyss" : "Reshanta · Oberer Abyss"),
+            "event" => (TimerPopupKind.Event, isEn ? "Shugo Rift Festival" : "Shugo-Rift Event", isEn ? "Atreia · All Channels" : "Atreia · Alle Kanäle"),
+            _ => (TimerPopupKind.FieldBoss, isEn ? "Kaisinel's Field Boss" : "Feldboss: Sturm-Balaur", isEn ? "Inggison · Frontier" : "Inggison · Grenzland")
+        };
+
+        int staySecs = Math.Clamp(ov.TimerPopupStayAfterSpawnSeconds > 0 ? ov.TimerPopupStayAfterSpawnSeconds : 45, 15, 180);
+        var nowUtc = DateTime.UtcNow;
+        _lastLocalTestPopupUtc = nowUtc;
+
+        var localPayload = new TimerPopupPayload
+        {
+            Id = $"test-{categorySlug}",
+            Title = sampleTitle,
+            Category = kind switch
+            {
+                TimerPopupKind.FieldBoss => "FieldBoss",
+                TimerPopupKind.WorldBoss => "WorldBoss",
+                _ => "Events"
+            },
+            Zone = sampleZone,
+            ServerName = _detectedCharacter?.ServerName ?? _settings.DefaultServer ?? "",
+            SpawnsAtUtc = nowUtc.AddSeconds(6).ToString("O"),
+            RemainingSeconds = 6,
+            StayAfterSpawnSeconds = staySecs,
+            IsFieldBoss = kind == TimerPopupKind.FieldBoss,
+            IsWorldBoss = kind == TimerPopupKind.WorldBoss,
+            IsEvent = kind == TimerPopupKind.Event,
+            IsTest = true
+        };
+
+        ShowOrUpdateTimerPopupFromPayload(localPayload, kind, nowUtc);
+
+        // Also notify server so Web Client & other SSE listeners stay in sync
+        _ = _client.TriggerTestTimerPopupAsync(categorySlug);
+    }
+
+    private void ShowOrUpdateTimerPopupFromPayload(TimerPopupPayload payload, TimerPopupKind kind, DateTime nowUtc)
+    {
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        DateTime spawnUtc;
+        if (!string.IsNullOrWhiteSpace(payload.SpawnsAtUtc)
+            && DateTime.TryParse(
+                payload.SpawnsAtUtc,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                out var parsedSpawn))
+        {
+            spawnUtc = parsedSpawn;
+        }
+        else
+        {
+            spawnUtc = nowUtc.AddSeconds(payload.RemainingSeconds);
+        }
+
+        int staySec = payload.StayAfterSpawnSeconds > 0
+            ? Math.Clamp(payload.StayAfterSpawnSeconds, 10, 180)
+            : Math.Clamp(ov.TimerPopupStayAfterSpawnSeconds > 0 ? ov.TimerPopupStayAfterSpawnSeconds : 45, 15, 180);
+        int leadSec = payload.IsTest
+            ? Math.Max(6, (int)Math.Ceiling(Math.Max(1.0, (spawnUtc - nowUtc).TotalSeconds)))
+            : Math.Clamp(ov.TimerPopupLeadSeconds > 0 ? ov.TimerPopupLeadSeconds : 180, 30, 1800);
+
+        if (payload.IsTest)
+        {
+            // Replace any previous test toast cleanly so repeated clicks restart cleanly
+            for (int i = _activeTimerPopups.Count - 1; i >= 0; i--)
+            {
+                if (_activeTimerPopups[i].IsTest)
+                {
+                    RemoveTimerPopupAt(i, markDismissed: false);
+                }
+            }
+        }
+
+        string timerId = string.IsNullOrWhiteSpace(payload.Id) ? payload.DisplayTitle : payload.Id;
+        string cycleKey = payload.IsTest
+            ? $"test:{Guid.NewGuid():N}"
+            : $"{timerId}@{spawnUtc:yyyyMMddHHmmss}";
+
+        if (!payload.IsTest && _dismissedTimerPopupCycles.Contains(cycleKey))
+        {
+            return;
+        }
+
+        // Deduplicate live alerts for the same timer within ±20s of the same spawn cycle
+        var existing = payload.IsTest
+            ? null
+            : _activeTimerPopups.FirstOrDefault(p =>
+                !p.IsTest
+                && (string.Equals(p.CycleKey, cycleKey, StringComparison.OrdinalIgnoreCase)
+                    || (string.Equals(p.TimerId, timerId, StringComparison.OrdinalIgnoreCase)
+                        && Math.Abs((p.SpawnUtc - spawnUtc).TotalSeconds) <= 20.0)));
+
+        if (existing is not null)
+        {
+            existing.SpawnUtc = spawnUtc;
+            existing.StayAfterSpawnSeconds = staySec;
+            if (!string.IsNullOrWhiteSpace(payload.DisplayTitle)) existing.Title = payload.DisplayTitle;
+            if (!string.IsNullOrWhiteSpace(payload.Zone)) existing.Zone = payload.Zone;
+            UpdateTimerPopupEntryVisual(existing, nowUtc);
+            EnsureTimerPopupAnimTimerState();
+            SyncTimerPopupHostVisibility();
+            return;
+        }
+
+        string title = string.IsNullOrWhiteSpace(payload.DisplayTitle) ? "Boss / Event" : payload.DisplayTitle;
+        var entry = BuildTimerPopupToastCard(
+            cycleKey,
+            timerId,
+            title,
+            payload.Zone ?? "",
+            payload.ServerName ?? "",
+            kind,
+            spawnUtc,
+            leadSec,
+            staySec,
+            payload.IsTest);
+
+        _activeTimerPopups.Add(entry);
+        TrimTimerPopupsToMax(maxVisible: 2, nowUtc);
+        RebuildTimerPopupToastHostChildren();
+        UpdateTimerPopupEntryVisual(entry, nowUtc);
+        EnsureTimerPopupAnimTimerState();
+        SyncTimerPopupHostVisibility();
+    }
+
+    private void UpdateTimerPopupsTick()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        int leadSec = Math.Clamp(ov.TimerPopupLeadSeconds > 0 ? ov.TimerPopupLeadSeconds : 180, 30, 1800);
+        int staySec = Math.Clamp(ov.TimerPopupStayAfterSpawnSeconds > 0 ? ov.TimerPopupStayAfterSpawnSeconds : 45, 15, 180);
+
+        bool changedList = false;
+
+        // 1. Scan live timers snapshot if Timer Popups are enabled
+        if (ov.TimerPopupEnabled && _timers.Count > 0)
+        {
+            bool favOnly = ov.ShowFavoriteTimersOnly && _timers.Any(t => t.Favorite);
+            string playerFaction = (_detectedCharacter?.Profile?.Faction ?? "").Trim().ToLowerInvariant();
+
+            var candidates = new List<(TimerSpawnWindow Window, TimerPopupKind Kind)>();
+            foreach (var timer in _timers)
+            {
+                if (!timer.AlertEnabled)
+                {
+                    continue;
+                }
+
+                if (favOnly && !timer.Favorite)
+                {
+                    continue;
+                }
+
+                if (!MatchesPlayerFactionFilter(timer, playerFaction))
+                {
+                    continue;
+                }
+
+                var kind = TimerScheduleCalculator.ClassifyPopupKind(timer.Category);
+                if (!IsTimerPopupCategoryAllowed(ov, kind))
+                {
+                    continue;
+                }
+
+                var window = TimerScheduleCalculator.ComputeSpawnWindow(timer, nowUtc, leadSec, staySec);
+                if (window is null || _dismissedTimerPopupCycles.Contains(window.CycleKey))
+                {
+                    continue;
+                }
+
+                candidates.Add((window, kind));
+            }
+
+            foreach (var item in candidates.OrderBy(c => c.Window.SecondsUntilSpawn))
+            {
+                var existing = _activeTimerPopups.FirstOrDefault(p =>
+                    !p.IsTest
+                    && (string.Equals(p.CycleKey, item.Window.CycleKey, StringComparison.OrdinalIgnoreCase)
+                        || (string.Equals(p.TimerId, item.Window.Timer.Id, StringComparison.OrdinalIgnoreCase)
+                            && Math.Abs((p.SpawnUtc - item.Window.SpawnUtc).TotalSeconds) <= 20.0)));
+
+                if (existing is not null)
+                {
+                    existing.SpawnUtc = item.Window.SpawnUtc;
+                    existing.LeadSeconds = leadSec;
+                    existing.StayAfterSpawnSeconds = staySec;
+                    continue;
+                }
+
+                var entry = BuildTimerPopupToastCard(
+                    item.Window.CycleKey,
+                    item.Window.Timer.Id,
+                    item.Window.Timer.Name,
+                    item.Window.Timer.Zone,
+                    item.Window.Timer.ServerName,
+                    item.Kind,
+                    item.Window.SpawnUtc,
+                    leadSec,
+                    staySec,
+                    isTest: false);
+
+                _activeTimerPopups.Add(entry);
+                changedList = true;
+            }
+        }
+
+        // 2. Remove expired or newly filtered-out popups
+        for (int i = _activeTimerPopups.Count - 1; i >= 0; i--)
+        {
+            var entry = _activeTimerPopups[i];
+            double remaining = (entry.SpawnUtc - nowUtc).TotalSeconds;
+            int effectiveStay = entry.IsTest ? entry.StayAfterSpawnSeconds : staySec;
+            entry.StayAfterSpawnSeconds = effectiveStay;
+
+            bool expired = remaining <= -effectiveStay;
+            bool disabledNow = !entry.IsTest && (!ov.TimerPopupEnabled || !IsTimerPopupCategoryAllowed(ov, entry.Kind));
+            bool pushedOutOfLead = !entry.IsTest && remaining > leadSec + 5;
+
+            if (expired)
+            {
+                RemoveTimerPopupAt(i, markDismissed: !entry.IsTest);
+                changedList = true;
+            }
+            else if (disabledNow || pushedOutOfLead)
+            {
+                RemoveTimerPopupAt(i, markDismissed: false);
+                changedList = true;
+            }
+        }
+
+        if (TrimTimerPopupsToMax(maxVisible: 2, nowUtc))
+        {
+            changedList = true;
+        }
+
+        if (changedList)
+        {
+            RebuildTimerPopupToastHostChildren();
+        }
+
+        // 3. Update countdown text, progress bar, and spawn-glow state in-place (zero visual tree churn!)
+        foreach (var entry in _activeTimerPopups)
+        {
+            UpdateTimerPopupEntryVisual(entry, nowUtc);
+        }
+
+        EnsureTimerPopupAnimTimerState();
+        SyncTimerPopupHostVisibility();
+    }
+
+    private void AnimateActiveTimerPopups()
+    {
+        if (_isClosed || _activeTimerPopups.Count == 0 || TimerPopupToastHost.Visibility != Visibility.Visible)
+        {
+            _timerPopupAnimTimer.Stop();
+            return;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        bool anyNeedsAnim = false;
+
+        foreach (var entry in _activeTimerPopups)
+        {
+            double remaining = (entry.SpawnUtc - nowUtc).TotalSeconds;
+            if (remaining <= 0.0)
+            {
+                anyNeedsAnim = true;
+                double elapsedAfterSpawn = Math.Max(0.0, -remaining);
+                double stay = Math.Max(5.0, entry.StayAfterSpawnSeconds);
+                double timeLeftBeforeDismiss = Math.Max(0.0, stay - elapsedAfterSpawn);
+
+                // Smooth breathing spawn glow pulse (GPU-composited Opacity only — zero DropShadowEffect!)
+                double pulse = 0.5 + 0.5 * Math.Sin(elapsedAfterSpawn * 5.2);
+                entry.GlowOuterBorder.Opacity = 0.50 + 0.50 * pulse;
+                entry.GlowWashOverlay.Opacity = 0.16 + 0.34 * pulse;
+                entry.IconHaloBorder.Opacity = 0.45 + 0.55 * pulse;
+
+                // Smooth fade-out during the final 2.0 seconds before auto-dismiss
+                entry.RootBorder.Opacity = timeLeftBeforeDismiss < 2.0
+                    ? Math.Clamp(timeLeftBeforeDismiss / 2.0, 0.0, 1.0)
+                    : 1.0;
+            }
+            else if (remaining <= 10.0)
+            {
+                // Subtle imminent heartbeat in final 10s before spawn
+                anyNeedsAnim = true;
+                double pulse = 0.5 + 0.5 * Math.Sin(remaining * 4.0);
+                entry.GlowOuterBorder.Opacity = 0.25 + 0.35 * pulse;
+                entry.GlowWashOverlay.Opacity = 0.05 + 0.08 * pulse;
+                entry.IconHaloBorder.Opacity = 0.35 + 0.25 * pulse;
+                entry.RootBorder.Opacity = 1.0;
+            }
+            else
+            {
+                entry.GlowOuterBorder.Opacity = 0.18;
+                entry.GlowWashOverlay.Opacity = 0.0;
+                entry.IconHaloBorder.Opacity = 0.32;
+                entry.RootBorder.Opacity = 1.0;
+            }
+        }
+
+        if (!anyNeedsAnim)
+        {
+            _timerPopupAnimTimer.Stop();
+        }
+    }
+
+    private void UpdateTimerPopupEntryVisual(ActiveTimerPopupEntry entry, DateTime nowUtc)
+    {
+        bool isEn = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase);
+        double remaining = (entry.SpawnUtc - nowUtc).TotalSeconds;
+        var (primary, bright, _, _) = GetTimerPopupPalette(entry.Kind);
+
+        if (remaining <= 0.0)
+        {
+            double elapsed = Math.Max(0.0, -remaining);
+            double stay = Math.Max(5.0, entry.StayAfterSpawnSeconds);
+            double leftStay = Math.Max(0.0, stay - elapsed);
+
+            if (!entry.IsSpawnedVisual)
+            {
+                entry.IsSpawnedVisual = true;
+                entry.EnteredSpawnGlowUtc = nowUtc;
+                entry.IconHostGrid.Children.Clear();
+                entry.IconHostGrid.Children.Add(OverlayVisuals.BuildTimerPopupCategoryIcon(entry.Kind, 38, spawned: true));
+
+                entry.PhaseBadgeText.Text = entry.IsTest ? "SPAWNED · LIVE! · TEST" : "SPAWNED · LIVE!";
+                entry.PhaseBadgeText.Foreground = GetFrozenBrush(Color.FromRgb(0x05, 0x2E, 0x16));
+                entry.PhaseBadgeBorder.Background = GetFrozenBrush(Color.FromRgb(0x4A, 0xDE, 0x80));
+                entry.PhaseBadgeBorder.BorderBrush = GetFrozenBrush(Color.FromRgb(0xBB, 0xF7, 0xD0));
+
+                entry.GlowOuterBorder.BorderBrush = GetFrozenBrush(Color.FromRgb(0x86, 0xEF, 0xAC));
+                entry.GlowWashOverlay.Background = OverlayVisuals.CreateFrozenLinearGradient(
+                    OverlayVisuals.WithAlpha(bright, 0x55),
+                    Color.FromArgb(0x22, 0x4A, 0xDE, 0x80),
+                    0);
+                entry.ProgressFillBorder.Background = OverlayVisuals.CreateFrozenLinearGradient(
+                    Color.FromRgb(0x4A, 0xDE, 0x80),
+                    Color.FromRgb(0xFE, 0xF0, 0x8A),
+                    0);
+            }
+
+            entry.CountdownText.Text = "LIVE!";
+            entry.CountdownText.Foreground = GetFrozenBrush(Color.FromRgb(0x86, 0xEF, 0xAC));
+            entry.CountdownSubText.Text = isEn ? $"Fades in {Math.Ceiling(leftStay):0}s" : $"Weg in {Math.Ceiling(leftStay):0}s";
+            entry.CountdownSubText.Foreground = GetFrozenBrush(Color.FromRgb(0xBB, 0xF7, 0xD0));
+
+            double stayRatio = Math.Clamp(leftStay / stay, 0.0, 1.0);
+            entry.ProgressFillCol.Width = new GridLength(stayRatio, GridUnitType.Star);
+            entry.ProgressEmptyCol.Width = new GridLength(Math.Max(0.0001, 1.0 - stayRatio), GridUnitType.Star);
+        }
+        else
+        {
+            if (entry.IsSpawnedVisual)
+            {
+                entry.IsSpawnedVisual = false;
+                entry.IconHostGrid.Children.Clear();
+                entry.IconHostGrid.Children.Add(OverlayVisuals.BuildTimerPopupCategoryIcon(entry.Kind, 38, spawned: false));
+                ApplyCountdownPhaseStyling(entry);
+            }
+
+            entry.CountdownText.Text = TimerScheduleCalculator.FormatCountdown(TimeSpan.FromSeconds(Math.Ceiling(remaining)));
+            entry.CountdownText.Foreground = GetFrozenBrush(
+                remaining <= 15.0 ? Color.FromRgb(0xFB, 0x71, 0x85) : Color.FromRgb(0xFD, 0xE0, 0x47));
+            entry.CountdownSubText.Text = isEn ? "SPAWN IN" : "SPAWNT IN";
+            entry.CountdownSubText.Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
+
+            double totalLead = Math.Max(5.0, entry.LeadSeconds);
+            double fillRatio = Math.Clamp(1.0 - (remaining / totalLead), 0.04, 1.0);
+            entry.ProgressFillCol.Width = new GridLength(fillRatio, GridUnitType.Star);
+            entry.ProgressEmptyCol.Width = new GridLength(Math.Max(0.0001, 1.0 - fillRatio), GridUnitType.Star);
+            entry.ProgressFillBorder.Background = OverlayVisuals.CreateFrozenLinearGradient(primary, bright, 0);
+        }
+    }
+
+    private ActiveTimerPopupEntry BuildTimerPopupToastCard(
+        string cycleKey,
+        string timerId,
+        string title,
+        string zone,
+        string serverName,
+        TimerPopupKind kind,
+        DateTime spawnUtc,
+        int leadSeconds,
+        int stayAfterSpawnSeconds,
+        bool isTest)
+    {
+        var (primary, bright, badgeLabel, bgTint) = GetTimerPopupPalette(kind);
+
+        var rootBorder = new Border
+        {
+            MinWidth = 344,
+            MaxWidth = 430,
+            Margin = new Thickness(0, 0, 0, 8),
+            CornerRadius = new CornerRadius(11),
+            Background = OverlayVisuals.CreateFrozenLinearGradient(
+                Color.FromArgb(0xF2, bgTint.R, bgTint.G, bgTint.B),
+                Color.FromArgb(0xEE, 0x07, 0x0B, 0x16),
+                20),
+            BorderBrush = GetFrozenBrush(OverlayVisuals.WithAlpha(primary, 0xCC)),
+            BorderThickness = new Thickness(1.5),
+            ClipToBounds = true,
+            IsHitTestVisible = false
+        };
+
+        var outerGrid = new Grid { IsHitTestVisible = false };
+
+        // Subtle luminous wash layer animated during Spawn Glow phase
+        var glowWashOverlay = new Border
+        {
+            Background = OverlayVisuals.CreateFrozenLinearGradient(
+                OverlayVisuals.WithAlpha(bright, 0x44),
+                Color.FromArgb(0x00, 0x07, 0x0B, 0x16),
+                90),
+            Opacity = 0.0,
+            IsHitTestVisible = false
+        };
+        outerGrid.Children.Add(glowWashOverlay);
+
+        // Inner luminous rim border animated during Spawn Glow phase (zero DropShadowEffect!)
+        var glowOuterBorder = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            BorderBrush = GetFrozenBrush(bright),
+            BorderThickness = new Thickness(2.2),
+            Opacity = 0.18,
+            IsHitTestVisible = false
+        };
+        outerGrid.Children.Add(glowOuterBorder);
+
+        var cardLayout = new Grid { IsHitTestVisible = false };
+        cardLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        cardLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(3) });
+
+        var contentDock = new DockPanel
+        {
+            Margin = new Thickness(11, 8, 12, 8),
+            LastChildFill = true,
+            IsHitTestVisible = false
+        };
+
+        // Left: Framed Vector Icon with Soft Radial Halo
+        var iconFrame = new Grid
+        {
+            Width = 44,
+            Height = 44,
+            Margin = new Thickness(0, 0, 11, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        var iconHaloBorder = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = OverlayVisuals.CreateFrozenRadialGradient(
+                OverlayVisuals.WithAlpha(bright, 0x70),
+                OverlayVisuals.WithAlpha(primary, 0x14)),
+            BorderBrush = GetFrozenBrush(OverlayVisuals.WithAlpha(bright, 0x99)),
+            BorderThickness = new Thickness(1.1),
+            Opacity = 0.35,
+            IsHitTestVisible = false
+        };
+        var iconHostGrid = new Grid { IsHitTestVisible = false };
+        iconHostGrid.Children.Add(OverlayVisuals.BuildTimerPopupCategoryIcon(kind, 38, spawned: false));
+        iconFrame.Children.Add(iconHaloBorder);
+        iconFrame.Children.Add(iconHostGrid);
+        DockPanel.SetDock(iconFrame, Dock.Left);
+        contentDock.Children.Add(iconFrame);
+
+        // Right: Live Ticking Countdown Block
+        var rightStack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(12, 0, 0, 0),
+            MinWidth = 74,
+            IsHitTestVisible = false
+        };
+        var countdownText = new TextBlock
+        {
+            Text = "00:00",
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 18.5,
+            FontWeight = FontWeights.Bold,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        var countdownSubText = new TextBlock
+        {
+            Text = "SPAWNT IN",
+            Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 8.5,
+            FontWeight = FontWeights.Bold,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, -1, 0, 0)
+        };
+        rightStack.Children.Add(countdownText);
+        rightStack.Children.Add(countdownSubText);
+        DockPanel.SetDock(rightStack, Dock.Right);
+        contentDock.Children.Add(rightStack);
+
+        // Middle: Category / Spawned Badge + Boss/Event Name + Compact Zone
+        var midStack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+
+        var phaseBadgeText = new TextBlock
+        {
+            Text = isTest ? $"{badgeLabel} · TEST" : badgeLabel,
+            Foreground = GetFrozenBrush(bright),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 8.5,
+            FontWeight = FontWeights.Bold
+        };
+        var phaseBadgeBorder = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = GetFrozenBrush(OverlayVisuals.WithAlpha(primary, 0x33)),
+            BorderBrush = GetFrozenBrush(OverlayVisuals.WithAlpha(bright, 0x88)),
+            BorderThickness = new Thickness(0.9),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(5, 1, 5, 1),
+            Margin = new Thickness(0, 0, 0, 3),
+            Child = phaseBadgeText
+        };
+        midStack.Children.Add(phaseBadgeBorder);
+
+        var titleText = new TextBlock
+        {
+            Text = title,
+            Foreground = GetFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+            FontSize = 13.5,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        midStack.Children.Add(titleText);
+
+        string zoneLine = !string.IsNullOrWhiteSpace(zone) && !string.IsNullOrWhiteSpace(serverName)
+            ? $"{zone} · {serverName}"
+            : (!string.IsNullOrWhiteSpace(zone) ? zone : serverName);
+        var zoneText = new TextBlock
+        {
+            Text = zoneLine,
+            Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontSize = 10.0,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Visibility = string.IsNullOrWhiteSpace(zoneLine) ? Visibility.Collapsed : Visibility.Visible,
+            Margin = new Thickness(0, 1, 0, 0)
+        };
+        midStack.Children.Add(zoneText);
+
+        contentDock.Children.Add(midStack);
+        Grid.SetRow(contentDock, 0);
+        cardLayout.Children.Add(contentDock);
+
+        // Bottom thin progress / stay-time bar
+        var progressTrack = new Grid
+        {
+            Background = GetFrozenBrush(Color.FromArgb(0x88, 0x05, 0x08, 0x12)),
+            IsHitTestVisible = false
+        };
+        var fillCol = new ColumnDefinition { Width = new GridLength(0.2, GridUnitType.Star) };
+        var emptyCol = new ColumnDefinition { Width = new GridLength(0.8, GridUnitType.Star) };
+        progressTrack.ColumnDefinitions.Add(fillCol);
+        progressTrack.ColumnDefinitions.Add(emptyCol);
+
+        var progressFillBorder = new Border
+        {
+            Background = OverlayVisuals.CreateFrozenLinearGradient(primary, bright, 0),
+            IsHitTestVisible = false
+        };
+        Grid.SetColumn(progressFillBorder, 0);
+        progressTrack.Children.Add(progressFillBorder);
+
+        Grid.SetRow(progressTrack, 1);
+        cardLayout.Children.Add(progressTrack);
+
+        outerGrid.Children.Add(cardLayout);
+        rootBorder.Child = outerGrid;
+
+        return new ActiveTimerPopupEntry
+        {
+            CycleKey = cycleKey,
+            TimerId = timerId,
+            Title = title,
+            Zone = zone,
+            ServerName = serverName,
+            Kind = kind,
+            SpawnUtc = spawnUtc,
+            LeadSeconds = leadSeconds,
+            StayAfterSpawnSeconds = stayAfterSpawnSeconds,
+            IsTest = isTest,
+            RootBorder = rootBorder,
+            GlowOuterBorder = glowOuterBorder,
+            GlowWashOverlay = glowWashOverlay,
+            IconHaloBorder = iconHaloBorder,
+            IconHostGrid = iconHostGrid,
+            PhaseBadgeBorder = phaseBadgeBorder,
+            PhaseBadgeText = phaseBadgeText,
+            TitleText = titleText,
+            ZoneText = zoneText,
+            CountdownText = countdownText,
+            CountdownSubText = countdownSubText,
+            ProgressFillCol = fillCol,
+            ProgressEmptyCol = emptyCol,
+            ProgressFillBorder = progressFillBorder
+        };
+    }
+
+    private static void ApplyCountdownPhaseStyling(ActiveTimerPopupEntry entry)
+    {
+        var (primary, bright, badgeLabel, _) = GetTimerPopupPalette(entry.Kind);
+        entry.PhaseBadgeText.Text = entry.IsTest ? $"{badgeLabel} · TEST" : badgeLabel;
+        entry.PhaseBadgeText.Foreground = GetFrozenBrush(bright);
+        entry.PhaseBadgeBorder.Background = GetFrozenBrush(OverlayVisuals.WithAlpha(primary, 0x33));
+        entry.PhaseBadgeBorder.BorderBrush = GetFrozenBrush(OverlayVisuals.WithAlpha(bright, 0x88));
+        entry.GlowOuterBorder.BorderBrush = GetFrozenBrush(bright);
+        entry.GlowWashOverlay.Background = OverlayVisuals.CreateFrozenLinearGradient(
+            OverlayVisuals.WithAlpha(bright, 0x44),
+            Color.FromArgb(0x00, 0x07, 0x0B, 0x16),
+            90);
+    }
+
+    private static (Color Primary, Color Bright, string BadgeLabel, Color BgTint) GetTimerPopupPalette(TimerPopupKind kind) => kind switch
+    {
+        TimerPopupKind.FieldBoss => (
+            Color.FromRgb(0xEF, 0x44, 0x44),
+            Color.FromRgb(0xFB, 0xBF, 0x24),
+            "FIELD BOSS",
+            Color.FromRgb(0x1D, 0x0B, 0x10)),
+        TimerPopupKind.WorldBoss => (
+            Color.FromRgb(0xF5, 0x9E, 0x0B),
+            Color.FromRgb(0xFE, 0xF0, 0x8A),
+            "WORLD BOSS",
+            Color.FromRgb(0x1B, 0x14, 0x07)),
+        _ => (
+            Color.FromRgb(0x38, 0xBD, 0xF8),
+            Color.FromRgb(0xC0, 0x84, 0xFC),
+            "EVENT",
+            Color.FromRgb(0x0C, 0x13, 0x24))
+    };
+
+    private static bool IsTimerPopupCategoryAllowed(OverlaySettingsDto ov, TimerPopupKind kind) => kind switch
+    {
+        TimerPopupKind.FieldBoss => ov.TimerPopupFieldBosses,
+        TimerPopupKind.WorldBoss => ov.TimerPopupWorldBosses,
+        _ => ov.TimerPopupEvents
+    };
+
+    private static bool MatchesPlayerFactionFilter(TimerEventItemDto timer, string playerFactionLower)
+    {
+        if (string.IsNullOrWhiteSpace(playerFactionLower))
+        {
+            return true;
+        }
+
+        string text = $"{timer.Name} {timer.Zone} {timer.Notes}".ToLowerInvariant();
+        bool mentionsElyos = text.Contains("elyos") || text.Contains("elysea");
+        bool mentionsAsmo = text.Contains("asmodian") || text.Contains("asmodier") || text.Contains("asmodae");
+        if (mentionsElyos && mentionsAsmo)
+        {
+            return true;
+        }
+
+        if (playerFactionLower.Contains("elyos") && mentionsAsmo)
+        {
+            return false;
+        }
+
+        if (playerFactionLower.Contains("asmo") && mentionsElyos)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private bool TrimTimerPopupsToMax(int maxVisible, DateTime nowUtc)
+    {
+        if (_activeTimerPopups.Count <= maxVisible)
+        {
+            return false;
+        }
+
+        var sorted = _activeTimerPopups
+            .OrderByDescending(p => p.IsTest)
+            .ThenByDescending(p => (p.SpawnUtc - nowUtc).TotalSeconds <= 0.0)
+            .ThenBy(p => Math.Abs((p.SpawnUtc - nowUtc).TotalSeconds))
+            .ToList();
+
+        _activeTimerPopups.Clear();
+        _activeTimerPopups.AddRange(sorted.Take(maxVisible));
+        return true;
+    }
+
+    private void RemoveTimerPopupAt(int index, bool markDismissed)
+    {
+        if (index < 0 || index >= _activeTimerPopups.Count)
+        {
+            return;
+        }
+
+        var entry = _activeTimerPopups[index];
+        _activeTimerPopups.RemoveAt(index);
+
+        if (markDismissed && !string.IsNullOrWhiteSpace(entry.CycleKey))
+        {
+            if (_dismissedTimerPopupCycles.Add(entry.CycleKey))
+            {
+                _dismissedTimerPopupOrder.Enqueue(entry.CycleKey);
+                while (_dismissedTimerPopupOrder.Count > 250)
+                {
+                    var old = _dismissedTimerPopupOrder.Dequeue();
+                    _dismissedTimerPopupCycles.Remove(old);
+                }
+            }
+        }
+    }
+
+    private void RebuildTimerPopupToastHostChildren()
+    {
+        TimerPopupToastHost.Children.Clear();
+        foreach (var entry in _activeTimerPopups)
+        {
+            TimerPopupToastHost.Children.Add(entry.RootBorder);
+        }
+    }
+
+    private void EnsureTimerPopupAnimTimerState()
+    {
+        if (_isClosed || _activeTimerPopups.Count == 0 || TimerPopupToastHost.Visibility != Visibility.Visible)
+        {
+            if (_timerPopupAnimTimer.IsEnabled)
+            {
+                _timerPopupAnimTimer.Stop();
+            }
+            return;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        bool needsAnim = _activeTimerPopups.Any(p => (p.SpawnUtc - nowUtc).TotalSeconds <= 10.0);
+        if (needsAnim && !_timerPopupAnimTimer.IsEnabled)
+        {
+            _timerPopupAnimTimer.Start();
+        }
+        else if (!needsAnim && _timerPopupAnimTimer.IsEnabled)
+        {
+            _timerPopupAnimTimer.Stop();
+        }
+    }
+
+    private void SyncTimerPopupHostVisibility()
+    {
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        bool allowed = !_isClosed
+            && _initialRenderReady
+            && !_isOverlayDisabledByUser
+            && ov.Enabled
+            && Visibility == Visibility.Visible
+            && OverlayCanvas.Visibility == Visibility.Visible
+            && _activeTimerPopups.Count > 0;
+
+        var targetVis = allowed ? Visibility.Visible : Visibility.Collapsed;
+        if (TimerPopupToastHost.Visibility != targetVis)
+        {
+            TimerPopupToastHost.Visibility = targetVis;
+        }
+
+        EnsureTimerPopupAnimTimerState();
     }
 }

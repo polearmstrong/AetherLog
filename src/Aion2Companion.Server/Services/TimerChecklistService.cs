@@ -34,6 +34,12 @@ namespace Aion2Companion.Server.Services
     public class TimerChecklistService
     {
         private const string ChecklistsFileName = "checklists.json";
+        private const string ChecklistsSeededFileName = "checklists-seeded.json";
+
+        private sealed class ChecklistSeededState
+        {
+            public List<string> EventIds { get; set; } = new();
+        }
 
         private static readonly HashSet<string> LegacyDemoIds = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -410,6 +416,8 @@ namespace Aion2Companion.Server.Services
 
         private readonly ConfigStore _store;
         private readonly object _activeServerLock = new();
+        private readonly object _autoDedupeLock = new();
+        private readonly Dictionary<string, long> _recentAutoEventsMs = new(StringComparer.OrdinalIgnoreCase);
         private string _activeRegion = "";
         private int _activeServerId;
         private string _activeServerName = "";
@@ -1318,7 +1326,594 @@ namespace Aion2Companion.Server.Services
             return response;
         }
 
-        // ==================== RESET BOUNDARIES (Global: Daily 07:00 UTC, Weekly Wed 07:00 UTC) ====================
+        // ==================== LIVE 1:1 AUTO-TRACKING & IDEMPOTENT BACKFILL ====================
+
+        /// <summary>
+        /// Automatically increments a checklist task up to its MaxCount when live in-game activity is observed.
+        /// Thread-safe, deduplicated, and auto-binds the synced active character from my-character.json if needed.
+        /// </summary>
+        public ChecklistResponseDto? RecordAutoProgress(
+            string taskId,
+            int delta = 1,
+            string? detailLabel = null,
+            string? characterId = null)
+        {
+            var cleanTaskId = (taskId ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(cleanTaskId))
+                return null;
+
+            long nowMs = Environment.TickCount64;
+            string dedupeKey = $"task:{cleanTaskId.ToLowerInvariant()}:{(detailLabel ?? "").Trim().ToLowerInvariant()}";
+            lock (_autoDedupeLock)
+            {
+                if (_recentAutoEventsMs.TryGetValue(dedupeKey, out var prevMs) && (nowMs - prevMs) < 15_000)
+                    return null;
+                _recentAutoEventsMs[dedupeKey] = nowMs;
+                if (_recentAutoEventsMs.Count > 256)
+                    _recentAutoEventsMs.Clear();
+            }
+
+            return ApplyAutoTaskIncrements(new List<(string TaskId, int Delta)> { (cleanTaskId, Math.Max(1, delta)) }, characterId);
+        }
+
+        /// <summary>
+        /// Alias for RecordActivity so callers can use symmetric RecordAutoActivity naming with ShopTrackerService.
+        /// </summary>
+        public ChecklistResponseDto? RecordAutoActivity(string activityType, string? detailLabel = null) =>
+            RecordActivity(activityType, detailLabel);
+
+        /// <summary>
+        /// Maps live observed Aion 2 activities (Expedition, Conquest, Transcendence, Nightmare, Sanctuary Raid,
+        /// Ascension Trials, Shugo Festival, Dimensional Invasion, Field Boss, Abyss, Arena, Hidden Cube,
+        /// Supply, Duty, Legion, Daeva Pass, Exchange) directly onto verified endgame checklist tasks.
+        /// </summary>
+        public ChecklistResponseDto? RecordActivity(string activityType, string? detailLabel = null)
+        {
+            var act = NormalizeChecklistActivityType(activityType);
+            if (string.IsNullOrWhiteSpace(act))
+                return null;
+
+            long nowMs = Environment.TickCount64;
+            string dedupeKey = $"act:{act}:{(detailLabel ?? "").Trim().ToLowerInvariant()}";
+            long cooldownMs = act is "abyss" or "hiddencube" ? 120_000 : 15_000;
+            lock (_autoDedupeLock)
+            {
+                if (_recentAutoEventsMs.TryGetValue(dedupeKey, out var prevMs) && (nowMs - prevMs) < cooldownMs)
+                    return null;
+                _recentAutoEventsMs[dedupeKey] = nowMs;
+                if (_recentAutoEventsMs.Count > 256)
+                    _recentAutoEventsMs.Clear();
+            }
+
+            var taskIds = MapActivityToChecklistTaskIds(act);
+            if (taskIds.Count == 0)
+                return null;
+
+            var increments = taskIds.Select(id => (id, 1)).ToList();
+            return ApplyAutoTaskIncrements(increments, null);
+        }
+
+        /// <summary>
+        /// Maps live Npcap loot &amp; item acquisitions (by verified itemId and DE/EN/KR names)
+        /// directly onto matching Daily/Weekly checklist tasks.
+        /// </summary>
+        public ChecklistResponseDto? RecordLoot(int itemId, string? itemName, long quantity, bool isInAbyss)
+        {
+            var cleanName = (itemName ?? "").Trim();
+            var knownCat = Aion2CatalogService.ClassifyKnownTrackedItemId(itemId);
+            bool hasUsableName = !string.IsNullOrWhiteSpace(cleanName) &&
+                                 !cleanName.StartsWith("Item #", StringComparison.OrdinalIgnoreCase);
+            if (!hasUsableName && knownCat is null)
+                return null;
+
+            long nowMs = Environment.TickCount64;
+            string dedupeKey = $"loot:{itemId}:{quantity}:{(hasUsableName ? cleanName.ToLowerInvariant() : knownCat)}";
+            lock (_autoDedupeLock)
+            {
+                if (_recentAutoEventsMs.TryGetValue(dedupeKey, out var prevMs) && (nowMs - prevMs) < 2500)
+                    return null;
+                _recentAutoEventsMs[dedupeKey] = nowMs;
+                if (_recentAutoEventsMs.Count > 256)
+                    _recentAutoEventsMs.Clear();
+            }
+
+            var taskIds = MatchChecklistTaskIdsForLoot(itemId, hasUsableName ? cleanName : "", isInAbyss);
+            if (taskIds.Count == 0)
+                return null;
+
+            var increments = taskIds.Select(id => (id, 1)).ToList();
+            return ApplyAutoTaskIncrements(increments, null);
+        }
+
+        /// <summary>
+        /// Idempotent startup/refresh backfill that inspects today's &amp; this week's already-recorded
+        /// real encounters (combat-history.json), Abyss sessions, Arena matches, and Abyss loot (pvp.json)
+        /// so Checklists and Overlay ZIEL-TRACKER immediately show accurate 1:1 progress without double-counting.
+        /// </summary>
+        public int SeedFromTodaysActivity(CombatEngineService combat, PvpTrackerService pvp)
+        {
+            if (combat is null && pvp is null)
+                return 0;
+
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            var dailyBoundary = ComputeLastDailyBoundaryUtc(nowUtc, region);
+            var weeklyBoundary = ComputeLastWeeklyBoundaryUtc(nowUtc, region);
+
+            var candidates = new List<(string EventKey, string TaskId, DateTime OccurredUtc)>();
+
+            // 1. Real archived combat encounters
+            if (combat is not null)
+            {
+                List<EncounterSummaryDto>? history = null;
+                try { history = combat.GetHistory(); } catch { }
+
+                if (history is { Count: > 0 })
+                {
+                    foreach (var enc in history)
+                    {
+                        if (enc is null || enc.IsDummy ||
+                            string.Equals(enc.Mode, "simulator", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (!TryParseUtcTimestamp(enc.TimestampUtc, out var encUtc) || encUtc < weeklyBoundary)
+                            continue;
+
+                        var combined = $"{enc.EncounterName} {enc.InstanceName} {enc.BossName}".Trim();
+                        var act = Aion2CatalogService.ClassifyActivityFromName(combined);
+                        if (string.IsNullOrWhiteSpace(act))
+                            continue;
+
+                        var taskIds = MapActivityToChecklistTaskIds(act);
+                        if (taskIds.Count == 0)
+                            continue;
+
+                        var encKeyBase = string.IsNullOrWhiteSpace(enc.Id) ? $"{encUtc.Ticks}:{act}" : enc.Id.Trim();
+                        foreach (var taskId in taskIds)
+                        {
+                            candidates.Add(($"enc:{encKeyBase}:{taskId}", taskId, encUtc));
+                        }
+                    }
+                }
+            }
+
+            // 2. PvP Abyss sessions, Arena matches & Abyss loot
+            if (pvp is not null)
+            {
+                PvpStateDto? pvpState = null;
+                AbyssLootSummaryDto? lootSummary = null;
+                try { pvpState = pvp.GetState(); } catch { }
+                try { lootSummary = pvp.GetAbyssLootSummary(); } catch { }
+
+                if (pvpState is not null)
+                {
+                    var allSessions = new List<PvpAbyssSessionDto>();
+                    if (pvpState.ActiveAbyssSession is not null)
+                        allSessions.Add(pvpState.ActiveAbyssSession);
+                    if (pvpState.AbyssSessions is { Count: > 0 })
+                        allSessions.AddRange(pvpState.AbyssSessions);
+
+                    var seenSessionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var sess in allSessions)
+                    {
+                        if (sess is null || string.IsNullOrWhiteSpace(sess.Id) || !seenSessionIds.Add(sess.Id))
+                            continue;
+                        if (!TryParseUtcTimestamp(sess.StartedUtc, out var sessUtc) || sessUtc < weeklyBoundary)
+                            continue;
+
+                        candidates.Add(($"abyss:{sess.Id}:tsk-weekly-siege", "tsk-weekly-siege", sessUtc));
+                    }
+
+                    if (pvpState.ArenaMatches is { Count: > 0 })
+                    {
+                        foreach (var match in pvpState.ArenaMatches)
+                        {
+                            if (match is null || string.IsNullOrWhiteSpace(match.Id))
+                                continue;
+                            if (!TryParseUtcTimestamp(match.TimestampUtc, out var matchUtc) || matchUtc < weeklyBoundary)
+                                continue;
+
+                            candidates.Add(($"arena:{match.Id}:tsk-weekly-arena", "tsk-weekly-arena", matchUtc));
+                        }
+                    }
+                }
+
+                if (lootSummary?.RecentLoot is { Count: > 0 })
+                {
+                    foreach (var loot in lootSummary.RecentLoot)
+                    {
+                        if (loot is null || string.IsNullOrWhiteSpace(loot.ItemName))
+                            continue;
+                        if (!TryParseUtcTimestamp(loot.TimestampUtc, out var lootUtc) || lootUtc < weeklyBoundary)
+                            continue;
+
+                        var taskIds = MatchChecklistTaskIdsForLoot(0, loot.ItemName, isInAbyss: true);
+                        if (taskIds.Count == 0)
+                            continue;
+
+                        var lootKey = string.IsNullOrWhiteSpace(loot.Id) ? $"{lootUtc.Ticks}:{loot.ItemName}" : loot.Id.Trim();
+                        foreach (var taskId in taskIds)
+                        {
+                            candidates.Add(($"abyssloot:{lootKey}:{taskId}", taskId, lootUtc));
+                        }
+                    }
+                }
+            }
+
+            if (candidates.Count == 0)
+                return 0;
+
+            var seededState = _store.Read(ChecklistsSeededFileName, () => new ChecklistSeededState());
+            seededState.EventIds ??= new List<string>();
+            var alreadySeeded = new HashSet<string>(seededState.EventIds, StringComparer.OrdinalIgnoreCase);
+            var newlySeededIds = new List<string>();
+            int seededCount = 0;
+
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                var charId = EnsureActiveCharacterForAutoTrackLocked(state, null);
+                if (string.IsNullOrWhiteSpace(charId))
+                    return state;
+
+                foreach (var (eventKey, taskId, occurredUtc) in candidates)
+                {
+                    if (alreadySeeded.Contains(eventKey))
+                        continue;
+
+                    var task = state.Tasks.FirstOrDefault(t => string.Equals(t.Id, taskId, StringComparison.OrdinalIgnoreCase));
+                    if (task is null)
+                        continue;
+
+                    bool isDaily = !string.Equals(task.Cadence, "weekly", StringComparison.OrdinalIgnoreCase);
+                    if (isDaily && occurredUtc < dailyBoundary)
+                        continue;
+                    if (!isDaily && occurredUtc < weeklyBoundary)
+                        continue;
+
+                    alreadySeeded.Add(eventKey);
+                    newlySeededIds.Add(eventKey);
+
+                    var key = $"{charId}:{task.Id}";
+                    state.Progress.TryGetValue(key, out var cur);
+                    int maxCount = Math.Max(1, task.MaxCount);
+                    if (cur >= maxCount)
+                        continue;
+
+                    state.Progress[key] = Math.Clamp(cur + 1, 0, maxCount);
+                    seededCount++;
+                }
+
+                return state;
+            });
+
+            if (newlySeededIds.Count > 0)
+            {
+                _store.Update(ChecklistsSeededFileName, () => new ChecklistSeededState(), s =>
+                {
+                    s.EventIds ??= new List<string>();
+                    var set = new HashSet<string>(s.EventIds, StringComparer.OrdinalIgnoreCase);
+                    foreach (var id in newlySeededIds)
+                    {
+                        if (set.Add(id))
+                            s.EventIds.Add(id);
+                    }
+                    if (s.EventIds.Count > 600)
+                        s.EventIds = s.EventIds.Skip(s.EventIds.Count - 500).ToList();
+                    return s;
+                });
+            }
+
+            if (seededCount > 0)
+            {
+                var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+                try { ChecklistsChanged?.Invoke(response); } catch { }
+            }
+
+            return seededCount;
+        }
+
+        private ChecklistResponseDto? ApplyAutoTaskIncrements(List<(string TaskId, int Delta)> increments, string? requestedCharId)
+        {
+            if (increments.Count == 0)
+                return null;
+
+            var isDe = ResolveIsDe(null);
+            var nowUtc = DateTime.UtcNow;
+            var region = ResolveActiveRegion();
+            bool changed = false;
+
+            var updated = _store.Update(ChecklistsFileName, CreateDefaultEndgameChecklists, state =>
+            {
+                SanitizeMigrateAndAutoResetLocked(state, nowUtc, region);
+                var charId = EnsureActiveCharacterForAutoTrackLocked(state, requestedCharId);
+                if (string.IsNullOrWhiteSpace(charId))
+                    return state;
+
+                foreach (var (taskId, delta) in increments)
+                {
+                    var task = state.Tasks.FirstOrDefault(t => string.Equals(t.Id, taskId, StringComparison.OrdinalIgnoreCase));
+                    if (task is null)
+                        continue;
+
+                    var key = $"{charId}:{task.Id}";
+                    state.Progress.TryGetValue(key, out var current);
+                    int maxCount = Math.Max(1, task.MaxCount);
+                    if (current >= maxCount)
+                        continue;
+
+                    int next = Math.Clamp(current + Math.Max(1, delta), 0, maxCount);
+                    if (next != current)
+                    {
+                        state.Progress[key] = next;
+                        changed = true;
+                    }
+                }
+
+                return state;
+            });
+
+            if (!changed)
+                return null;
+
+            var response = BuildChecklistResponse(updated, isDe, nowUtc, region);
+            try { ChecklistsChanged?.Invoke(response); } catch { }
+            return response;
+        }
+
+        private string EnsureActiveCharacterForAutoTrackLocked(ChecklistState state, string? requestedCharId)
+        {
+            if (!string.IsNullOrWhiteSpace(requestedCharId))
+            {
+                var matched = state.Characters.FirstOrDefault(c =>
+                    string.Equals(c.Id, requestedCharId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(c.Name, requestedCharId, StringComparison.OrdinalIgnoreCase));
+                if (matched is not null)
+                    return matched.Id;
+            }
+
+            if (!string.IsNullOrWhiteSpace(state.ActiveCharacterId) &&
+                state.Characters.Any(c => string.Equals(c.Id, state.ActiveCharacterId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return state.ActiveCharacterId;
+            }
+
+            if (state.Characters.Count > 0)
+            {
+                state.ActiveCharacterId = state.Characters[0].Id;
+                return state.ActiveCharacterId;
+            }
+
+            // Auto-hydrate from my-character.json if live Npcap/Armory has already detected the player
+            try
+            {
+                var saved = _store.Read("my-character.json", () => new DetectedCharacterDto());
+                if (saved is not null && !string.IsNullOrWhiteSpace(saved.Name) && !LegacyDemoNames.Contains(saved.Name.Trim()))
+                {
+                    var cleanName = saved.Name.Trim();
+                    var cleanServer = PlayNcArmoryService.NormalizeServerName(
+                        string.IsNullOrWhiteSpace(saved.ServerName) ? _store.GetSettings().DefaultServer : saved.ServerName);
+                    var cleanClass = !string.IsNullOrWhiteSpace(saved.Profile?.ClassName)
+                        ? saved.Profile.ClassName.Trim()
+                        : (string.IsNullOrWhiteSpace(saved.ClassName) ? "Gladiator" : saved.ClassName.Trim());
+                    var charId = !string.IsNullOrWhiteSpace(saved.Profile?.Id) &&
+                                 !saved.Profile.Id.StartsWith("demo-", StringComparison.OrdinalIgnoreCase)
+                        ? saved.Profile.Id.Trim()
+                        : BuildCharacterSlugId(cleanName, cleanServer);
+
+                    state.Characters.Insert(0, new ChecklistCharacter
+                    {
+                        Id = charId,
+                        Name = cleanName,
+                        ClassName = cleanClass,
+                        Server = cleanServer
+                    });
+                    state.ActiveCharacterId = charId;
+                    return charId;
+                }
+            }
+            catch
+            {
+                // Best-effort auto-hydrate
+            }
+
+            return "";
+        }
+
+        private static string? NormalizeChecklistActivityType(string? raw)
+        {
+            var act = (raw ?? "").Trim().ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(act))
+                return null;
+
+            return act switch
+            {
+                "expedition" or "conquest" or "transcendence" or "nightmare" or "sanctuary"
+                    or "ascension" or "shugo" or "dimensional" or "fieldboss" or "abyss"
+                    or "arena" or "hiddencube" or "cube" or "supply" or "duty"
+                    or "legion" or "daevapass" or "exchange" or "shop" => act,
+                _ => Aion2CatalogService.ClassifyActivityFromName(act)
+            };
+        }
+
+        private static List<string> MapActivityToChecklistTaskIds(string act)
+        {
+            return act switch
+            {
+                "sanctuary" => new List<string> { "tsk-weekly-ludra" },
+                "nightmare" => new List<string> { "tsk-daily-nightmare" },
+                "shugo" => new List<string> { "tsk-daily-shugo" },
+                "dimensional" => new List<string> { "tsk-weekly-siege" },
+                "ascension" => new List<string> { "tsk-weekly-ascension" },
+                "transcendence" => new List<string> { "tsk-daily-transcendence", "tsk-daily-odyle" },
+                "expedition" or "conquest" => new List<string> { "tsk-daily-expedition", "tsk-daily-odyle" },
+                "fieldboss" => new List<string> { "tsk-daily-fieldboss" },
+                "abyss" => new List<string> { "tsk-weekly-siege" },
+                "arena" => new List<string> { "tsk-weekly-arena" },
+                "hiddencube" or "cube" => new List<string> { "tsk-weekly-cube" },
+                "supply" => new List<string> { "tsk-daily-supply" },
+                "duty" => new List<string> { "tsk-daily-duty" },
+                "legion" => new List<string> { "tsk-weekly-legion" },
+                "daevapass" => new List<string> { "tsk-daily-daevapass", "tsk-weekly-daevapass" },
+                "exchange" or "shop" => new List<string> { "tsk-weekly-exchange" },
+                _ => new List<string>()
+            };
+        }
+
+        private static List<string> MatchChecklistTaskIdsForLoot(int itemId, string cleanName, bool isInAbyss)
+        {
+            var result = new List<string>();
+            var knownCat = Aion2CatalogService.ClassifyKnownTrackedItemId(itemId);
+
+            if (knownCat is not null)
+            {
+                switch (knownCat)
+                {
+                    case "odyle-energy":
+                        result.Add("tsk-daily-odyle");
+                        result.Add("tsk-weekly-exchange");
+                        return result;
+                    case "hidden-cube-key":
+                        result.Add("tsk-weekly-cube");
+                        return result;
+                    case "command-scroll":
+                    case "duty-mission":
+                        result.Add("tsk-daily-duty");
+                        return result;
+                    case "amplify-stone":
+                        if (isInAbyss)
+                            result.Add("tsk-daily-supply");
+                        return result;
+                    case "legion-coin":
+                        result.Add("tsk-weekly-legion");
+                        return result;
+                    case "daeva-pass":
+                        result.Add("tsk-daily-daevapass");
+                        result.Add("tsk-weekly-daevapass");
+                        return result;
+                    case "shugo-key":
+                    case "centuryroot-token":
+                        result.Add("tsk-daily-shugo");
+                        return result;
+                    case "phantasmal-fragment":
+                        result.Add("tsk-daily-nightmare");
+                        return result;
+                    case "ascension-ticket":
+                        result.Add("tsk-weekly-ascension");
+                        return result;
+                    case "arena-token":
+                        result.Add("tsk-weekly-arena");
+                        return result;
+                    case "dimensional-key":
+                        result.Add("tsk-weekly-siege");
+                        return result;
+                    case "stigma-shard":
+                    case "daevanion-crystal":
+                    case "soul-codex":
+                    case "potential-stone":
+                    case "abyss-manastone":
+                    case "abyss-soulstone":
+                    case "soul-crystal":
+                        result.Add("tsk-weekly-exchange");
+                        return result;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(cleanName))
+                return result;
+
+            var lower = cleanName.ToLowerInvariant();
+            bool isOdyleEnergy =
+                ((lower.Contains("odyle") || lower.Contains("odella") || lower.Contains("odele") || lower.Contains("obyle")) &&
+                 (lower.Contains("energy") || lower.Contains("energie"))) ||
+                lower.Contains("odenergie") ||
+                lower.Contains("oduenergie") ||
+                lower.Contains("substance morph") ||
+                lower.Contains("오드 에너지") ||
+                lower.Contains("오델라 에너지");
+
+            if (isOdyleEnergy)
+            {
+                result.Add("tsk-daily-odyle");
+                result.Add("tsk-weekly-exchange");
+            }
+            else if (lower.Contains("hidden cube") || lower.Contains("versteckter kubus") ||
+                     lower.Contains("versteckter würfel") || lower.Contains("cube key"))
+            {
+                result.Add("tsk-weekly-cube");
+            }
+            else if (lower.Contains("command scroll") || lower.Contains("befehlsrolle") ||
+                     lower.Contains("root command") || lower.Contains("abyss command") ||
+                     lower.Contains("base command") || lower.Contains("abyss-schriftrolle") ||
+                     lower.Contains("westwurzel") || lower.Contains("ostwurzel") ||
+                     lower.Contains("duty mission") || lower.Contains("duty quest") ||
+                     lower.Contains("dienstmission") || lower.Contains("pflicht-quest"))
+            {
+                result.Add("tsk-daily-duty");
+            }
+            else if (lower.Contains("abyss supply") || lower.Contains("supply request") ||
+                     lower.Contains("versorgungsauftrag") ||
+                     (isInAbyss && (lower.Contains("amplify stone") || lower.Contains("zenitstein"))))
+            {
+                result.Add("tsk-daily-supply");
+            }
+            else if (lower.Contains("legion coin") || lower.Contains("legionsmünze"))
+            {
+                result.Add("tsk-weekly-legion");
+            }
+            else if (lower.Contains("daeva pass") || lower.Contains("daeva-pass") || lower.Contains("attendance"))
+            {
+                result.Add("tsk-daily-daevapass");
+                result.Add("tsk-weekly-daevapass");
+            }
+            else if (lower.Contains("centuryroot") || lower.Contains("ginsengmarke") ||
+                     lower.Contains("shugo token") || lower.Contains("shugo festival") ||
+                     lower.Contains("shugofesta"))
+            {
+                result.Add("tsk-daily-shugo");
+            }
+            else if (lower.Contains("phantasmal fragment") || lower.Contains("phantomfragment") ||
+                     lower.Contains("nightmare dungeon challenge ticket") || lower.Contains("albtraum-dungeon"))
+            {
+                result.Add("tsk-daily-nightmare");
+            }
+            else if (lower.Contains("ascension trial") || lower.Contains("aszensusritus"))
+            {
+                result.Add("tsk-weekly-ascension");
+            }
+            else if (lower.Contains("arena token") || lower.Contains("arenamarke"))
+            {
+                result.Add("tsk-weekly-arena");
+            }
+            else if (lower.Contains("stigma shard") || lower.Contains("stigmasplitter") ||
+                     lower.Contains("daevanion crystal") || lower.Contains("daevanion-kristall") ||
+                     lower.Contains("soul codex") || lower.Contains("buch der seele") ||
+                     lower.Contains("potential stone") || lower.Contains("potenzial-verstärkungsstein") ||
+                     ((lower.Contains("abyss") || lower.Contains("abgrund")) &&
+                      (lower.Contains("manastone") || lower.Contains("manastein") ||
+                       lower.Contains("soulstone") || lower.Contains("seelenstein"))) ||
+                     lower.Contains("soul crystal") || lower.Contains("seelenkristall"))
+            {
+                result.Add("tsk-weekly-exchange");
+            }
+
+            return result;
+        }
+
+        private static bool TryParseUtcTimestamp(string? raw, out DateTime utc)
+        {
+            const System.Globalization.DateTimeStyles styles =
+                System.Globalization.DateTimeStyles.AssumeUniversal |
+                System.Globalization.DateTimeStyles.AdjustToUniversal;
+            if (!string.IsNullOrWhiteSpace(raw) &&
+                DateTime.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture, styles, out utc))
+            {
+                return true;
+            }
+            utc = default;
+            return false;
+        }
 
         public static DateTime ComputeLastDailyBoundaryUtc(DateTime nowUtc, string? region = null)
         {

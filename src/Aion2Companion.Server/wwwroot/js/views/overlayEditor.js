@@ -253,6 +253,7 @@ const ui = {
   lastLayoutsFetchMs: 0,
   lastLiveFetchMs: 0,
   commandInFlight: false,
+  testingPopup: false,
   rightTab: 'overlays', // 'overlays' | 'layouts'
   pickerOpen: false,
   pickerQuery: '',
@@ -2361,6 +2362,70 @@ function renderRightOverlaysTabHtml(s, widgets, ctx) {
       </label>
     </div>
 
+    <!-- OVERLAY SPAWN POPUPS (v7.14) -->
+    ${(() => {
+      const popOn = ov.timerPopupEnabled !== false;
+      const popLead = Number(ov.timerPopupLeadSeconds) || 180;
+      const popStay = Number(ov.timerPopupStayAfterSpawnSeconds) || 45;
+      const popField = ov.timerPopupFieldBosses !== false;
+      const popWorld = ov.timerPopupWorldBosses !== false;
+      const popEvents = ov.timerPopupEvents !== false;
+      const dis = popOn ? '' : 'disabled';
+      return `
+        <div class="ql-panel-box">
+          <div class="ql-section-head" style="margin-bottom:2px;">
+            <div class="ql-section-label"><span>🔔 ${t('SPAWN-POPUPS', 'SPAWN POPUPS')}</span></div>
+            <span class="mono" style="font-size:0.65rem;color:${popOn ? '#4ade80' : 'var(--text-muted)'};">${popOn ? t('AN', 'ON') : t('AUS', 'OFF')}</span>
+          </div>
+
+          <label class="switch" style="font-size:0.74rem;">
+            <input type="checkbox" data-ov-popup-bool="timerPopupEnabled" ${popOn ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <span>${t('Boss- & Event-Popups im Overlay', 'Boss & Event Overlay Popups')}</span>
+          </label>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;${popOn ? '' : 'opacity:0.5;'}">
+            <div class="form-group">
+              <label class="form-label"><span>${t('Vorlauf', 'Lead Time')}</span></label>
+              <select class="select mono" data-ov-popup-num="timerPopupLeadSeconds" style="font-size:0.72rem;padding:4px 6px;" ${dis}>
+                <option value="60" ${popLead === 60 ? 'selected' : ''}>60s (1m)</option>
+                <option value="180" ${popLead === 180 ? 'selected' : ''}>180s (3m)</option>
+                <option value="300" ${popLead === 300 ? 'selected' : ''}>300s (5m)</option>
+                <option value="600" ${popLead === 600 ? 'selected' : ''}>600s (10m)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label"><span>${t('Nach Spawn', 'Stay After')}</span></label>
+              <select class="select mono" data-ov-popup-num="timerPopupStayAfterSpawnSeconds" style="font-size:0.72rem;padding:4px 6px;" ${dis}>
+                <option value="30" ${popStay === 30 ? 'selected' : ''}>30s</option>
+                <option value="45" ${popStay === 45 ? 'selected' : ''}>45s</option>
+                <option value="60" ${popStay === 60 ? 'selected' : ''}>60s</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:5px;${popOn ? '' : 'opacity:0.5;'}">
+            <label class="pill" style="cursor:pointer;gap:4px;font-size:0.68rem;padding:2px 7px;">
+              <input type="checkbox" data-ov-popup-bool="timerPopupFieldBosses" ${popField ? 'checked' : ''} ${dis} />
+              <span>👹 ${t('Fieldbosse', 'Field Bosses')}</span>
+            </label>
+            <label class="pill" style="cursor:pointer;gap:4px;font-size:0.68rem;padding:2px 7px;">
+              <input type="checkbox" data-ov-popup-bool="timerPopupWorldBosses" ${popWorld ? 'checked' : ''} ${dis} />
+              <span>👑 ${t('World-Bosse', 'World Bosses')}</span>
+            </label>
+            <label class="pill" style="cursor:pointer;gap:4px;font-size:0.68rem;padding:2px 7px;">
+              <input type="checkbox" data-ov-popup-bool="timerPopupEvents" ${popEvents ? 'checked' : ''} ${dis} />
+              <span>🌐 ${t('Events', 'Events')}</span>
+            </label>
+          </div>
+
+          <button type="button" class="btn btn-sm" data-action="test-timer-popup" ${ui.testingPopup ? 'disabled' : ''} style="width:100%;justify-content:center;border-color:rgba(245,158,11,0.52);color:#fde68a;">
+            🔔 ${ui.testingPopup ? t('Sende Popup…', 'Sending Popup…') : t('Spawn-Popup testen', 'Test Spawn Popup')}
+          </button>
+        </div>
+      `;
+    })()}
+
     <!-- STYLE (2-column mini preview cards) -->
     <div class="stack" style="gap:6px;">
       <div class="ql-section-head">
@@ -3466,6 +3531,76 @@ function wireEvents(container, ctx) {
     };
     if (el.tagName === 'SELECT') el.onchange = handler;
     else el.onclick = handler;
+  });
+
+  // OVERLAY SPAWN POPUP settings (v7.14 — persisted via PUT /api/overlay/settings)
+  const persistOverlayPopupPatch = async (patch) => {
+    const next = structuredClone(ctx.state.settings);
+    if (!next.overlay) next.overlay = {};
+    Object.assign(next.overlay, patch);
+    ctx.state.settings = next;
+    try {
+      const res = ctx.api?.saveOverlaySettings
+        ? await ctx.api.saveOverlaySettings(patch)
+        : null;
+      if (res?.settings) {
+        ctx.state.settings = res.settings;
+      } else if (res?.overlay && ctx.state.settings) {
+        ctx.state.settings.overlay = res.overlay;
+      } else if (!res) {
+        await ctx.saveSettings?.(next, { silent: true, rerender: false });
+      }
+      ctx.syncChrome?.();
+    } catch {
+      await ctx.saveSettings?.(next, { silent: true, rerender: false });
+    }
+  };
+
+  container.querySelectorAll('[data-ov-popup-bool]').forEach((chk) => {
+    chk.onchange = async () => {
+      const key = chk.getAttribute('data-ov-popup-bool');
+      if (!key) return;
+      await persistOverlayPopupPatch({ [key]: Boolean(chk.checked) });
+      draw(container, ctx);
+    };
+  });
+
+  container.querySelectorAll('[data-ov-popup-num]').forEach((sel) => {
+    sel.onchange = async () => {
+      const key = sel.getAttribute('data-ov-popup-num');
+      if (!key) return;
+      const val = Math.max(1, parseInt(sel.value, 10) || (key === 'timerPopupLeadSeconds' ? 180 : 45));
+      await persistOverlayPopupPatch({ [key]: val });
+    };
+  });
+
+  container.querySelector('[data-action="test-timer-popup"]')?.addEventListener('click', async () => {
+    if (ui.testingPopup) return;
+    ui.testingPopup = true;
+    draw(container, ctx);
+    try {
+      const res = ctx.api?.testTimerPopup
+        ? await ctx.api.testTimerPopup({ category: 'field-boss' })
+        : await fetch('/api/timers/test-popup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ category: 'field-boss' })
+          }).then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json().catch(() => ({ ok: true }));
+          });
+      const title = res?.title || res?.event?.title || t('Test Spawn-Popup', 'Test Spawn Popup');
+      ctx.notify?.(
+        t(`🔔 Overlay Spawn-Popup gesendet: ${title}`, `🔔 Overlay Spawn Popup triggered: ${title}`),
+        'success',
+        3400
+      );
+    } catch (err) {
+      ctx.notify?.(err?.message || t('Spawn-Popup Test fehlgeschlagen.', 'Test Spawn Popup failed.'), 'error');
+    } finally {
+      ui.testingPopup = false;
+      if (container.querySelector('[data-ov-editor-root]')) draw(container, ctx);
+    }
   });
 
   // Layouts tab controls

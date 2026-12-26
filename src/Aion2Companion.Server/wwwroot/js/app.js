@@ -1,4 +1,4 @@
-// AetherLog v7.13 Main Application Bootstrap & Coordinator
+// AetherLog v7.14 Main Application Bootstrap & Coordinator
 
 import { api } from './api.js';
 import {
@@ -25,14 +25,14 @@ import {
   escapeHtml
 } from './state.js';
 
-import { renderDashboard, updateDashboardLive, tickDashboardTimers } from './views/dashboard.js';
+import { renderDashboard, updateDashboardLive, updateDashboardShopTracker, updateDashboardChecklists, tickDashboardTimers } from './views/dashboard.js';
 import { renderArmory } from './views/armory.js';
 import { renderServers } from './views/servers.js';
 import { renderDps, updateDpsLive } from './views/dps.js';
 import { renderPreBuilder, cleanupPreBuilder } from './views/prebuilder.js';
 import { renderPvp, cleanupPvp, updatePvpLive, onPvpAbyssLootEvent } from './views/pvp.js';
 import { renderTimers, tickTimers, syncTimersVoiceVolume } from './views/timers.js';
-import { renderChecklists, tickChecklistTimers } from './views/checklists.js';
+import { renderChecklists, updateChecklistsLive, tickChecklistTimers } from './views/checklists.js';
 import { renderOverlayEditor, cleanupOverlayEditor, isOverlayEditorInteracting } from './views/overlayEditor.js';
 import { renderSettings } from './views/settings.js';
 
@@ -1629,7 +1629,7 @@ function syncUpdaterButtonChrome() {
   if (!btn || !iconEl || !labelEl || !badgeEl) return;
 
   const u = state.updateStatus;
-  const curVer = u?.currentVersion || state.health?.version || '7.13.0';
+  const curVer = u?.currentVersion || state.health?.version || '7.14.0';
   const shortVer = curVer.split('.').slice(0, 2).join('.');
   const hasUpdate = Boolean(u?.updateAvailable);
   const st = u?.state || 'idle';
@@ -1695,7 +1695,7 @@ function renderPatcherModal() {
   root.setAttribute('aria-hidden', 'false');
 
   const u = state.updateStatus || {};
-  const curVer = u.currentVersion || state.health?.version || '7.13.0';
+  const curVer = u.currentVersion || state.health?.version || '7.14.0';
   const latestVer = u.latestVersion || curVer;
   const latestTag = u.releaseTag || `v${latestVer}`;
   const isAdminClient = Boolean(state.health?.isAdminClient);
@@ -2185,7 +2185,7 @@ function startGuidedTour({ skipAsk = false } = {}) {
 }
 
 function syncEditionAndVersionChrome() {
-  const ver = state.health?.version || '7.13.0';
+  const ver = state.health?.version || '7.14.0';
   const shortVer = ver.split('.').slice(0, 2).join('.');
   const isAdminClient = Boolean(state.health?.isAdminClient);
   const sub = document.getElementById('sidebar-version-sub');
@@ -2318,11 +2318,12 @@ async function boot() {
         }
       },
       onShopTracker: (updatedShop) => {
-        if (!updatedShop || !Array.isArray(updatedShop.items)) return;
+        if (!updatedShop || (!Array.isArray(updatedShop.items) && !Array.isArray(updatedShop.entries))) return;
         state.shopTracker = updatedShop;
         state.shopTrackerStatus = 'ready';
+        state.shopTrackerError = '';
         if (state.activeView === 'dashboard') {
-          try { renderActiveView(); } catch {}
+          try { updateDashboardShopTracker(viewRoot, ctx); } catch {}
         }
       },
       onBossKilled: (syncedTimer) => {
@@ -2344,8 +2345,10 @@ async function boot() {
       onChecklists: (updatedChecklists) => {
         if (!updatedChecklists) return;
         state.checklists = updatedChecklists;
-        if (state.activeView === 'checklists' || state.activeView === 'dashboard') {
-          try { renderActiveView(); } catch {}
+        if (state.activeView === 'checklists') {
+          try { updateChecklistsLive(viewRoot, ctx); } catch {}
+        } else if (state.activeView === 'dashboard') {
+          try { updateDashboardChecklists(viewRoot, ctx); } catch {}
         }
       },
       onUpdateStatus: (upd) => {

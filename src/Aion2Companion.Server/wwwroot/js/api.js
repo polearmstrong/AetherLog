@@ -1,7 +1,8 @@
-// Typed REST + SSE client wrapper for AetherLog v7.13 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.14.0 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
+export const APP_VERSION = '7.14.0';
 const API_BASE = '';
 
 async function request(path, options = {}) {
@@ -301,7 +302,7 @@ export const api = {
   addArenaMatch: (match) => request('/api/pvp/arena', { method: 'POST', body: match }),
   deleteArenaMatch: (id) => request(`/api/pvp/arena/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Timers (Bound to Active Character Region & Server + On-Demand Live Sync)
+  // Timers (Bound to Active Character Region & Server + On-Demand Live Sync + Overlay Spawn Popups)
   getTimers: (lang, region, serverId) =>
     request(`/api/timers${buildQuery({ lang: resolveLang(lang), region, serverId })}`),
   syncLiveTimers: (region) =>
@@ -309,6 +310,8 @@ export const api = {
       method: 'POST',
       body: region ? { region } : {}
     }),
+  testTimerPopup: (payload) =>
+    request('/api/timers/test-popup', { method: 'POST', body: payload || {} }),
   createTimer: (timer) => request('/api/timers', { method: 'POST', body: timer }),
   updateTimer: (idOrTimer, maybeTimer) => {
     const isObj = typeof idOrTimer === 'object' && idOrTimer !== null;
@@ -395,6 +398,8 @@ export const api = {
   installUpdate: () => request('/api/update/install', { method: 'POST' }),
 
   // Native Overlay Controls, 4-Category Widgets, Layouts & Share Codes
+  saveOverlaySettings: (overlay) =>
+    request('/api/overlay/settings', { method: 'PUT', body: overlay }),
   sendOverlayCommand: (command, extra = {}) =>
     request('/api/overlay/command', { method: 'POST', body: { command, ...extra } }),
   toggleOverlayEdit: () =>
@@ -459,6 +464,7 @@ export const api = {
         es.addEventListener('pvp', parseAndCall(extraHandlers.onPvp));
         es.addEventListener('abyss-loot', parseAndCall(extraHandlers.onAbyssLoot));
         es.addEventListener('boss-killed', parseAndCall(extraHandlers.onBossKilled));
+        es.addEventListener('timer-popup', parseAndCall(extraHandlers.onTimerPopup));
         es.addEventListener('checklists', parseAndCall(extraHandlers.onChecklists));
         es.addEventListener('shop-tracker', parseAndCall(extraHandlers.onShopTracker));
         es.addEventListener('update-status', parseAndCall(extraHandlers.onUpdateStatus));

@@ -121,13 +121,57 @@ public class Aion2CatalogService
         "dummy", "strohpuppe", "trainingspuppe", "zielpuppe", "übungs"
     };
 
-    // Curated pure Aion 2 fallback item entries (currencies, Abyss drops, pet souls, materials, gear)
+    // Curated pure Aion 2 fallback item entries (currencies, Abyss drops, pet souls, materials, gear, shop quotas)
     // verified against official Aion 2 client item_names.json — ZERO Aion 1 items!
     private static readonly Dictionary<uint, Aion2ItemCatalogEntry> BuiltinAion2Items = new()
     {
         [182400001] = new("Kinah", "Kinah", 1, ""),
         [930100001] = new("Kinah (Bound)", "Kinah (Gebunden)", 1, ""),
+        [930100002] = new("Legion Coin", "Legionsmünze", 3, ""),
         [930100003] = new("Abyss Points", "Abysspunkte", 3, ""),
+        [930100011] = new("Centuryroot Token", "Ginsengmarke", 3, ""),
+        [930100017] = new("Phantasmal Fragment", "Phantomfragment", 3, ""),
+        [930100018] = new("Daevanion Crystal", "Daevanion-Kristall", 3, ""),
+        [930100024] = new("Daeva Pass Shop Coin", "Daeva-Pass-Shop-Münze", 3, ""),
+        [930100025] = new("Arena Token", "Arenamarke", 3, ""),
+        [930100026] = new("Daevanion Crystal: Ariel", "Daevanion-Kristall: Ariel", 4, ""),
+        [930100027] = new("Daevanion Crystal: Azphel", "Daevanion-Kristall: Azphel", 4, ""),
+        [930100028] = new("Daevanion Crystal: Marchutan", "Daevanion-Kristall: Marchutan", 4, ""),
+        [930100034] = new("Daevanion Crystal: Yustiel", "Daevanion-Kristall: Yustiel", 4, ""),
+        [503700031] = new("Odyle Energy (Bound)", "Odenergie (Gebunden)", 3, ""),
+        [503700032] = new("Small Odyle Energy (Bound)", "Kleine Odenergie (Gebunden)", 2, ""),
+        [503700034] = new("Nightmare Dungeon Challenge Ticket (Bound)", "Herausforderungsticket: Albtraum-Dungeon (Gebunden)", 3, ""),
+        [503700035] = new("Shugo Festival Reward Key (Bound)", "Belohnungsschlüssel für Shugofesta (Gebunden)", 3, ""),
+        [503700036] = new("Ascension Trial Challenge Ticket (Bound)", "Herausforderungsticket: Aszensusritus (Gebunden)", 3, ""),
+        [503700106] = new("Dimensional Invasion Reward Key (Bound)", "Dimensionale Invasion: Belohnungsschlüssel (Gebunden)", 3, ""),
+        [503700107] = new("Dimensional Invasion Reward Key (Bound)", "Dimensionale Invasion: Belohnungsschlüssel (Gebunden)", 3, ""),
+        [503700112] = new("Soul Codex Chest (Bound)", "Unterstützungstruhe: Buch der Seele (Gebunden)", 3, ""),
+        [511351001] = new("Lesser Abyssal Manastone", "Geringer Manastein des Abgrunds", 2, ""),
+        [511900001] = new("Daevanion Crystal: Ariel", "Daevanion-Kristall: Ariel", 4, ""),
+        [511900002] = new("Daevanion Crystal: Azphel", "Daevanion-Kristall: Azphel", 4, ""),
+        [512000014] = new("Odyle Energy", "Odenergie", 3, ""),
+        [512000015] = new("Small Odyle Energy", "Kleine Odenergie", 2, ""),
+        [512000017] = new("Nightmare Dungeon Challenge Ticket", "Herausforderungsticket: Albtraum-Dungeon", 3, ""),
+        [513551001] = new("Lesser Abyssal Soulstone", "Geringer Seelenstein des Abgrunds", 2, ""),
+        [516520001] = new("Amplify Stone (Heroic)", "Zenitstein (Legendär)", 4, ""),
+        [516530001] = new("Amplify Stone (Unique)", "Zenitstein (Einzigartig)", 3, ""),
+        [531351001] = new("Lesser Abyssal Manastone (Bound)", "Geringer Manastein des Abgrunds (Gebunden)", 2, ""),
+        [531900003] = new("Daevanion Crystal (Bound)", "Daevanion-Kristall (Gebunden)", 3, ""),
+        [531900009] = new("Soul Crystal (Bound)", "Seelenkristall (Gebunden)", 3, ""),
+        [531900010] = new("Stigma Shard (Bound)", "Stigmasplitter (Gebunden)", 3, ""),
+        [531900027] = new("Superior Stigma Shard (Bound)", "Hochwertiger Stigmasplitter (Gebunden)", 4, ""),
+        [532000014] = new("Odyle Energy (Bound)", "Odenergie (Gebunden)", 3, ""),
+        [532000018] = new("Shugo Festival Reward Key (Bound)", "Belohnungsschlüssel für Shugofesta (Gebunden)", 3, ""),
+        [537030001] = new("Potential Stone: Abyss (Unique) (Bound)", "Potenzial-Verstärkungsstein: Abyss (Einzigartig) (Gebunden)", 3, ""),
+        [561351001] = new("Lesser Abyssal Manastone (Bound)", "Geringer Manastein des Abgrunds (Gebunden)", 2, ""),
+        [561900001] = new("Soul Crystal (Bound)", "Seelenkristall (Gebunden)", 3, ""),
+        [562000001] = new("Odyle Energy (Bound)", "Odenergie (Gebunden)", 3, ""),
+        [562000004] = new("Nightmare Dungeon Challenge Ticket (Bound)", "Herausforderungsticket: Albtraum-Dungeon (Gebunden)", 3, ""),
+        [562000005] = new("Shugo Festival Reward Key (Bound)", "Belohnungsschlüssel für Shugofesta (Gebunden)", 3, ""),
+        [562000007] = new("Ascension Trial Challenge Ticket (Bound)", "Herausforderungsticket: Aszensusritus (Gebunden)", 3, ""),
+        [600900001] = new("Key: Hidden Cube (7 Days) (Bound)", "Schlüssel: Versteckter Kubus (7 Tage) (Gebunden)", 3, ""),
+        [610900001] = new("Key: Hidden Cube", "Schlüssel: Versteckter Kubus", 3, ""),
+        [630900003] = new("Key: Hidden Cube (Bound)", "Schlüssel: Versteckter Kubus (Gebunden)", 3, ""),
         [534660012] = new("Soul: Swarm (Bound)", "Seele: Schwarm (Gebunden)", 1, ""),
         [534660029] = new("Soul: Klaw Scout (Bound)", "Seele: Aufklärer (Klaw) (Gebunden)", 1, ""),
         [534660099] = new("Soul: Modified Karnif (Bound)", "Seele: Modifizierter Karnif (Gebunden)", 1, ""),
@@ -833,6 +877,332 @@ public class Aion2CatalogService
     /// so dungeon mobs with "Abyss"/"Abyssal" in their names never trigger open-world Abyss PvP.
     /// </summary>
     public bool IsPvEDungeonMob(int mobCode) => mobCode is >= 2_300_000 and <= 2_369_999;
+
+    // ==================== AUTHENTIC AION 2 ACTIVITY & SHOP ITEM CLASSIFICATION ====================
+
+    private static readonly HashSet<string> OfficialFieldAndAbyssBossNamesLower = BuildFieldBossNameSet();
+
+    private static HashSet<string> BuildFieldBossNameSet()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in OfficialFieldAndAbyssBosses.Values)
+            set.Add(entry.Name.ToLowerInvariant());
+        set.Add("enraged guardian lord nahma");
+        set.Add("guardian lord prasada");
+        return set;
+    }
+
+    private static readonly string[] SanctuaryActivityKeywords =
+    {
+        "eternal ludra", "ludra", "isolation specialist rahu", "rahu",
+        "abyssal wings ketu", "ketu", "abyssal forge", "sanctuary",
+        "central abyss fusion reactor", "auxiliary abyss fusion reactor",
+        "zuflucht", "abgrundschmiede"
+    };
+
+    private static readonly string[] NightmareActivityKeywords =
+    {
+        "nightmare", "albtraum", "phantasmal", "phantom",
+        "dream guardian eonos", "high priestess's illusion", "kaisinel's illusion",
+        "zikel's apparition", "sealed sura", "aultross", "wraith giselle",
+        "oathbreaker gartua", "enraged reda", "soulreaper rathman",
+        "corrupted deios", "power-possessed kianah", "obsessive lithla"
+    };
+
+    private static readonly string[] ShugoActivityKeywords =
+    {
+        "shugo", "shugofesta", "centuryroot", "ginsengmarke"
+    };
+
+    private static readonly string[] DimensionalActivityKeywords =
+    {
+        "dimensional", "dimensionale", "dimensionsinvasion", "dimensionsinfiltration",
+        "dimensional core", "drana dimensional"
+    };
+
+    private static readonly string[] AscensionActivityKeywords =
+    {
+        "ascension", "aszensus", "aszensusritus", "sanctum of loathing",
+        "nightmare altar", "evgenir's trial"
+    };
+
+    private static readonly string[] TranscendenceActivityKeywords =
+    {
+        "transcendence", "transzendenz", "deus research", "sunken temple",
+        "draupnir", "bakarma", "transcendent bakarma", "afflicted bakarma",
+        "siliator of deceit", "ruthilis of pain", "talisra of the void",
+        "prideful atiel", "nazmun", "gelcos", "grandios",
+        "executor of the magical sword", "lab director zylus", "overseer gromkas",
+        "multiverse veltiras", "solemn valkan", "glassvein", "nazarak",
+        "nathara", "terminator bargott", "arcana"
+    };
+
+    private static readonly string[] ExpeditionActivityKeywords =
+    {
+        "expedition", "conquest", "eroberung", "submerged", "tidebound",
+        "submerged emon", "deep sea pydeon", "singing ellyde", "krao",
+        "enhanced harcon", "neglected gadioton", "kromede", "fire temple",
+        "silver blade rotan", "red spark ignus", "black smoke murute",
+        "rotar", "robstino", "manager nasium", "broodkeeper nayatman",
+        "decaying durvati", "ultimate berk", "awakened alturadon",
+        "wise baumnute", "expanding xyrepe", "guardian captain raur",
+        "judge urahum", "divine auldor", "askran", "incomplete braunt",
+        "mad klominster", "kapu", "dhakan", "gargaum",
+        "ferocious horn nuakum", "necromancer duanka", "watchdog kwapo",
+        "vakron", "thamon", "tiere", "shining mau totem",
+        "predator saraswati", "basilus the false", "black blood blatt",
+        "deltras", "devouring klawfly", "forbidden hexbeast griosa",
+        "iscariel", "kaldrix", "triton the returned", "willful turgen"
+    };
+
+    private static readonly string[] HiddenCubeActivityKeywords =
+    {
+        "hidden cube", "versteckter kubus", "versteckter würfel",
+        "secret cube", "treasure cube", "schatzwürfel", "schatzkubus", "relic cube"
+    };
+
+    /// <summary>
+    /// Classifies an authentic Aion 2 encounter, boss, mob, or zone name into a canonical live-tracking
+    /// activity type: "sanctuary", "nightmare", "shugo", "dimensional", "ascension", "transcendence",
+    /// "expedition", "fieldboss", "arena", "abyss", "hiddencube", "supply", or "duty".
+    /// Training Dummies / Specimens always return null.
+    /// </summary>
+    public static string? ClassifyActivityFromName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        var trimmed = name.Trim();
+        if (IsDummyMobName(trimmed))
+            return null;
+
+        var lower = trimmed.ToLowerInvariant();
+        if (lower is "bereit" or "aion 2 live" or "unknown" or "unknown target" or "???" or "atreia live encounter" or "training grounds" ||
+            lower.Contains("training grounds", StringComparison.Ordinal) ||
+            lower.Contains("stagger test", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (ContainsAnyToken(lower, HiddenCubeActivityKeywords))
+            return "hiddencube";
+        if (ContainsAnyToken(lower, SanctuaryActivityKeywords))
+            return "sanctuary";
+        if (ContainsAnyToken(lower, DimensionalActivityKeywords))
+            return "dimensional";
+        if (ContainsAnyToken(lower, ShugoActivityKeywords))
+            return "shugo";
+        if (ContainsAnyToken(lower, AscensionActivityKeywords))
+            return "ascension";
+        if (ContainsAnyToken(lower, NightmareActivityKeywords))
+            return "nightmare";
+        if (ContainsAnyToken(lower, TranscendenceActivityKeywords))
+            return "transcendence";
+        if (ContainsAnyToken(lower, ExpeditionActivityKeywords))
+            return "expedition";
+
+        // Exact check against all 56 official Aion 2 Field & Abyss World Bosses
+        if (lower.Contains("field boss", StringComparison.Ordinal) ||
+            lower.Contains("fieldboss", StringComparison.Ordinal) ||
+            lower.Contains("world boss", StringComparison.Ordinal) ||
+            lower.Contains("worldboss", StringComparison.Ordinal))
+        {
+            return "fieldboss";
+        }
+        foreach (var bossName in OfficialFieldAndAbyssBossNamesLower)
+        {
+            if (lower.Contains(bossName, StringComparison.Ordinal))
+                return "fieldboss";
+        }
+
+        if (lower.Contains("arena of solitude", StringComparison.Ordinal) ||
+            lower.Contains("arena of tactics", StringComparison.Ordinal) ||
+            lower.Contains("solitude", StringComparison.Ordinal))
+        {
+            return "arena";
+        }
+
+        if (lower.Contains("abyss supply", StringComparison.Ordinal) ||
+            lower.Contains("supply request", StringComparison.Ordinal) ||
+            lower.Contains("versorgungsauftrag", StringComparison.Ordinal))
+        {
+            return "supply";
+        }
+
+        if (lower.Contains("duty mission", StringComparison.Ordinal) ||
+            lower.Contains("dienstmission", StringComparison.Ordinal) ||
+            lower.Contains("pflicht-quest", StringComparison.Ordinal) ||
+            lower.Contains("root command", StringComparison.Ordinal))
+        {
+            return "duty";
+        }
+
+        if (ContainsAnyToken(lower, AbyssMobKeywords) ||
+            lower.Contains("high commander nahid", StringComparison.Ordinal) ||
+            lower.Contains("division commander radbima", StringComparison.Ordinal) ||
+            lower.Contains("quartermaster general advir", StringComparison.Ordinal) ||
+            lower.Contains("resource warden kabira", StringComparison.Ordinal) ||
+            lower.Contains("beritra invasion", StringComparison.Ordinal))
+        {
+            return "abyss";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Classifies an Aion 2 mob by both its official NPC code and resolved name,
+    /// falling back to verified dungeon/Abyss mob ID blocks when names are localized or partial.
+    /// </summary>
+    public string? ClassifyActivityFromMob(int mobCode, string? mobName = null)
+    {
+        if (mobCode > 0 && _mobs.TryGetValue(mobCode, out var catalogMob))
+        {
+            if (catalogMob.IsDummy)
+                return null;
+            if (string.IsNullOrWhiteSpace(mobName))
+                mobName = catalogMob.Name;
+        }
+
+        if (IsDummyMobName(mobName))
+            return null;
+
+        if (mobCode > 0 && IsTrackedFieldOrWorldBoss(mobCode, out _))
+            return "fieldboss";
+
+        var byName = ClassifyActivityFromName(mobName);
+        if (!string.IsNullOrEmpty(byName))
+            return byName;
+
+        // Verified authentic Aion 2 mob ID blocks from client mobs.json:
+        // 2340000..2359999 = Transcendence high-tier bosses (Atiel/Nazmun/Gelcos/Siliator/Ruthilis/Talisra)
+        // 2300000..2339999 = Expedition Conquest / Krao / Submerged / Kromede / Deus dungeons
+        // 2370000..2370999 = Dredgion / Resource Base Abyss battlefield
+        // 2600000..2699999 = Reshanta / Abyss open-world & Dimensional Cores
+        if (mobCode is >= 2_340_000 and <= 2_359_999)
+            return "transcendence";
+        if (mobCode is >= 2_300_000 and <= 2_339_999)
+            return "expedition";
+        if (mobCode is >= 2_370_000 and <= 2_370_999 or >= 2_600_000 and <= 2_699_999)
+            return "abyss";
+
+        return null;
+    }
+
+    /// <summary>
+    /// Classifies verified Aion 2 item IDs directly into canonical tracking categories so live Npcap
+    /// item packets work even when the item name catalog is still warming up or localized in DE/EN/KR.
+    /// </summary>
+    public static string? ClassifyKnownTrackedItemId(int itemId)
+    {
+        if (itemId <= 0)
+            return null;
+
+        // Verified Odyle Energy item IDs (NEVER raw Odyle ore 610610013..610610016 / 630610001..630610004!)
+        if (itemId is 503700031 or 503700032 or 503700119 or 503700120 or 503700125 or 503700126 or 503700127
+            or 512000014 or 512000015 or 532000001 or 532000014 or 532000015
+            or 562000001 or 562000002 or 562000020 or 562000021 or 562000037 or 562000038
+            or 562000054 or 562000055 or 562000071 or 562000072 or 562000095 or 562000096
+            or 562000121 or 562000122 or 562000142 or 562000143 or 562000178 or 562000179
+            or 562000195 or 562000196 or 562000198 or 960300004)
+            return "odyle-energy";
+
+        // Stigma Shards (Bound / Superior)
+        if (itemId is 531900010 or 531900026 or 531900027)
+            return "stigma-shard";
+
+        // Daevanion Crystals
+        if (itemId is 511900001 or 511900002 or 531900003
+            or 930100018 or 930100026 or 930100027 or 930100028 or 930100034)
+            return "daevanion-crystal";
+
+        // Soul Codex
+        if (itemId == 503700112)
+            return "soul-codex";
+
+        // Potential Stones (Weapon/Armor/Accessory/Abyss)
+        if (itemId is (>= 537000001 and <= 537000030) or 537020001 or 537030001)
+            return "potential-stone";
+
+        // Abyssal Manastones (Lesser / Intermediate / Superior, tradable & bound)
+        if (itemId is (>= 511351001 and <= 511351003)
+            or (>= 531351001 and <= 531351003)
+            or (>= 561351001 and <= 561351003))
+            return "abyss-manastone";
+
+        // Abyssal Soulstones (Lesser / Intermediate / Superior, tradable & bound)
+        if (itemId is (>= 513551001 and <= 513551003)
+            or (>= 533551001 and <= 533551003)
+            or (>= 563551001 and <= 563551003))
+            return "abyss-soulstone";
+
+        // Soul Crystals & Soul Crystal Points
+        if (itemId is (>= 531900004 and <= 531900009) or 561900001 or 930500001)
+            return "soul-crystal";
+
+        // Shugo Festival Reward Keys
+        if (itemId is 503700035 or 503700123 or 532000018 or 532000021
+            or 562000005 or 562000024 or 562000041 or 562000058 or 562000075
+            or 562000099 or 562000125 or 562000146 or 562000182)
+            return "shugo-key";
+
+        // Centuryroot Tokens (Shugo Festival currency)
+        if (itemId == 930100011)
+            return "centuryroot-token";
+
+        // Dimensional Invasion Reward Keys & Merit Chests
+        if (itemId is 503700106 or 503700107 or (>= 533700303 and <= 533700310))
+            return "dimensional-key";
+
+        // Home Territory & Abyss Command Scrolls (53233xxxx..53235xxxx)
+        if (itemId is (>= 532330001 and <= 532359999))
+            return "command-scroll";
+
+        // Phantasmal Fragments & Nightmare Challenge Tickets
+        if (itemId is 930100017 or 503700034 or 503700122 or 512000017
+            or 532000017 or 532000023 or 562000004 or 562000023 or 562000040)
+            return "phantasmal-fragment";
+
+        // Ascension Trial Challenge Tickets
+        if (itemId is 503700036 or 503700124 or 562000007 or 562000017 or 562000034)
+            return "ascension-ticket";
+
+        // Hidden Cube Keys
+        if (itemId is (>= 600900001 and <= 600900010) or 610900001 or 630900003)
+            return "hidden-cube-key";
+
+        // Legion Coins
+        if (itemId == 930100002)
+            return "legion-coin";
+
+        // Daeva Pass Shop Coins
+        if (itemId is 930100024 or 930100032 or 930100035 or 930100040 or 930100047)
+            return "daeva-pass";
+
+        // Arena Tokens
+        if (itemId == 930100025)
+            return "arena-token";
+
+        // Duty Quest Reset / Duty items
+        if (itemId == 930400002)
+            return "duty-mission";
+
+        // Amplify Stones (Heroic / Unique)
+        if (itemId is 516520001 or 516530001 or 536520001 or 536530001)
+            return "amplify-stone";
+
+        return null;
+    }
+
+    private static bool ContainsAnyToken(string lowerText, string[] tokens)
+    {
+        foreach (var token in tokens)
+        {
+            if (lowerText.Contains(token, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
 
     public int TryResolveServerIdByName(string? serverName, string? region = null)
     {

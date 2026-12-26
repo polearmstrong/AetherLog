@@ -79,6 +79,7 @@ public sealed class OverlayClient : IDisposable
     public event Action<UserSettingsDto>? SettingsPushed;
     public event Action<OverlayWidgetLayoutFromServerDto>? WidgetLayoutUpdated;
     public event Action<List<TimerEventItemDto>>? TimersUpdated;
+    public event Action<TimerPopupPayload>? TimerPopupReceived;
     public event Action<ChecklistOverlayStateDto>? ChecklistsUpdated;
     public event Action<List<OverlayLayoutPresetDto>>? LayoutsUpdated;
     public event Action<LivePingSnapshotDto>? PingUpdated;
@@ -427,6 +428,30 @@ public sealed class OverlayClient : IDisposable
         }
     }
 
+    public async Task<bool> TriggerTestTimerPopupAsync(string? category = null, CancellationToken ct = default)
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        try
+        {
+            var payload = new
+            {
+                category = string.IsNullOrWhiteSpace(category) ? "field-boss" : category.Trim().ToLowerInvariant()
+            };
+            var json = JsonSerializer.Serialize(payload, JsonOptions);
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await _restClient.PostAsync("api/timers/test-popup", content, ct).ConfigureAwait(false);
+            return response.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<bool> ActivateLayoutAsync(string layoutId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(layoutId))
@@ -661,6 +686,30 @@ public sealed class OverlayClient : IDisposable
                     if (loot is not null)
                     {
                         AbyssLootReceived?.Invoke(loot);
+                    }
+                    return;
+                }
+                case "timers":
+                {
+                    if (string.Equals(json, Volatile.Read(ref _lastTimersJson), StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    var timers = JsonSerializer.Deserialize<List<TimerEventItemDto>>(json, JsonOptions);
+                    if (timers is not null)
+                    {
+                        Volatile.Write(ref _lastTimersJson, json);
+                        TimersUpdated?.Invoke(timers);
+                    }
+                    return;
+                }
+                case "timer-popup":
+                {
+                    var popup = JsonSerializer.Deserialize<TimerPopupPayload>(json, JsonOptions);
+                    if (popup is not null)
+                    {
+                        TimerPopupReceived?.Invoke(popup);
                     }
                     return;
                 }

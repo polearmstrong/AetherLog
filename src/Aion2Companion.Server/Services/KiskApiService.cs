@@ -22,6 +22,8 @@ public sealed class KiskApiService
     private static readonly TimeSpan MetaCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan BattlesCacheTtl = TimeSpan.FromMinutes(6);
     private static readonly TimeSpan CharacterCacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan LegionCacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan LegionNegativeCacheTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan PlayerSkillCodesCacheTtl = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan MinRequestSpacing = TimeSpan.FromMilliseconds(350);
 
@@ -35,6 +37,8 @@ public sealed class KiskApiService
     private readonly ConcurrentDictionary<string, CacheEntry<List<KiskBattleSummaryDto>>> _battlesCache =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CacheEntry<KiskCharacterIntelDto>> _characterCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CacheEntry<KiskLegionIntelDto?>> _legionCache =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CacheEntry<ParsedGlobalCensus>> _globalCensusCache =
         new(StringComparer.OrdinalIgnoreCase);
@@ -141,6 +145,46 @@ public sealed class KiskApiService
         @"href=""/k/(?<id>[A-Za-z0-9_\-]+)""",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    private static readonly Regex LegionHeadlineRegex = new(
+        @"<section class=""headline"">.*?<h1>(?<name>[^<]+)</h1>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex LegionFactionRegex = new(
+        @"<div class=""census\s+(?<faction>elyos|asmodian)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex LegionMembersListRegex = new(
+        @"<h2>\s*Members\s*</h2>\s*<ol class=""ranking""[^>]*>(?<body>.*?)</ol>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex FallbackRankingListRegex = new(
+        @"<ol class=""ranking""[^>]*>(?<body>.*?)</ol>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex ListItemRegex = new(
+        @"<li(?<attrs>[^>]*)>(?<body>.*?)</li>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex HiddenSpanRegex = new(
+        @"<span class=""hidden""[^>]*>.*?</span>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex SpanCellRegex = new(
+        @"<span[^>]*>(?<body>.*?)</span>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex LegionRankSpanRegex = new(
+        @"<span class=""rank"">\s*(?<rank>\d+)\s*</span>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex LegionMemberLinkRegex = new(
+        @"<b>\s*<a[^>]*href=""(?<href>[^""]+)""[^>]*>(?<name>[^<]+)</a>\s*</b>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex LegionMemberBoldRegex = new(
+        @"<b>(?<name>[^<]+)</b>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
     private static readonly Dictionary<string, string[]> DefaultRegionFallbackServers = new(StringComparer.OrdinalIgnoreCase)
     {
         ["eu"] = new[] { "ariel", "siel" },
@@ -181,7 +225,7 @@ public sealed class KiskApiService
         {
             Timeout = TimeSpan.FromSeconds(14)
         };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherLog/7.13.0 (+https://github.com/polearmstrong/AetherLog)");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherLog/7.14.0 (+https://github.com/polearmstrong/AetherLog)");
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
     }
@@ -325,49 +369,169 @@ public sealed class KiskApiService
         string legion,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(legion) || string.IsNullOrWhiteSpace(server))
+        if (string.IsNullOrWhiteSpace(legion))
             return null;
 
         var settings = _store.GetSettings();
+        var normRegion = NormalizeRegion(string.IsNullOrWhiteSpace(region) ? settings.DefaultRegion : region);
+        var normServer = NormalizeServerSlug(string.IsNullOrWhiteSpace(server) ? settings.DefaultServer : server);
+        var cleanLegion = legion.Trim();
+        if (string.IsNullOrWhiteSpace(normServer) || string.IsNullOrWhiteSpace(cleanLegion))
+            return null;
+
         var token = GetConfiguredApiToken(settings);
-        if (string.IsNullOrWhiteSpace(token))
-            return null;
+        var hasToken = !string.IsNullOrWhiteSpace(token);
+        var cacheKey = $"{normRegion}:{normServer}:{cleanLegion.ToLowerInvariant()}:{(hasToken ? "v1" : "pub")}";
 
-        var normRegion = NormalizeRegion(region);
-        var normServer = NormalizeServerSlug(server);
-        var url = $"{ApiV1Base}/l/{Uri.EscapeDataString(normRegion)}/{Uri.EscapeDataString(normServer)}/{Uri.EscapeDataString(legion.Trim())}";
-        var json = await SendGetAsync(url, token, ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(json))
-            return null;
+        if (_legionCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            return cached.Value;
 
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        var dto = new KiskLegionIntelDto
+        try
         {
-            Region = normRegion,
-            Server = normServer,
-            LegionName = GetString(root, "legion") ?? legion.Trim(),
-            PageUrl = $"{BaseUrl}/l/{normRegion}/{normServer}/{Uri.EscapeDataString(legion.Trim())}",
-            Source = AttributionText,
-            SourceUrl = AttributionUrl
-        };
+            KiskLegionIntelDto? dto = null;
 
-        if (root.TryGetProperty("members", out var membersEl) && membersEl.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var m in membersEl.EnumerateArray())
+            // 1. Try authenticated API v1 first when a KiskApiToken is configured
+            if (hasToken)
             {
-                dto.Members.Add(new KiskLegionMemberDto
-                {
-                    Name = GetString(m, "name") ?? "",
-                    ClassName = NormalizeClassName(GetString(m, "class") ?? ""),
-                    CombatPower = GetInt(m, "combatPower")
-                });
+                dto = await FetchLegionApiV1Async(normRegion, normServer, cleanLegion, token!, ct).ConfigureAwait(false);
             }
-            dto.MemberCount = dto.Members.Count;
-            dto.TotalCombatPower = dto.Members.Sum(x => (long)x.CombatPower);
+
+            // 2. Zero-auth public HTML fallback (works out-of-the-box in <400ms for all indexed legions!)
+            if (dto is null || dto.Members.Count == 0)
+            {
+                var publicDto = await FetchLegionPublicHtmlAsync(normRegion, normServer, cleanLegion, ct).ConfigureAwait(false);
+                if (publicDto is not null && (dto is null || publicDto.Members.Count > dto.Members.Count))
+                {
+                    dto = publicDto;
+                }
+            }
+
+            var ttl = dto is not null && dto.Members.Count > 0 ? LegionCacheTtl : LegionNegativeCacheTtl;
+            _legionCache[cacheKey] = new CacheEntry<KiskLegionIntelDto?>(DateTime.UtcNow.Add(ttl), dto);
+            return dto;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return _legionCache.TryGetValue(cacheKey, out var stale) ? stale.Value : null;
+        }
+    }
+
+    private async Task<KiskLegionIntelDto?> FetchLegionApiV1Async(
+        string normRegion,
+        string normServer,
+        string cleanLegion,
+        string token,
+        CancellationToken ct)
+    {
+        try
+        {
+            var url = $"{ApiV1Base}/l/{Uri.EscapeDataString(normRegion)}/{Uri.EscapeDataString(normServer)}/{Uri.EscapeDataString(cleanLegion)}";
+            var json = await SendGetAsync(url, token, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+
+            var factionRaw = GetString(root, "side") ?? GetString(root, "faction") ?? "";
+            var faction = factionRaw.Equals("elyos", StringComparison.OrdinalIgnoreCase)
+                ? "Elyos"
+                : (factionRaw.Equals("asmodian", StringComparison.OrdinalIgnoreCase) ? "Asmodian" : Capitalize(factionRaw));
+
+            var dto = new KiskLegionIntelDto
+            {
+                Region = normRegion,
+                Server = normServer,
+                LegionName = GetString(root, "legion") ?? GetString(root, "name") ?? cleanLegion,
+                Faction = faction,
+                PageUrl = $"{BaseUrl}/l/{normRegion}/{normServer}/{Uri.EscapeDataString(cleanLegion)}",
+                ApiMode = "api-v1",
+                Source = AttributionText,
+                SourceUrl = AttributionUrl
+            };
+
+            if (root.TryGetProperty("members", out var membersEl) && membersEl.ValueKind == JsonValueKind.Array)
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int rank = 1;
+                foreach (var m in membersEl.EnumerateArray())
+                {
+                    if (m.ValueKind != JsonValueKind.Object)
+                        continue;
+
+                    var name = (GetString(m, "name") ?? "").Trim();
+                    if (string.IsNullOrWhiteSpace(name) || !seen.Add(name))
+                        continue;
+
+                    var itemLevel = GetInt(m, "itemLevel");
+                    if (itemLevel <= 0)
+                        itemLevel = GetInt(m, "gearScore");
+
+                    dto.Members.Add(new KiskLegionMemberDto
+                    {
+                        Rank = rank++,
+                        Name = name,
+                        ClassName = NormalizeClassName(GetString(m, "class") ?? GetString(m, "className") ?? ""),
+                        Level = GetInt(m, "level"),
+                        CombatPower = GetInt(m, "combatPower"),
+                        ItemLevel = itemLevel,
+                        Role = (GetString(m, "role") ?? GetString(m, "rank") ?? "").Trim(),
+                        ProfileUrl = $"{BaseUrl}/c/{normRegion}/{normServer}/{Uri.EscapeDataString(name)}",
+                        Faction = faction
+                    });
+                }
+
+                dto.MemberCount = dto.Members.Count;
+                dto.TotalCombatPower = dto.Members.Sum(x => (long)x.CombatPower);
+                var cpValues = dto.Members.Where(x => x.CombatPower > 0).Select(x => x.CombatPower).ToList();
+                dto.AverageCombatPower = cpValues.Count > 0 ? (int)Math.Round(cpValues.Average()) : 0;
+            }
+
+            return dto;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<KiskLegionIntelDto?> FetchLegionPublicHtmlAsync(
+        string normRegion,
+        string normServer,
+        string cleanLegion,
+        CancellationToken ct)
+    {
+        var variants = new List<string> { cleanLegion };
+        var collapsedWhitespace = Regex.Replace(cleanLegion, @"\s+", " ").Trim();
+        if (!string.Equals(collapsedWhitespace, cleanLegion, StringComparison.Ordinal))
+            variants.Add(collapsedWhitespace);
+        var lowerVariant = collapsedWhitespace.ToLowerInvariant();
+        if (!variants.Contains(lowerVariant, StringComparer.Ordinal))
+            variants.Add(lowerVariant);
+
+        foreach (var variant in variants)
+        {
+            var pageUrl = $"{BaseUrl}/l/{Uri.EscapeDataString(normRegion)}/{Uri.EscapeDataString(normServer)}/{Uri.EscapeDataString(variant)}";
+            var html = await SendGetAsync(pageUrl, null, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(html) || IsCloudflareChallenge(html))
+                continue;
+
+            var parsed = ParseLegionHtml(html, normRegion, normServer, cleanLegion, pageUrl);
+            if (parsed is not null && (parsed.Members.Count > 0 || parsed.MemberCount > 0))
+                return parsed;
         }
 
-        return dto;
+        return null;
     }
 
     /// <summary>
@@ -1640,6 +1804,229 @@ public sealed class KiskApiService
         return list;
     }
 
+    internal static KiskLegionIntelDto? ParseLegionHtml(
+        string html,
+        string region,
+        string server,
+        string fallbackLegionName,
+        string pageUrl)
+    {
+        if (string.IsNullOrWhiteSpace(html) || IsCloudflareChallenge(html))
+            return null;
+
+        var headlineMatch = LegionHeadlineRegex.Match(html);
+        var canonicalName = headlineMatch.Success
+            ? WebUtility.HtmlDecode(headlineMatch.Groups["name"].Value).Trim()
+            : fallbackLegionName.Trim();
+        if (string.IsNullOrWhiteSpace(canonicalName))
+            canonicalName = fallbackLegionName.Trim();
+
+        var factionMatch = LegionFactionRegex.Match(html);
+        var faction = factionMatch.Success
+            ? (factionMatch.Groups["faction"].Value.Equals("asmodian", StringComparison.OrdinalIgnoreCase) ? "Asmodian" : "Elyos")
+            : "";
+
+        int reportedMemberCount = 0;
+        long totalCombatPower = 0;
+        int averageCombatPower = 0;
+
+        var tallyMatch = TallyPanelRegex.Match(html);
+        if (tallyMatch.Success)
+        {
+            foreach (Match item in TallyItemRegex.Matches(tallyMatch.Groups["body"].Value))
+            {
+                var label = WebUtility.HtmlDecode(item.Groups["label"].Value).Trim().ToLowerInvariant();
+                var rawNum = item.Groups["num"].Value;
+                if (label.Contains("member"))
+                {
+                    reportedMemberCount = ParseHtmlNumber(rawNum);
+                }
+                else if (label.Contains("average") && (label.Contains("combat") || label.Contains("power") || label.Contains("cp")))
+                {
+                    averageCombatPower = ParseHtmlNumber(rawNum);
+                }
+                else if (label.Contains("combat") || label.Contains("power"))
+                {
+                    totalCombatPower = ParseHtmlNumberLong(rawNum);
+                }
+            }
+        }
+
+        // Locate the Members <ol class="ranking"> block
+        string? listBody = null;
+        var membersListMatch = LegionMembersListRegex.Match(html);
+        if (membersListMatch.Success)
+        {
+            listBody = membersListMatch.Groups["body"].Value;
+        }
+        else
+        {
+            foreach (Match candidate in FallbackRankingListRegex.Matches(html))
+            {
+                var body = candidate.Groups["body"].Value;
+                if (body.Contains("/c/", StringComparison.OrdinalIgnoreCase))
+                {
+                    listBody = body;
+                    break;
+                }
+            }
+        }
+
+        var members = new List<KiskLegionMemberDto>();
+        if (!string.IsNullOrWhiteSpace(listBody))
+        {
+            var columnHeaders = new List<string>();
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (Match li in ListItemRegex.Matches(listBody))
+            {
+                var attrs = li.Groups["attrs"].Value;
+                var body = li.Groups["body"].Value;
+
+                // Header row: <li class="cols" aria-hidden="true"><span></span><span></span><span>Class</span><span>Combat power</span></li>
+                if (attrs.Contains("cols", StringComparison.OrdinalIgnoreCase))
+                {
+                    columnHeaders.Clear();
+                    foreach (Match cell in SpanCellRegex.Matches(body))
+                    {
+                        var label = StripTags(cell.Groups["body"].Value).Trim().ToLowerInvariant();
+                        if (!string.IsNullOrWhiteSpace(label))
+                            columnHeaders.Add(label);
+                    }
+                    continue;
+                }
+
+                // Strip nested <span class="hidden"> class</span> / <span class="hidden"> combat power</span> first so outer <span> matches cleanly
+                var cleanedBody = HiddenSpanRegex.Replace(body, "");
+
+                int rank = 0;
+                var rankMatch = LegionRankSpanRegex.Match(cleanedBody);
+                if (rankMatch.Success)
+                    int.TryParse(rankMatch.Groups["rank"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out rank);
+
+                string memberName = "";
+                string profileUrl = "";
+                int afterBoldIndex = -1;
+
+                var linkMatch = LegionMemberLinkRegex.Match(cleanedBody);
+                if (linkMatch.Success)
+                {
+                    memberName = WebUtility.HtmlDecode(linkMatch.Groups["name"].Value).Trim();
+                    var href = WebUtility.HtmlDecode(linkMatch.Groups["href"].Value).Trim();
+                    if (!string.IsNullOrWhiteSpace(href))
+                    {
+                        profileUrl = href.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                            ? href
+                            : $"{BaseUrl}{(href.StartsWith('/') ? "" : "/")}{href}";
+                    }
+                    afterBoldIndex = linkMatch.Index + linkMatch.Length;
+                }
+                else
+                {
+                    var boldMatch = LegionMemberBoldRegex.Match(cleanedBody);
+                    if (boldMatch.Success)
+                    {
+                        memberName = WebUtility.HtmlDecode(boldMatch.Groups["name"].Value).Trim();
+                        afterBoldIndex = boldMatch.Index + boldMatch.Length;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(memberName) || !seenNames.Add(memberName))
+                    continue;
+
+                var cells = new List<string>();
+                if (afterBoldIndex >= 0 && afterBoldIndex < cleanedBody.Length)
+                {
+                    var tail = cleanedBody[afterBoldIndex..];
+                    foreach (Match cell in SpanCellRegex.Matches(tail))
+                    {
+                        cells.Add(cell.Groups["body"].Value);
+                    }
+                }
+
+                string className = "";
+                int combatPower = 0;
+                int level = 0;
+                int itemLevel = 0;
+                string role = "";
+
+                for (int i = 0; i < cells.Count; i++)
+                {
+                    var rawCell = cells[i];
+                    var header = i < columnHeaders.Count ? columnHeaders[i] : "";
+                    var textVal = StripTags(rawCell).Trim();
+
+                    if (header.Contains("class"))
+                    {
+                        className = NormalizeClassName(textVal);
+                    }
+                    else if (header.Contains("combat") || header.Contains("power") || header == "cp")
+                    {
+                        combatPower = ParseHtmlNumber(rawCell);
+                    }
+                    else if (header.Contains("item") || header.Contains("ilvl") || header.Contains("gear"))
+                    {
+                        itemLevel = ParseHtmlNumber(rawCell);
+                    }
+                    else if (header.Contains("level") || header == "lvl")
+                    {
+                        level = ParseHtmlNumber(rawCell);
+                    }
+                    else if (header.Contains("role") || header.Contains("rank") || header.Contains("grade"))
+                    {
+                        role = textVal;
+                    }
+                    else if (columnHeaders.Count == 0)
+                    {
+                        // Positional fallback matching live kisk.app legion markup: [0] = Class, [1] = Combat power
+                        if (i == 0 && !string.IsNullOrWhiteSpace(textVal) && !char.IsDigit(textVal[0]))
+                            className = NormalizeClassName(textVal);
+                        else if (i == 1)
+                            combatPower = ParseHtmlNumber(rawCell);
+                    }
+                }
+
+                members.Add(new KiskLegionMemberDto
+                {
+                    Rank = rank > 0 ? rank : members.Count + 1,
+                    Name = memberName,
+                    ClassName = className,
+                    Level = level,
+                    CombatPower = combatPower,
+                    ItemLevel = itemLevel,
+                    Role = role,
+                    ProfileUrl = !string.IsNullOrWhiteSpace(profileUrl)
+                        ? profileUrl
+                        : $"{BaseUrl}/c/{region}/{server}/{Uri.EscapeDataString(memberName)}",
+                    Faction = faction
+                });
+            }
+        }
+
+        if (members.Count == 0 && reportedMemberCount <= 0)
+            return null;
+
+        var computedTotalCp = members.Sum(m => (long)m.CombatPower);
+        var cpMembers = members.Where(m => m.CombatPower > 0).ToList();
+        var computedAvgCp = cpMembers.Count > 0 ? (int)Math.Round(cpMembers.Average(m => m.CombatPower)) : 0;
+
+        return new KiskLegionIntelDto
+        {
+            Region = region,
+            Server = server,
+            LegionName = canonicalName,
+            Faction = faction,
+            MemberCount = members.Count > 0 ? members.Count : reportedMemberCount,
+            TotalCombatPower = totalCombatPower > 0 ? totalCombatPower : computedTotalCp,
+            AverageCombatPower = averageCombatPower > 0 ? averageCombatPower : computedAvgCp,
+            PageUrl = pageUrl,
+            ApiMode = "public-live",
+            Source = AttributionText,
+            SourceUrl = AttributionUrl,
+            Members = members
+        };
+    }
+
     // ==================== HTTP & HELPER UTILITIES ====================
 
     private async Task<string?> SendGetAsync(string url, string? bearerToken, CancellationToken ct)
@@ -1818,8 +2205,13 @@ public sealed class KiskApiService
     private static string NormalizeServerSlug(string? server)
     {
         if (string.IsNullOrWhiteSpace(server)) return "";
-        var s = server.Trim().ToLowerInvariant();
+        var s = server.Trim();
+        var parenIdx = s.IndexOf('(');
+        if (parenIdx > 0)
+            s = s[..parenIdx].Trim();
+        s = s.ToLowerInvariant();
         if (s is "all" or "any" or "alle") return "";
+        if (s == "tahabata") return "tahavatha";
         return Regex.Replace(s, @"[^a-z0-9\-]", "");
     }
 
@@ -2100,9 +2492,12 @@ namespace Aion2Companion.Server.Models
         public string Region { get; set; } = "eu";
         public string Server { get; set; } = "";
         public string LegionName { get; set; } = "";
+        public string Faction { get; set; } = "";
         public int MemberCount { get; set; }
         public long TotalCombatPower { get; set; }
+        public int AverageCombatPower { get; set; }
         public string PageUrl { get; set; } = "";
+        public string ApiMode { get; set; } = "public-live";
         public string Source { get; set; } = "Data from kisk.app";
         public string SourceUrl { get; set; } = "https://kisk.app";
         public List<KiskLegionMemberDto> Members { get; set; } = new();
@@ -2110,8 +2505,14 @@ namespace Aion2Companion.Server.Models
 
     public class KiskLegionMemberDto
     {
+        public int Rank { get; set; }
         public string Name { get; set; } = "";
         public string ClassName { get; set; } = "";
+        public int Level { get; set; }
         public int CombatPower { get; set; }
+        public int ItemLevel { get; set; }
+        public string Role { get; set; } = "";
+        public string ProfileUrl { get; set; } = "";
+        public string Faction { get; set; } = "";
     }
 }

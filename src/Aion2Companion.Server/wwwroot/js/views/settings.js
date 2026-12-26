@@ -1,4 +1,4 @@
-// AetherLog v7.12 — Streamlined Compact Settings Studio (Themes, Class Colors, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
+// AetherLog v7.14 — Streamlined Compact Settings Studio (Themes, Class Colors, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
 
 import {
   AION2_CLASSES,
@@ -337,6 +337,7 @@ function renderAlertsNpcapApiTab(s, ctx) {
 
 function localizeWidgetDisplayTitle(w, ctx) {
   const defaults = {
+    'shop-tracker': { de: 'Shop-, Odyle-Energie & Limit-Übersicht', en: 'Shop, Odyle Energy & Limits', aliases: ['shop, odyle energy & limits', 'shop-, odyle-energie & limit-übersicht'] },
     'dps-live': { de: 'Live DPS Meter', en: 'Live DPS Meter', aliases: ['live dps', 'live dps meter'] },
     'timers-next': { de: 'Nächste Events & Bosse', en: 'Next Events & Bosses', aliases: ['nächste events & bosse', 'next events & bosses', 'favoriten & nächste timer'] },
     'armory-pinned': { de: 'Account-Charaktere', en: 'Account Roster & Pins', aliases: ['gepinnte charaktere', 'account roster & pins', 'account-charaktere'] },
@@ -409,7 +410,7 @@ function renderWidgetsTab(s, ctx) {
 function renderProfileTab(ctx) {
   const s = ctx.state.settings || {};
   const u = ctx.state.updateStatus || {};
-  const curVer = u.currentVersion || ctx.state?.health?.version || '7.13.0';
+  const curVer = u.currentVersion || ctx.state?.health?.version || '7.14.0';
   const latestVer = u.latestVersion || curVer;
   const st = u.state || 'idle';
   const isBusy = st === 'checking' || st === 'downloading' || st === 'installing';
@@ -1008,7 +1009,7 @@ function bindSettingsEvents(container, ctx) {
       } else if (res?.state === 'error') {
         ctx.notify(res.error || res.lastError || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
       } else {
-        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.13.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.13.0'} is up to date.`), 'success');
+        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.14.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.14.0'} is up to date.`), 'success');
       }
     } catch (err) {
       ctx.notify(err?.message || String(err), 'error');

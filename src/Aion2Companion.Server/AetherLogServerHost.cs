@@ -40,7 +40,7 @@ public sealed class SwitchMyCharacterRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.13.0";
+    public const string AppVersion = "7.14.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -55,6 +55,32 @@ public static class AetherLogServerHost
     /// Commands: "launch", "toggle-edit", "edit-mode", "toggle-lock", "set-lock:true", "set-lock:false", "toggle-visibility", "reset-position".
     /// </summary>
     public static Action<string>? DesktopOverlayCommandHandler { get; set; }
+
+    /// <summary>
+    /// Server-wide live timer spawn popup broadcast channel consumed by all SSE /api/combat/stream clients
+    /// (including the native WPF Overlay HUD and Browser UI).
+    /// </summary>
+    public static event Action<TimerPopupEventDto>? TimerPopupBroadcast;
+
+    public static void BroadcastTimerPopup(TimerPopupEventDto popup)
+    {
+        if (popup is null)
+            return;
+        var handlers = TimerPopupBroadcast;
+        if (handlers is null)
+            return;
+        foreach (var del in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((Action<TimerPopupEventDto>)del)(popup);
+            }
+            catch
+            {
+                // Isolate individual SSE subscriber failures
+            }
+        }
+    }
 
     public static AetherLogHostHandle CreateApp(
         string[] args,
@@ -112,7 +138,13 @@ public static class AetherLogServerHost
         builder.Services.AddSingleton<TimerChecklistService>();
         builder.Services.AddSingleton<AccountRosterService>();
         builder.Services.AddSingleton<CharacterSyncService>();
-        builder.Services.AddSingleton<LegionService>();
+        builder.Services.AddSingleton(sp => new LegionService(
+            sp.GetRequiredService<ConfigStore>(),
+            sp.GetRequiredService<PlayNcArmoryService>(),
+            sp.GetRequiredService<AccountRosterService>(),
+            sp.GetRequiredService<CharacterSyncService>(),
+            sp.GetRequiredService<CombatEngineService>(),
+            sp.GetRequiredService<KiskApiService>()));
         builder.Services.AddSingleton<PvpTrackerService>();
         builder.Services.AddSingleton<InventoryShopService>();
         builder.Services.AddSingleton<ShopTrackerService>();
@@ -513,6 +545,13 @@ public static class AetherLogServerHost
         var catalogSvc = app.Services.GetRequiredService<Aion2CatalogService>();
         WireChecklistAutomationHooks(combat, pvp, timers, me, shopTracker, catalogSvc);
 
+        // Idempotent startup backfill: immediately reflect today's / this week's already-recorded sessions & loot
+        try { shopTracker.SeedFromTodaysActivity(combat, pvp); } catch { }
+        try { timers.SeedFromTodaysActivity(combat, pvp); } catch { }
+
+        // Background live timer spawn popup monitor: broadcasts SSE "timer-popup" in sync with alert lead time
+        StartTimerPopupMonitorLoop(store, timers, app.Lifetime.ApplicationStopping);
+
         // Auto-start passive Npcap auto-detect & GitHub Release Auto-Updater on launch
         combat.StartAutoCaptureIfEnabled();
         var updater = app.Services.GetRequiredService<AutoUpdateService>();
@@ -702,10 +741,9 @@ public static class AetherLogServerHost
         {
             var prev = store.GetSettings();
             var prevLang = (prev.Language ?? "de").Trim();
-            if (settings.Overlay is not null)
-            {
-                settings.Overlay.AutoHideMode = NormalizeAutoHideMode(settings.Overlay.AutoHideMode);
-            }
+            settings.Overlay ??= prev.Overlay ?? new OverlaySettings();
+            settings.Overlay.AutoHideMode = NormalizeAutoHideMode(settings.Overlay.AutoHideMode);
+            SanitizeTimerPopupSettings(settings.Overlay);
 
             // User Edition protection: regular users cannot break PlayNC API endpoints
             if (!IsAdminEdition)
@@ -759,7 +797,17 @@ public static class AetherLogServerHost
         app.MapPost("/api/settings/import", (ProfileBundle bundle, ConfigStore store) =>
         {
             if (bundle.Settings is not null)
+            {
+                var prev = store.GetSettings();
+                bundle.Settings.Overlay ??= prev.Overlay ?? new OverlaySettings();
+                bundle.Settings.Overlay.AutoHideMode = NormalizeAutoHideMode(bundle.Settings.Overlay.AutoHideMode);
+                SanitizeTimerPopupSettings(bundle.Settings.Overlay);
+                if (!IsAdminEdition)
+                {
+                    bundle.Settings.ArmoryEndpoints = prev.ArmoryEndpoints ?? new ArmoryEndpointsConfig();
+                }
                 store.SaveSettings(bundle.Settings);
+            }
             if (bundle.Timers is { Count: > 0 })
                 store.SaveTimers(bundle.Timers);
             if (bundle.Checklists is not null &&
@@ -767,7 +815,7 @@ public static class AetherLogServerHost
                 store.SaveChecklists(bundle.Checklists);
             if (bundle.Builds is not null)
                 store.SaveBuilds(bundle.Builds);
-            if (bundle.Protocol is not null)
+            if (bundle.Protocol is not null && IsAdminEdition)
                 store.SaveProtocol(bundle.Protocol);
             if (bundle.CharacterSpecialties is not null)
                 store.SaveAllCharacterSpecialties(bundle.CharacterSpecialties);
@@ -1355,7 +1403,7 @@ public static class AetherLogServerHost
             {
                 try
                 {
-                    var json = JsonSerializer.Serialize(updatedShop, sseJsonOptions);
+                    var json = JsonSerializer.Serialize(EnrichShopTrackerResponse(updatedShop), sseJsonOptions);
                     outChannel.Writer.TryWrite(("shop-tracker", json));
                 }
                 catch { }
@@ -1381,6 +1429,16 @@ public static class AetherLogServerHost
                 catch { }
             }
 
+            void OnTimerPopupBroadcast(TimerPopupEventDto popup)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(popup, sseJsonOptions);
+                    outChannel.Writer.TryWrite(("timer-popup", json));
+                }
+                catch { }
+            }
+
             store.SettingsChanged += OnSettingsChanged;
             me.CharacterUpdated += OnCharacterUpdated;
             pvp.AbyssLootRecorded += OnAbyssLootRecorded;
@@ -1393,6 +1451,7 @@ public static class AetherLogServerHost
             timers.ChecklistsChanged += OnChecklistsChanged;
             shopSvc.ShopTrackerUpdated += OnShopTrackerUpdated;
             updateSvc.StatusChanged += OnUpdateStatusChanged;
+            TimerPopupBroadcast += OnTimerPopupBroadcast;
 
             // Emit initial telemetry, PvP & update state immediately on connect
             TryPushTelemetry();
@@ -1516,6 +1575,7 @@ public static class AetherLogServerHost
                 timers.ChecklistsChanged -= OnChecklistsChanged;
                 shopSvc.ShopTrackerUpdated -= OnShopTrackerUpdated;
                 updateSvc.StatusChanged -= OnUpdateStatusChanged;
+                TimerPopupBroadcast -= OnTimerPopupBroadcast;
                 try { pumpCts.Cancel(); } catch { }
                 outChannel.Writer.TryComplete();
                 try { await snapshotPump; } catch { }
@@ -1543,9 +1603,9 @@ public static class AetherLogServerHost
         app.MapPost("/api/combat/simulator/stop", (CombatEngineService combat) =>
             Results.Ok(combat.StopSimulator()));
 
-        app.MapPost("/api/combat/capture/start", (StartCaptureRequest req, CombatEngineService combat) =>
+        app.MapPost("/api/combat/capture/start", (StartCaptureRequest? req, CombatEngineService combat) =>
         {
-            var (started, error, snapshot) = combat.StartCapture(req.DeviceName, req.Filter);
+            var (started, error, snapshot) = combat.StartCapture(req?.DeviceName ?? "", req?.Filter);
             return started
                 ? Results.Ok(snapshot)
                 : Results.BadRequest(new { error, snapshot });
@@ -1818,10 +1878,14 @@ public static class AetherLogServerHost
         // ==================== IN-GAME SHOP, ODYLE ENERGY & LIMIT TRACKER ====================
 
         app.MapGet("/api/shop-tracker", (string? characterId, string? lang, ShopTrackerService shop) =>
-            Results.Ok(shop.GetSnapshot(characterId, lang)));
+            Results.Ok(EnrichShopTrackerResponse(shop.GetSnapshot(characterId, lang))));
 
-        app.MapPost("/api/shop-tracker/update", (string? lang, ShopTrackerUpdateRequest req, ShopTrackerService shop) =>
-            Results.Ok(shop.UpdateItem(req, !string.IsNullOrWhiteSpace(lang) ? lang : req?.Lang)));
+        app.MapPost("/api/shop-tracker/update", (string? lang, ShopTrackerUpdateRequest? req, ShopTrackerService shop) =>
+        {
+            if (req is null)
+                return Results.BadRequest(new { error = "Shop tracker update payload is required." });
+            return Results.Ok(EnrichShopTrackerResponse(shop.UpdateItem(req, !string.IsNullOrWhiteSpace(lang) ? lang : req.Lang)));
+        });
 
         app.MapPost("/api/shop-tracker/reset", async (string? characterId, string? cadence, string? lang, HttpRequest req, ShopTrackerService shop, CancellationToken ct) =>
         {
@@ -1847,11 +1911,15 @@ public static class AetherLogServerHost
                 catch { }
             }
 
-            return Results.Ok(shop.ResetProgress(body, body.Lang));
+            return Results.Ok(EnrichShopTrackerResponse(shop.ResetProgress(body, body.Lang)));
         });
 
-        app.MapPost("/api/shop-tracker/custom", (string? lang, ShopTrackerCustomItemRequest req, ShopTrackerService shop) =>
-            Results.Ok(shop.UpsertOrDeleteCustomItem(req, !string.IsNullOrWhiteSpace(lang) ? lang : req?.Lang)));
+        app.MapPost("/api/shop-tracker/custom", (string? lang, ShopTrackerCustomItemRequest? req, ShopTrackerService shop) =>
+        {
+            if (req is null)
+                return Results.BadRequest(new { error = "Custom shop item payload is required." });
+            return Results.Ok(EnrichShopTrackerResponse(shop.UpsertOrDeleteCustomItem(req, !string.IsNullOrWhiteSpace(lang) ? lang : req.Lang)));
+        });
 
         // ==================== TIMERS ====================
 
@@ -1912,6 +1980,103 @@ public static class AetherLogServerHost
             }
 
             return Results.Ok(await liveTimers.ForceRefreshAsync(effRegion, ct));
+        });
+
+        app.MapPost("/api/timers/test-popup", async (HttpRequest req, ConfigStore store, CancellationToken ct) =>
+        {
+            string requestedCategory = "field-boss";
+            string? requestedTitle = null;
+            string? requestedZone = null;
+            int? requestedRemaining = null;
+
+            if (req.ContentLength is > 0 || req.Headers.ContainsKey("Transfer-Encoding"))
+            {
+                try
+                {
+                    using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        if (TryGetString(doc.RootElement, "category", out var c) && !string.IsNullOrWhiteSpace(c))
+                            requestedCategory = c.Trim();
+                        if (TryGetString(doc.RootElement, "title", out var t) && !string.IsNullOrWhiteSpace(t))
+                            requestedTitle = t.Trim();
+                        else if (TryGetString(doc.RootElement, "name", out var n) && !string.IsNullOrWhiteSpace(n))
+                            requestedTitle = n.Trim();
+                        if (TryGetString(doc.RootElement, "zone", out var z) && !string.IsNullOrWhiteSpace(z))
+                            requestedZone = z.Trim();
+                        if (TryGetInt(doc.RootElement, "remainingSeconds", out var rem) && rem > 0)
+                            requestedRemaining = rem;
+                    }
+                }
+                catch
+                {
+                    // Treat empty/malformed optional body as default Field Boss test popup
+                }
+            }
+
+            var settings = store.GetSettings();
+            var ov = settings.Overlay ?? new OverlaySettings();
+            SanitizeTimerPopupSettings(ov);
+
+            var normCat = requestedCategory.ToLowerInvariant().Replace("_", "-").Replace(" ", "-");
+            bool isWorldBoss = normCat is "world-boss" or "worldboss" or "world" or "boss";
+            bool isEvent = normCat is "event" or "events" or "siege" or "rift";
+            bool isFieldBoss = !isWorldBoss && !isEvent;
+
+            string canonicalCategory = isWorldBoss ? "world-boss" : (isEvent ? "event" : "field-boss");
+            string defaultTitle = isWorldBoss
+                ? "Guardian Lord Nahma"
+                : (isEvent ? "Shugo Festival" : "Watcher Kaira");
+            string defaultZone = isEvent
+                ? "Sanctum / Pandaemonium Plaza"
+                : "The Abyss (Reshanta)";
+
+            int remaining = Math.Clamp(requestedRemaining ?? 6, 1, 600);
+            var popup = new TimerPopupEventDto
+            {
+                Id = "test-" + Guid.NewGuid().ToString("N")[..8],
+                Title = !string.IsNullOrWhiteSpace(requestedTitle) ? requestedTitle : defaultTitle,
+                Category = canonicalCategory,
+                Zone = !string.IsNullOrWhiteSpace(requestedZone) ? requestedZone : defaultZone,
+                SpawnsAtUtc = DateTime.UtcNow.AddSeconds(remaining),
+                RemainingSeconds = remaining,
+                StayAfterSpawnSeconds = ov.TimerPopupStayAfterSpawnSeconds,
+                IsFieldBoss = isFieldBoss,
+                IsWorldBoss = isWorldBoss,
+                IsEvent = isEvent,
+                IsTest = true
+            };
+
+            BroadcastTimerPopup(popup);
+            return Results.Ok(popup);
+        });
+
+        app.MapPost("/api/timers/popup", async (HttpRequest req, ConfigStore store, CancellationToken ct) =>
+        {
+            TimerPopupEventDto? incoming = null;
+            try
+            {
+                incoming = await JsonSerializer.DeserializeAsync<TimerPopupEventDto>(req.Body, ConfigStore.JsonOptions, ct);
+            }
+            catch
+            {
+                return Results.BadRequest(new { ok = false, error = "Invalid timer popup payload." });
+            }
+
+            if (incoming is null || string.IsNullOrWhiteSpace(incoming.Title))
+                return Results.BadRequest(new { ok = false, error = "Popup title is required." });
+
+            var ov = store.GetSettings().Overlay ?? new OverlaySettings();
+            SanitizeTimerPopupSettings(ov);
+            if (string.IsNullOrWhiteSpace(incoming.Id))
+                incoming.Id = "live-" + Guid.NewGuid().ToString("N")[..8];
+            if (incoming.StayAfterSpawnSeconds <= 0)
+                incoming.StayAfterSpawnSeconds = ov.TimerPopupStayAfterSpawnSeconds;
+            if (incoming.SpawnsAtUtc == default)
+                incoming.SpawnsAtUtc = DateTime.UtcNow.AddSeconds(Math.Max(0, incoming.RemainingSeconds));
+
+            BroadcastTimerPopup(incoming);
+            return Results.Ok(incoming);
         });
 
         app.MapPost("/api/timers", (TimerEventItem item, TimerChecklistService svc) =>
@@ -2042,6 +2207,20 @@ public static class AetherLogServerHost
             Results.Ok(svc.Import(req)));
 
         // ==================== NATIVE OVERLAY CONTROL (SINGLE IN-GAME HUD) ====================
+
+        app.MapGet("/api/overlay/settings", (ConfigStore store) =>
+        {
+            var settings = store.GetSettings();
+            settings.Overlay ??= new OverlaySettings();
+            SanitizeTimerPopupSettings(settings.Overlay);
+            return Results.Ok(settings.Overlay);
+        });
+
+        app.MapPut("/api/overlay/settings", (HttpRequest req, ConfigStore store, CancellationToken ct) =>
+            ApplyOverlaySettingsUpdateAsync(req, store, sseJsonOptions, ct));
+
+        app.MapPost("/api/overlay/settings", (HttpRequest req, ConfigStore store, CancellationToken ct) =>
+            ApplyOverlaySettingsUpdateAsync(req, store, sseJsonOptions, ct));
 
         app.MapPost("/api/overlay/launch", (ConfigStore store) =>
         {
@@ -2686,7 +2865,36 @@ public static class AetherLogServerHost
         return dto;
     }
 
-        private static void WireChecklistAutomationHooks(
+    private static ShopTrackerResponseDto EnrichShopTrackerResponse(ShopTrackerResponseDto dto)
+    {
+        if (dto is null)
+            return new ShopTrackerResponseDto();
+
+        int liveCount = 0;
+        string latestUtc = dto.LastLiveSyncUtc ?? "";
+        if (dto.Items is not null)
+        {
+            foreach (var item in dto.Items)
+            {
+                if (item is null || !item.AutoTracked)
+                    continue;
+                liveCount++;
+                if (!string.IsNullOrWhiteSpace(item.LastAutoTrackedUtc) &&
+                    (string.IsNullOrWhiteSpace(latestUtc) ||
+                     string.CompareOrdinal(item.LastAutoTrackedUtc, latestUtc) > 0))
+                {
+                    latestUtc = item.LastAutoTrackedUtc;
+                }
+            }
+        }
+
+        dto.LiveTrackedCount = liveCount;
+        dto.AutoTracked = liveCount > 0;
+        dto.LastLiveSyncUtc = latestUtc;
+        return dto;
+    }
+
+    private static void WireChecklistAutomationHooks(
         CombatEngineService combat,
         PvpTrackerService pvp,
         TimerChecklistService timers,
@@ -2694,7 +2902,7 @@ public static class AetherLogServerHost
         ShopTrackerService shop,
         Aion2CatalogService catalog)
     {
-        void IncrementTaskIfNotMaxed(string taskId)
+        void EnsureChecklistCharacterSynced()
         {
             try
             {
@@ -2707,33 +2915,22 @@ public static class AetherLogServerHost
                         currentChar.ClassName,
                         currentChar.ServerName);
                 }
-
-                var state = timers.GetChecklists();
-                var charId = state.ActiveCharacterId;
-                if (string.IsNullOrWhiteSpace(charId))
-                    return;
-
-                var task = state.Tasks.FirstOrDefault(t => string.Equals(t.Id, taskId, StringComparison.OrdinalIgnoreCase));
-                if (task is null)
-                    return;
-
-                var key = $"{charId}:{task.Id}";
-                state.Progress.TryGetValue(key, out var existingCount);
-                if (existingCount >= Math.Max(1, task.MaxCount))
-                    return;
-
-                timers.ToggleProgress(new ToggleChecklistRequest
-                {
-                    CharacterId = charId,
-                    TaskId = task.Id,
-                    SetCount = existingCount + 1
-                });
             }
             catch
             {
-                // Non-fatal checklist automation
+                // Non-fatal active character sync
             }
         }
+
+        // Live 1:1 combat/dungeon/boss/event/cube activity observations -> BOTH ShopTracker & Checklists
+        combat.ActivityObserved += (actType, detail) =>
+        {
+            if (string.IsNullOrWhiteSpace(actType))
+                return;
+            EnsureChecklistCharacterSynced();
+            try { shop.RecordAutoActivity(actType, detail); } catch { }
+            try { timers.RecordAutoActivity(actType, detail); } catch { }
+        };
 
         // Passive Npcap 0x561E / 0x561B item acquisitions auto-track Odyle Energy, Stigma Shards,
         // Daevanion Crystals, Potential Stones, Abyssal Manastones/Soulstones, Soul Codex & Command Scrolls!
@@ -2742,48 +2939,15 @@ public static class AetherLogServerHost
             try
             {
                 var info = catalog.GetItemInfo(ev.ItemId);
-                string name = info.Known && !string.IsNullOrWhiteSpace(info.Name) ? info.Name : "";
-                if (string.IsNullOrWhiteSpace(name))
-                    return;
-
+                string resolvedName = info.Known && !string.IsNullOrWhiteSpace(info.Name) ? info.Name : "";
                 bool inAbyss = pvp.GetState().ActiveAbyssSession is not null;
-                shop.RecordAutoItemAcquired((int)ev.ItemId, name, ev.Count, inAbyss);
 
-                var lower = name.ToLowerInvariant();
-                if (lower.Contains("odyle energy") || lower.Contains("odella energy") || lower.Contains("odyle-energie") || lower.Contains("substance morph"))
+                // Always forward real gained drops or known item IDs so live drops are never silently dropped
+                if (ev.IsGainedPacket || info.Known || ev.ItemId > 0)
                 {
-                    IncrementTaskIfNotMaxed("tsk-daily-odyle");
-                    IncrementTaskIfNotMaxed("tsk-weekly-exchange");
-                }
-                else if (lower.Contains("hidden cube") || lower.Contains("versteckter würfel") || lower.Contains("cube key"))
-                {
-                    IncrementTaskIfNotMaxed("tsk-weekly-cube");
-                }
-                else if (lower.Contains("command scroll") || lower.Contains("duty") || lower.Contains("root command"))
-                {
-                    IncrementTaskIfNotMaxed("tsk-daily-duty");
-                }
-                else if (lower.Contains("abyss supply") || lower.Contains("supply request") || lower.Contains("amplify stone"))
-                {
-                    if (inAbyss)
-                        IncrementTaskIfNotMaxed("tsk-daily-supply");
-                }
-                else if (lower.Contains("legion coin") || lower.Contains("legionsmünze"))
-                {
-                    IncrementTaskIfNotMaxed("tsk-weekly-legion");
-                }
-                else if (lower.Contains("daeva pass") || lower.Contains("attendance"))
-                {
-                    IncrementTaskIfNotMaxed("tsk-daily-daevapass");
-                    IncrementTaskIfNotMaxed("tsk-weekly-daevapass");
-                }
-                else if (lower.Contains("centuryroot") || lower.Contains("shugo token") || lower.Contains("shugo festival"))
-                {
-                    IncrementTaskIfNotMaxed("tsk-daily-shugo");
-                }
-                else if (lower.Contains("phantasmal fragment"))
-                {
-                    IncrementTaskIfNotMaxed("tsk-daily-nightmare");
+                    EnsureChecklistCharacterSynced();
+                    try { shop.RecordAutoItemAcquired((int)ev.ItemId, resolvedName, ev.Count, inAbyss); } catch { }
+                    try { timers.RecordLoot((int)ev.ItemId, resolvedName, ev.Count, inAbyss); } catch { }
                 }
             }
             catch
@@ -2792,55 +2956,295 @@ public static class AetherLogServerHost
             }
         };
 
-        combat.EncounterArchived += summary =>
+        combat.FieldBossKilled += (_, bossName) =>
         {
-            if (summary is null || summary.IsDummy || string.Equals(summary.Mode, "simulator", StringComparison.OrdinalIgnoreCase))
-                return;
-
-            var combined = $"{summary.EncounterName} {summary.InstanceName} {summary.BossName}".ToLowerInvariant();
-            if (combined.Contains("ludra") || combined.Contains("sanctuary") || combined.Contains("abyssal forge") || combined.Contains("rahu") || combined.Contains("ketu"))
-            {
-                IncrementTaskIfNotMaxed("tsk-weekly-ludra");
-            }
-            else if (combined.Contains("nightmare"))
-            {
-                IncrementTaskIfNotMaxed("tsk-daily-nightmare");
-                shop.RecordAutoActivity("nightmare", summary.BossName);
-            }
-            else if (combined.Contains("shugo"))
-            {
-                IncrementTaskIfNotMaxed("tsk-daily-shugo");
-                shop.RecordAutoActivity("shugo", summary.EncounterName);
-            }
-            else if (combined.Contains("dimensional"))
-            {
-                shop.RecordAutoActivity("dimensional", summary.EncounterName);
-            }
-            else if (combined.Contains("ascension") || combined.Contains("loathing"))
-            {
-                IncrementTaskIfNotMaxed("tsk-weekly-ascension");
-            }
-            else if (combined.Contains("transcendence") || combined.Contains("deus") || combined.Contains("sunken temple"))
-            {
-                IncrementTaskIfNotMaxed("tsk-daily-transcendence");
-                IncrementTaskIfNotMaxed("tsk-daily-odyle");
-                shop.RecordAutoActivity("transcendence", summary.InstanceName);
-            }
-            else if (combined.Contains("expedition") || combined.Contains("conquest") || combined.Contains("daeva") || combined.Contains("submerged") || combined.Contains("krao"))
-            {
-                IncrementTaskIfNotMaxed("tsk-daily-expedition");
-                IncrementTaskIfNotMaxed("tsk-daily-odyle");
-                shop.RecordAutoActivity("expedition", summary.InstanceName);
-            }
-            else if (combined.Contains("field boss") || combined.Contains("kaira") || combined.Contains("nahma") || combined.Contains("danar"))
-            {
-                IncrementTaskIfNotMaxed("tsk-daily-fieldboss");
-            }
+            EnsureChecklistCharacterSynced();
+            try { shop.RecordAutoActivity("fieldboss", bossName); } catch { }
+            try { timers.RecordAutoActivity("fieldboss", bossName); } catch { }
         };
 
-        combat.FieldBossKilled += (_, _) => IncrementTaskIfNotMaxed("tsk-daily-fieldboss");
-        combat.AbyssZoneEntered += _ => IncrementTaskIfNotMaxed("tsk-weekly-siege");
-        pvp.ArenaMatchRecorded += _ => IncrementTaskIfNotMaxed("tsk-weekly-arena");
+        combat.AbyssZoneEntered += ev =>
+        {
+            EnsureChecklistCharacterSynced();
+            var label = ev is not null ? $"Abyss Layer {ev.Layer}" : "Reshanta";
+            try { shop.RecordAutoActivity("abyss", label); } catch { }
+            try { timers.RecordAutoActivity("abyss", label); } catch { }
+        };
+
+        pvp.ArenaMatchRecorded += match =>
+        {
+            EnsureChecklistCharacterSynced();
+            var label = match?.OpponentName;
+            try { shop.RecordAutoActivity("arena", label); } catch { }
+            try { timers.RecordAutoActivity("arena", label); } catch { }
+        };
+
+        pvp.AbyssLootRecorded += loot =>
+        {
+            if (loot is null) return;
+            EnsureChecklistCharacterSynced();
+            var qty = Math.Max(1, loot.Quantity);
+            try { shop.RecordAutoItemAcquired(0, loot.ItemName, qty, isInAbyss: true); } catch { }
+            try { timers.RecordLoot(0, loot.ItemName, qty, isInAbyss: true); } catch { }
+        };
+    }
+
+    private static void SanitizeTimerPopupSettings(OverlaySettings ov)
+    {
+        if (ov is null) return;
+        ov.TimerPopupLeadSeconds = ov.TimerPopupLeadSeconds <= 0
+            ? 180
+            : Math.Clamp(ov.TimerPopupLeadSeconds, 15, 3600);
+        ov.TimerPopupStayAfterSpawnSeconds = ov.TimerPopupStayAfterSpawnSeconds <= 0
+            ? 45
+            : Math.Clamp(ov.TimerPopupStayAfterSpawnSeconds, 10, 300);
+    }
+
+    private static async Task<IResult> ApplyOverlaySettingsUpdateAsync(
+        HttpRequest req,
+        ConfigStore store,
+        JsonSerializerOptions sseJsonOptions,
+        CancellationToken ct)
+    {
+        var prev = store.GetSettings();
+        var prevJson = JsonSerializer.Serialize(prev, sseJsonOptions);
+        var next = JsonSerializer.Deserialize<UserSettings>(prevJson, sseJsonOptions) ?? new UserSettings();
+        next.Overlay ??= new OverlaySettings();
+        SanitizeTimerPopupSettings(next.Overlay);
+
+        try
+        {
+            using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return Results.BadRequest(new { ok = false, error = "Invalid overlay settings JSON payload." });
+
+            var root = doc.RootElement;
+            var ovEl = TryGetPropertyCaseInsensitive(root, "overlay", out var nestedOv) && nestedOv.ValueKind == JsonValueKind.Object
+                ? nestedOv
+                : root;
+
+            var ov = next.Overlay;
+            if (TryGetBool(ovEl, "enabled", out var enabled)) ov.Enabled = enabled;
+            if (TryGetBool(ovEl, "clickThrough", out var clickThrough)) ov.ClickThrough = clickThrough;
+            if (TryGetBool(ovEl, "alwaysOnTop", out var alwaysOnTop)) ov.AlwaysOnTop = alwaysOnTop;
+            if (TryGetInt(ovEl, "posX", out var posX)) ov.PosX = posX;
+            if (TryGetInt(ovEl, "posY", out var posY)) ov.PosY = posY;
+            if (TryGetInt(ovEl, "width", out var width)) ov.Width = Math.Clamp(width, 200, 1400);
+            if (TryGetDouble(ovEl, "opacity", out var opacity)) ov.Opacity = Math.Clamp(opacity, 0.25, 1.0);
+            if (TryGetDouble(ovEl, "scale", out var scale)) ov.Scale = Math.Clamp(scale, 0.65, 1.6);
+            if (TryGetInt(ovEl, "maxRows", out var maxRows)) ov.MaxRows = Math.Clamp(maxRows, 1, 24);
+            if (TryGetBool(ovEl, "showDpsModule", out var showDps)) ov.ShowDpsModule = showDps;
+            if (TryGetBool(ovEl, "showTimerModule", out var showTimer)) ov.ShowTimerModule = showTimer;
+            if (TryGetBool(ovEl, "showHpsColumn", out var showHps)) ov.ShowHpsColumn = showHps;
+            if (TryGetBool(ovEl, "showCritColumn", out var showCrit)) ov.ShowCritColumn = showCrit;
+            if (TryGetBool(ovEl, "showTotalColumn", out var showTotal)) ov.ShowTotalColumn = showTotal;
+            if (TryGetBool(ovEl, "showClassBadge", out var showBadge)) ov.ShowClassBadge = showBadge;
+            if (TryGetString(ovEl, "barStyle", out var barStyle) && !string.IsNullOrWhiteSpace(barStyle)) ov.BarStyle = barStyle.Trim();
+            if (TryGetString(ovEl, "backgroundHex", out var bgHex) && !string.IsNullOrWhiteSpace(bgHex)) ov.BackgroundHex = bgHex.Trim();
+            if (TryGetString(ovEl, "autoHideMode", out var autoHide) && !string.IsNullOrWhiteSpace(autoHide)) ov.AutoHideMode = NormalizeAutoHideMode(autoHide);
+            if (TryGetDouble(ovEl, "menuFadeOpacity", out var menuFade)) ov.MenuFadeOpacity = Math.Clamp(menuFade, 0.05, 0.9);
+            if (TryGetBool(ovEl, "showFavoriteTimersOnly", out var favOnly)) ov.ShowFavoriteTimersOnly = favOnly;
+            if (TryGetBool(ovEl, "showSkillIcons", out var showIcons)) ov.ShowSkillIcons = showIcons;
+            if (TryGetString(ovEl, "activeLayoutId", out var layoutId) && !string.IsNullOrWhiteSpace(layoutId)) ov.ActiveLayoutId = layoutId.Trim();
+            if (TryGetInt(ovEl, "updateRateMs", out var updateRate)) ov.UpdateRateMs = Math.Clamp(updateRate, 50, 1000);
+            if (TryGetBool(ovEl, "snapToGrid", out var snap)) ov.SnapToGrid = snap;
+            if (TryGetBool(ovEl, "showGameButton", out var showBtn)) ov.ShowGameButton = showBtn;
+            if (TryGetString(ovEl, "stylePreset", out var preset) && !string.IsNullOrWhiteSpace(preset)) ov.StylePreset = preset.Trim();
+            if (TryGetInt(ovEl, "monitorIndex", out var mon)) ov.MonitorIndex = Math.Max(1, mon);
+            if (TryGetString(ovEl, "hotkeyControls", out var hk) && !string.IsNullOrWhiteSpace(hk)) ov.HotkeyControls = hk.Trim();
+
+            // v7.14 Timer Spawn Popup Settings
+            if (TryGetBool(ovEl, "timerPopupEnabled", out var tpEnabled)) ov.TimerPopupEnabled = tpEnabled;
+            if (TryGetInt(ovEl, "timerPopupLeadSeconds", out var tpLead)) ov.TimerPopupLeadSeconds = Math.Clamp(tpLead, 15, 3600);
+            if (TryGetInt(ovEl, "timerPopupStayAfterSpawnSeconds", out var tpStay)) ov.TimerPopupStayAfterSpawnSeconds = Math.Clamp(tpStay, 10, 300);
+            if (TryGetBool(ovEl, "timerPopupFieldBosses", out var tpFb)) ov.TimerPopupFieldBosses = tpFb;
+            if (TryGetBool(ovEl, "timerPopupWorldBosses", out var tpWb)) ov.TimerPopupWorldBosses = tpWb;
+            if (TryGetBool(ovEl, "timerPopupEvents", out var tpEv)) ov.TimerPopupEvents = tpEv;
+
+            // Optional top-level Voice/Alert settings synced from Overlay Timer settings popover
+            if (TryGetBool(root, "voiceAlertsEnabled", out var voiceOn)) next.VoiceAlertsEnabled = voiceOn;
+            if (TryGetBool(root, "soundAlertsEnabled", out var soundOn)) next.SoundAlertsEnabled = soundOn;
+            if (TryGetDouble(root, "voiceVolume", out var voiceVol)) next.VoiceVolume = Math.Clamp(voiceVol, 0.0, 1.0);
+            if (TryGetInt(root, "alertLeadMinutes", out var leadMin)) next.AlertLeadMinutes = Math.Clamp(leadMin, 1, 30);
+
+            SanitizeTimerPopupSettings(ov);
+
+            // User Edition protection: never allow tampering with PlayNC endpoints
+            if (!IsAdminEdition)
+            {
+                next.ArmoryEndpoints = prev.ArmoryEndpoints ?? new ArmoryEndpointsConfig();
+            }
+        }
+        catch
+        {
+            return Results.BadRequest(new { ok = false, error = "Invalid overlay settings JSON payload." });
+        }
+
+        var nextJson = JsonSerializer.Serialize(next, sseJsonOptions);
+        if (string.Equals(prevJson, nextJson, StringComparison.Ordinal))
+        {
+            return Results.Ok(new { ok = true, unchanged = true, overlay = prev.Overlay, settings = prev });
+        }
+
+        var saved = store.SaveSettings(next);
+        return Results.Ok(new { ok = true, unchanged = false, overlay = saved.Overlay, settings = saved });
+    }
+
+    private static void StartTimerPopupMonitorLoop(
+        ConfigStore store,
+        TimerChecklistService timers,
+        CancellationToken stopToken)
+    {
+        var firedCycles = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(8), stopToken); } catch { return; }
+
+            while (!stopToken.IsCancellationRequested)
+            {
+                try
+                {
+                    var settings = store.GetSettings();
+                    var ov = settings.Overlay ?? new OverlaySettings();
+                    SanitizeTimerPopupSettings(ov);
+
+                    if (ov.TimerPopupEnabled && TimerPopupBroadcast is not null)
+                    {
+                        var nowUtc = DateTime.UtcNow;
+                        int leadSec = ov.TimerPopupLeadSeconds;
+                        int staySec = ov.TimerPopupStayAfterSpawnSeconds;
+
+                        var items = timers.GetTimers(settings.Language);
+                        foreach (var item in items)
+                        {
+                            if (item is null || !item.AlertEnabled)
+                                continue;
+
+                            var cat = (item.Category ?? "").Trim();
+                            bool isFieldBoss = string.Equals(cat, "FieldBoss", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(cat, "Field Boss", StringComparison.OrdinalIgnoreCase);
+                            bool isWorldBoss = string.Equals(cat, "WorldBoss", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(cat, "World Boss", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(cat, "Boss", StringComparison.OrdinalIgnoreCase);
+                            bool isEvent = !isFieldBoss && !isWorldBoss;
+
+                            if (isFieldBoss && !ov.TimerPopupFieldBosses) continue;
+                            if (isWorldBoss && !ov.TimerPopupWorldBosses) continue;
+                            if (isEvent && !ov.TimerPopupEvents) continue;
+
+                            // Skip Daily/Weekly Reset entries from boss/event spawn popups unless explicitly favorited
+                            if (isEvent && !item.Favorite &&
+                                (string.Equals(item.Id, "tmr-daily-reset", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(item.Id, "tmr-weekly-reset", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                continue;
+                            }
+
+                            var nextSpawn = ResolveNextTimerOccurrenceUtc(item, nowUtc);
+                            if (!nextSpawn.HasValue)
+                                continue;
+
+                            int remaining = (int)Math.Ceiling((nextSpawn.Value - nowUtc).TotalSeconds);
+                            if (remaining <= 0 || remaining > leadSec)
+                                continue;
+
+                            var cycleKey = $"{item.Id}:{nextSpawn.Value:yyyyMMddHHmm}";
+                            if (firedCycles.ContainsKey(cycleKey))
+                                continue;
+
+                            firedCycles[cycleKey] = nowUtc;
+                            BroadcastTimerPopup(new TimerPopupEventDto
+                            {
+                                Id = item.Id,
+                                Title = item.Name,
+                                Category = isFieldBoss ? "field-boss" : (isWorldBoss ? "world-boss" : "event"),
+                                Zone = item.Zone ?? "",
+                                SpawnsAtUtc = nextSpawn.Value,
+                                RemainingSeconds = remaining,
+                                StayAfterSpawnSeconds = staySec,
+                                IsFieldBoss = isFieldBoss,
+                                IsWorldBoss = isWorldBoss,
+                                IsEvent = isEvent,
+                                IsTest = false
+                            });
+                        }
+
+                        if (firedCycles.Count > 128)
+                        {
+                            var cutoff = nowUtc.AddHours(-6);
+                            foreach (var key in firedCycles.Where(kv => kv.Value < cutoff).Select(kv => kv.Key).ToList())
+                            {
+                                firedCycles.Remove(key);
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { break; }
+                catch
+                {
+                    // Non-fatal background timer popup check
+                }
+
+                try { await Task.Delay(TimeSpan.FromSeconds(10), stopToken); }
+                catch (OperationCanceledException) { break; }
+            }
+        }, CancellationToken.None);
+    }
+
+    private static DateTime? ResolveNextTimerOccurrenceUtc(TimerEventItem item, DateTime nowUtc)
+    {
+        if (!string.IsNullOrWhiteSpace(item.NextSpawnUtc) &&
+            DateTime.TryParse(
+                item.NextSpawnUtc,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                out var explicitUtc))
+        {
+            return explicitUtc;
+        }
+
+        var sched = (item.ScheduleType ?? "").Trim().ToLowerInvariant();
+        int min = Math.Clamp(item.MinuteOfHour, 0, 59);
+        int anchorHour = ((item.AnchorHourUtc % 24) + 24) % 24;
+
+        if (sched == "hourly")
+        {
+            var cand = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, nowUtc.Hour, min, 0, DateTimeKind.Utc);
+            if (cand <= nowUtc) cand = cand.AddHours(1);
+            return cand;
+        }
+
+        if (sched == "interval_hours")
+        {
+            int interval = Math.Clamp(item.IntervalHours, 1, 48);
+            var anchor = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, anchorHour, min, 0, DateTimeKind.Utc);
+            while (anchor > nowUtc) anchor = anchor.AddHours(-interval);
+            while (anchor <= nowUtc) anchor = anchor.AddHours(interval);
+            return anchor;
+        }
+
+        if (sched == "daily_utc")
+        {
+            var cand = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, anchorHour, min, 0, DateTimeKind.Utc);
+            if (cand <= nowUtc) cand = cand.AddDays(1);
+            return cand;
+        }
+
+        if (sched == "weekly_utc" && item.DaysOfWeek is { Count: > 0 })
+        {
+            for (int d = 0; d <= 7; d++)
+            {
+                var day = nowUtc.Date.AddDays(d);
+                if (!item.DaysOfWeek.Contains((int)day.DayOfWeek))
+                    continue;
+                var cand = new DateTime(day.Year, day.Month, day.Day, anchorHour, min, 0, DateTimeKind.Utc);
+                if (cand > nowUtc)
+                    return cand;
+            }
+        }
+
+        return null;
     }
 
     private static string NormalizeAutoHideMode(string? mode)

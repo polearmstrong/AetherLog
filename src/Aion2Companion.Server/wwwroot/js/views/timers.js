@@ -25,6 +25,7 @@ const ui = {
   timerDraft: null,
   testingVoice: false,
   testingQueue: false,
+  testingPopup: false,
   syncingLive: false,
   lastSyncedKey: '',
   lastNonZeroVolPct: 85
@@ -551,6 +552,66 @@ function renderVoiceControlBar(ctx) {
   `;
 }
 
+function renderOverlayPopupControlBar(ctx) {
+  const t = getT(ctx);
+  const ov = ctx.state?.settings?.overlay || {};
+  const enabled = ov.timerPopupEnabled !== false;
+  const leadSec = Number(ov.timerPopupLeadSeconds) || 180;
+  const staySec = Number(ov.timerPopupStayAfterSpawnSeconds) || 45;
+  const showField = ov.timerPopupFieldBosses !== false;
+  const showWorld = ov.timerPopupWorldBosses !== false;
+  const showEvents = ov.timerPopupEvents !== false;
+  const disabledAttr = enabled ? '' : 'disabled';
+  const dimStyle = enabled ? '' : 'opacity:0.52;';
+
+  return `
+    <div class="card" style="margin-bottom:12px;padding:10px 14px;border-color:${enabled ? 'rgba(245,158,11,0.34)' : 'var(--border-subtle)'};background:linear-gradient(120deg, rgba(245,158,11,0.06), rgba(15,23,42,0.92) 55%, rgba(56,189,248,0.06));">
+      <div class="flex-between flex-wrap" style="gap:10px;align-items:center;">
+        <div class="flex-wrap" style="gap:10px;align-items:center;">
+          <label class="switch">
+            <input type="checkbox" data-timer-popup-bool="timerPopupEnabled" ${enabled ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <span style="font-weight:700;font-size:0.83rem;">🔔 ${t('Overlay Spawn-Popups', 'Overlay Spawn Popups')}</span>
+          </label>
+          <div class="flex gap-sm flex-wrap" style="align-items:center;font-size:0.78rem;${dimStyle}">
+            <span class="muted">${t('Vorlauf:', 'Lead:')}</span>
+            <select class="select" data-timer-popup-num="timerPopupLeadSeconds" style="width:auto;padding:3px 7px;font-size:0.77rem;" ${disabledAttr}>
+              <option value="60" ${leadSec === 60 ? 'selected' : ''}>1 ${t('Min. (60s)', 'min (60s)')}</option>
+              <option value="180" ${leadSec === 180 ? 'selected' : ''}>3 ${t('Min. (180s)', 'min (180s)')}</option>
+              <option value="300" ${leadSec === 300 ? 'selected' : ''}>5 ${t('Min. (300s)', 'min (300s)')}</option>
+              <option value="600" ${leadSec === 600 ? 'selected' : ''}>10 ${t('Min. (600s)', 'min (600s)')}</option>
+            </select>
+            <span class="muted">${t('Nach Spawn:', 'Stay:')}</span>
+            <select class="select" data-timer-popup-num="timerPopupStayAfterSpawnSeconds" style="width:auto;padding:3px 7px;font-size:0.77rem;" ${disabledAttr}>
+              <option value="30" ${staySec === 30 ? 'selected' : ''}>30s</option>
+              <option value="45" ${staySec === 45 ? 'selected' : ''}>45s</option>
+              <option value="60" ${staySec === 60 ? 'selected' : ''}>60s</option>
+            </select>
+            <label class="pill" style="cursor:pointer;gap:4px;font-size:0.73rem;">
+              <input type="checkbox" data-timer-popup-bool="timerPopupFieldBosses" ${showField ? 'checked' : ''} ${disabledAttr} />
+              <span>👹 ${t('Fieldbosse', 'Field Bosses')}</span>
+            </label>
+            <label class="pill" style="cursor:pointer;gap:4px;font-size:0.73rem;">
+              <input type="checkbox" data-timer-popup-bool="timerPopupWorldBosses" ${showWorld ? 'checked' : ''} ${disabledAttr} />
+              <span>👑 ${t('World-Bosse', 'World Bosses')}</span>
+            </label>
+            <label class="pill" style="cursor:pointer;gap:4px;font-size:0.73rem;">
+              <input type="checkbox" data-timer-popup-bool="timerPopupEvents" ${showEvents ? 'checked' : ''} ${disabledAttr} />
+              <span>🌐 ${t('Events', 'Events')}</span>
+            </label>
+          </div>
+        </div>
+        <div class="flex gap-sm" style="align-items:center;">
+          <button type="button" class="btn btn-sm" data-test-timer-popup ${ui.testingPopup ? 'disabled' : ''} style="border-color:rgba(245,158,11,0.52);color:#fde68a;"
+            title="${t('Sendet sofort ein Test-Spawn-Popup an das In-Game Overlay', 'Sends an immediate test spawn popup toast to the In-Game Overlay')}">
+            🔔 ${ui.testingPopup ? t('Sende Popup…', 'Sending Popup…') : t('Spawn-Popup testen', 'Test Spawn Popup')}
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderZoneSubFilterBar(ctx, tabItems, allTimersForCounts) {
   const t = getT(ctx);
   const srvCtx = getActiveCharacterServerContext(ctx);
@@ -988,6 +1049,7 @@ function draw(container, ctx) {
 
       ${renderActiveServerSyncBar(ctx, timers, now)}
       ${renderVoiceControlBar(ctx)}
+      ${renderOverlayPopupControlBar(ctx)}
       ${renderTimerModalHtml(ctx)}
       ${renderZoneSubFilterBar(ctx, inTab)}
       ${renderSearchFilterBar(ctx, filtered.length, inTabCount)}
@@ -1315,6 +1377,83 @@ function wireEvents(container, ctx) {
     const next = structuredClone(ctx.state.settings);
     next.alertLeadMinutes = Math.max(1, parseInt(e.target.value, 10) || 5);
     await ctx.saveSettings?.(next, { silent: true, rerender: false });
+  });
+
+  // Overlay Spawn Popup settings (persisted cleanly via PUT /api/overlay/settings)
+  const persistOverlayPopupPatch = async (patch) => {
+    const next = structuredClone(ctx.state.settings);
+    if (!next.overlay) next.overlay = {};
+    Object.assign(next.overlay, patch);
+    ctx.state.settings = next;
+    try {
+      const res = ctx.api?.saveOverlaySettings
+        ? await ctx.api.saveOverlaySettings(patch)
+        : null;
+      if (res?.settings) {
+        ctx.state.settings = res.settings;
+      } else if (res?.overlay && ctx.state.settings) {
+        ctx.state.settings.overlay = res.overlay;
+      } else if (!res) {
+        await ctx.saveSettings?.(next, { silent: true, rerender: false });
+      }
+      ctx.syncChrome?.();
+    } catch {
+      await ctx.saveSettings?.(next, { silent: true, rerender: false });
+    }
+  };
+
+  container.querySelectorAll('[data-timer-popup-bool]').forEach((chk) => {
+    chk.addEventListener('change', async () => {
+      const key = chk.getAttribute('data-timer-popup-bool');
+      if (!key) return;
+      await persistOverlayPopupPatch({ [key]: Boolean(chk.checked) });
+      if (key === 'timerPopupEnabled') {
+        draw(container, ctx);
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-timer-popup-num]').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      const key = sel.getAttribute('data-timer-popup-num');
+      if (!key) return;
+      const val = Math.max(1, parseInt(sel.value, 10) || (key === 'timerPopupLeadSeconds' ? 180 : 45));
+      await persistOverlayPopupPatch({ [key]: val });
+    });
+  });
+
+  container.querySelector('[data-test-timer-popup]')?.addEventListener('click', async () => {
+    if (ui.testingPopup) return;
+    ui.testingPopup = true;
+    draw(container, ctx);
+    const category = ui.tab === 'worldboss'
+      ? 'world-boss'
+      : ui.tab === 'events'
+        ? 'event'
+        : 'field-boss';
+    try {
+      const res = ctx.api?.testTimerPopup
+        ? await ctx.api.testTimerPopup({ category })
+        : await fetch('/api/timers/test-popup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ category })
+          }).then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json().catch(() => ({ ok: true }));
+          });
+      const title = res?.title || res?.event?.title || t('Test Spawn-Popup', 'Test Spawn Popup');
+      ctx.notify?.(
+        t(`🔔 Overlay Spawn-Popup gesendet: ${title}`, `🔔 Overlay Spawn Popup triggered: ${title}`),
+        'success',
+        3400
+      );
+    } catch (err) {
+      ctx.notify?.(err?.message || t('Spawn-Popup Test fehlgeschlagen.', 'Test Spawn Popup failed.'), 'error');
+    } finally {
+      ui.testingPopup = false;
+      if (container.querySelector('[data-timers-root]')) draw(container, ctx);
+    }
   });
 
   // Inline TTS Voice Volume slider (0% - 100%)

@@ -144,6 +144,21 @@ function normalizeShopTracker(raw, ctx) {
   const totalCount = items.length;
   const doneCount = items.filter(it => it.completed).length;
   const openCount = Math.max(0, totalCount - doneCount);
+  const autoItems = items.filter(it => it.autoTracked);
+  const liveTrackedCount = Number.isFinite(Number(raw?.liveTrackedCount))
+    ? Number(raw.liveTrackedCount)
+    : autoItems.length;
+  let lastLiveSyncUtc = String(raw?.lastLiveSyncUtc || raw?.lastAutoTrackedUtc || '').trim();
+  if (!lastLiveSyncUtc) {
+    let bestMs = 0;
+    for (const it of autoItems) {
+      const ms = Date.parse(it.lastAutoTrackedUtc || '');
+      if (Number.isFinite(ms) && ms > bestMs) {
+        bestMs = ms;
+        lastLiveSyncUtc = it.lastAutoTrackedUtc;
+      }
+    }
+  }
 
   return {
     characterId: String(raw?.characterId || me?.profile?.id || me?.id || me?.name || '').trim(),
@@ -154,8 +169,48 @@ function normalizeShopTracker(raw, ctx) {
     items,
     totalCount,
     doneCount,
-    openCount
+    openCount,
+    liveTrackedCount,
+    lastLiveSyncUtc
   };
+}
+
+function formatLiveSyncTime(isoStr, ctx) {
+  if (!isoStr) return '';
+  const ms = Date.parse(isoStr);
+  if (!Number.isFinite(ms)) return '';
+  try {
+    return new Date(ms).toLocaleTimeString(ctx?.state?.settings?.language === 'en' ? 'en-US' : 'de-DE', {
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  } catch {
+    return '';
+  }
+}
+
+function renderShopLiveStatusPill(ctx) {
+  const raw = ctx?.state?.shopTracker;
+  const data = raw ? normalizeShopTracker(raw, ctx) : null;
+  const liveCount = data ? data.liveTrackedCount : 0;
+  const syncTime = data ? formatLiveSyncTime(data.lastLiveSyncUtc, ctx) : '';
+  const npcapLive = Boolean(ctx?.state?.combat?.mode === 'npcap' && ctx?.state?.combat?.active);
+  const hasLive = liveCount > 0 || npcapLive;
+  const tooltip = ctx.t(
+    'Erkennt Käufe, Odyle-Crafting, Dungeon-Clears, Abyss & Arena 1:1 live über Npcap',
+    'Auto-detects shop buys, Odyle crafting, dungeon clears, Abyss & Arena 1:1 live via Npcap'
+  );
+  const countLabel = liveCount > 0
+    ? ` · ${liveCount} ${ctx.t('erfasst', 'tracked')}`
+    : '';
+  const timeLabel = syncTime ? ` · ${syncTime}` : '';
+
+  return `
+    <span class="live-npcap-sync-pill ${hasLive ? '' : 'is-idle'}" title="${escapeHtml(tooltip)}">
+      <span class="dot ${hasLive ? 'dot-online live-pulse' : 'dot-online'}" style="width:6px;height:6px;"></span>
+      <span>📡 ${ctx.t('Live Npcap Sync', 'Live Npcap Sync')}<span class="mono">${escapeHtml(countLabel)}${escapeHtml(timeLabel)}</span></span>
+    </span>
+  `;
 }
 
 function normalizeServerName(name) {
@@ -812,7 +867,7 @@ function renderWidgetContent(w, ctx) {
     case 'armory-pinned':
       return renderArmoryWidgetBody(ctx);
     case 'checklists-quick':
-      return renderChecklistsWidgetBody(ctx);
+      return `<div data-widget-live="checklists">${renderChecklistsWidgetBody(ctx)}</div>`;
     case 'server-status':
       return renderServerWidgetBody(ctx);
     case 'builds-quick':
@@ -827,9 +882,7 @@ function renderWidgetHeaderAction(w, ctx) {
     case 'shop-tracker':
       return `
         <div class="flex gap-sm flex-wrap" style="align-items:center;">
-          <span class="badge badge-live" style="font-size:0.68rem; padding:0.16rem 0.5rem;" title="${ctx.t('Erkennt Käufe, Odyle-Crafting & Instanz-Abschlüsse live über Npcap', 'Auto-detects shop buys, Odyle crafting & clears live via Npcap')}">
-            🟢 ${ctx.t('Auto-Track Live', 'Auto-Track Live')}
-          </span>
+          <span data-shop-live-pill>${renderShopLiveStatusPill(ctx)}</span>
           <button type="button" class="btn btn-xs ${showManualShopAdjust ? 'btn-primary' : 'btn-ghost'}" data-action="shop-toggle-manual" title="${ctx.t('Optionale manuelle Korrektur ein-/ausblenden (falls vor App-Start gekauft)', 'Toggle optional manual adjustment (if bought before launching app)')}">
             ⚙ ${showManualShopAdjust ? ctx.t('Fertig', 'Done') : ctx.t('Korrektur', 'Adjust')}
           </button>
@@ -995,9 +1048,49 @@ async function triggerManualShopRefresh(container, ctx, triggerBtn) {
 
 function rerenderShopTrackerInPlace(container, ctx) {
   const host = container?.querySelector('[data-widget-live="shop-tracker"]');
+  if (host) {
+    host.innerHTML = renderShopTrackerWidgetBody(ctx);
+    bindShopTrackerInnerEvents(container, host, ctx);
+  }
+  const pillSlot = container?.querySelector('[data-shop-live-pill]');
+  if (pillSlot) {
+    pillSlot.innerHTML = renderShopLiveStatusPill(ctx);
+  }
+}
+
+function bindChecklistsWidgetInnerEvents(container, host, ctx) {
   if (!host) return;
-  host.innerHTML = renderShopTrackerWidgetBody(ctx);
-  bindShopTrackerInnerEvents(container, host, ctx);
+  host.querySelector('[data-action="select-checklist-char"]')?.addEventListener('change', (e) => {
+    activeChecklistCharId = e.target.value;
+    updateDashboardChecklists(container, ctx);
+  });
+
+  host.querySelectorAll('[data-action="toggle-quick-task"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      try {
+        const updated = await ctx.api.toggleChecklist({
+          characterId: btn.dataset.charId,
+          taskId: btn.dataset.taskId
+        });
+        if (updated) ctx.state.checklists = updated;
+        updateDashboardChecklists(container, ctx);
+      } catch (err) {
+        ctx.notify(err.message, 'error');
+      }
+    });
+  });
+}
+
+export function updateDashboardShopTracker(container, ctx) {
+  if (!container) return;
+  rerenderShopTrackerInPlace(container, ctx);
+}
+
+export function updateDashboardChecklists(container, ctx) {
+  const host = container?.querySelector('[data-widget-live="checklists"]');
+  if (!host) return;
+  host.innerHTML = renderChecklistsWidgetBody(ctx);
+  bindChecklistsWidgetInnerEvents(container, host, ctx);
 }
 
 function bindShopTrackerInnerEvents(container, host, ctx) {
@@ -1223,25 +1316,10 @@ function bindDashboardEvents(container, ctx) {
     });
   });
 
-  container.querySelector('[data-action="select-checklist-char"]')?.addEventListener('change', (e) => {
-    activeChecklistCharId = e.target.value;
-    renderDashboard(container, ctx);
-  });
-
-  container.querySelectorAll('[data-action="toggle-quick-task"]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      try {
-        const updated = await ctx.api.toggleChecklist({
-          characterId: btn.dataset.charId,
-          taskId: btn.dataset.taskId
-        });
-        if (updated) ctx.state.checklists = updated;
-        renderDashboard(container, ctx);
-      } catch (err) {
-        ctx.notify(err.message, 'error');
-      }
-    });
-  });
+  const checklistHost = container.querySelector('[data-widget-live="checklists"]');
+  if (checklistHost) {
+    bindChecklistsWidgetInnerEvents(container, checklistHost, ctx);
+  }
 
   // Shop, Odyle Energy & Limits Widget Events (in-place updates without scroll jump)
   const shopHost = container.querySelector('[data-widget-live="shop-tracker"]');

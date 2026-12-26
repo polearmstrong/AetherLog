@@ -1,4 +1,4 @@
-// AetherLog v7.13 — QuestLog-Inspired Dressing Room Character Studio
+// AetherLog — QuestLog-Inspired Dressing Room Character Studio
 // Pure browser ES module driven 100% by real PlayNC API character assets (HD Portrait, Gear, Skins, Wings & Pet).
 // Features selectable Studio/Abyss/Sanctum lighting presets, interactive 3D studio depth tilt & specular sheen,
 // flanking Paperdoll equipment overlay with In-Game item hover tooltips & smooth Equipment-list highlight scroll.
@@ -453,6 +453,9 @@ function ensureDressingRoomStyles() {
       position: relative;
       width: 100%;
       height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
       border-radius: 16px;
       overflow: hidden;
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -463,10 +466,21 @@ function ensureDressingRoomStyles() {
       background: #10131c;
       transform: translateZ(8px);
     }
+    .armory-studio-portrait-media {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      overflow: hidden;
+      display: flex;
+      align-items: stretch;
+      justify-content: center;
+      background: linear-gradient(180deg, rgba(16, 19, 28, 0.32) 0%, #090c15 100%);
+    }
     .armory-studio-portrait-img {
       width: 100%;
       height: 100%;
-      object-fit: contain;
+      object-fit: cover;
       object-position: center top;
       display: block;
       pointer-events: none;
@@ -484,6 +498,56 @@ function ensureDressingRoomStyles() {
       padding: 18px;
       text-align: center;
       box-sizing: border-box;
+    }
+    .armory-studio-portrait-nameplate {
+      position: relative;
+      z-index: 2;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      background: linear-gradient(180deg, rgba(11, 15, 25, 0.94) 0%, rgba(6, 9, 17, 0.99) 100%);
+      border-top: 1px solid rgba(255, 255, 255, 0.11);
+      box-sizing: border-box;
+    }
+    .armory-studio-portrait-nameplate-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      overflow: hidden;
+    }
+    .armory-studio-portrait-nameplate-meta {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      text-align: left;
+    }
+    .armory-studio-portrait-name {
+      font-size: 0.77rem;
+      font-weight: 800;
+      line-height: 1.18;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+    }
+    .armory-studio-portrait-sub {
+      font-size: 0.64rem;
+      font-weight: 600;
+      line-height: 1.18;
+      color: #cbd5e1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .armory-studio-vignette {
       position: absolute;
@@ -1446,24 +1510,38 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
             <div class="armory-studio-card-3d" data-studio-card>
               <div class="armory-studio-halo" style="background:radial-gradient(circle at 50% 42%, ${vis.dominantRarity.hex}66, ${resolvedClassColor}33 55%, transparent 75%);"></div>
               <div class="armory-studio-portrait-frame" data-studio-frame style="background:${presetObj().cardBg};border-color:${vis.dominantRarity.hex}55;">
-                ${portraitUrl
-                  ? `<img class="armory-studio-portrait-img" src="${esc(portraitUrl)}" alt="${esc(character.name)}" referrerpolicy="no-referrer"
-                      onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';" />
-                     <div class="armory-studio-portrait-fallback" style="display:none;background:radial-gradient(ellipse at 50% 35%, ${resolvedClassColor}26, #0a0d16 78%);">
-                       <div style="width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
-                         ${renderClassIcon(vis.classKey, 40)}
-                       </div>
-                       <div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
-                       <div style="font-size:0.68rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
-                     </div>`
-                  : `<div class="armory-studio-portrait-fallback" style="background:radial-gradient(ellipse at 50% 35%, ${resolvedClassColor}26, #0a0d16 78%);">
-                       <div style="width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
-                         ${renderClassIcon(vis.classKey, 40)}
-                       </div>
-                       <div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
-                       <div style="font-size:0.68rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
-                     </div>`}
-                <div class="armory-studio-vignette"></div>
+                <div class="armory-studio-portrait-media">
+                  ${portraitUrl
+                    ? `<img class="armory-studio-portrait-img" src="${esc(portraitUrl)}" alt="${esc(character.name)}" referrerpolicy="no-referrer"
+                        onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';" />
+                       <div class="armory-studio-portrait-fallback" style="display:none;background:radial-gradient(ellipse at 50% 35%, ${resolvedClassColor}26, #0a0d16 78%);">
+                         <div style="width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
+                           ${renderClassIcon(vis.classKey, 40)}
+                         </div>
+                         <div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
+                         <div style="font-size:0.68rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
+                       </div>`
+                    : `<div class="armory-studio-portrait-fallback" style="background:radial-gradient(ellipse at 50% 35%, ${resolvedClassColor}26, #0a0d16 78%);">
+                         <div style="width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
+                           ${renderClassIcon(vis.classKey, 40)}
+                         </div>
+                         <div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
+                         <div style="font-size:0.68rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
+                       </div>`}
+                  <div class="armory-studio-vignette"></div>
+                </div>
+                <div class="armory-studio-portrait-nameplate" style="border-top-color:${vis.dominantRarity.hex}38;">
+                  <div class="armory-studio-portrait-nameplate-icon" style="border-color:${resolvedClassColor}66;background:${resolvedClassColor}1a;">
+                    ${renderClassIcon(vis.classKey, 20)}
+                  </div>
+                  <div class="armory-studio-portrait-nameplate-meta">
+                    <div class="armory-studio-portrait-name">${esc(character.name)}</div>
+                    <div class="armory-studio-portrait-sub">
+                      <span style="color:${resolvedClassColor};font-weight:700;">${esc(character.className || vis.classKey)}</span>
+                      <span> · Lv.${Number(character.level || 45)}</span>
+                    </div>
+                  </div>
+                </div>
                 <div class="armory-studio-sheen" data-studio-sheen></div>
               </div>
             </div>

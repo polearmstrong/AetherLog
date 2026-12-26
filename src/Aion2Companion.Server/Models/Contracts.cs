@@ -109,7 +109,28 @@ public class OverlaySettings
     public string StylePreset { get; set; } = "Default";
     public int MonitorIndex { get; set; } = 1;
     public string HotkeyControls { get; set; } = "Alt+E";
+    public bool TimerPopupEnabled { get; set; } = true;
+    public int TimerPopupLeadSeconds { get; set; } = 180;
+    public int TimerPopupStayAfterSpawnSeconds { get; set; } = 45;
+    public bool TimerPopupFieldBosses { get; set; } = true;
+    public bool TimerPopupWorldBosses { get; set; } = true;
+    public bool TimerPopupEvents { get; set; } = true;
     public Dictionary<string, OverlayWidgetStateDto> Widgets { get; set; } = new();
+}
+
+public class TimerPopupEventDto
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Category { get; set; } = "field-boss"; // field-boss | world-boss | event
+    public string Zone { get; set; } = "";
+    public DateTime SpawnsAtUtc { get; set; } = DateTime.UtcNow.AddSeconds(6);
+    public int RemainingSeconds { get; set; } = 6;
+    public int StayAfterSpawnSeconds { get; set; } = 45;
+    public bool IsFieldBoss { get; set; }
+    public bool IsWorldBoss { get; set; }
+    public bool IsEvent { get; set; }
+    public bool IsTest { get; set; }
 }
 
 public class OverlayWidgetStateDto
@@ -148,7 +169,7 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.12.0";
+    public string AppVersion { get; set; } = "7.14.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();
@@ -1152,6 +1173,9 @@ public class ShopTrackerResponseDto
     public int OpenItems { get; set; }
     public int DailyOpen { get; set; }
     public int WeeklyOpen { get; set; }
+    public bool AutoTracked { get; set; }
+    public string LastLiveSyncUtc { get; set; } = "";
+    public int LiveTrackedCount { get; set; }
     public List<ShopTrackerCategorySummaryDto> Categories { get; set; } = new();
     public List<ShopTrackerItemDto> Items { get; set; } = new();
 }

@@ -14,281 +14,217 @@ import {
   destroyAllArmory3dViewers
 } from '../components/armory3dViewer.js';
 
-function ensureArmoryV713Styles() {
+function ensureArmoryStyles() {
   if (typeof document === 'undefined') return;
-  const legacy = document.getElementById('armory-v712-styles');
-  if (legacy) legacy.remove();
+  for (const legacyId of ['armory-v712-styles', 'armory-v713-styles', 'aetherlog-daev-ingame-v713']) {
+    const legacy = document.getElementById(legacyId);
+    if (legacy) legacy.remove();
+  }
 
-  if (!document.getElementById('aetherlog-daev-ingame-v713')) {
+  if (!document.getElementById('aetherlog-daev-rune-styles')) {
     const shared = document.createElement('style');
-    shared.id = 'aetherlog-daev-ingame-v713';
+    shared.id = 'aetherlog-daev-rune-styles';
     shared.textContent = `
-      /* AetherLog v7.13 — Authentic In-Game Self-Contained Daevanion Framed Tiles (Zero Overlap) */
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile:hover,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-active,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-locked,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-added,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-removed,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-start,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-keystone,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-keystone.daev-grade-heroic.is-active,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-major,
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-minor {
+      /* AetherLog — Official In-Game Square Rune-Stone Daevanion Tiles */
+      .daev-board-canvas .daev-rune-tile {
         position: absolute;
         transform: translate(-50%, -50%);
+        width: 56px;
+        height: 56px;
         display: flex;
         align-items: center;
         justify-content: center;
         padding: 0 !important;
         margin: 0 !important;
         border: none !important;
-        border-radius: 0 !important;
+        border-radius: 10px !important;
         background: transparent !important;
         box-shadow: none !important;
         outline: none !important;
         overflow: visible !important;
         cursor: pointer;
         box-sizing: border-box;
-        transition: transform 0.14s ease, filter 0.14s ease;
+        transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), filter 0.14s ease;
         font-family: inherit;
+        user-select: none;
       }
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile:hover {
-        transform: translate(-50%, -50%) scale(1.08) !important;
-        z-index: 28 !important;
+      .daev-board-canvas .daev-rune-tile.daev-rune-start {
+        width: 62px;
+        height: 62px;
       }
-      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-selected {
-        z-index: 24 !important;
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.85)) !important;
-      }
-
-      /* Start Node (96 x 60px) — Golden Beveled Diamond-Hex Medallion */
-      .daev-ingame-tile.daev-ingame-start {
-        width: 96px;
+      .daev-board-canvas .daev-rune-tile.daev-rune-keystone {
+        width: 60px;
         height: 60px;
       }
-      .daev-ingame-start .daev-tile-frame {
-        width: 100%;
-        height: 100%;
-        clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
-        padding: 2px;
-        background: linear-gradient(135deg, #fef08a 0%, #f59e0b 52%, #b45309 100%);
-        box-sizing: border-box;
+      .daev-board-canvas .daev-rune-tile:hover {
+        transform: translate(-50%, -50%) scale(1.1) !important;
+        z-index: 28 !important;
       }
-      .daev-ingame-start .daev-tile-inner {
-        width: 100%;
-        height: 100%;
-        clip-path: polygon(13px 0, calc(100% - 13px) 0, 100% 50%, calc(100% - 13px) 100%, 13px 100%, 0 50%);
-        background: radial-gradient(ellipse at 50% 24%, rgba(251, 191, 36, 0.38) 0%, rgba(46, 24, 6, 0.96) 62%, #0c0a09 100%);
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 1px;
-        padding: 3px 13px;
-        box-sizing: border-box;
-        overflow: hidden;
+      .daev-board-canvas .daev-rune-tile.is-selected {
+        z-index: 26 !important;
       }
-      .daev-ingame-start.is-active {
-        filter: drop-shadow(0 0 11px rgba(251, 191, 36, 0.72));
-      }
-      .daev-ingame-start .daev-tile-star {
-        font-size: 11px;
-        line-height: 1;
-        color: #fef08a;
-        text-shadow: 0 0 6px rgba(251, 191, 36, 0.95);
+      .daev-board-canvas .daev-rune-tile.is-selected .daev-rune-stone {
+        box-shadow:
+          0 0 0 2px #ffffff,
+          0 0 18px rgba(56, 189, 248, 0.88),
+          inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
       }
 
-      /* Keystone / Skill Node (102 x 64px) — Glowing Golden / Heroic-Red Beveled Hex-Badge Card */
-      .daev-ingame-tile.daev-ingame-keystone {
-        width: 102px;
-        height: 64px;
-      }
-      .daev-ingame-keystone .daev-tile-frame {
-        width: 100%;
-        height: 100%;
-        clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 13px, 100% calc(100% - 13px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 13px), 0 13px);
-        padding: 2px;
-        background: var(--tile-rim, linear-gradient(145deg, #fde047, #d97706));
-        box-sizing: border-box;
-      }
-      .daev-ingame-keystone .daev-tile-inner {
-        width: 100%;
-        height: 100%;
-        clip-path: polygon(9px 0, calc(100% - 9px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 9px) 100%, 9px 100%, 0 calc(100% - 12px), 0 12px);
-        background: var(--tile-bg, linear-gradient(160deg, rgba(120, 53, 15, 0.94), rgba(10, 14, 26, 0.98)));
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 2px;
-        padding: 3px 6px;
-        box-sizing: border-box;
-        overflow: hidden;
-      }
-      .daev-ingame-keystone.is-active {
-        filter: drop-shadow(0 0 10px var(--tile-glow, rgba(251, 191, 36, 0.72)));
-      }
-      .daev-ingame-keystone .daev-tile-icon {
-        width: 15px;
-        height: 15px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-      }
-      .daev-ingame-keystone .daev-tile-icon img {
-        width: 15px;
-        height: 15px;
-        border-radius: 3px;
-        object-fit: cover;
-        display: block;
-      }
-
-      /* Major Stat Node (94 x 52px) — Luminous Rounded-Hex Medallion */
-      .daev-ingame-tile.daev-ingame-major {
-        width: 94px;
-        height: 52px;
-      }
-      .daev-ingame-major .daev-tile-frame {
-        width: 100%;
-        height: 100%;
-        border-radius: 12px;
-        border: 1.8px solid var(--tile-rim-color, rgba(56, 189, 248, 0.78));
-        background: var(--tile-bg, linear-gradient(160deg, rgba(15, 45, 76, 0.94), rgba(8, 13, 25, 0.97)));
-        box-shadow: var(--tile-shadow, 0 0 12px rgba(56, 189, 248, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16));
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 1px;
-        padding: 3px 5px;
-        box-sizing: border-box;
-        overflow: hidden;
-      }
-
-      /* Minor Stat Node (88 x 46px) — Clean Luminous Pill-Medallion Tile */
-      .daev-ingame-tile.daev-ingame-minor {
-        width: 88px;
-        height: 46px;
-      }
-      .daev-ingame-minor .daev-tile-frame {
+      .daev-rune-stone {
+        position: relative;
         width: 100%;
         height: 100%;
         border-radius: 10px;
-        border: 1.5px solid var(--tile-rim-color, rgba(56, 189, 248, 0.62));
-        background: var(--tile-bg, linear-gradient(160deg, rgba(12, 32, 58, 0.92), rgba(7, 11, 22, 0.97)));
-        box-shadow: var(--tile-shadow, 0 0 9px rgba(56, 189, 248, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12));
+        padding: 3px;
+        box-sizing: border-box;
         display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 1px;
-        padding: 2px 5px;
-        box-sizing: border-box;
+        background: linear-gradient(160deg, rgba(24, 32, 48, 0.96) 0%, rgba(10, 14, 24, 0.98) 100%);
+        border: 1.5px solid var(--tile-border, rgba(148, 163, 184, 0.34));
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.12),
+          inset 0 -2px 4px rgba(0, 0, 0, 0.65),
+          0 4px 10px rgba(0, 0, 0, 0.62);
+        transition: border-color 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
         overflow: hidden;
       }
-
-      /* Subtle Glowing Orb Indicator inside Major & Minor Stat Tiles */
-      .daev-tile-orb {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        flex-shrink: 0;
-        margin-bottom: 1px;
-        background: var(--orb-bg, #38bdf8);
-        border: 1px solid var(--orb-border, #e0f2fe);
-        box-shadow: var(--orb-glow, 0 0 6px rgba(56, 189, 248, 0.85));
+      .daev-rune-start .daev-rune-stone {
+        border-radius: 12px;
+        border-width: 2px;
       }
-      .daev-ingame-major .daev-tile-orb {
-        width: 7px;
-        height: 7px;
+      .daev-rune-keystone .daev-rune-stone {
+        border-radius: 11px;
+        border-width: 2px;
       }
 
-      /* Crisp Inside-Tile Typography (Zero Ellipsis, Zero Overflow) */
-      .daev-tile-line1 {
-        font-size: 10.5px;
-        font-weight: 800;
-        line-height: 1.06;
-        letter-spacing: -0.01em;
-        color: var(--tile-l1, #f8fafc);
-        text-align: center;
-        max-width: 100%;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: clip;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
-      }
-      .daev-tile-line2 {
-        font-size: 8.6px;
-        font-weight: 700;
-        line-height: 1.06;
-        letter-spacing: 0.01em;
-        color: var(--tile-l2, #bae6fd);
-        text-align: center;
-        max-width: 100%;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: clip;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
-      }
-      .daev-ingame-keystone .daev-tile-line1 {
-        font-size: 8.8px;
-        font-weight: 800;
-        color: var(--tile-l1, #fef08a);
-      }
-      .daev-ingame-keystone .daev-tile-line1.is-long {
-        font-size: 8px;
-      }
-      .daev-ingame-keystone .daev-tile-line2 {
-        font-size: 9.8px;
-        font-weight: 900;
-        color: var(--tile-l2, #ffffff);
-      }
-      .daev-ingame-start .daev-tile-line1 {
-        font-size: 9.8px;
-        font-weight: 900;
-        color: #fef08a;
-      }
-      .daev-ingame-start .daev-tile-line2 {
-        font-size: 7.2px;
-        font-weight: 800;
-        letter-spacing: 0.09em;
-        color: rgba(251, 191, 36, 0.88);
+      .daev-rune-sprite {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+        pointer-events: none;
+        user-select: none;
+        -webkit-user-drag: none;
+        transition: filter 0.14s ease, opacity 0.14s ease;
       }
 
-      /* Locked / Preview-Diff States */
-      .daev-ingame-tile.is-locked {
-        opacity: 0.78;
+      /* Active (Open) Luminous Rune Stone */
+      .daev-rune-tile.is-active .daev-rune-stone {
+        background: var(--tile-bg, linear-gradient(160deg, rgba(22, 44, 74, 0.96) 0%, rgba(9, 14, 26, 0.98) 100%));
+        border-color: var(--tile-border, rgba(56, 189, 248, 0.85));
+        box-shadow:
+          0 0 14px var(--tile-glow, rgba(56, 189, 248, 0.55)),
+          inset 0 1px 0 rgba(255, 255, 255, 0.24),
+          inset 0 -2px 4px rgba(0, 0, 0, 0.55),
+          0 4px 12px rgba(0, 0, 0, 0.68);
       }
-      .daev-ingame-tile.is-locked:hover {
+      .daev-rune-tile.is-active .daev-rune-sprite {
         opacity: 1;
+        filter: brightness(1.08) saturate(1.16) drop-shadow(0 0 4px var(--tile-glow, rgba(56, 189, 248, 0.45)));
       }
-      .daev-ingame-tile.is-added .daev-tile-frame {
+
+      /* Locked Dark Stone */
+      .daev-rune-tile.is-locked .daev-rune-stone {
+        background: linear-gradient(160deg, rgba(16, 21, 33, 0.95) 0%, rgba(7, 10, 18, 0.98) 100%);
+        border-color: rgba(100, 116, 139, 0.3);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.05),
+          inset 0 -2px 5px rgba(0, 0, 0, 0.78),
+          0 3px 8px rgba(0, 0, 0, 0.58);
+      }
+      .daev-rune-tile.is-locked .daev-rune-sprite {
+        opacity: 0.46;
+        filter: grayscale(0.78) brightness(0.58) contrast(1.06);
+      }
+      .daev-rune-tile.is-locked:hover .daev-rune-stone {
+        border-color: rgba(148, 163, 184, 0.65);
+      }
+      .daev-rune-tile.is-locked:hover .daev-rune-sprite {
+        opacity: 0.88;
+        filter: grayscale(0.22) brightness(0.92);
+      }
+
+      /* Pre-Builder Preview Diff States */
+      .daev-rune-tile.is-added .daev-rune-stone {
         border-color: #4ade80 !important;
-        box-shadow: 0 0 14px rgba(74, 222, 128, 0.52), inset 0 1px 0 rgba(187, 247, 208, 0.25) !important;
+        box-shadow:
+          0 0 16px rgba(74, 222, 128, 0.72),
+          inset 0 1px 0 rgba(187, 247, 208, 0.34),
+          0 4px 12px rgba(0, 0, 0, 0.68) !important;
       }
-      .daev-ingame-keystone.is-added .daev-tile-frame,
-      .daev-ingame-start.is-added .daev-tile-frame {
-        background: linear-gradient(145deg, #86efac, #16a34a) !important;
-      }
-      .daev-ingame-tile.is-removed .daev-tile-frame {
+      .daev-rune-tile.is-removed .daev-rune-stone {
         border-color: #f87171 !important;
         border-style: dashed !important;
-        opacity: 0.74;
+        box-shadow: 0 0 12px rgba(248, 113, 113, 0.45) !important;
       }
-      .daev-ingame-keystone.is-removed .daev-tile-frame,
-      .daev-ingame-start.is-removed .daev-tile-frame {
-        background: linear-gradient(145deg, #f87171, #7f1d1d) !important;
-        opacity: 0.74;
+      .daev-rune-diff-badge {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        font-size: 10px;
+        font-weight: 900;
+        line-height: 1;
+        z-index: 4;
+        pointer-events: none;
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.75);
+      }
+      .daev-rune-diff-badge.is-add {
+        background: #16a34a;
+        color: #f0fdf4;
+        border: 1px solid #86efac;
+      }
+      .daev-rune-diff-badge.is-rem {
+        background: #b91c1c;
+        color: #fef2f2;
+        border: 1px solid #fca5a5;
+      }
+
+      /* Optional Compact Stat Label Pill (Hidden by default; shown when Texte / Labels is toggled ON) */
+      .daev-rune-label {
+        display: none;
+        position: absolute;
+        left: 50%;
+        bottom: -7px;
+        transform: translateX(-50%);
+        max-width: 66px;
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: rgba(6, 10, 20, 0.94);
+        border: 1px solid var(--tile-label-border, rgba(148, 163, 184, 0.42));
+        color: var(--tile-label-color, #e2e8f0);
+        font-size: 8.5px;
+        font-weight: 800;
+        line-height: 1.15;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+        pointer-events: none;
+        z-index: 5;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.72);
+      }
+      .daev-board-canvas.show-rune-labels .daev-rune-label {
+        display: block;
+      }
+      .daev-rune-tile.is-locked .daev-rune-label {
+        opacity: 0.78;
+        color: #94a3b8;
+        border-color: rgba(100, 116, 139, 0.34);
       }
     `;
     document.head.appendChild(shared);
   }
 
-  if (document.getElementById('armory-v713-styles')) return;
+  if (document.getElementById('armory-layout-styles')) return;
   const style = document.createElement('style');
-  style.id = 'armory-v713-styles';
+  style.id = 'armory-layout-styles';
   style.textContent = `
     [data-armory-root] {
       width: 100%;
@@ -352,6 +288,18 @@ function ensureArmoryV713Styles() {
     }
     .armory-equip-3d-layout.is-3d-hidden {
       grid-template-columns: 1fr;
+    }
+    .armory-overview-left-col .armory-studio-stage {
+      position: relative;
+      top: auto;
+    }
+    .armory-core-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .armory-equip-3d-layout.is-3d-hidden .armory-core-stats-grid {
+      grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
     }
     .armory-overview-top-strip {
       display: grid;
@@ -1114,6 +1062,7 @@ const ui = {
   boardUserAdjusted: false,
   boardLastBounds: null,
   boardFullscreen: false,
+  boardShowLabels: false,
   // 3D Character Model Viewer (Beta, active by default next to Equipment)
   show3dModel: true,
   // External Intel Caches (Non-blocking async enrichment: Npcap Observed Specialties + kisk.app Character Intel)
@@ -3335,9 +3284,31 @@ function renderOverviewTab(c, ctx) {
       ${renderKiskCharacterIntelCard(c, ctx)}
     </div>
 
-    <!-- Main 2-Column Showcase: Experimental 3D Character Model Viewer (Left) + Equipped Gear List (Right) -->
+    <!-- Main 2-Column Showcase: Dressing Room + Compact Core Attributes (Left) + Equipped Gear List (Right) -->
     <div class="armory-equip-3d-layout${ui.show3dModel ? '' : ' is-3d-hidden'}">
-      ${ui.show3dModel ? `<div data-armory-3d-host style="min-width:0;"></div>` : ''}
+      <div class="armory-overview-left-col" style="display:flex;flex-direction:column;gap:10px;min-width:0;">
+        ${ui.show3dModel ? `<div data-armory-3d-host style="min-width:0;"></div>` : ''}
+
+        <div class="card armory-core-stats-card" style="padding:10px 12px;min-width:0;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;">
+            <h4 style="font-size:0.82rem;margin:0;">📊 ${t('Charakterwerte', 'Core Attributes')}</h4>
+            ${c.availableSkillPoints ? `<span class="pill mono" style="font-size:0.66rem;padding:1px 6px;">${c.availableSkillPoints} SP</span>` : ''}
+          </div>
+          <div class="armory-core-stats-grid">
+            ${statList.map((st) => {
+              const subs = Array.isArray(st.subStats) ? st.subStats : [];
+              const statLabel = st.name || st.type || '';
+              const statVal = fmtNum(ctx, st.value);
+              const tip = subs.length > 0 ? `${statLabel}: ${statVal} — ${subs.join(' | ')}` : `${statLabel}: ${statVal}`;
+              return `
+                <div class="panel" style="padding:5px 7px;min-width:0;" title="${esc(tip)}">
+                  <div style="font-size:0.66rem;line-height:1.18;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(statLabel)}</div>
+                  <div class="mono" style="font-size:0.86rem;font-weight:700;line-height:1.22;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${statVal}</div>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>
+      </div>
 
       <div class="card" style="padding:14px;min-width:0;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
@@ -3420,28 +3391,10 @@ function renderOverviewTab(c, ctx) {
       </div>
     </div>
 
-    <!-- Bottom Row: Core Attributes + Wings & Pet (Left) and Equipped Skins (Right) -->
-    <div class="armory-overview-bottom-grid">
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        <div class="card" style="padding:14px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-            <h4 style="font-size:0.9rem;">📊 ${t('Charakterwerte', 'Core Attributes')}</h4>
-            ${c.availableSkillPoints ? `<span class="pill mono" style="font-size:0.72em;">${c.availableSkillPoints} SP</span>` : ''}
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:8px;">
-            ${statList.map((st) => {
-              const subs = Array.isArray(st.subStats) ? st.subStats : [];
-              return `
-                <div class="panel" style="padding:8px 10px;" title="${esc(subs.join(' | '))}">
-                  <div style="font-size:0.71em;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(st.name || st.type)}</div>
-                  <div class="mono" style="font-size:1.02rem;font-weight:700;margin-top:1px;">${fmtNum(ctx, st.value)}</div>
-                  ${subs.length > 0 ? `<div style="font-size:0.69em;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">${esc(subs[0])}</div>` : ''}
-                </div>`;
-            }).join('')}
-          </div>
-        </div>
-
-        ${pw && (pw.petName || pw.wingName) ? `
+    <!-- Bottom Row: Wings & Pet (Left) and Equipped Skins (Right) -->
+    ${pw && (pw.petName || pw.wingName) ? `
+      <div class="armory-overview-bottom-grid">
+        <div style="display:flex;flex-direction:column;gap:12px;min-width:0;">
           <div class="card" style="padding:14px;">
             <h4 style="font-size:0.9rem;margin-bottom:10px;">🪽 ${t('Flügel & Begleiter', 'Wings & Pet')}</h4>
             <div style="display:flex;flex-direction:column;gap:8px;">
@@ -3465,13 +3418,18 @@ function renderOverviewTab(c, ctx) {
                   </div>
                 </div>` : ''}
             </div>
-          </div>` : ''}
-      </div>
+          </div>
+        </div>
 
-      <div style="min-width:0;">
-        ${renderEquippedSkinsPanel(c, ctx)}
-      </div>
-    </div>
+        <div style="min-width:0;">
+          ${renderEquippedSkinsPanel(c, ctx)}
+        </div>
+      </div>` : `
+      <div class="armory-overview-bottom-grid" style="grid-template-columns:1fr;">
+        <div style="min-width:0;">
+          ${renderEquippedSkinsPanel(c, ctx)}
+        </div>
+      </div>`}
   `;
 }
 
@@ -4184,6 +4142,59 @@ function renderSkillsTab(c, ctx) {
 
 let _activeDaevGraph = null;
 
+function getValidDaevanionIconUrl(node) {
+  const raw = String(node?.iconUrl || '').trim();
+  if (!raw || /UT_FWindow_Daevanion_Node_/i.test(raw)) {
+    return '';
+  }
+  return /^https?:\/\/[^/]*playnccdn\.com\//i.test(raw) ? raw : '';
+}
+
+function renderDaevanionRuneSvg(node, tier, open, nr, size = 30) {
+  const isStart = tier === 'start';
+  const isHeroic = nr.key === 'heroic';
+  const isUnique = nr.key === 'unique';
+  const isSpecialOrRare = nr.key === 'special' || nr.key === 'rare';
+  const c = open
+    ? (isStart ? '#fde047' : isHeroic ? '#fb923c' : isUnique ? '#60a5fa' : isSpecialOrRare ? '#34d399' : '#e2e8f0')
+    : '#64748b';
+  const glow = open
+    ? (isStart ? '#f59e0b' : isHeroic ? '#ef4444' : isUnique ? '#38bdf8' : isSpecialOrRare ? '#10b981' : '#94a3b8')
+    : '#334155';
+
+  if (isStart) {
+    return `<svg viewBox="0 0 36 36" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <rect x="4" y="4" width="28" height="28" rx="4" stroke="${c}" stroke-width="1.6" fill="${glow}22"/>
+      <polygon points="18,6 22.2,13.8 30,18 22.2,22.2 18,30 13.8,22.2 6,18 13.8,13.8" stroke="${c}" stroke-width="1.6" fill="${c}40"/>
+      <circle cx="18" cy="18" r="3.4" fill="${c}"/>
+    </svg>`;
+  }
+  if (isHeroic) {
+    return `<svg viewBox="0 0 36 36" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <polygon points="18,4 29,11 29,25 18,32 7,25 7,11" stroke="${c}" stroke-width="1.6" fill="${glow}24"/>
+      <polygon points="18,8.5 23.5,18 18,27.5 12.5,18" stroke="${c}" stroke-width="1.5" fill="${c}45"/>
+      <circle cx="18" cy="18" r="3.2" fill="${c}"/>
+    </svg>`;
+  }
+  if (isUnique) {
+    return `<svg viewBox="0 0 36 36" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <polygon points="18,5 30,18 18,31 6,18" stroke="${c}" stroke-width="1.7" fill="${glow}24"/>
+      <polygon points="18,10 25,18 18,26 11,18" stroke="${c}" stroke-width="1.4" fill="${c}38"/>
+      <circle cx="18" cy="18" r="2.8" fill="${c}"/>
+    </svg>`;
+  }
+  if (isSpecialOrRare) {
+    return `<svg viewBox="0 0 36 36" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <polygon points="18,6 28,18 18,30 8,18" stroke="${c}" stroke-width="1.6" fill="${glow}22"/>
+      <circle cx="18" cy="18" r="3.6" stroke="${c}" stroke-width="1.4" fill="${c}44"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 36 36" width="${size}" height="${size}" fill="none" aria-hidden="true">
+    <polygon points="18,8 27,18 18,28 9,18" stroke="${c}" stroke-width="1.5" fill="${glow}1e"/>
+    <circle cx="18" cy="18" r="2.6" fill="${c}"/>
+  </svg>`;
+}
+
 function classifyDaevNode(node, isStart, cap) {
   if (isStart) return 'start';
   const nr = strictRarity(node.grade);
@@ -4206,9 +4217,9 @@ function buildDaevanionBoardGraph(detail, boardTitle = '') {
   const minC = Math.min(...rawNodes.map((n) => Number(n.col || 0)));
   const maxC = Math.max(...rawNodes.map((n) => Number(n.col || 0)));
 
-  const STRIDE_X = 116;
-  const STRIDE_Y = 96;
-  const PAD = 72;
+  const STRIDE_X = 68;
+  const STRIDE_Y = 68;
+  const PAD = 54;
   const normNodes = rawNodes.map((n) => {
     const r = Number(n.row || 0) - minR;
     const col = Number(n.col || 0) - minC;
@@ -4321,95 +4332,65 @@ function buildDaevanionBoardGraph(detail, boardTitle = '') {
   };
 }
 
-function renderInGameDaevTile(node, nr, boardTitle = '') {
+function renderOfficialRuneDaevTile(node, nr, boardTitle = '') {
   const tier = node._tier;
   const open = Boolean(node.open);
   const cap = node._cap || compactNodeCaption(node, boardTitle);
-  const hasRealIcon = Boolean(node.iconUrl && !/UT_FWindow_Daevanion_Node_/i.test(node.iconUrl));
+  const iconUrl = getValidDaevanionIconUrl(node);
 
-  if (tier === 'start') {
-    const cleanBoard = trimAtWordBoundary(
-      String(boardTitle || cap.line1 || 'Start')
-        .replace(/empyrean\s*lord\s*/gi, '')
-        .replace(/\(.*?\)/g, '')
-        .replace(/\b(start|origin|node|board)\b/gi, '')
-        .replace(/\s+/g, ' ')
-        .trim() || 'Start',
-      12
-    );
-    return `
-      <span class="daev-tile-frame">
-        <span class="daev-tile-inner">
-          <span class="daev-tile-star">★</span>
-          <span class="daev-tile-line1">${esc(cleanBoard)}</span>
-          ${cleanBoard.toLowerCase() !== 'start' ? '<span class="daev-tile-line2">START</span>' : ''}
-        </span>
-      </span>`;
-  }
+  const isStart = tier === 'start';
+  const isHeroic = nr.key === 'heroic';
+  const isUnique = nr.key === 'unique';
+  const isSpecialOrRare = nr.key === 'special' || nr.key === 'rare';
 
-  if (tier === 'keystone') {
-    const isHeroic = nr.key === 'heroic';
-    const rim = open
-      ? (isHeroic ? 'linear-gradient(145deg, #fca5a5, #dc2626)' : 'linear-gradient(145deg, #fef08a, #d97706)')
-      : 'linear-gradient(145deg, rgba(148,163,184,0.45), rgba(71,85,105,0.45))';
-    const bg = open
-      ? (isHeroic
-          ? 'linear-gradient(160deg, rgba(127,29,29,0.96), rgba(13,18,32,0.98))'
-          : 'linear-gradient(160deg, rgba(113,63,18,0.95), rgba(13,18,32,0.98))')
-      : 'linear-gradient(160deg, rgba(24,33,52,0.94), rgba(8,12,24,0.98))';
-    const l1Color = open ? (isHeroic ? '#fecaca' : '#fef08a') : '#cbd5e1';
-    const l2Color = open ? '#ffffff' : '#94a3b8';
-    const starColor = open ? (isHeroic ? '#fca5a5' : '#fde047') : '#64748b';
-    const starSvg = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="${starColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.6 8.2 22 12 15.6 15.8 12 22 8.4 15.8 2 12 8.4 8.2 12 2" fill="${starColor}44"/></svg>`;
+  const borderCol = isStart
+    ? 'rgba(251, 191, 36, 0.92)'
+    : isHeroic
+      ? 'rgba(249, 115, 22, 0.9)'
+      : isUnique
+        ? 'rgba(56, 189, 248, 0.88)'
+        : isSpecialOrRare
+          ? 'rgba(52, 211, 153, 0.82)'
+          : 'rgba(212, 180, 118, 0.62)';
 
-    const line1 = cap.isSkill ? cap.line1 : (cap.keystoneLine1 || cap.line2 || cap.line1);
-    const line2 = cap.isSkill ? cap.line2 : (cap.keystoneLine2 || (cap.keystoneLine1 ? cap.line1 : ''));
-    const longCls = String(line1 || '').length >= 13 ? ' is-long' : '';
+  const bgGrad = isStart
+    ? 'radial-gradient(circle at 50% 35%, rgba(251, 191, 36, 0.34), rgba(20, 14, 7, 0.96) 72%)'
+    : isHeroic
+      ? 'radial-gradient(circle at 50% 35%, rgba(234, 88, 12, 0.36), rgba(18, 12, 16, 0.97) 74%)'
+      : isUnique
+        ? 'radial-gradient(circle at 50% 35%, rgba(14, 116, 144, 0.38), rgba(10, 16, 28, 0.97) 74%)'
+        : isSpecialOrRare
+          ? 'radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.30), rgba(10, 20, 22, 0.97) 74%)'
+          : 'radial-gradient(circle at 50% 35%, rgba(212, 180, 118, 0.18), rgba(12, 15, 22, 0.97) 74%)';
 
-    return `
-      <span class="daev-tile-frame" style="--tile-rim:${rim};">
-        <span class="daev-tile-inner" style="--tile-bg:${bg};--tile-l1:${l1Color};--tile-l2:${l2Color};">
-          <span class="daev-tile-icon">
-            ${hasRealIcon
-              ? `<img src="${esc(node.iconUrl)}" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';" /><span style="display:none;">${starSvg}</span>`
-              : starSvg}
-          </span>
-          ${line1 ? `<span class="daev-tile-line1${longCls}">${esc(line1)}</span>` : ''}
-          ${line2 ? `<span class="daev-tile-line2">${esc(line2)}</span>` : ''}
-        </span>
-      </span>`;
-  }
+  const labelColor = isStart
+    ? '#fef08a'
+    : isHeroic
+      ? '#fed7aa'
+      : isUnique
+        ? '#bae6fd'
+        : isSpecialOrRare
+          ? '#a7f3d0'
+          : '#e2e8f0';
 
-  // Major (94x52) & Minor (88x46) Stat Nodes — Luminous Rounded-Hex / Pill Medallion with Orb + 2-Line Value & Short Stat
-  const isMajor = tier === 'major';
-  const accentHex = nr.key === 'special' ? '#38bdf8' : (nr.key === 'rare' ? '#60a5fa' : '#38bdf8');
-  const rimCol = open
-    ? (isMajor ? (nr.key === 'special' ? 'rgba(56,189,248,0.88)' : 'rgba(129,140,248,0.86)') : 'rgba(56,189,248,0.68)')
-    : 'rgba(148,163,184,0.28)';
-  const bg = open
-    ? (isMajor
-        ? (nr.key === 'special'
-            ? 'linear-gradient(160deg, rgba(14,62,96,0.95), rgba(8,14,28,0.98))'
-            : 'linear-gradient(160deg, rgba(44,42,108,0.94), rgba(8,14,28,0.98))')
-        : 'linear-gradient(160deg, rgba(13,38,66,0.93), rgba(7,12,24,0.97))')
-    : 'linear-gradient(160deg, rgba(20,29,46,0.9), rgba(8,12,22,0.96))';
-  const shadow = open
-    ? (isMajor
-        ? `0 0 13px ${accentHex}4d, inset 0 1px 0 rgba(255,255,255,0.18)`
-        : '0 0 9px rgba(56,189,248,0.28), inset 0 1px 0 rgba(255,255,255,0.14)')
-    : '0 2px 5px rgba(0,0,0,0.55)';
-  const orbBg = open ? (isMajor ? '#7dd3fc' : '#38bdf8') : 'transparent';
-  const orbBorder = open ? '#e0f2fe' : 'rgba(148,163,184,0.45)';
-  const orbGlow = open ? `0 0 6px ${accentHex}` : 'none';
-  const l1Color = open ? '#f8fafc' : '#cbd5e1';
-  const l2Color = open ? (isMajor ? '#bae6fd' : '#7dd3fc') : '#94a3b8';
+  const compactLabel = isStart
+    ? 'START'
+    : (cap.isSkill
+        ? `${trimAtWordBoundary(cap.line1 || 'Skill', 8)} ${cap.line2 || ''}`.trim()
+        : (cap.line1 && cap.line2 ? `${cap.line1} ${cap.line2}` : (cap.line1 || cap.text || '')));
+
+  const runeSvg = renderDaevanionRuneSvg(node, tier, open, nr, isStart ? 36 : isHeroic ? 34 : 30);
 
   return `
-    <span class="daev-tile-frame" style="--tile-rim-color:${rimCol};--tile-bg:${bg};--tile-shadow:${shadow};--tile-l1:${l1Color};--tile-l2:${l2Color};">
-      <span class="daev-tile-orb" style="--orb-bg:${orbBg};--orb-border:${orbBorder};--orb-glow:${orbGlow};"></span>
-      ${cap.line1 ? `<span class="daev-tile-line1">${esc(cap.line1)}</span>` : ''}
-      ${cap.line2 ? `<span class="daev-tile-line2">${esc(cap.line2)}</span>` : ''}
-    </span>`;
+    <span class="daev-rune-stone" style="--tile-border:${borderCol};--tile-bg:${bgGrad};">
+      ${iconUrl
+        ? `<img class="daev-rune-sprite" src="${esc(iconUrl)}" referrerpolicy="no-referrer" alt=""
+            onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid';" />
+           <span style="display:none;place-items:center;width:100%;height:100%;">${runeSvg}</span>`
+        : `<span style="display:grid;place-items:center;width:100%;height:100%;">${runeSvg}</span>`}
+    </span>
+    ${compactLabel ? `<span class="daev-rune-label" style="--tile-label-color:${labelColor};--tile-label-border:${borderCol};">${esc(compactLabel)}</span>` : ''}
+  `;
 }
 
 function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '') {
@@ -4430,7 +4411,7 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '') 
   if (ui.boardAutoFitKey !== boardKey) {
     const estW = 940;
     const estH = 680;
-    zoom = Math.max(0.42, Math.min(1.25, Math.min((estW - 28) / boardW, (estH - 28) / boardH)));
+    zoom = Math.max(0.42, Math.min(1.45, Math.min((estW - 28) / boardW, (estH - 28) / boardH)));
     panX = Math.round((estW - boardW * zoom) / 2);
     panY = Math.round((estH - boardH * zoom) / 2);
   }
@@ -4442,7 +4423,7 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '') 
       data-daev-board-w="${boardW}"
       data-daev-board-h="${boardH}"
       style="position:relative;width:100%;height:clamp(600px, 74vh, 800px);min-height:600px;overflow:hidden;padding:0;user-select:none;touch-action:none;">
-      <div class="daev-board-canvas"
+      <div class="daev-board-canvas${ui.boardShowLabels ? ' show-rune-labels' : ''}"
         data-daev-canvas
         style="position:absolute;top:0;left:0;margin:0;width:${boardW}px;height:${boardH}px;transform:translate(${panX}px, ${panY}px) scale(${zoom});transform-origin:0 0;transition:none;">
         <svg class="daev-svg-edges" width="${boardW}" height="${boardH}" viewBox="0 0 ${boardW} ${boardH}" style="z-index:1;">
@@ -4465,23 +4446,23 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '') 
           <!-- Layer 1: Ultra-subtle Unskilled Lattice & Frontier Dashed Edges -->
           <g class="daev-layer-inactive">
             ${inactiveEdges.map((e) => e.frontier
-              ? `<line class="daev-path-inactive" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:rgba(129,140,248,0.34);stroke-width:1.6;" stroke-dasharray="4 4" stroke-linecap="round" />`
-              : `<line class="daev-path-inactive" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:rgba(148,163,184,0.16);stroke-width:1.2;" stroke-linecap="round" />`
+              ? `<line class="daev-path-inactive" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:rgba(129,140,248,0.38);stroke-width:2.0;" stroke-dasharray="4 4" stroke-linecap="round" />`
+              : `<line class="daev-path-inactive" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:rgba(148,163,184,0.18);stroke-width:1.4;" stroke-linecap="round" />`
             ).join('')}
           </g>
 
           <!-- Layer 2: Skilled Active Roads — Outer Luminous Cyan/Indigo Glow -->
           <g class="daev-layer-active-glow">
             ${activeEdges.map((e) =>
-              `<line class="daev-path-glow" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:#38bdf8;stroke-width:6.8;stroke-opacity:0.28;" stroke-linecap="round" filter="url(#daevGlowBlur)" />`
+              `<line class="daev-path-glow" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:#38bdf8;stroke-width:6.8;stroke-opacity:0.32;" stroke-linecap="round" filter="url(#daevGlowBlur)" />`
             ).join('')}
           </g>
 
           <!-- Layer 3: Skilled Active Roads — Razor-Sharp Inner Bright Core -->
           <g class="daev-layer-active-core">
             ${activeEdges.map((e) =>
-              `<line class="daev-path-core" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:url(#daevPathGrad);stroke-width:2.6;stroke-opacity:0.96;" stroke-linecap="round" />
-               <line x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:rgba(224,242,254,0.52);stroke-width:0.95;" stroke-linecap="round" />`
+              `<line class="daev-path-core" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:url(#daevPathGrad);stroke-width:2.8;stroke-opacity:0.96;" stroke-linecap="round" />
+               <line x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:rgba(224,242,254,0.55);stroke-width:1.0;" stroke-linecap="round" />`
             ).join('')}
           </g>
 
@@ -4495,17 +4476,20 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '') 
           const stateCls = node.open ? 'is-active' : 'is-locked';
           const isKeystone = node._tier === 'keystone';
           const isStart = node._tier === 'start';
-          const glowCol = isKeystone && nr.key === 'heroic'
-            ? 'rgba(239,68,68,0.75)'
-            : isKeystone || isStart
-              ? 'rgba(251,191,36,0.72)'
-              : `${nr.color}bb`;
+          const glowCol = isStart
+            ? 'rgba(251,191,36,0.72)'
+            : isKeystone && nr.key === 'heroic'
+              ? 'rgba(239,68,68,0.72)'
+              : isKeystone
+                ? 'rgba(245,158,11,0.7)'
+                : `${nr.color}aa`;
           return `
             <button type="button"
               data-daev-node="${esc(node.nodeId)}"
-              class="daev-node-tile daev-ingame-tile daev-ingame-${node._tier} daev-grade-${nr.key} daev-tier-${node._tier} ${stateCls} ${isKeystone ? 'is-skill is-keystone' : ''} ${isSel ? 'is-selected' : ''}"
-              style="left:${node._x}px; top:${node._y}px; --tile-glow:${glowCol}; --node-glow:${glowCol}; --node-color:${nr.color}; z-index:${isKeystone || isStart ? 5 : (node.open ? 4 : 2)};">
-              ${renderInGameDaevTile(node, nr, boardTitle || detail?.boardName || '')}
+              data-daev-node-id="${esc(node.nodeId)}"
+              class="daev-rune-tile daev-rune-${node._tier} daev-grade-${nr.key} daev-tier-${node._tier} ${stateCls} ${isKeystone ? 'is-skill is-keystone' : ''} ${isSel ? 'is-selected' : ''}"
+              style="left:${node._x}px; top:${node._y}px; --tile-glow:${glowCol}; --node-glow:${glowCol}; --node-color:${nr.color}; z-index:${isStart ? 6 : isKeystone ? 5 : (node.open ? 4 : 2)};">
+              ${renderOfficialRuneDaevTile(node, nr, boardTitle || detail?.boardName || '')}
             </button>`;
         }).join('')}
       </div>
@@ -4540,7 +4524,7 @@ function fitDaevanionViewport(viewport, { markFitted = true } = {}) {
   const vh = viewport.clientHeight || 680;
   const padX = 24;
   const padY = 24;
-  const fitZoom = Math.max(0.4, Math.min(1.25, Math.min((vw - padX) / boardW, (vh - padY) / boardH)));
+  const fitZoom = Math.max(0.4, Math.min(1.45, Math.min((vw - padX) / boardW, (vh - padY) / boardH)));
   ui.boardZoom = Math.round(fitZoom * 1000) / 1000;
   ui.boardPanX = Math.round((vw - boardW * ui.boardZoom) / 2);
   ui.boardPanY = Math.round((vh - boardH * ui.boardZoom) / 2);
@@ -4616,6 +4600,21 @@ function bindDaevanionInteractions(container, ctx) {
   // Fit button
   container.querySelector('[data-armory-daev-fit]')?.addEventListener('click', () => {
     fitDaevanionViewport(viewport, { markFitted: true });
+  });
+
+  // Compact Rune Labels toggle pill (default OFF for exact in-game look)
+  container.querySelectorAll('[data-armory-daev-labels]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.boardShowLabels = !ui.boardShowLabels;
+      const canvas = viewport.querySelector('[data-daev-canvas]');
+      if (canvas) canvas.classList.toggle('show-rune-labels', ui.boardShowLabels);
+      container.querySelectorAll('[data-armory-daev-labels]').forEach((b) => {
+        b.classList.toggle('btn-primary', ui.boardShowLabels);
+        b.classList.toggle('btn-ghost', !ui.boardShowLabels);
+        b.setAttribute('aria-pressed', ui.boardShowLabels ? 'true' : 'false');
+        b.style.borderColor = ui.boardShowLabels ? 'rgba(56,189,248,0.65)' : 'var(--border-subtle)';
+      });
+    });
   });
 
   // Zoom +/- buttons around viewport center (smooth live transform, no DOM teardown)
@@ -4714,10 +4713,17 @@ function bindDaevanionInteractions(container, ctx) {
       if (!hoverCard || !node) return;
       const nr = strictRarity(node.grade);
       const effects = Array.isArray(node.effects) ? node.effects : [];
+      const iconUrl = getValidDaevanionIconUrl(node);
+      const hoverGlyph = iconUrl
+        ? `<img src="${esc(iconUrl)}" referrerpolicy="no-referrer" alt="" style="width:24px;height:24px;object-fit:contain;border-radius:5px;background:rgba(15,23,42,0.85);border:1px solid ${nr.border};padding:1px;flex-shrink:0;" onerror="this.style.display='none';" />`
+        : `<span style="width:24px;height:24px;border-radius:5px;background:rgba(15,23,42,0.85);border:1px solid ${nr.border};display:grid;place-items:center;flex-shrink:0;">${renderDaevanionRuneSvg(node, node._tier, Boolean(node.open), nr, 18)}</span>`;
       hoverCard.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-          <strong style="font-size:0.84rem;color:${node._tier === 'start' ? '#fde047' : nr.text};line-height:1.2;">${esc(node.name || `Node #${node.nodeId}`)}</strong>
-          <span class="badge" style="font-size:0.62rem;padding:1px 6px;background:${node.open ? 'rgba(56,189,248,0.18)' : 'rgba(148,163,184,0.14)'};color:${node.open ? '#7dd3fc' : '#94a3b8'};border:1px solid ${node.open ? 'rgba(56,189,248,0.48)' : 'rgba(148,163,184,0.3)'};">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+            ${hoverGlyph}
+            <strong style="font-size:0.84rem;color:${node._tier === 'start' ? '#fde047' : nr.text};line-height:1.2;word-break:break-word;">${esc(node.name || `Node #${node.nodeId}`)}</strong>
+          </div>
+          <span class="badge" style="font-size:0.62rem;padding:1px 6px;flex-shrink:0;background:${node.open ? 'rgba(56,189,248,0.18)' : 'rgba(148,163,184,0.14)'};color:${node.open ? '#7dd3fc' : '#94a3b8'};border:1px solid ${node.open ? 'rgba(56,189,248,0.48)' : 'rgba(148,163,184,0.3)'};">
             ${node.open ? t('Aktiv', 'Active') : t('Gesperrt', 'Locked')}
           </span>
         </div>
@@ -4725,7 +4731,7 @@ function bindDaevanionInteractions(container, ctx) {
           ${esc(tierLabels[node._tier] || node.type)} · ${nr.label} · (${node.row},${node.col})
         </div>
         ${effects.length > 0
-          ? `<div style="display:flex;flex-direction:column;gap:2px;font-size:0.76rem;color:#86efac;">
+          ? `<div style="display:flex;flex-direction:column;gap:2px;font-size:0.76rem;color:#86efac;white-space:normal;word-break:break-word;">
               ${effects.map((ef) => `<div>✦ ${esc(ef)}</div>`).join('')}
             </div>`
           : `<div style="font-size:0.72rem;color:var(--text-muted);">${t('Klicken zum Inspizieren', 'Click to inspect')}</div>`}
@@ -4799,6 +4805,7 @@ function renderDaevanionTab(c, ctx) {
         <span style="white-space:nowrap;"><span style="color:#fbbf24;">⬡</span> Keystone</span>
         <span style="white-space:nowrap;"><span style="color:#38bdf8;">━</span> ${t('Geskillter Pfad', 'Skilled Path')}</span>
       </span>
+      <button type="button" class="btn btn-xs ${ui.boardShowLabels ? 'btn-primary' : 'btn-ghost'}" data-armory-daev-labels aria-pressed="${ui.boardShowLabels ? 'true' : 'false'}" style="border:1px solid ${ui.boardShowLabels ? 'rgba(56,189,248,0.65)' : 'var(--border-subtle)'};" title="${t('Kompakte Stat-Labels auf den Runen-Kacheln ein-/ausblenden', 'Toggle compact stat labels on rune tiles')}">🏷 ${t('Texte', 'Labels')}</button>
       <button type="button" class="btn btn-xs btn-primary" data-armory-daev-fit title="${t('Gesamtes Board automatisch einpassen & zentrieren', 'Auto-fit & center 100% of board')}">⊡ ${t('Fit', 'Fit')}</button>
       <button type="button" class="btn btn-xs" data-armory-daev-zoom="-0.15" title="${t('Herauszoomen', 'Zoom out')}">−</button>
       <span class="mono muted" data-daev-zoom-readout style="font-size:0.74em;min-width:38px;text-align:center;">${Math.round((ui.boardZoom || 0.9) * 100)}%</span>
@@ -4815,11 +4822,14 @@ function renderDaevanionTab(c, ctx) {
         <h4 style="margin:0 0 6px;">🔎 ${t('Node-Inspektor', 'Node Inspector')}</h4>
         ${inspectedNode ? (() => {
           const nr = strictRarity(inspectedNode.grade);
+          const inspIcon = getValidDaevanionIconUrl(inspectedNode);
+          const inspTier = inspectedNode._tier || (/\bstart\b/i.test(String(inspectedNode.type || inspectedNode.name || '')) ? 'start' : 'minor');
           return `
             <div style="display:flex;align-items:center;gap:7px;margin-bottom:6px;">
-              ${inspectedNode.iconUrl && !/UT_FWindow_Daevanion_Node_/i.test(inspectedNode.iconUrl)
-                ? `<img src="${esc(inspectedNode.iconUrl)}" referrerpolicy="no-referrer" style="width:28px;height:28px;border-radius:6px;border:1px solid ${nr.border};flex-shrink:0;" onerror="this.style.display='none';" />`
-                : `<span style="width:26px;height:26px;border-radius:6px;border:1px solid ${nr.border};background:${nr.bg};display:grid;place-items:center;color:${nr.text};font-size:0.85em;flex-shrink:0;">⬡</span>`}
+              ${inspIcon
+                ? `<img src="${esc(inspIcon)}" referrerpolicy="no-referrer" alt="" style="width:32px;height:32px;border-radius:7px;border:1px solid ${nr.border};background:rgba(12,18,32,0.9);padding:2px;object-fit:contain;flex-shrink:0;" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid';" />
+                   <span style="width:32px;height:32px;border-radius:7px;border:1px solid ${nr.border};background:rgba(12,18,32,0.9);display:none;place-items:center;flex-shrink:0;">${renderDaevanionRuneSvg(inspectedNode, inspTier, Boolean(inspectedNode.open), nr, 22)}</span>`
+                : `<span style="width:32px;height:32px;border-radius:7px;border:1px solid ${nr.border};background:rgba(12,18,32,0.9);display:grid;place-items:center;flex-shrink:0;">${renderDaevanionRuneSvg(inspectedNode, inspTier, Boolean(inspectedNode.open), nr, 22)}</span>`}
               <div style="min-width:0;">
                 <div style="font-weight:700;font-size:0.8rem;color:${nr.text};line-height:1.2;word-break:break-word;">${esc(inspectedNode.name || `Node #${inspectedNode.nodeId}`)}</div>
                 <div style="font-size:0.68rem;color:var(--text-secondary);margin-top:1px;">
@@ -4829,7 +4839,7 @@ function renderDaevanionTab(c, ctx) {
               </div>
             </div>
             ${Array.isArray(inspectedNode.effects) && inspectedNode.effects.length > 0
-              ? `<div style="display:flex;flex-direction:column;gap:3px;font-size:0.74rem;padding-top:5px;border-top:1px solid rgba(148,163,184,0.14);">
+              ? `<div style="display:flex;flex-direction:column;gap:3px;font-size:0.74rem;padding-top:5px;border-top:1px solid rgba(148,163,184,0.14);white-space:normal;word-break:break-word;">
                   ${inspectedNode.effects.map((ef) => `<div style="color:#86efac;line-height:1.3;">✦ ${esc(ef)}</div>`).join('')}
                 </div>`
               : `<div style="font-size:0.72rem;color:var(--text-muted);">${t('Keine Effektdetails für diesen Node.', 'No effect details for this node.')}</div>`}
@@ -5146,7 +5156,7 @@ function renderCompareTab(c, ctx) {
 // ==================== MAIN DRAW & EVENT BINDING ====================
 
 function draw(container, ctx) {
-  ensureArmoryV713Styles();
+  ensureArmoryStyles();
   destroyAllArmory3dViewers();
   const t = ctx.t || ((de, en) => en);
   const c = ui.inspectedChar;

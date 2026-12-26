@@ -126,6 +126,14 @@ public sealed class OverlaySettingsDto
     public bool ShowSkillIcons { get; set; } = true;
     public string ActiveLayoutId { get; set; } = "default-raid";
 
+    // v7.14 Live Boss / Event Spawn Pop-up Alerts
+    public bool TimerPopupEnabled { get; set; } = true;
+    public int TimerPopupLeadSeconds { get; set; } = 180;
+    public int TimerPopupStayAfterSpawnSeconds { get; set; } = 45;
+    public bool TimerPopupFieldBosses { get; set; } = true;
+    public bool TimerPopupWorldBosses { get; set; } = true;
+    public bool TimerPopupEvents { get; set; } = true;
+
     public int UpdateRateMs { get; set; } = 150;
     public bool SnapToGrid { get; set; } = true;
     public bool ShowGameButton { get; set; } = true;
@@ -1061,6 +1069,41 @@ public static class OverlayWidgetCatalog
     }
 }
 
+public enum TimerPopupKind
+{
+    FieldBoss,
+    WorldBoss,
+    Event
+}
+
+public sealed class TimerPopupPayload
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Category { get; set; } = "FieldBoss";
+    public string Zone { get; set; } = "";
+    public string ServerName { get; set; } = "";
+    public string? SpawnsAtUtc { get; set; }
+    public double RemainingSeconds { get; set; }
+    public int StayAfterSpawnSeconds { get; set; } = 45;
+    public bool IsFieldBoss { get; set; }
+    public bool IsWorldBoss { get; set; }
+    public bool IsEvent { get; set; }
+    public bool IsTest { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(Title) ? Title : Name;
+}
+
+public sealed record TimerSpawnWindow(
+    TimerEventItemDto Timer,
+    DateTime SpawnUtc,
+    double SecondsUntilSpawn,
+    string CycleKey);
+
 public sealed record TimerOccurrence(
     TimerEventItemDto Timer,
     bool IsActive,
@@ -1069,6 +1112,166 @@ public sealed record TimerOccurrence(
 
 public static class TimerScheduleCalculator
 {
+    public static TimerPopupKind ClassifyPopupKind(
+        string? category,
+        bool isFieldBoss = false,
+        bool isWorldBoss = false,
+        bool isEvent = false)
+    {
+        if (isFieldBoss)
+        {
+            return TimerPopupKind.FieldBoss;
+        }
+
+        if (isWorldBoss)
+        {
+            return TimerPopupKind.WorldBoss;
+        }
+
+        if (isEvent)
+        {
+            return TimerPopupKind.Event;
+        }
+
+        string norm = (category ?? "").Trim().ToLowerInvariant();
+        if (norm.Contains("field") || norm.Contains("feld"))
+        {
+            return TimerPopupKind.FieldBoss;
+        }
+
+        if (norm.Contains("world") || norm.Contains("welt") || norm.Contains("abyss") || norm == "boss")
+        {
+            return TimerPopupKind.WorldBoss;
+        }
+
+        return TimerPopupKind.Event;
+    }
+
+    public static TimerSpawnWindow? ComputeSpawnWindow(
+        TimerEventItemDto timer,
+        DateTime nowUtc,
+        int leadSeconds,
+        int stayAfterSpawnSeconds)
+    {
+        int safeLead = Math.Clamp(leadSeconds, 15, 3600);
+        int safeStay = Math.Clamp(stayAfterSpawnSeconds, 10, 300);
+
+        if (!string.IsNullOrWhiteSpace(timer.NextSpawnUtc)
+            && DateTime.TryParse(
+                timer.NextSpawnUtc,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                out var liveSpawnUtc))
+        {
+            double liveSecs = (liveSpawnUtc - nowUtc).TotalSeconds;
+            if (liveSecs <= safeLead && liveSecs > -safeStay)
+            {
+                string liveKey = $"{timer.Id}@{liveSpawnUtc:yyyyMMddHHmmss}";
+                return new TimerSpawnWindow(timer, liveSpawnUtc, liveSecs, liveKey);
+            }
+        }
+
+        var minute = Math.Clamp(timer.MinuteOfHour, 0, 59);
+        var anchorHour = ((timer.AnchorHourUtc % 24) + 24) % 24;
+        var scheduleType = (timer.ScheduleType ?? "hourly").Trim().ToLowerInvariant();
+        var candidates = new List<DateTime>();
+
+        switch (scheduleType)
+        {
+            case "hourly":
+            {
+                var baseHour = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, nowUtc.Hour, 0, 0, DateTimeKind.Utc);
+                for (int offset = -1; offset <= 2; offset++)
+                {
+                    candidates.Add(baseHour.AddHours(offset).AddMinutes(minute));
+                }
+                break;
+            }
+            case "interval_hours":
+            {
+                int interval = Math.Clamp(timer.IntervalHours, 1, 24);
+                if (!string.IsNullOrWhiteSpace(timer.LastKilledUtc)
+                    && DateTime.TryParse(
+                        timer.LastKilledUtc,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                        out var killedUtc))
+                {
+                    var nextRespawn = killedUtc.AddHours(interval);
+                    double respawnSecs = (nextRespawn - nowUtc).TotalSeconds;
+                    if (respawnSecs <= safeLead && respawnSecs > -safeStay)
+                    {
+                        string respawnKey = $"{timer.Id}@{nextRespawn:yyyyMMddHHmmss}";
+                        return new TimerSpawnWindow(timer, nextRespawn, respawnSecs, respawnKey);
+                    }
+                }
+
+                var anchorToday = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, 0, 0, 0, DateTimeKind.Utc)
+                    .AddHours(anchorHour)
+                    .AddMinutes(minute);
+                var start = anchorToday.AddHours(-interval * ((24 / interval) + 1));
+                var end = anchorToday.AddHours(36);
+                for (var dt = start; dt <= end; dt = dt.AddHours(interval))
+                {
+                    candidates.Add(dt);
+                }
+                break;
+            }
+            case "daily_utc":
+            {
+                var today = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, anchorHour, minute, 0, DateTimeKind.Utc);
+                candidates.Add(today.AddDays(-1));
+                candidates.Add(today);
+                candidates.Add(today.AddDays(1));
+                break;
+            }
+            case "weekly_utc":
+            {
+                var days = timer.DaysOfWeek is { Count: > 0 } ? timer.DaysOfWeek : [0];
+                var baseDay = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, anchorHour, minute, 0, DateTimeKind.Utc);
+                for (int d = -1; d <= 8; d++)
+                {
+                    var dt = baseDay.AddDays(d);
+                    if (days.Contains((int)dt.DayOfWeek))
+                    {
+                        candidates.Add(dt);
+                    }
+                }
+                break;
+            }
+            default:
+            {
+                var baseHour = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, nowUtc.Hour, 0, 0, DateTimeKind.Utc);
+                candidates.Add(baseHour.AddHours(-1).AddMinutes(minute));
+                candidates.Add(baseHour.AddMinutes(minute));
+                candidates.Add(baseHour.AddHours(1).AddMinutes(minute));
+                break;
+            }
+        }
+
+        DateTime? bestStart = null;
+        double bestSecs = double.MaxValue;
+        foreach (var start in candidates)
+        {
+            double secs = (start - nowUtc).TotalSeconds;
+            if (secs <= safeLead && secs > -safeStay)
+            {
+                if (bestStart is null || Math.Abs(secs) < Math.Abs(bestSecs))
+                {
+                    bestStart = start;
+                    bestSecs = secs;
+                }
+            }
+        }
+
+        if (bestStart is null)
+        {
+            return null;
+        }
+
+        string cycleKey = $"{timer.Id}@{bestStart.Value:yyyyMMddHHmmss}";
+        return new TimerSpawnWindow(timer, bestStart.Value, bestSecs, cycleKey);
+    }
     public static List<TimerOccurrence> GetUpcoming(
         IEnumerable<TimerEventItemDto> timers,
         DateTime nowUtc,

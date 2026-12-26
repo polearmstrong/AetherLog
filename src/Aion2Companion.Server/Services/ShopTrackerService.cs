@@ -25,6 +25,8 @@ public sealed class ShopTrackerService
         public List<ShopTrackerCustomRecord> CustomItems { get; set; } = new();
         // Key -> "isoUtc|sourceLabel" for live Npcap auto-tracked entries
         public Dictionary<string, string> AutoTrackMeta { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        // Idempotent event IDs already backfilled via SeedFromTodaysActivity so re-running never double-counts
+        public List<string> SeededEventIds { get; set; } = new();
     }
 
     private sealed class ShopTrackerCustomRecord
@@ -469,32 +471,126 @@ public sealed class ShopTrackerService
     /// <summary>
     /// Automatically increments matching Shop / Odyle Energy / Crafting limits whenever
     /// passive Npcap 0x561E / 0x561B item-acquisition packets fire in Aion 2.
+    /// Accepts verified Aion 2 itemIds directly even if name lookup is partial or localized (DE/EN/KR).
     /// </summary>
     public ShopTrackerResponseDto? RecordAutoItemAcquired(int itemId, string? itemName, long quantity, bool isInAbyss)
     {
         var cleanName = (itemName ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(cleanName) || cleanName.StartsWith("Item #", StringComparison.OrdinalIgnoreCase))
+        var knownCategory = Aion2CatalogService.ClassifyKnownTrackedItemId(itemId);
+        bool hasUsableName = !string.IsNullOrWhiteSpace(cleanName) &&
+                             !cleanName.StartsWith("Item #", StringComparison.OrdinalIgnoreCase);
+        if (!hasUsableName && knownCategory is null)
             return null;
 
         long nowMs = Environment.TickCount64;
-        string dedupeKey = $"item:{itemId}:{quantity}:{cleanName.ToLowerInvariant()}";
+        string dedupeKey = $"item:{itemId}:{quantity}:{(hasUsableName ? cleanName.ToLowerInvariant() : knownCategory)}";
         lock (_autoDedupeLock)
         {
             if (_recentAutoEventsMs.TryGetValue(dedupeKey, out var prevMs) && (nowMs - prevMs) < 2500)
                 return null;
             _recentAutoEventsMs[dedupeKey] = nowMs;
-            if (_recentAutoEventsMs.Count > 128)
+            if (_recentAutoEventsMs.Count > 256)
                 _recentAutoEventsMs.Clear();
         }
 
-        var lower = cleanName.ToLowerInvariant();
+        bool recentShugo = (nowMs - Interlocked.Read(ref _lastShugoActivityMs)) < 15 * 60_000;
+        var targets = MatchShopTargetsForItem(
+            itemId,
+            hasUsableName ? cleanName : "",
+            quantity,
+            isInAbyss,
+            recentShugo,
+            out bool markShugoActivity);
+
+        if (markShugoActivity)
+            Interlocked.Exchange(ref _lastShugoActivityMs, nowMs);
+
+        if (targets.Count == 0)
+            return null;
+
+        var label = hasUsableName ? cleanName : $"{knownCategory} (#{itemId})";
+        return ApplyAutoIncrement(targets, $"Live Npcap: {label}");
+    }
+
+    private static List<(string ItemId, int Delta)> MatchShopTargetsForItem(
+        int itemId,
+        string cleanName,
+        long quantity,
+        bool isInAbyss,
+        bool recentShugo,
+        out bool markShugoActivity)
+    {
+        markShugoActivity = false;
         var targets = new List<(string ItemId, int Delta)>();
         int qty = (int)Math.Clamp(quantity <= 0 ? 1 : quantity, 1, 20);
+        var lower = (cleanName ?? "").Trim().ToLowerInvariant();
+        var knownCat = Aion2CatalogService.ClassifyKnownTrackedItemId(itemId);
 
-        // Require "energy"/"energie" so raw gathering ore ("Odyle", "Pure Odyle") never falsely counts as Odyle Energy!
+        // 1. Direct verified Aion 2 item ID classification (works regardless of client language or partial name)
+        if (knownCat is not null)
+        {
+            switch (knownCat)
+            {
+                case "odyle-energy":
+                    targets.Add(("shop-energy-morph-char", qty));
+                    return targets;
+                case "stigma-shard":
+                    targets.Add((isInAbyss ? "shop-abyss-stigma" : recentShugo ? "shop-shugo-stigma" : "shop-nightmare-stigma", 1));
+                    return targets;
+                case "daevanion-crystal":
+                    targets.Add(("shop-nightmare-daevanion", 1));
+                    return targets;
+                case "soul-codex":
+                    targets.Add(("shop-nightmare-soul-codex", 1));
+                    return targets;
+                case "potential-stone":
+                    targets.Add(("shop-abyss-potential", 1));
+                    return targets;
+                case "abyss-manastone":
+                    targets.Add(("shop-abyss-manastones", 1));
+                    return targets;
+                case "abyss-soulstone":
+                    targets.Add(("shop-abyss-soulstones", 1));
+                    return targets;
+                case "soul-crystal":
+                    targets.Add(("shop-shugo-soul-crystals", 1));
+                    return targets;
+                case "shugo-key":
+                case "centuryroot-token":
+                    markShugoActivity = true;
+                    targets.Add(("shop-shugo-keys", 1));
+                    return targets;
+                case "dimensional-key":
+                    targets.Add(("shop-shugo-dim-keys", 1));
+                    return targets;
+                case "command-scroll":
+                    targets.Add(("shop-supply-command-scrolls", 1));
+                    return targets;
+                case "phantasmal-fragment":
+                    targets.Add(("shop-nightmare-attempts", 1));
+                    return targets;
+                case "hidden-cube-key":
+                case "duty-mission":
+                    targets.Add(("shop-supply-duty-missions", 1));
+                    return targets;
+                case "amplify-stone":
+                    if (isInAbyss)
+                        targets.Add(("shop-supply-requests", 1));
+                    return targets;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(lower))
+            return targets;
+
+        // 2. Comprehensive DE/EN/KR keyword matching (verified against official Aion 2 item_names.json)
+        // Require "energy"/"energie" (or DE "odenergie"/"oduenergie") so raw gathering ore
+        // ("Odyle", "Pure Odyle", "Od", "Feines Od", "Reines Od") NEVER falsely counts as Odyle Energy!
         bool isOdyleEnergy =
-            ((lower.Contains("odyle") || lower.Contains("odella") || lower.Contains("odele")) &&
+            ((lower.Contains("odyle") || lower.Contains("odella") || lower.Contains("odele") || lower.Contains("obyle")) &&
              (lower.Contains("energy") || lower.Contains("energie"))) ||
+            lower.Contains("odenergie") ||
+            lower.Contains("oduenergie") ||
             lower.Contains("오드 에너지") ||
             lower.Contains("오델라 에너지");
 
@@ -503,9 +599,10 @@ public sealed class ShopTrackerService
             // Auto-track Odyle Energy Substance Morph (char quota first, then server-shared spillover)
             targets.Add(("shop-energy-morph-char", qty));
         }
-        else if (lower.Contains("stigma shard") || lower.Contains("stigmascherbe") || lower.Contains("stigma-scherbe") || lower.Contains("스티그마 샤드") || lower.Contains("스티그마 조각"))
+        else if (lower.Contains("stigma shard") || lower.Contains("stigmasplitter") || lower.Contains("stigma-splitter") ||
+                 lower.Contains("stigmascherbe") || lower.Contains("stigma-scherbe") ||
+                 lower.Contains("스티그마 샤드") || lower.Contains("스티그마 조각"))
         {
-            bool recentShugo = (nowMs - Interlocked.Read(ref _lastShugoActivityMs)) < 15 * 60_000;
             if (isInAbyss)
                 targets.Add(("shop-abyss-stigma", 1));
             else if (recentShugo)
@@ -513,23 +610,29 @@ public sealed class ShopTrackerService
             else
                 targets.Add(("shop-nightmare-stigma", 1));
         }
-        else if (lower.Contains("daevanion crystal") || lower.Contains("daevanion-kristall") || lower.Contains("daevanion kristall") || lower.Contains("데바니온 결정"))
+        else if (lower.Contains("daevanion crystal") || lower.Contains("daevanion-kristall") ||
+                 lower.Contains("daevanion kristall") || lower.Contains("데바니온 결정"))
         {
             targets.Add(("shop-nightmare-daevanion", 1));
         }
-        else if (lower.Contains("soul codex") || lower.Contains("seelenkodex") || lower.Contains("코덱스"))
+        else if (lower.Contains("soul codex") || lower.Contains("seelenkodex") ||
+                 lower.Contains("buch der seele") || lower.Contains("코덱스"))
         {
             targets.Add(("shop-nightmare-soul-codex", 1));
         }
-        else if (lower.Contains("potential stone") || lower.Contains("potenzialstein") || lower.Contains("잠재력"))
+        else if (lower.Contains("potential stone") || lower.Contains("potenzialstein") ||
+                 lower.Contains("potenzial-verstärkungsstein") || lower.Contains("potenzialverstärkungsstein") ||
+                 lower.Contains("잠재력"))
         {
             targets.Add(("shop-abyss-potential", 1));
         }
-        else if ((lower.Contains("abyss") || lower.Contains("abyssal")) && (lower.Contains("manastone") || lower.Contains("manastein") || lower.Contains("마석")))
+        else if ((lower.Contains("abyss") || lower.Contains("abyssal") || lower.Contains("abgrund")) &&
+                 (lower.Contains("manastone") || lower.Contains("manastein") || lower.Contains("마석")))
         {
             targets.Add(("shop-abyss-manastones", 1));
         }
-        else if ((lower.Contains("abyss") || lower.Contains("abyssal")) && (lower.Contains("soulstone") || lower.Contains("seelenstein") || lower.Contains("영혼석")))
+        else if ((lower.Contains("abyss") || lower.Contains("abyssal") || lower.Contains("abgrund")) &&
+                 (lower.Contains("soulstone") || lower.Contains("seelenstein") || lower.Contains("영혼석")))
         {
             targets.Add(("shop-abyss-soulstones", 1));
         }
@@ -537,23 +640,49 @@ public sealed class ShopTrackerService
         {
             targets.Add(("shop-shugo-soul-crystals", 1));
         }
-        else if (lower.Contains("shugo") && (lower.Contains("key") || lower.Contains("schlüssel") || lower.Contains("열쇠")))
+        else if (((lower.Contains("shugo") || lower.Contains("shugofesta")) &&
+                  (lower.Contains("key") || lower.Contains("schlüssel") || lower.Contains("열쇠"))) ||
+                 lower.Contains("centuryroot") || lower.Contains("ginsengmarke") || lower.Contains("jahrhundertwurzel"))
         {
+            markShugoActivity = true;
             targets.Add(("shop-shugo-keys", 1));
         }
-        else if (lower.Contains("dimensional") && (lower.Contains("key") || lower.Contains("schlüssel") || lower.Contains("열쇠")))
+        else if ((lower.Contains("dimensional") || lower.Contains("dimensionale") ||
+                  lower.Contains("dimensionsinvasion") || lower.Contains("dimensionsinfiltration")) &&
+                 (lower.Contains("key") || lower.Contains("schlüssel") || lower.Contains("열쇠") ||
+                  lower.Contains("merit chest") || lower.Contains("ehrentruhe")))
         {
-            targets.Add(("shop-shugo-dimensional-keys", 1));
+            targets.Add(("shop-shugo-dim-keys", 1));
         }
-        else if (lower.Contains("command scroll") || lower.Contains("befehlsrolle") || lower.Contains("지령서"))
+        else if (lower.Contains("command scroll") || lower.Contains("befehlsrolle") ||
+                 lower.Contains("root command") || lower.Contains("abyss command") ||
+                 lower.Contains("base command") || lower.Contains("abyss-schriftrolle") ||
+                 lower.Contains("westwurzel") || lower.Contains("ostwurzel") ||
+                 lower.Contains("지령서"))
         {
-            targets.Add(("shop-supply-commands", 1));
+            targets.Add(("shop-supply-command-scrolls", 1));
+        }
+        else if (lower.Contains("phantasmal fragment") || lower.Contains("phantomfragment") ||
+                 lower.Contains("phantasma-fragment") || lower.Contains("nightmare dungeon challenge ticket") ||
+                 lower.Contains("albtraum-dungeon"))
+        {
+            targets.Add(("shop-nightmare-attempts", 1));
+        }
+        else if (lower.Contains("abyss supply") || lower.Contains("supply request") ||
+                 lower.Contains("versorgungsauftrag") ||
+                 (isInAbyss && (lower.Contains("amplify stone") || lower.Contains("zenitstein"))))
+        {
+            targets.Add(("shop-supply-requests", 1));
+        }
+        else if (lower.Contains("hidden cube") || lower.Contains("versteckter kubus") ||
+                 lower.Contains("versteckter würfel") || lower.Contains("cube key") ||
+                 lower.Contains("duty mission") || lower.Contains("duty quest") ||
+                 lower.Contains("dienstmission") || lower.Contains("pflicht-quest"))
+        {
+            targets.Add(("shop-supply-duty-missions", 1));
         }
 
-        if (targets.Count == 0)
-            return null;
-
-        return ApplyAutoIncrement(targets, $"Live Npcap: {cleanName}");
+        return targets;
     }
 
     /// <summary>
@@ -562,49 +691,289 @@ public sealed class ShopTrackerService
     /// </summary>
     public ShopTrackerResponseDto? RecordAutoActivity(string activityType, string? detailLabel = null)
     {
-        var act = (activityType ?? "").Trim().ToLowerInvariant();
+        var act = NormalizeActivityType(activityType);
         if (string.IsNullOrWhiteSpace(act))
             return null;
 
         long nowMs = Environment.TickCount64;
         string dedupeKey = $"act:{act}:{(detailLabel ?? "").Trim().ToLowerInvariant()}";
+        long cooldownMs = act is "abyss" ? 120_000 : 15_000;
         lock (_autoDedupeLock)
         {
-            if (_recentAutoEventsMs.TryGetValue(dedupeKey, out var prevMs) && (nowMs - prevMs) < 15_000)
+            if (_recentAutoEventsMs.TryGetValue(dedupeKey, out var prevMs) && (nowMs - prevMs) < cooldownMs)
                 return null;
             _recentAutoEventsMs[dedupeKey] = nowMs;
+            if (_recentAutoEventsMs.Count > 256)
+                _recentAutoEventsMs.Clear();
         }
 
+        var targets = MapActivityToShopTargets(act, out bool markShugoActivity);
+        if (markShugoActivity)
+            Interlocked.Exchange(ref _lastShugoActivityMs, nowMs);
+
+        if (targets.Count == 0)
+            return null;
+
+        var src = string.IsNullOrWhiteSpace(detailLabel) ? $"Live Npcap: {act}" : $"Live Npcap: {detailLabel.Trim()}";
+        return ApplyAutoIncrement(targets, src);
+    }
+
+    /// <summary>
+    /// Idempotent backfill that inspects today's &amp; this week's already-recorded real encounters
+    /// (combat-history.json) and PvP sessions / Arena matches / Abyss loot (pvp.json) and updates
+    /// matching daily/weekly shop &amp; activity quotas without ever double-counting.
+    /// </summary>
+    public int SeedFromTodaysActivity(CombatEngineService combat, PvpTrackerService pvp)
+    {
+        if (combat is null && pvp is null)
+            return 0;
+
+        var nowUtc = DateTime.UtcNow;
+        var ctx = ResolveCharacterContext(null);
+        var isDe = ResolveIsDe(null);
+        var dailyBoundary = TimerChecklistService.ComputeLastDailyBoundaryUtc(nowUtc, ctx.Region);
+        var weeklyBoundary = TimerChecklistService.ComputeLastWeeklyBoundaryUtc(nowUtc, ctx.Region);
+
+        var candidateEvents = new List<(string EventKey, string ItemId, int Delta, DateTime OccurredUtc, string SourceLabel)>();
+
+        // 1. Real archived combat encounters from combat-history.json
+        if (combat is not null)
+        {
+            List<EncounterSummaryDto>? history = null;
+            try { history = combat.GetHistory(); } catch { }
+
+            if (history is { Count: > 0 })
+            {
+                foreach (var enc in history)
+                {
+                    if (enc is null || enc.IsDummy ||
+                        string.Equals(enc.Mode, "simulator", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (!TryParseUtcTimestamp(enc.TimestampUtc, out var encUtc) || encUtc < weeklyBoundary)
+                        continue;
+
+                    var combined = $"{enc.EncounterName} {enc.InstanceName} {enc.BossName}".Trim();
+                    var act = Aion2CatalogService.ClassifyActivityFromName(combined);
+                    if (string.IsNullOrWhiteSpace(act))
+                        continue;
+
+                    var targets = MapActivityToShopTargets(act, out _);
+                    if (targets.Count == 0)
+                        continue;
+
+                    var label = !string.IsNullOrWhiteSpace(enc.BossName) ? enc.BossName : enc.EncounterName;
+                    var encKeyBase = string.IsNullOrWhiteSpace(enc.Id) ? $"{encUtc.Ticks}:{act}" : enc.Id.Trim();
+                    foreach (var (targetId, delta) in targets)
+                    {
+                        candidateEvents.Add(($"enc:{encKeyBase}:{targetId}", targetId, delta, encUtc, $"Live Backfill: {label}"));
+                    }
+                }
+            }
+        }
+
+        // 2. PvP Abyss sessions, Arena of Solitude matches & Abyss loot from pvp.json
+        if (pvp is not null)
+        {
+            PvpStateDto? pvpState = null;
+            AbyssLootSummaryDto? lootSummary = null;
+            try { pvpState = pvp.GetState(); } catch { }
+            try { lootSummary = pvp.GetAbyssLootSummary(); } catch { }
+
+            if (pvpState is not null)
+            {
+                var allSessions = new List<PvpAbyssSessionDto>();
+                if (pvpState.ActiveAbyssSession is not null)
+                    allSessions.Add(pvpState.ActiveAbyssSession);
+                if (pvpState.AbyssSessions is { Count: > 0 })
+                    allSessions.AddRange(pvpState.AbyssSessions);
+
+                var seenSessionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var sess in allSessions)
+                {
+                    if (sess is null || string.IsNullOrWhiteSpace(sess.Id) || !seenSessionIds.Add(sess.Id))
+                        continue;
+                    if (!TryParseUtcTimestamp(sess.StartedUtc, out var sessUtc) || sessUtc < dailyBoundary)
+                        continue;
+
+                    var zone = string.IsNullOrWhiteSpace(sess.Zone) ? "Abyss" : sess.Zone.Trim();
+                    candidateEvents.Add(($"abyss:{sess.Id}:shop-supply-requests", "shop-supply-requests", 1, sessUtc, $"Live Backfill: {zone}"));
+                }
+
+                if (pvpState.ArenaMatches is { Count: > 0 })
+                {
+                    foreach (var match in pvpState.ArenaMatches)
+                    {
+                        if (match is null || string.IsNullOrWhiteSpace(match.Id))
+                            continue;
+                        if (!TryParseUtcTimestamp(match.TimestampUtc, out var matchUtc) || matchUtc < dailyBoundary)
+                            continue;
+
+                        var opp = string.IsNullOrWhiteSpace(match.OpponentName) ? "Arena" : $"Arena vs {match.OpponentName.Trim()}";
+                        candidateEvents.Add(($"arena:{match.Id}:shop-supply-duty-missions", "shop-supply-duty-missions", 1, matchUtc, $"Live Backfill: {opp}"));
+                    }
+                }
+            }
+
+            if (lootSummary?.RecentLoot is { Count: > 0 })
+            {
+                foreach (var loot in lootSummary.RecentLoot)
+                {
+                    if (loot is null || string.IsNullOrWhiteSpace(loot.ItemName))
+                        continue;
+                    if (!TryParseUtcTimestamp(loot.TimestampUtc, out var lootUtc) || lootUtc < weeklyBoundary)
+                        continue;
+
+                    var targets = MatchShopTargetsForItem(0, loot.ItemName, loot.Quantity, isInAbyss: true, recentShugo: false, out _);
+                    if (targets.Count == 0)
+                        continue;
+
+                    var lootId = string.IsNullOrWhiteSpace(loot.Id) ? $"{lootUtc.Ticks}:{loot.ItemName}" : loot.Id.Trim();
+                    foreach (var (targetId, delta) in targets)
+                    {
+                        candidateEvents.Add(($"abyssloot:{lootId}:{targetId}", targetId, delta, lootUtc, $"Live Backfill: {loot.ItemName.Trim()}"));
+                    }
+                }
+            }
+        }
+
+        if (candidateEvents.Count == 0)
+            return 0;
+
+        int seededCount = 0;
+        var updated = _store.Update(FileName, () => CreateDefaultState(nowUtc, ctx.Region), state =>
+        {
+            EnsureAutoResetLocked(state, nowUtc, ctx.Region);
+            state.AutoTrackMeta ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            state.SeededEventIds ??= new List<string>();
+            var seededSet = new HashSet<string>(state.SeededEventIds, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var ev in candidateEvents)
+            {
+                if (seededSet.Contains(ev.EventKey))
+                    continue;
+
+                var targetId = ev.ItemId;
+                var meta = FindItemMeta(state, targetId);
+                if (meta is null)
+                    continue;
+
+                // Enforce cadence boundary (daily items only seed from today; weekly items seed from this week)
+                bool isDaily = BuiltInById.TryGetValue(targetId, out var tmpl)
+                    ? string.Equals(tmpl.Cadence, "daily", StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(
+                        state.CustomItems.FirstOrDefault(c => string.Equals(c.Id, targetId, StringComparison.OrdinalIgnoreCase))?.Cadence,
+                        "daily",
+                        StringComparison.OrdinalIgnoreCase);
+
+                if (isDaily && ev.OccurredUtc < dailyBoundary)
+                    continue;
+                if (!isDaily && ev.OccurredUtc < weeklyBoundary)
+                    continue;
+
+                // Mark as seeded so we never re-evaluate or double-count this event even if already maxed
+                seededSet.Add(ev.EventKey);
+                state.SeededEventIds.Add(ev.EventKey);
+
+                var progressKey = BuildProgressKey(ctx, targetId, meta.Value.Scope);
+                state.Progress.TryGetValue(progressKey, out var cur);
+
+                // Spill Odyle Energy Substance Morph from char quota (4) into server-shared quota (16)
+                if (string.Equals(targetId, "shop-energy-morph-char", StringComparison.OrdinalIgnoreCase) && cur >= meta.Value.MaxCount)
+                {
+                    targetId = "shop-energy-morph-server";
+                    meta = FindItemMeta(state, targetId);
+                    if (meta is null) continue;
+                    progressKey = BuildProgressKey(ctx, targetId, meta.Value.Scope);
+                    state.Progress.TryGetValue(progressKey, out cur);
+                }
+
+                if (cur >= meta.Value.MaxCount)
+                    continue;
+
+                var next = Math.Clamp(cur + Math.Max(1, ev.Delta), 0, meta.Value.MaxCount);
+                if (next != cur)
+                {
+                    state.Progress[progressKey] = next;
+                    state.AutoTrackMeta[progressKey] = $"{ev.OccurredUtc:O}|{ev.SourceLabel}";
+                    seededCount++;
+                }
+            }
+
+            if (state.SeededEventIds.Count > 500)
+                state.SeededEventIds = state.SeededEventIds.Skip(state.SeededEventIds.Count - 400).ToList();
+
+            return state;
+        });
+
+        if (seededCount > 0)
+        {
+            var resp = BuildResponse(updated, ctx, isDe, nowUtc);
+            try { ShopTrackerUpdated?.Invoke(resp); } catch { }
+        }
+
+        return seededCount;
+    }
+
+    private static string? NormalizeActivityType(string? raw)
+    {
+        var act = (raw ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(act))
+            return null;
+
+        return act switch
+        {
+            "expedition" or "conquest" or "transcendence" or "sanctuary" or "nightmare"
+                or "shugo" or "dimensional" or "supply" or "duty" or "abyss" or "arena" or "fieldboss" => act,
+            _ => Aion2CatalogService.ClassifyActivityFromName(act)
+        };
+    }
+
+    private static List<(string ItemId, int Delta)> MapActivityToShopTargets(string act, out bool markShugoActivity)
+    {
+        markShugoActivity = false;
         var targets = new List<(string ItemId, int Delta)>();
         switch (act)
         {
             case "expedition":
             case "conquest":
             case "transcendence":
+            case "sanctuary":
                 targets.Add(("shop-energy-daily-cap", 1));
                 break;
             case "nightmare":
                 targets.Add(("shop-nightmare-attempts", 1));
                 break;
             case "shugo":
-                Interlocked.Exchange(ref _lastShugoActivityMs, nowMs);
+                markShugoActivity = true;
                 targets.Add(("shop-shugo-keys", 1));
                 break;
             case "dimensional":
-                targets.Add(("shop-shugo-dimensional-keys", 1));
+                targets.Add(("shop-shugo-dim-keys", 1));
                 break;
             case "supply":
-                targets.Add(("shop-supply-daily", 1));
+            case "abyss":
+                targets.Add(("shop-supply-requests", 1));
                 break;
             case "duty":
-                targets.Add(("shop-supply-duty", 1));
+            case "fieldboss":
+            case "arena":
+                targets.Add(("shop-supply-duty-missions", 1));
                 break;
-            default:
-                return null;
         }
+        return targets;
+    }
 
-        var src = string.IsNullOrWhiteSpace(detailLabel) ? $"Live Npcap: {act}" : $"Live Npcap: {detailLabel.Trim()}";
-        return ApplyAutoIncrement(targets, src);
+    private static bool TryParseUtcTimestamp(string? raw, out DateTime utc)
+    {
+        const DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
+        if (!string.IsNullOrWhiteSpace(raw) &&
+            DateTime.TryParse(raw, CultureInfo.InvariantCulture, styles, out utc))
+        {
+            return true;
+        }
+        utc = default;
+        return false;
     }
 
     private ShopTrackerResponseDto? ApplyAutoIncrement(List<(string ItemId, int Delta)> targets, string sourceLabel)
@@ -956,7 +1325,9 @@ public sealed class ShopTrackerService
         LastWeeklyResetUtc = TimerChecklistService.ComputeLastWeeklyBoundaryUtc(nowUtc, region).ToString("O"),
         Progress = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
         MaxCountOverrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
-        CustomItems = new List<ShopTrackerCustomRecord>()
+        CustomItems = new List<ShopTrackerCustomRecord>(),
+        AutoTrackMeta = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+        SeededEventIds = new List<string>()
     };
 
     private static bool NeedsAutoReset(ShopTrackerPersistedState state, DateTime nowUtc, string? region)
@@ -991,6 +1362,8 @@ public sealed class ShopTrackerService
         state.Progress ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         state.MaxCountOverrides ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         state.CustomItems ??= new List<ShopTrackerCustomRecord>();
+        state.AutoTrackMeta ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        state.SeededEventIds ??= new List<string>();
 
         var lastDailyBoundary = TimerChecklistService.ComputeLastDailyBoundaryUtc(nowUtc, region);
         var lastWeeklyBoundary = TimerChecklistService.ComputeLastWeeklyBoundaryUtc(nowUtc, region);
@@ -1148,6 +1521,7 @@ public sealed class ShopTrackerService
                 var key = BuildProgressKey(ctx, c.Id, scope);
                 state.Progress.TryGetValue(key, out var rawCount);
                 int current = Math.Clamp(rawCount, 0, maxCount);
+                ParseAutoMeta(state.AutoTrackMeta, key, out var lastAutoUtc, out var autoSrc);
 
                 items.Add(new ShopTrackerItemDto
                 {
@@ -1168,7 +1542,10 @@ public sealed class ShopTrackerService
                     RemainingCount = Math.Max(0, maxCount - current),
                     Completed = current >= maxCount,
                     Notes = c.Notes,
-                    IsCustom = true
+                    IsCustom = true,
+                    AutoTracked = !string.IsNullOrWhiteSpace(lastAutoUtc),
+                    LastAutoTrackedUtc = lastAutoUtc,
+                    AutoTrackSource = autoSrc
                 });
             }
         }

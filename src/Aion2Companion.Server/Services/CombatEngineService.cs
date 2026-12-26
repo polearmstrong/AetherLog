@@ -98,6 +98,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     private readonly LinkedList<LootPopupTelemetryDto> _liveLootPopups = new();
     private readonly Dictionary<uint, DateTime> _recentLiveLootByItem = new();
     private readonly Dictionary<ulong, DateTime> _recentFieldBossKills = new();
+    private readonly object _activityDedupeLock = new();
+    private readonly Dictionary<string, DateTime> _recentActivityObserved = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<ulong, DateTime> _claimedActivityKillEntities = new();
     private List<PartyMemberTelemetryDto> _partyMembers = new();
 
     private readonly object _pingLock = new();
@@ -159,6 +162,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     public event Action<Aion2LootDropEvent>? LootDropped;
     public event Action<Aion2FlightPowerEvent>? FlightPowerUpdated;
     public event Action<int, string>? FieldBossKilled;
+    public event Action<string, string>? ActivityObserved;
     public event Action<IReadOnlyList<string>>? SocialRosterNamesSpotted;
 
     public void UpdateSelfLegionContext(string? selfName, string? legionName)
@@ -2591,6 +2595,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     public void OnRemainHp(Aion2RemainHpEvent ev)
     {
         (int MobCode, string BossName)? killedFieldBoss = null;
+        (string ActivityType, string DetailLabel)? observedActivity = null;
 
         lock (_stateLock)
         {
@@ -2652,7 +2657,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 }
 
                 if (ev.HasCurrentHp && ev.CurrentHp == 0)
+                {
                     killedFieldBoss = TryClaimFieldBossKillLocked(ev.EntityId, mob.MobCode);
+                    observedActivity = TryClaimBossOrActivityKill(ev.EntityId, mob.MobCode, mob.Name, mob.IsBoss, mob.IsDummy);
+                }
             }
             else if (_activeBossEntityId == ev.EntityId)
             {
@@ -2668,6 +2676,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         SafeInvoke(RemainHpObserved, ev);
         if (killedFieldBoss.HasValue)
             SafeInvokeFieldBossKilled(killedFieldBoss.Value.MobCode, killedFieldBoss.Value.BossName);
+        if (observedActivity.HasValue)
+            SafeInvokeActivityObserved(observedActivity.Value.ActivityType, observedActivity.Value.DetailLabel);
     }
 
     public void OnMobSummon(Aion2MobSummonEvent ev)
@@ -2735,6 +2745,27 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         }
 
         SafeInvoke(MobSummoned, ev);
+
+        if (!ev.OwnerId.HasValue && !isDummy)
+        {
+            if (IsHiddenCubeName(ev.MobName))
+            {
+                var label = string.IsNullOrWhiteSpace(ev.MobName) ? "Hidden Cube" : ev.MobName.Trim();
+                if (TryClaimActivityEmission("hiddencube", label, cooldownSeconds: 300))
+                    SafeInvokeActivityObserved("hiddencube", label);
+            }
+            else
+            {
+                var summonActivity = _catalog.ClassifyActivityFromMob(ev.MobCode, ev.MobName);
+                if (summonActivity is "shugo" or "dimensional")
+                {
+                    var label = string.IsNullOrWhiteSpace(ev.MobName) ? summonActivity : ev.MobName.Trim();
+                    // Event wave activities (Shugo Festival / Dimensional Invasion) count once per 10-min event window
+                    if (TryClaimActivityEmission(summonActivity, summonActivity, cooldownSeconds: 600))
+                        SafeInvokeActivityObserved(summonActivity, label);
+                }
+            }
+        }
     }
 
     public void OnPlayerInfo(Aion2PlayerInfoEvent ev)
@@ -2808,6 +2839,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     {
         CombatSnapshotDto? toArchive = null;
         (int MobCode, string BossName)? killedFieldBoss = null;
+        (string ActivityType, string DetailLabel)? observedActivity = null;
 
         lock (_stateLock)
         {
@@ -2820,7 +2852,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     _playerCurrentHp = 0;
 
                 if (_mobs.TryGetValue(ev.EntityId, out var deadMob))
+                {
                     killedFieldBoss = TryClaimFieldBossKillLocked(ev.EntityId, deadMob.MobCode);
+                    observedActivity = TryClaimBossOrActivityKill(ev.EntityId, deadMob.MobCode, deadMob.Name, deadMob.IsBoss, deadMob.IsDummy);
+                }
             }
 
             if (_activeBossEntityId == ev.EntityId && ev.EntityId != 0)
@@ -2844,6 +2879,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         SafeInvoke(EntityDied, ev);
         if (killedFieldBoss.HasValue)
             SafeInvokeFieldBossKilled(killedFieldBoss.Value.MobCode, killedFieldBoss.Value.BossName);
+        if (observedActivity.HasValue)
+            SafeInvokeActivityObserved(observedActivity.Value.ActivityType, observedActivity.Value.DetailLabel);
     }
 
     public void OnAbyssMatchup(Aion2AbyssMatchupEvent ev)
@@ -2866,6 +2903,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         if (ev.ItemId == 0 || ev.Count == 0)
             return;
 
+        (string ActivityType, string DetailLabel)? lootActivity = null;
+
         lock (_stateLock)
         {
             var nowUtc = ev.TimestampUtc == default ? DateTime.UtcNow : ev.TimestampUtc;
@@ -2883,11 +2922,15 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     _recentLiveLootByItem.Clear();
             }
 
+            (int MobCode, string Name, bool IsBoss, bool IsDummy, bool IsAbyss, ulong MaxHp) mob = (0, "", false, false, false, 0UL);
+            bool hasMob = ev.SourceEntityId != 0 && _mobs.TryGetValue(ev.SourceEntityId, out mob);
+            string mobNameSafe = mob.Name ?? "";
+            string sourceLabel = hasMob && !string.IsNullOrWhiteSpace(mobNameSafe)
+                ? mobNameSafe
+                : (ev.IsGainedPacket ? "Item Gained" : "Loot Drop");
+
             if (!recentlyLogged)
             {
-                string sourceLabel = ev.SourceEntityId != 0 && _mobs.TryGetValue(ev.SourceEntityId, out var mob)
-                    ? mob.Name
-                    : (ev.IsGainedPacket ? "Item Gained" : "Loot Drop");
                 var lang = _store.GetSettings().Language;
                 var (itemName, rarity, iconUrl, _) = _catalog.GetItemInfo(ev.ItemId, lang);
                 if (string.IsNullOrWhiteSpace(iconUrl))
@@ -2917,11 +2960,25 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                         DistanceMeters = 5,
                         DetectedAtUtc = nowUtc.ToString("O")
                     };
+                    if (TryClaimActivityEmission("hiddencube", sourceLabel, cooldownSeconds: 300))
+                        lootActivity = ("hiddencube", sourceLabel);
+                }
+                else if (hasMob && !mob.IsDummy && mob.IsBoss)
+                {
+                    var mobAct = _catalog.ClassifyActivityFromMob(mob.MobCode, mobNameSafe);
+                    var detail = !string.IsNullOrWhiteSpace(mobNameSafe) ? mobNameSafe : (mobAct ?? "");
+                    if (!string.IsNullOrWhiteSpace(mobAct) &&
+                        TryClaimActivityEmission(mobAct, detail, cooldownSeconds: 180))
+                    {
+                        lootActivity = (mobAct, detail);
+                    }
                 }
             }
         }
 
         SafeInvoke(LootDropped, ev);
+        if (lootActivity.HasValue)
+            SafeInvokeActivityObserved(lootActivity.Value.ActivityType, lootActivity.Value.DetailLabel);
     }
 
     public void OnFlightPowerUpdated(Aion2FlightPowerEvent ev)
@@ -3371,6 +3428,116 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             try
             {
                 ((Action<int, string>)d).Invoke(mobCode, bossName);
+            }
+            catch
+            {
+                // Isolate subscriber exceptions
+            }
+        }
+    }
+
+    /// <summary>
+    /// Claims a live boss or classified dungeon/event kill with per-entity AND per-(activity, label)
+    /// deduplication so one kill fires ActivityObserved exactly once (never on every hit or duplicate death/HP=0 packet).
+    /// </summary>
+    private (string ActivityType, string DetailLabel)? TryClaimBossOrActivityKill(
+        ulong entityId,
+        int mobCode,
+        string? mobName,
+        bool isBoss,
+        bool isDummy)
+    {
+        if (isDummy || Aion2CatalogService.IsDummyMobName(mobName))
+            return null;
+
+        string trackedBossName = "";
+        bool isTrackedFieldBoss = mobCode > 0 && _catalog.IsTrackedFieldOrWorldBoss(mobCode, out trackedBossName);
+        var effectiveName = isTrackedFieldBoss && string.IsNullOrWhiteSpace(mobName)
+            ? trackedBossName
+            : (mobName ?? "").Trim();
+
+        var activityType = isTrackedFieldBoss
+            ? "fieldboss"
+            : _catalog.ClassifyActivityFromMob(mobCode, effectiveName);
+
+        if (string.IsNullOrWhiteSpace(activityType))
+            return null;
+
+        // Only count real bosses or special non-boss event targets (Hidden Cube, Shugo, Dimensional)
+        // so killing random dungeon trash mobs before the boss does not falsely count as a dungeon clear!
+        bool allowNonBoss = activityType is "hiddencube" or "shugo" or "dimensional";
+        if (!isBoss && !isTrackedFieldBoss && !allowNonBoss)
+            return null;
+
+        var now = DateTime.UtcNow;
+        lock (_activityDedupeLock)
+        {
+            if (entityId != 0)
+            {
+                if (_claimedActivityKillEntities.TryGetValue(entityId, out var prevEntityUtc) &&
+                    (now - prevEntityUtc).TotalMinutes < 10.0)
+                {
+                    return null;
+                }
+                _claimedActivityKillEntities[entityId] = now;
+                if (_claimedActivityKillEntities.Count > 256)
+                {
+                    var staleEnt = _claimedActivityKillEntities
+                        .Where(kv => (now - kv.Value).TotalMinutes > 15)
+                        .Select(kv => kv.Key)
+                        .ToList();
+                    foreach (var k in staleEnt) _claimedActivityKillEntities.Remove(k);
+                }
+            }
+        }
+
+        var detail = string.IsNullOrWhiteSpace(effectiveName) ? activityType : effectiveName;
+        int cooldown = activityType is "shugo" or "dimensional" ? 600 : 90;
+        var dedupeLabel = activityType is "shugo" or "dimensional" ? activityType : detail;
+        if (!TryClaimActivityEmission(activityType, dedupeLabel, cooldown))
+            return null;
+
+        return (activityType, detail);
+    }
+
+    private bool TryClaimActivityEmission(string activityType, string? label, int cooldownSeconds)
+    {
+        if (string.IsNullOrWhiteSpace(activityType))
+            return false;
+
+        var key = $"{activityType.Trim().ToLowerInvariant()}:{(label ?? "").Trim().ToLowerInvariant()}";
+        var now = DateTime.UtcNow;
+        lock (_activityDedupeLock)
+        {
+            if (_recentActivityObserved.TryGetValue(key, out var prevUtc) &&
+                (now - prevUtc).TotalSeconds < cooldownSeconds)
+            {
+                return false;
+            }
+            _recentActivityObserved[key] = now;
+            if (_recentActivityObserved.Count > 256)
+            {
+                var stale = _recentActivityObserved
+                    .Where(kv => (now - kv.Value).TotalMinutes > 20)
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var k in stale) _recentActivityObserved.Remove(k);
+                if (_recentActivityObserved.Count > 512)
+                    _recentActivityObserved.Clear();
+            }
+        }
+        return true;
+    }
+
+    private void SafeInvokeActivityObserved(string activityType, string detailLabel)
+    {
+        var handler = ActivityObserved;
+        if (handler is null) return;
+        foreach (var d in handler.GetInvocationList())
+        {
+            try
+            {
+                ((Action<string, string>)d).Invoke(activityType, detailLabel);
             }
             catch
             {
@@ -4935,6 +5102,20 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         });
 
         SafeInvoke(EncounterArchived, summary);
+
+        if (!summary.IsDummy && !string.Equals(summary.Mode, "simulator", StringComparison.OrdinalIgnoreCase))
+        {
+            var combined = $"{summary.EncounterName} {summary.InstanceName} {summary.BossName}".Trim();
+            var act = Aion2CatalogService.ClassifyActivityFromName(combined);
+            if (!string.IsNullOrWhiteSpace(act))
+            {
+                var detail = !string.IsNullOrWhiteSpace(summary.BossName) ? summary.BossName : summary.EncounterName;
+                var dedupeLabel = act is "shugo" or "dimensional" ? act : detail;
+                int cooldown = act is "shugo" or "dimensional" ? 600 : 90;
+                if (TryClaimActivityEmission(act, dedupeLabel, cooldown))
+                    SafeInvokeActivityObserved(act, detail);
+            }
+        }
     }
 
     private static string CleanEncounterDisplayName(string? raw)
@@ -4967,14 +5148,30 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             return ("Chaotic Lower Reshanta (World Boss)", "Watcher Kaira", "#a855f7");
         if (lower.Contains("nahma"))
             return ("Middle Reshanta — Aether Spire (World Boss)", "Guardian Lord Nahma", "#f59e0b");
-        if (lower.Contains("submerged") || lower.Contains("tidebound"))
-            return ("Submerged Life Temple (Expedition / Transcendence)", "Tidebound Warden", "#0ea5e9");
-        if (lower.Contains("krao"))
+        if (lower.Contains("submerged") || lower.Contains("tidebound") || lower.Contains("deep sea pydeon") || lower.Contains("singing ellyde"))
+            return ("Submerged Life Temple (Expedition / Transcendence)", name, "#0ea5e9");
+        if (lower.Contains("krao") || lower.Contains("enhanced harcon") || lower.Contains("neglected gadioton"))
             return ("Krao Cave (Expedition Conquest)", name, "#10b981");
-        if (lower.Contains("draupnir") || lower.Contains("bakarma"))
-            return ("Draupnir Cave (Transcendence)", name, "#6366f1");
+        if (lower.Contains("kromede") || lower.Contains("fire temple") || lower.Contains("silver blade rotan") || lower.Contains("red spark ignus"))
+            return ("Fire Temple (Expedition Conquest)", name, "#f97316");
+        if (lower.Contains("draupnir") || lower.Contains("bakarma") || lower.Contains("deus research") ||
+            lower.Contains("talisra") || lower.Contains("siliator") || lower.Contains("ruthilis") ||
+            lower.Contains("atiel") || lower.Contains("nazmun") || lower.Contains("gelcos"))
+            return ("Transcendence Dungeon", name, "#6366f1");
 
-        return ("Atreia Live Encounter", name, "#6366f1");
+        var act = Aion2CatalogService.ClassifyActivityFromName(name);
+        return act switch
+        {
+            "nightmare" => ("Nightmare Solo Ladder", name, "#8b5cf6"),
+            "shugo" => ("Shugo Festival", name, "#eab308"),
+            "dimensional" => ("Dimensional Invasion", name, "#ec4899"),
+            "ascension" => ("Ascension Trials", name, "#14b8a6"),
+            "transcendence" => ("Transcendence Dungeon", name, "#6366f1"),
+            "expedition" => ("Expedition Conquest Dungeon", name, "#0ea5e9"),
+            "fieldboss" => ("Atreia Field Boss", name, "#f59e0b"),
+            "abyss" => ("Reshanta (Abyss)", name, "#ef4444"),
+            _ => ("Atreia Live Encounter", name, "#6366f1")
+        };
     }
 
     // ==================== SNAPSHOT & SSE STREAM ====================

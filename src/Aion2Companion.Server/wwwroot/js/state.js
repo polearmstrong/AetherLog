@@ -874,6 +874,12 @@ export function createDefaultSettings() {
       stylePreset: 'Default',
       monitorIndex: 1,
       hotkeyControls: 'Alt+E',
+      timerPopupEnabled: true,
+      timerPopupLeadSeconds: 180,
+      timerPopupStayAfterSpawnSeconds: 45,
+      timerPopupFieldBosses: true,
+      timerPopupWorldBosses: true,
+      timerPopupEvents: true,
       widgets: {}
     },
     classColors: { ...DEFAULT_CLASS_COLORS },
@@ -900,7 +906,7 @@ export const state = {
   },
   health: {
     status: 'connecting',
-    version: '7.13.0',
+    version: '7.14.0',
     edition: 'user',
     isAdminClient: false,
     npcapAvailable: false,

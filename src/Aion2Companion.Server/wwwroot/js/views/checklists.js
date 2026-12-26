@@ -377,6 +377,28 @@ function draw(container, ctx) {
   const dailyCountdown = formatDailyHms(computeNextDailyResetMs(cl) - nowMs);
   const weeklyCountdown = formatWeeklyDHm(computeNextWeeklyResetMs(cl) - nowMs);
 
+  const npcapLive = Boolean(ctx.state?.combat?.mode === 'npcap' && ctx.state?.combat?.active);
+  const autoProgressCount = heroChar
+    ? allTasks.filter((tk) => Number(progress[`${heroChar.id}:${tk.id}`] || 0) > 0).length
+    : 0;
+  const clLiveCount = Number.isFinite(Number(cl.liveTrackedCount))
+    ? Number(cl.liveTrackedCount)
+    : autoProgressCount;
+  const clLastSyncStr = (() => {
+    const iso = cl.lastLiveSyncUtc || cl.lastAutoTrackedUtc || '';
+    const ms = iso ? Date.parse(iso) : NaN;
+    if (!Number.isFinite(ms)) return '';
+    try {
+      return new Date(ms).toLocaleTimeString(ctx.state?.settings?.language === 'en' ? 'en-US' : 'de-DE', {
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch {
+      return '';
+    }
+  })();
+  const clHasLive = npcapLive || clLiveCount > 0;
+
   const visibleChars = ui.selectedCharId === 'all'
     ? characters
     : characters.filter((c) => c.id === ui.selectedCharId);
@@ -407,6 +429,10 @@ function draw(container, ctx) {
                 </h1>
                 ${heroChar ? `<span class="badge" style="background:${heroColor}1e;color:${heroColor};border-color:${heroColor}55;">${esc(heroChar.className)}${heroChar.level ? ` · Lv.${heroChar.level}` : ''}</span>` : ''}
                 ${heroChar?.server ? `<span class="pill">${esc(heroChar.region)} ${esc(heroChar.server)}</span>` : ''}
+                <span class="live-npcap-sync-pill ${clHasLive ? '' : 'is-idle'}" title="${t('Synchronisiert Dungeons, Abyss, Arena, Bosse & Odyle 1:1 live über Npcap', 'Auto-syncs Dungeons, Abyss, Arena, Bosses & Odyle 1:1 live via Npcap')}">
+                  <span class="dot ${clHasLive ? 'dot-online live-pulse' : 'dot-online'}" style="width:6px;height:6px;"></span>
+                  <span>📡 ${t('Live Npcap Sync', 'Live Npcap Sync')}<span class="mono">${clLiveCount > 0 ? ` · ${clLiveCount} ${t('aktiv', 'tracked')}` : ''}${clLastSyncStr ? ` · ${esc(clLastSyncStr)}` : ''}</span></span>
+                </span>
               </div>
               <p class="view-subtitle" style="margin-top:3px;">
                 ${t('Automatisch mit deinen PlayNC-Account-Charakteren synchronisiert — wechselt sofort beim Umloggen.', 'Automatically synced with your PlayNC account characters — switches instantly when your active character changes.')}
@@ -690,7 +716,24 @@ export function renderChecklists(container, ctx) {
   draw(container, ctx);
   syncChecklistsState(ctx)
     .then(() => {
-      if (container.querySelector('[data-checklists-root]')) draw(container, ctx);
+      if (container.querySelector('[data-checklists-root]')) {
+        updateChecklistsLive(container, ctx);
+      }
     })
     .catch(() => {});
+}
+
+export function updateChecklistsLive(container, ctx) {
+  if (!container || !container.querySelector('[data-checklists-root]')) return;
+  const ae = document.activeElement;
+  const addForm = container.querySelector('[data-add-task-form]');
+  if (addForm && ae && addForm.contains(ae)) return;
+
+  const prevWinY = typeof window !== 'undefined' ? window.scrollY : 0;
+  const prevTop = container.scrollTop || 0;
+  draw(container, ctx);
+  container.scrollTop = prevTop;
+  if (typeof window !== 'undefined' && Math.abs(window.scrollY - prevWinY) > 1) {
+    window.scrollTo({ top: prevWinY, behavior: 'instant' });
+  }
 }
