@@ -1597,19 +1597,35 @@ function updateClocksAndAlerts() {
   }
 
   // Sound & Natural Neural Voice Alerts for upcoming and starting timers (strictly queued FIFO)
+  // Skip when activeView === 'timers' because tickTimers already evaluates alerts with per-event prefs.
   const soundOn = Boolean(state.settings?.soundAlertsEnabled);
   const voiceOn = Boolean(state.settings?.voiceAlertsEnabled);
-  if ((soundOn || voiceOn) && Array.isArray(state.timers) && state.timers.length > 0) {
-    const leadMin = Math.max(1, Number(state.settings.alertLeadMinutes) || 5);
-    const leadSec = leadMin * 60;
+  if (state.activeView !== 'timers' && (soundOn || voiceOn) && Array.isArray(state.timers) && state.timers.length > 0) {
+    const globalLeadMin = Math.max(1, Number(state.settings.alertLeadMinutes) || 5);
     const lang = state.settings?.language === 'en' ? 'en' : 'de';
+    let eventPrefs = {};
+    try {
+      const rawPrefs = localStorage.getItem('aetherlog_event_prefs_v1');
+      if (rawPrefs) eventPrefs = JSON.parse(rawPrefs) || {};
+    } catch {}
 
     if (state.firedAlerts.size > 400) {
       state.firedAlerts.clear();
     }
 
     for (const timer of state.timers) {
-      if (!timer.alertEnabled) continue;
+      if (!timer || !timer.alertEnabled) continue;
+      const catLow = String(timer.category || '').toLowerCase();
+      const isBoss = catLow === 'fieldboss' || catLow === 'field boss' || catLow === 'worldboss' || catLow === 'world boss' || catLow === 'boss';
+      // Boss alerts require explicit tracking (alertEnabled AND favorite) so "No alert" bosses never fire!
+      if (isBoss && !timer.favorite) continue;
+
+      const pref = (!isBoss && eventPrefs[timer.id]) ? eventPrefs[timer.id] : null;
+      if (pref && pref.sound === 'off') continue;
+      const leadMin = Math.max(1, Number(pref?.leadMinutes || globalLeadMin) || globalLeadMin);
+      const leadSec = leadMin * 60;
+      const allowAtStart = isBoss ? true : (pref?.atStart !== false);
+
       const occ = computeNextOccurrence(timer, now);
       const triggerMinuteBucket = Math.floor(occ.nextAt.getTime() / 60_000);
 
@@ -1619,7 +1635,7 @@ function updateClocksAndAlerts() {
         if (!state.firedAlerts.has(key)) {
           state.firedAlerts.add(key);
           if (soundOn) playAlertChime();
-          if (voiceOn) {
+          if (voiceOn && (!pref || pref.sound === 'voice' || !pref.sound)) {
             const spoken = lang === 'en'
               ? `${timer.name} starts in ${leadMin} minutes.`
               : `Achtung, ${timer.name} startet in ${leadMin} Minuten.`;
@@ -1637,14 +1653,14 @@ function updateClocksAndAlerts() {
       }
 
       // Active right now notification (within first 3 seconds of start)
-      if (occ.isActive) {
+      if (occ.isActive && allowAtStart) {
         const elapsedSec = (now.getTime() - occ.nextAt.getTime()) / 1000;
         if (elapsedSec >= 0 && elapsedSec <= 3) {
           const startKey = `${timer.id}:start:${triggerMinuteBucket}`;
           if (!state.firedAlerts.has(startKey)) {
             state.firedAlerts.add(startKey);
             if (soundOn) playAlertChime();
-            if (voiceOn) {
+            if (voiceOn && (!pref || pref.sound === 'voice' || !pref.sound)) {
               const spoken = lang === 'en'
                 ? `${timer.name} is now active.`
                 : `${timer.name} ist jetzt aktiv.`;

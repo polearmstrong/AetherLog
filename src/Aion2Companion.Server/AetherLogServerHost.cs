@@ -2507,6 +2507,8 @@ public static class AetherLogServerHost
 
             var ov = store.GetSettings().Overlay ?? new OverlaySettings();
             SanitizeTimerPopupSettings(ov);
+            if (!incoming.IsTest && !ov.TimerPopupEnabled)
+                return Results.Ok(new { suppressed = true, reason = "timerPopupEnabled=false" });
             if (string.IsNullOrWhiteSpace(incoming.Id))
                 incoming.Id = "live-" + Guid.NewGuid().ToString("N")[..8];
             if (incoming.StayAfterSpawnSeconds <= 0)
@@ -3579,6 +3581,10 @@ public static class AetherLogServerHost
                                 || string.Equals(cat, "World Boss", StringComparison.OrdinalIgnoreCase)
                                 || string.Equals(cat, "Boss", StringComparison.OrdinalIgnoreCase);
                             bool isEvent = !isFieldBoss && !isWorldBoss;
+
+                            // Boss timers must be explicitly tracked (AlertEnabled AND Favorite) so "No alert" bosses never fire!
+                            if ((isFieldBoss || isWorldBoss) && !item.Favorite)
+                                continue;
 
                             if (isFieldBoss && !ov.TimerPopupFieldBosses) continue;
                             if (isWorldBoss && !ov.TimerPopupWorldBosses) continue;

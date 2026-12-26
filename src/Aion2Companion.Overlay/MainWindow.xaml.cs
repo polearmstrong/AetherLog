@@ -3604,6 +3604,7 @@ public partial class MainWindow : Window
         if (!forceApplyLocalEditable)
         {
             var cur = _settings.Overlay;
+            bool withinLocalGrace = _client.IsWithinLocalSaveGrace(3000);
             incoming.Overlay.Enabled = cur.Enabled;
             incoming.Overlay.PosX = cur.PosX;
             incoming.Overlay.PosY = cur.PosY;
@@ -3613,17 +3614,22 @@ public partial class MainWindow : Window
             incoming.Overlay.Scale = cur.Scale;
             incoming.Overlay.ShowDpsModule = cur.ShowDpsModule;
             incoming.Overlay.ShowTimerModule = cur.ShowTimerModule;
-            incoming.Overlay.ShowFavoriteTimersOnly = cur.ShowFavoriteTimersOnly;
-            incoming.Overlay.TimerPopupEnabled = cur.TimerPopupEnabled;
-            incoming.Overlay.TimerPopupLeadSeconds = cur.TimerPopupLeadSeconds;
-            incoming.Overlay.TimerPopupStayAfterSpawnSeconds = cur.TimerPopupStayAfterSpawnSeconds;
-            incoming.Overlay.TimerPopupFieldBosses = cur.TimerPopupFieldBosses;
-            incoming.Overlay.TimerPopupWorldBosses = cur.TimerPopupWorldBosses;
-            incoming.Overlay.TimerPopupEvents = cur.TimerPopupEvents;
-            CopyTimerPopupGeometry(cur, incoming.Overlay);
-            incoming.VoiceAlertsEnabled = _settings.VoiceAlertsEnabled;
-            incoming.VoiceVolume = _settings.VoiceVolume;
-            incoming.AlertLeadMinutes = _settings.AlertLeadMinutes;
+            // Always honor server-pushed alert/popup switches unless the overlay itself just saved locally (<3s)
+            if (withinLocalGrace)
+            {
+                incoming.Overlay.ShowFavoriteTimersOnly = cur.ShowFavoriteTimersOnly;
+                incoming.Overlay.TimerPopupEnabled = cur.TimerPopupEnabled;
+                incoming.Overlay.TimerPopupLeadSeconds = cur.TimerPopupLeadSeconds;
+                incoming.Overlay.TimerPopupStayAfterSpawnSeconds = cur.TimerPopupStayAfterSpawnSeconds;
+                incoming.Overlay.TimerPopupFieldBosses = cur.TimerPopupFieldBosses;
+                incoming.Overlay.TimerPopupWorldBosses = cur.TimerPopupWorldBosses;
+                incoming.Overlay.TimerPopupEvents = cur.TimerPopupEvents;
+                CopyTimerPopupGeometry(cur, incoming.Overlay);
+                incoming.VoiceAlertsEnabled = _settings.VoiceAlertsEnabled;
+                incoming.SoundAlertsEnabled = _settings.SoundAlertsEnabled;
+                incoming.VoiceVolume = _settings.VoiceVolume;
+                incoming.AlertLeadMinutes = _settings.AlertLeadMinutes;
+            }
             incoming.Overlay.ShowSkillIcons = cur.ShowSkillIcons;
             incoming.Overlay.ShowTotalColumn = cur.ShowTotalColumn;
             incoming.Overlay.ShowCritColumn = cur.ShowCritColumn;
@@ -9954,6 +9960,19 @@ public partial class MainWindow : Window
                 {
                     return;
                 }
+
+                // Strictly honor per-timer AlertEnabled (and Favorite for Field/World Bosses)
+                var matchingTimer = _timers.FirstOrDefault(t =>
+                    (!string.IsNullOrWhiteSpace(payload.Id) && string.Equals(t.Id, payload.Id, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(payload.DisplayTitle) && string.Equals(t.Name, payload.DisplayTitle, StringComparison.OrdinalIgnoreCase)));
+                if (matchingTimer is not null)
+                {
+                    bool isBossTimer = kind is TimerPopupKind.FieldBoss or TimerPopupKind.WorldBoss;
+                    if (!matchingTimer.AlertEnabled || (isBossTimer && !matchingTimer.Favorite))
+                    {
+                        return;
+                    }
+                }
             }
 
             ShowOrUpdateTimerPopupFromPayload(payload, kind, nowUtc);
@@ -10141,7 +10160,9 @@ public partial class MainWindow : Window
                     continue;
                 }
 
-                if (favOnly && !timer.Favorite)
+                var kind = TimerScheduleCalculator.ClassifyPopupKind(timer.Category);
+                bool isBossKind = kind is TimerPopupKind.FieldBoss or TimerPopupKind.WorldBoss;
+                if ((isBossKind || favOnly) && !timer.Favorite)
                 {
                     continue;
                 }
@@ -10151,7 +10172,6 @@ public partial class MainWindow : Window
                     continue;
                 }
 
-                var kind = TimerScheduleCalculator.ClassifyPopupKind(timer.Category);
                 if (!IsTimerPopupCategoryAllowed(ov, kind))
                 {
                     continue;
@@ -10208,7 +10228,21 @@ public partial class MainWindow : Window
             entry.StayAfterSpawnSeconds = effectiveStay;
 
             bool expired = remaining <= -effectiveStay;
-            bool disabledNow = !entry.IsTest && (!ov.TimerPopupEnabled || !IsTimerPopupCategoryAllowed(ov, entry.Kind));
+            bool timerTurnedOff = false;
+            if (!entry.IsTest && _timers.Count > 0)
+            {
+                var matchingTimer = _timers.FirstOrDefault(t =>
+                    string.Equals(t.Id, entry.TimerId, StringComparison.OrdinalIgnoreCase));
+                if (matchingTimer is not null)
+                {
+                    bool isBossEntry = entry.Kind is TimerPopupKind.FieldBoss or TimerPopupKind.WorldBoss;
+                    if (!matchingTimer.AlertEnabled || (isBossEntry && !matchingTimer.Favorite))
+                    {
+                        timerTurnedOff = true;
+                    }
+                }
+            }
+            bool disabledNow = !entry.IsTest && (timerTurnedOff || !ov.TimerPopupEnabled || !IsTimerPopupCategoryAllowed(ov, entry.Kind));
             bool pushedOutOfLead = !entry.IsTest && remaining > leadSec + 5;
 
             if (expired)

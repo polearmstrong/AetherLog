@@ -1018,8 +1018,8 @@ function getBossItems(ctx, now) {
     regionKey: detectBossRegionKey(item),
     faction: detectBossFaction(item),
     regionLabel: getRegionLabel(detectBossRegionKey(item), isEn),
-    // On Field Bosses tab, `favorite` represents active tracked alert (moves cleanly between Alerts on / No alert)
-    alertOn: Boolean(item.favorite)
+    // On Field Bosses tab, alert is strictly active only when BOTH alertEnabled and favorite are on
+    alertOn: Boolean(item.alertEnabled && item.favorite)
   }));
 
   const sortList = (arr) => arr.sort((a, b) => {
@@ -2384,20 +2384,24 @@ function evaluateTimerAlertsDeduplicated(ctx, timers, now) {
   if (dueEvents.length === 0) return;
 
   for (const ev of dueEvents) {
-    if (ev.pref.sound === 'voice') {
-      if (soundOn) playAlertChime();
-      if (voiceOn) speakNaturalAlert(ctx, ev.spoken);
-    } else if (soundOn) {
-      playToneSound(ev.pref.sound);
+    if (!ev.timer.alertEnabled) continue;
+    if (ev.pref.sound !== 'off') {
+      if (ev.pref.sound === 'voice') {
+        if (soundOn) playAlertChime();
+        if (voiceOn) speakNaturalAlert(ctx, ev.spoken);
+      } else if (soundOn) {
+        playToneSound(ev.pref.sound);
+      }
     }
     ctx.notify?.(ev.toast, ev.tone, 5800);
 
-    if (ev.pref.popup && ctx?.state?.settings?.overlay?.timerPopupEnabled !== false) {
+    if (ev.pref.popup && ctx?.state?.settings?.overlay?.timerPopupEnabled === true) {
       try {
         fetch('/api/timers/popup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            id: ev.timer.id,
             title: ev.timer.name,
             category: normalizeCategory(ev.timer.category) === 'Events' ? 'event' : 'field-boss',
             zone: ev.timer.mapSpot || ev.timer.zone || '',

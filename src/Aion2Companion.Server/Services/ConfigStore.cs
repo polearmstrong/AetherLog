@@ -764,6 +764,15 @@ public class ConfigStore
                 item.Notes = "Wednesday 07:00 UTC (08:00 CET / 09:00 CEST) — Resets Abyssal Forge: Ludra lockout, Arena, Hidden Cubes & Exchanges.";
                 updatedResetBoundary = true;
             }
+            // Fix legacy v6-v7.19 mismatch: FieldBoss/WorldBoss timers shown as "No alert" (Favorite=false)
+            // still had AlertEnabled=true in timers.json, causing alerts/popups to fire despite being OFF!
+            else if ((string.Equals(item.Category, "FieldBoss", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(item.Category, "WorldBoss", StringComparison.OrdinalIgnoreCase)) &&
+                     !item.Favorite && item.AlertEnabled)
+            {
+                item.AlertEnabled = false;
+                updatedResetBoundary = true;
+            }
         }
         if (updatedResetBoundary)
             Write("timers.json", list);
@@ -1199,7 +1208,7 @@ public class ConfigStore
             AnchorHourUtc = 3,
             MinuteOfHour = 0,
             DurationMinutes = 35,
-            AlertEnabled = true,
+            AlertEnabled = false,
             Favorite = false,
             Color = "#38bdf8",
             Notes = "Every 6h (35m) — Elemental Abyss World Boss. Drops Heroic Spellbooks/Orbs, Soulstones & Spirit Essences."
@@ -1216,7 +1225,7 @@ public class ConfigStore
             MinuteOfHour = 30,
             DaysOfWeek = new List<int> { 4, 6 }, // Thu & Sat
             DurationMinutes = 45,
-            AlertEnabled = true,
+            AlertEnabled = false,
             Favorite = false,
             Color = "#f43f5e",
             Notes = "Thu & Sat 21:30 UTC — Abyss Artifact Siege Executor Boss (Tamasa). Drops Siege Medals, Heroic Gear & AP."
@@ -1233,7 +1242,7 @@ public class ConfigStore
             MinuteOfHour = 30,
             DaysOfWeek = new List<int> { 4, 6 }, // Thu & Sat
             DurationMinutes = 45,
-            AlertEnabled = true,
+            AlertEnabled = false,
             Favorite = false,
             Color = "#e879f9",
             Notes = "Thu & Sat 21:30 UTC — Abyss Artifact Siege Executor Boss (Argo). Drops Siege Medals, Soulstones & AP."
@@ -1250,7 +1259,7 @@ public class ConfigStore
             MinuteOfHour = 30,
             DaysOfWeek = new List<int> { 4, 6 }, // Thu & Sat
             DurationMinutes = 45,
-            AlertEnabled = true,
+            AlertEnabled = false,
             Favorite = false,
             Color = "#818cf8",
             Notes = "Thu & Sat 21:30 UTC — Abyss Artifact Siege Executor Boss (Kaira). Drops Siege Medals, Amplify Stones & AP."
@@ -1337,7 +1346,7 @@ public class ConfigStore
             AnchorHourUtc = anchorHourUtc,
             MinuteOfHour = minuteOfHour,
             DurationMinutes = intervalHours >= 8 ? 30 : 20,
-            AlertEnabled = true,
+            AlertEnabled = favorite,
             Favorite = favorite,
             Color = color,
             Notes = tierNote
