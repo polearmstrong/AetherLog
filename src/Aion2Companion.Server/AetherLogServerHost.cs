@@ -46,7 +46,7 @@ public sealed class SetAutostartRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.19.0";
+    public const string AppVersion = "7.20.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -158,6 +158,7 @@ public static class AetherLogServerHost
         builder.Services.AddSingleton<DatabaseCatalogService>();
         builder.Services.AddSingleton<KiskApiService>();
         builder.Services.AddSingleton<Aion2IndexService>();
+        builder.Services.AddSingleton<InstanceDpsRankingService>();
         builder.Services.AddSingleton<SpecialtyTrackerService>();
         builder.Services.AddSingleton<CommunityStatsService>();
         builder.Services.AddSingleton<OverlayLayoutService>();
@@ -825,6 +826,7 @@ public static class AetherLogServerHost
 
             UserSettings? settings;
             string? explicitLang = null;
+            bool hasEditHk = false, hasToggleHk = false, hasCombatResetHk = false, hasQuickSearchHk = false, hasNavBackHk = false, hasControlsHk = false;
             try
             {
                 using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct);
@@ -834,6 +836,16 @@ public static class AetherLogServerHost
                 if (TryGetString(doc.RootElement, "language", out var rawLang) && !string.IsNullOrWhiteSpace(rawLang))
                 {
                     explicitLang = NormalizeApiLanguage(rawLang, prevLang);
+                }
+
+                hasEditHk = TryGetString(doc.RootElement, "overlayEditHotkey", out _);
+                hasToggleHk = TryGetString(doc.RootElement, "overlayToggleHotkey", out _);
+                hasCombatResetHk = TryGetString(doc.RootElement, "combatResetHotkey", out _);
+                hasQuickSearchHk = TryGetString(doc.RootElement, "quickSearchHotkey", out _);
+                hasNavBackHk = TryGetString(doc.RootElement, "navBackHotkey", out _);
+                if (TryGetPropertyCaseInsensitive(doc.RootElement, "overlay", out var ovNode) && ovNode.ValueKind == JsonValueKind.Object)
+                {
+                    hasControlsHk = TryGetString(ovNode, "hotkeyControls", out _);
                 }
 
                 settings = doc.RootElement.Deserialize<UserSettings>(sseJsonOptions);
@@ -846,10 +858,28 @@ public static class AetherLogServerHost
             if (settings is null)
                 return Results.BadRequest(new { error = "Settings payload is required." });
 
-            // Never allow a partial/blank payload to silently revert language back to default "de"
+            // Never allow a partial/blank payload to silently revert language or custom keybinds back to defaults
             settings.Language = explicitLang ?? prevLang;
             settings.Atmosphere = NormalizeAtmosphere(settings.Atmosphere);
+            settings.OverlayEditHotkey = hasEditHk
+                ? NormalizeHotkeyOrDefault(settings.OverlayEditHotkey, prev.OverlayEditHotkey, "Ctrl+Shift+L")
+                : NormalizeHotkeyOrDefault(prev.OverlayEditHotkey, null, "Ctrl+Shift+L");
+            settings.OverlayToggleHotkey = hasToggleHk
+                ? NormalizeHotkeyOrDefault(settings.OverlayToggleHotkey, prev.OverlayToggleHotkey, "Ctrl+Shift+O")
+                : NormalizeHotkeyOrDefault(prev.OverlayToggleHotkey, null, "Ctrl+Shift+O");
+            settings.CombatResetHotkey = hasCombatResetHk
+                ? NormalizeHotkeyOrDefault(settings.CombatResetHotkey, prev.CombatResetHotkey, "Ctrl+Shift+R")
+                : NormalizeHotkeyOrDefault(prev.CombatResetHotkey, null, "Ctrl+Shift+R");
+            settings.QuickSearchHotkey = hasQuickSearchHk
+                ? NormalizeHotkeyOrDefault(settings.QuickSearchHotkey, prev.QuickSearchHotkey, "Ctrl+K")
+                : NormalizeHotkeyOrDefault(prev.QuickSearchHotkey, null, "Ctrl+K");
+            settings.NavBackHotkey = hasNavBackHk
+                ? NormalizeHotkeyOrDefault(settings.NavBackHotkey, prev.NavBackHotkey, "Alt+Left")
+                : NormalizeHotkeyOrDefault(prev.NavBackHotkey, null, "Alt+Left");
             settings.Overlay ??= prev.Overlay ?? new OverlaySettings();
+            settings.Overlay.HotkeyControls = hasControlsHk
+                ? NormalizeHotkeyOrDefault(settings.Overlay.HotkeyControls, prev.Overlay?.HotkeyControls, "Alt+E")
+                : NormalizeHotkeyOrDefault(prev.Overlay?.HotkeyControls, null, "Alt+E");
             settings.Overlay.AutoHideMode = NormalizeAutoHideMode(settings.Overlay.AutoHideMode);
             SanitizeTimerPopupSettings(settings.Overlay);
 
@@ -917,7 +947,13 @@ public static class AetherLogServerHost
                 var prev = store.GetSettings();
                 bundle.Settings.Language = NormalizeApiLanguage(bundle.Settings.Language, prev.Language);
                 bundle.Settings.Atmosphere = NormalizeAtmosphere(bundle.Settings.Atmosphere);
+                bundle.Settings.OverlayEditHotkey = NormalizeHotkeyOrDefault(bundle.Settings.OverlayEditHotkey, prev.OverlayEditHotkey, "Ctrl+Shift+L");
+                bundle.Settings.OverlayToggleHotkey = NormalizeHotkeyOrDefault(bundle.Settings.OverlayToggleHotkey, prev.OverlayToggleHotkey, "Ctrl+Shift+O");
+                bundle.Settings.CombatResetHotkey = NormalizeHotkeyOrDefault(bundle.Settings.CombatResetHotkey, prev.CombatResetHotkey, "Ctrl+Shift+R");
+                bundle.Settings.QuickSearchHotkey = NormalizeHotkeyOrDefault(bundle.Settings.QuickSearchHotkey, prev.QuickSearchHotkey, "Ctrl+K");
+                bundle.Settings.NavBackHotkey = NormalizeHotkeyOrDefault(bundle.Settings.NavBackHotkey, prev.NavBackHotkey, "Alt+Left");
                 bundle.Settings.Overlay ??= prev.Overlay ?? new OverlaySettings();
+                bundle.Settings.Overlay.HotkeyControls = NormalizeHotkeyOrDefault(bundle.Settings.Overlay.HotkeyControls, prev.Overlay?.HotkeyControls, "Alt+E");
                 bundle.Settings.Overlay.AutoHideMode = NormalizeAutoHideMode(bundle.Settings.Overlay.AutoHideMode);
                 SanitizeTimerPopupSettings(bundle.Settings.Overlay);
                 if (!IsAdminEdition)
@@ -1325,6 +1361,39 @@ public static class AetherLogServerHost
                 limit ?? 50,
                 ct);
             return Results.Ok(res);
+        });
+
+        app.MapGet("/api/rankings/dps/catalog", async (
+            string? region,
+            InstanceDpsRankingService instanceDps,
+            CancellationToken ct) =>
+            Results.Ok(await instanceDps.GetCatalogAsync(region, ct)));
+
+        app.MapGet("/api/rankings/dps", async (
+            string? region,
+            int? dungeonId,
+            int? bossMobCode,
+            string? className,
+            string? meter,
+            int? minDuration,
+            int? limit,
+            HttpContext httpCtx,
+            InstanceDpsRankingService instanceDps,
+            CancellationToken ct) =>
+        {
+            var effectiveClass = !string.IsNullOrWhiteSpace(className)
+                ? className
+                : httpCtx.Request.Query["class"].FirstOrDefault();
+
+            return Results.Ok(await instanceDps.GetRankingsAsync(
+                region,
+                dungeonId,
+                bossMobCode,
+                effectiveClass,
+                meter,
+                minDuration ?? 10,
+                limit ?? 50,
+                ct));
         });
 
         app.MapGet("/api/armory/history", async (
@@ -3714,6 +3783,15 @@ public static class AetherLogServerHost
     {
         var normalized = (atmosphere ?? "").Trim().ToLowerInvariant();
         return string.IsNullOrWhiteSpace(normalized) ? "clean" : normalized;
+    }
+
+    private static string NormalizeHotkeyOrDefault(string? value, string? fallback, string defaultValue)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+            return value.Trim();
+        if (!string.IsNullOrWhiteSpace(fallback))
+            return fallback.Trim();
+        return defaultValue;
     }
 
     private static string NormalizeApiLanguage(string? lang, string? fallbackLang)

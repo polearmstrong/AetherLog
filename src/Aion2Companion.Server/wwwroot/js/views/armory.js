@@ -676,13 +676,13 @@ function ensureArmoryStyles() {
     document.head.appendChild(shared);
   }
 
-  for (const oldLayoutId of ['armory-layout-styles', 'armory-layout-styles-v716', 'armory-layout-styles-v717', 'armory-layout-styles-v718']) {
+  for (const oldLayoutId of ['armory-layout-styles', 'armory-layout-styles-v716', 'armory-layout-styles-v717', 'armory-layout-styles-v718', 'armory-layout-styles-v719']) {
     const oldLayout = document.getElementById(oldLayoutId);
     if (oldLayout) oldLayout.remove();
   }
-  if (document.getElementById('armory-layout-styles-v719')) return;
+  if (document.getElementById('armory-layout-styles-v720')) return;
   const style = document.createElement('style');
-  style.id = 'armory-layout-styles-v719';
+  style.id = 'armory-layout-styles-v720';
   style.textContent = `
     [data-armory-root] {
       width: 100%;
@@ -1563,6 +1563,320 @@ function ensureArmoryStyles() {
       .armory-daev-grid .daev-side-panel {
         width: 100% !important;
       }
+    }
+
+    /* AetherLog v7.20 — Browser-Style Multi-Character Tab Bar */
+    .a2-armory-tabs-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      margin-bottom: 10px;
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgba(13, 19, 34, 0.94) 0%, rgba(8, 12, 22, 0.98) 100%);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.34);
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .a2-armory-tabs-scroll {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: thin;
+      padding-bottom: 1px;
+    }
+    .a2-armory-tab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 7px 5px 9px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      color: var(--text-secondary);
+      font-size: 0.77rem;
+      cursor: pointer;
+      flex-shrink: 0;
+      max-width: 260px;
+      transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+    }
+    .a2-armory-tab:hover {
+      background: rgba(30, 41, 59, 0.85);
+      border-color: rgba(148, 163, 184, 0.45);
+      color: #f8fafc;
+    }
+    .a2-armory-tab.is-active {
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.2) 0%, rgba(30, 41, 59, 0.92) 60%, rgba(15, 23, 42, 0.96) 100%);
+      border-color: var(--tab-accent, #38bdf8);
+      color: #f8fafc;
+      box-shadow: 0 0 0 1px var(--tab-accent-soft, rgba(56, 189, 248, 0.45)), 0 0 14px var(--tab-accent-glow, rgba(56, 189, 248, 0.28));
+    }
+    .a2-armory-tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: transparent;
+      border: none;
+      color: inherit;
+      padding: 0;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: inherit;
+      min-width: 0;
+      text-align: left;
+    }
+    .a2-armory-tab-name {
+      font-weight: 800;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 112px;
+    }
+    .a2-armory-tab-srv {
+      font-size: 0.68rem;
+      color: #94a3b8;
+      white-space: nowrap;
+    }
+    .a2-armory-tab-cp {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 800;
+      color: var(--tab-accent, #7dd3fc);
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      flex-shrink: 0;
+    }
+    .a2-armory-tab-close {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      font-size: 0.78rem;
+      line-height: 1;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .a2-armory-tab-close:hover {
+      background: rgba(239, 68, 68, 0.22);
+      color: #fca5a5;
+    }
+    .a2-armory-tabs-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      padding-left: 6px;
+      border-left: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .a2-armory-tab-add {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px dashed rgba(148, 163, 184, 0.42);
+      background: rgba(15, 23, 42, 0.75);
+      color: #cbd5e1;
+      font-size: 1rem;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .a2-armory-tab-add:hover {
+      border-color: #38bdf8;
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.14);
+    }
+    .a2-armory-tab-compare-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.24), rgba(99, 102, 241, 0.24));
+      color: #e0f2fe;
+      font-size: 0.74rem;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+    .a2-armory-tab-compare-btn:hover {
+      border-color: #7dd3fc;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.34);
+      transform: translateY(-1px);
+    }
+
+    /* AetherLog v7.20 — Deep Side-by-Side Character Comparison */
+    .a2-cmp-vs-banner {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      gap: 12px;
+      align-items: center;
+      padding: 13px 16px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.94) 0%, rgba(10, 14, 26, 0.98) 50%, rgba(15, 23, 42, 0.94) 100%);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      margin-bottom: 12px;
+    }
+    @media (max-width: 860px) {
+      .a2-cmp-vs-banner { grid-template-columns: 1fr; text-align: center; }
+    }
+    .a2-cmp-subtabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .a2-cmp-section-card {
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .a2-cmp-delta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .a2-cmp-delta.is-pos {
+      color: #4ade80;
+      background: rgba(34, 197, 94, 0.14);
+      border: 1px solid rgba(74, 222, 128, 0.36);
+    }
+    .a2-cmp-delta.is-neg {
+      color: #f87171;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(248, 113, 113, 0.36);
+    }
+    .a2-cmp-delta.is-zero {
+      color: #94a3b8;
+      background: rgba(148, 163, 184, 0.1);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    .a2-cmp-gear-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .a2-cmp-gear-row {
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      background: rgba(12, 18, 32, 0.84);
+      overflow: hidden;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .a2-cmp-gear-row:hover {
+      border-color: rgba(56, 189, 248, 0.42);
+    }
+    .a2-cmp-gear-row.is-open {
+      border-color: rgba(56, 189, 248, 0.65);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+    }
+    .a2-cmp-gear-head {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr) 150px minmax(0, 1fr);
+      gap: 10px;
+      align-items: center;
+      padding: 8px 11px;
+      cursor: pointer;
+    }
+    @media (max-width: 1020px) {
+      .a2-cmp-gear-head {
+        grid-template-columns: 1fr;
+        gap: 6px;
+      }
+    }
+    .a2-cmp-gear-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .a2-cmp-gear-expand {
+      padding: 10px 14px 12px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.22);
+      background: rgba(7, 11, 21, 0.92);
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 12px;
+    }
+    @media (max-width: 820px) {
+      .a2-cmp-gear-expand { grid-template-columns: 1fr; }
+    }
+    .a2-cmp-delta-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    .a2-cmp-mini-chip {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+    .a2-cmp-mini-chip.is-pos { background: rgba(34, 197, 94, 0.16); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.36); }
+    .a2-cmp-mini-chip.is-neg { background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.36); }
+    .a2-cmp-mini-chip.is-zero { background: rgba(148, 163, 184, 0.12); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.2); }
+
+    /* AetherLog v7.20 — Larger Legion Modal (generous viewport footprint + tall scrollable member table) */
+    [data-legion-modal-shell] {
+      padding: 0.75rem !important;
+    }
+    [data-legion-modal-shell] .legion-modal {
+      width: min(95vw, 1440px) !important;
+      max-width: 95vw !important;
+      height: min(92vh, 960px) !important;
+      max-height: 92vh !important;
+      display: flex !important;
+      flex-direction: column !important;
+    }
+    [data-legion-modal-shell] .legion-modal-header {
+      flex-shrink: 0 !important;
+    }
+    [data-legion-modal-shell] .legion-modal-body {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      overflow-y: auto !important;
+      gap: 10px !important;
+      padding: 14px 18px 16px !important;
+    }
+    [data-legion-modal-shell] .legion-modal-body > *:not(.legion-roster-table-wrap) {
+      flex-shrink: 0;
+    }
+    [data-legion-modal-shell] .legion-roster-table-wrap {
+      flex: 1 1 auto !important;
+      min-height: 460px !important;
+      max-height: none !important;
+      overflow-y: auto !important;
     }
   `;
   document.head.appendChild(style);
@@ -2516,12 +2830,18 @@ const ui = {
   lastLang: '',
   lastMyCharKey: '',
   profileTab: 'overview',
+  get detailTab() { return this.profileTab; },
+  set detailTab(v) { this.profileTab = v; },
   resonanceMode: 'pve',
   expandedPieces: new Set(),
   expandedSkillKey: null,
   expandedCpCategory: null,
   selectedUpgradeSlotKey: null,
   modalItem: null,
+  // Browser-Style Multi-Character Open Tabs (up to 8, persisted in sessionStorage)
+  openTabs: [],
+  activeTabKey: '',
+  openTabsLoaded: false,
   // Search state
   keyword: '',
   region: 'eu',
@@ -2590,6 +2910,9 @@ const ui = {
   // Compare state
   compareIds: [],
   compareDetails: {},
+  compareSection: 'all',
+  compareExpandedSlots: new Set(),
+  compareLoadingIds: new Set(),
   // Legion Roster Modal state
   legionModal: {
     open: false,
@@ -2632,6 +2955,322 @@ let _inspectSeq = 0;
 let _lastMount = { container: null, ctx: null };
 
 const FAV_LEGIONS_LS_KEY = 'aetherlog.favoriteLegions.v1';
+const OPEN_TABS_SS_KEY = 'aetherlog.armoryOpenTabs.v1';
+const ACTIVE_TAB_SS_KEY = 'aetherlog.armoryActiveTabKey.v1';
+const MAX_OPEN_TABS = 8;
+
+function makeOpenTabKey(ch) {
+  if (!ch) return '';
+  const reg = normalizeRegion(ch.region || ui.region || 'eu');
+  const sid = Number(ch.serverId || 0) > 0
+    ? String(Number(ch.serverId))
+    : String(ch.server || ch.serverName || '').trim().toLowerCase();
+  const ident = String(ch.id || ch.name || '').trim().toLowerCase();
+  if (!ident) return '';
+  return `${reg}:${sid}:${ident}`;
+}
+
+function findOpenTabIndex(chOrKey) {
+  if (!chOrKey) return -1;
+  if (typeof chOrKey === 'string') {
+    const k = chOrKey.trim().toLowerCase();
+    return ui.openTabs.findIndex((t) =>
+      String(t.key || '').toLowerCase() === k ||
+      String(t.id || '').toLowerCase() === k
+    );
+  }
+  const key = makeOpenTabKey(chOrKey).toLowerCase();
+  const id = String(chOrKey.id || '').trim().toLowerCase();
+  const name = String(chOrKey.name || '').trim().toLowerCase();
+  const reg = normalizeRegion(chOrKey.region || ui.region || 'eu');
+  const sid = Number(chOrKey.serverId || 0);
+  return ui.openTabs.findIndex((t) => {
+    if (key && String(t.key || '').toLowerCase() === key) return true;
+    if (id && t.id && String(t.id).toLowerCase() === id) return true;
+    if (name && t.name && String(t.name).toLowerCase() === name && normalizeRegion(t.region || reg) === reg) {
+      if (!sid || !Number(t.serverId || 0) || Number(t.serverId) === sid) return true;
+    }
+    return false;
+  });
+}
+
+function saveOpenTabsToSession() {
+  if (typeof sessionStorage === 'undefined') return;
+  const trimmed = ui.openTabs.slice(0, MAX_OPEN_TABS);
+  try {
+    sessionStorage.setItem(OPEN_TABS_SS_KEY, JSON.stringify(trimmed));
+    sessionStorage.setItem(ACTIVE_TAB_SS_KEY, String(ui.activeTabKey || ''));
+  } catch {
+    // Quota fallback: keep detail on active + newest tab, store lightweight metadata for older tabs
+    try {
+      const compact = trimmed.map((tab, idx) => ({
+        ...tab,
+        detail: (tab.key === ui.activeTabKey || idx >= trimmed.length - 2) ? tab.detail : null
+      }));
+      sessionStorage.setItem(OPEN_TABS_SS_KEY, JSON.stringify(compact));
+      sessionStorage.setItem(ACTIVE_TAB_SS_KEY, String(ui.activeTabKey || ''));
+    } catch {
+      try {
+        const metaOnly = trimmed.map((tab) => ({ ...tab, detail: null }));
+        sessionStorage.setItem(OPEN_TABS_SS_KEY, JSON.stringify(metaOnly));
+        sessionStorage.setItem(ACTIVE_TAB_SS_KEY, String(ui.activeTabKey || ''));
+      } catch {}
+    }
+  }
+}
+
+function loadOpenTabsFromSession(ctx) {
+  if (ui.openTabsLoaded || typeof sessionStorage === 'undefined') return;
+  ui.openTabsLoaded = true;
+  try {
+    const raw = sessionStorage.getItem(OPEN_TABS_SS_KEY);
+    const activeKey = sessionStorage.getItem(ACTIVE_TAB_SS_KEY) || '';
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    const lang = resolvePlayNcLang(ctx);
+    const valid = [];
+    const seen = new Set();
+    for (const item of parsed) {
+      if (!item || (!item.id && !item.name) || isDemoCharacter(item) || isDemoCharacter(item.detail)) continue;
+      const key = item.key || makeOpenTabKey(item);
+      if (!key || seen.has(key.toLowerCase())) continue;
+      seen.add(key.toLowerCase());
+      const entry = {
+        key,
+        id: String(item.id || item.name),
+        name: String(item.name || item.id),
+        server: String(item.server || item.serverName || ''),
+        serverId: Number(item.serverId || 0) || 0,
+        region: normalizeRegion(item.region || ui.region || 'eu'),
+        className: String(item.className || ''),
+        combatPower: Number(item.combatPower || 0) || 0,
+        profileImageUrl: String(item.profileImageUrl || ''),
+        detail: (item.detail && typeof item.detail === 'object' && !isDemoCharacter(item.detail)) ? item.detail : null
+      };
+      valid.push(entry);
+      if (entry.detail) {
+        ui.compareDetails[entry.id] = entry.detail;
+        if (entry.detail.id) ui.compareDetails[entry.detail.id] = entry.detail;
+        putCachedChar(entry.detail, entry.region, entry.serverId || '', lang);
+      }
+      if (valid.length >= MAX_OPEN_TABS) break;
+    }
+    ui.openTabs = valid;
+    if (activeKey && valid.some((t) => t.key === activeKey)) {
+      ui.activeTabKey = activeKey;
+    } else if (valid.length > 0) {
+      ui.activeTabKey = valid[0].key;
+    }
+  } catch {}
+}
+
+function upsertOpenTab(char, { activate = true } = {}) {
+  if (!char || (!char.id && !char.name) || isDemoCharacter(char)) return null;
+  const reg = normalizeRegion(char.region || ui.region || 'eu');
+  const sid = Number(char.serverId || 0) || 0;
+  const serverName = String(char.server || char.serverName || '').trim();
+  const idx = findOpenTabIndex(char);
+  const existing = idx >= 0 ? ui.openTabs[idx] : null;
+  const key = existing?.key || makeOpenTabKey({ ...char, region: reg, serverId: sid, server: serverName });
+  const mergedDetail = existing?.detail
+    ? mergeHydratedCharacter(existing.detail, char)
+    : char;
+  const entry = {
+    key,
+    id: String(char.id || existing?.id || char.name),
+    name: String(char.name || existing?.name || char.id),
+    server: serverName || existing?.server || '',
+    serverId: sid || existing?.serverId || 0,
+    region: reg,
+    className: String(char.className || existing?.className || ''),
+    combatPower: Number(char.combatPower || existing?.combatPower || 0) || 0,
+    profileImageUrl: String(char.profileImageUrl || existing?.profileImageUrl || ''),
+    detail: mergedDetail
+  };
+  if (idx >= 0) {
+    ui.openTabs[idx] = entry;
+  } else {
+    if (ui.openTabs.length >= MAX_OPEN_TABS) {
+      const evictIdx = ui.openTabs.findIndex((t) => t.key !== ui.activeTabKey);
+      ui.openTabs.splice(evictIdx >= 0 ? evictIdx : 0, 1);
+    }
+    ui.openTabs.push(entry);
+  }
+  if (activate) {
+    ui.activeTabKey = entry.key;
+  }
+  if (mergedDetail && entry.id) {
+    ui.compareDetails[entry.id] = mergedDetail;
+  }
+  saveOpenTabsToSession();
+  return entry;
+}
+
+function switchOpenTab(tabKey, container, ctx) {
+  const idx = findOpenTabIndex(tabKey);
+  if (idx < 0) return;
+  const tab = ui.openTabs[idx];
+  ui.activeTabKey = tab.key;
+  ui.profileTab = 'overview';
+  ui.searchOpen = false;
+  ui.inspectError = null;
+  ui.deepWarning = null;
+  ui.inspectedWarning = null;
+  ui.directLoadingTarget = null;
+  ui.selectedBoardId = null;
+  ui.selectedNodeId = null;
+  ui.boardAutoFitKey = '';
+  ui.boardUserAdjusted = false;
+  ui.expandedSkillKey = null;
+  ui.expandedPieces = new Set();
+  ui.selectedUpgradeSlotKey = null;
+  ui.modalItem = null;
+  saveOpenTabsToSession();
+
+  if (tab.detail && !isDemoCharacter(tab.detail)) {
+    _inspectSeq++;
+    ui.inspectLoading = false;
+    ui.swrRefreshing = false;
+    ui.deepHydrating = false;
+    ui.inspectedChar = tab.detail;
+    ui.inspectedSource = 'plaync';
+    ui.compareDetails[tab.detail.id || tab.id] = tab.detail;
+    draw(container, ctx);
+    // Silently hydrate if deep equipment details are missing
+    const eq = Array.isArray(tab.detail.equipment) ? tab.detail.equipment : [];
+    const needsDeep = eq.length === 0 || !eq.some((e) => Array.isArray(e.mainStats) && e.mainStats.length > 0);
+    if (needsDeep && (tab.id || tab.name)) {
+      hydrateCharacterDeep(_inspectSeq, tab.id || tab.name, tab.region, tab.serverId ? String(tab.serverId) : '', container, ctx, { fallbackName: tab.name });
+    }
+  } else {
+    inspectCharacter(tab.id || tab.name, tab.region, tab.serverId ? String(tab.serverId) : '', container, ctx, { fallbackName: tab.name });
+  }
+}
+
+function closeOpenTab(tabKey, container, ctx) {
+  const idx = findOpenTabIndex(tabKey);
+  if (idx < 0) return;
+  const wasActive = ui.openTabs[idx].key === ui.activeTabKey;
+  ui.openTabs.splice(idx, 1);
+  if (wasActive) {
+    const nextTab = ui.openTabs[idx] || ui.openTabs[idx - 1] || null;
+    if (nextTab) {
+      switchOpenTab(nextTab.key, container, ctx);
+      return;
+    }
+    ui.activeTabKey = '';
+    ui.inspectedChar = null;
+    ui.profileTab = 'overview';
+  }
+  saveOpenTabsToSession();
+  draw(container, ctx);
+}
+
+function renderOpenTabsBar(ctx) {
+  if (!Array.isArray(ui.openTabs) || ui.openTabs.length < 1) return '';
+  const t = ctx.t || ((de, en) => en);
+  const canCompare = ui.openTabs.length >= 2;
+
+  return `
+    <div class="a2-armory-tabs-bar" role="tablist" aria-label="${esc(t('Geöffnete Charaktere', 'Open Characters'))}">
+      <div class="a2-armory-tabs-scroll">
+        ${ui.openTabs.map((tab) => {
+          const isActive = tab.key === ui.activeTabKey || (
+            !ui.activeTabKey && ui.inspectedChar && String(ui.inspectedChar.id || '').toLowerCase() === String(tab.id || '').toLowerCase()
+          );
+          const col = getClassColor(ctx, tab.className);
+          const cpVal = Number(tab.combatPower || tab.detail?.combatPower || 0);
+          return `
+            <div class="a2-armory-tab${isActive ? ' is-active' : ''}"
+              role="tab"
+              aria-selected="${isActive ? 'true' : 'false'}"
+              style="--tab-accent:${col};--tab-accent-soft:${col}66;--tab-accent-glow:${col}44;">
+              <button type="button" class="a2-armory-tab-btn" data-armory-tab-select="${esc(tab.key)}"
+                title="${esc(`${tab.name}${tab.server ? ` · ${tab.server}` : ''}${tab.region ? ` (${tab.region.toUpperCase()})` : ''}${cpVal > 0 ? ` — ${fmtNum(ctx, cpVal)} CP` : ''}`)}">
+                ${renderClassIcon(tab.className, 16)}
+                <span class="a2-armory-tab-name">${esc(tab.name)}</span>
+                ${tab.server ? `<span class="a2-armory-tab-srv">· ${esc(tab.server)}</span>` : ''}
+                ${cpVal > 0 ? `<span class="a2-armory-tab-cp">${fmtNum(ctx, cpVal)}</span>` : ''}
+              </button>
+              <button type="button" class="a2-armory-tab-close" data-armory-tab-close="${esc(tab.key)}"
+                aria-label="${esc(t(`Tab ${tab.name} schließen`, `Close tab ${tab.name}`))}"
+                title="${esc(t('Tab schließen', 'Close tab'))}">×</button>
+            </div>`;
+        }).join('')}
+      </div>
+      <div class="a2-armory-tabs-actions">
+        <button type="button" class="a2-armory-tab-add" data-armory-tab-add
+          title="${esc(t('Weiteren Charakter in neuem Tab suchen (max. 8)', 'Search another character to open in a new tab (max 8)'))}"
+          aria-label="${esc(t('Neuer Charakter-Tab', 'New character tab'))}">+</button>
+        ${canCompare ? `
+          <button type="button" class="a2-armory-tab-compare-btn" data-armory-compare-open-tabs
+            title="${esc(t('Geöffnete Charakter-Tabs direkt nebeneinander vergleichen', 'Compare open character tabs side-by-side'))}">
+            ⇄ ${t('Vergleichen', 'Compare Open Tabs')}
+          </button>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+async function ensureCompareCharDetail(idOrKey, container, ctx) {
+  if (!idOrKey) return null;
+  const existing = ui.compareDetails[idOrKey]
+    || (ui.inspectedChar && String(ui.inspectedChar.id || ui.inspectedChar.name) === String(idOrKey) ? ui.inspectedChar : null)
+    || ui.openTabs.find((tab) => String(tab.id) === String(idOrKey) || String(tab.key) === String(idOrKey))?.detail
+    || null;
+
+  const hasDeepGear = Boolean(
+    existing &&
+    Array.isArray(existing.equipment) &&
+    existing.equipment.length > 0 &&
+    existing.equipment.some((e) => Array.isArray(e.mainStats) && e.mainStats.length > 0)
+  );
+  if (hasDeepGear) {
+    ui.compareDetails[idOrKey] = existing;
+    return existing;
+  }
+  if (ui.compareLoadingIds.has(String(idOrKey))) return existing;
+
+  const cand = existing
+    || ui.openTabs.find((tab) => String(tab.id) === String(idOrKey) || String(tab.key) === String(idOrKey))
+    || ui.roster.find((x) => String(x.id || x.name) === String(idOrKey))
+    || ui.pinned.find((x) => String(x.id || x.name) === String(idOrKey))
+    || ui.results.find((x) => String(x.id || x.name) === String(idOrKey));
+  if (!cand) return existing;
+
+  ui.compareLoadingIds.add(String(idOrKey));
+  if (ui.profileTab === 'compare' && container?.querySelector?.('[data-armory-root]')) {
+    drawPreservingArmoryState(container, ctx);
+  }
+  try {
+    const res = await fetchCharacterDetail(
+      cand.id || cand.name || idOrKey,
+      cand.region || ui.region || 'eu',
+      cand.serverId ? String(cand.serverId) : '',
+      true,
+      ctx,
+      { deep: true, fallbackName: cand.name || '' }
+    );
+    if (res?.character && !isDemoCharacter(res.character)) {
+      const merged = existing ? mergeHydratedCharacter(existing, res.character) : res.character;
+      ui.compareDetails[idOrKey] = merged;
+      if (merged.id) ui.compareDetails[merged.id] = merged;
+      putCachedChar(merged, merged.region || cand.region || ui.region, merged.serverId || cand.serverId || '', resolvePlayNcLang(ctx));
+      if (findOpenTabIndex(merged) >= 0) {
+        upsertOpenTab(merged, { activate: false });
+      }
+      return merged;
+    }
+  } catch {}
+  finally {
+    ui.compareLoadingIds.delete(String(idOrKey));
+    if (ui.profileTab === 'compare' && container?.querySelector?.('[data-armory-root]')) {
+      drawPreservingArmoryState(container, ctx);
+    }
+  }
+  return existing;
+}
 
 function makeFavoriteLegionKey(legionName, region, serverId, serverName) {
   const reg = normalizeRegion(region || ui.region || 'eu');
@@ -3516,6 +4155,7 @@ async function hydrateCharacterDeep(seq, id, region, serverId, container, ctx, {
       ui.inspectedChar = merged;
       putCachedChar(merged, region, serverId, lang);
       ui.compareDetails[merged.id] = merged;
+      upsertOpenTab(merged, { activate: false });
       ui.inspectedSource = deepRes.source || ui.inspectedSource || 'plaync';
       if (deepRes.warning) {
         ui.deepWarning = deepRes.warning;
@@ -3542,7 +4182,7 @@ async function hydrateCharacterDeep(seq, id, region, serverId, container, ctx, {
   }
 }
 
-async function inspectCharacter(id, region, serverId, container, ctx, { silentLoading = false, deepOnly = false, fallbackName = '' } = {}) {
+async function inspectCharacter(id, region, serverId, container, ctx, { silentLoading = false, deepOnly = false, fallbackName = '', keepTab = false } = {}) {
   if (!id && !fallbackName) return;
   const seq = ++_inspectSeq;
   const reg = normalizeRegion(region || ui.region || 'eu');
@@ -3553,6 +4193,9 @@ async function inspectCharacter(id, region, serverId, container, ctx, { silentLo
   ui.lastInspectTarget = { id: effectiveId, region: reg, serverId: sid, name: cleanFallbackName };
   ui.inspectError = null;
   ui.deepWarning = null;
+  if (!deepOnly && !silentLoading && !keepTab) {
+    ui.profileTab = 'overview';
+  }
 
   if (deepOnly && ui.inspectedChar && String(ui.inspectedChar.id) === effectiveId) {
     await hydrateCharacterDeep(seq, effectiveId, reg, sid, container, ctx, { fallbackName: ui.inspectedChar.name || cleanFallbackName });
@@ -3568,7 +4211,9 @@ async function inspectCharacter(id, region, serverId, container, ctx, { silentLo
     ui.inspectedSource = 'plaync';
     ui.swrRefreshing = true;
     ui.inspectLoading = false;
+    upsertOpenTab(cachedChar, { activate: true });
     if (switching) {
+      if (!keepTab) ui.profileTab = 'overview';
       ui.selectedBoardId = null;
       ui.selectedNodeId = null;
       ui.boardAutoFitKey = '';
@@ -3612,6 +4257,7 @@ async function inspectCharacter(id, region, serverId, container, ctx, { silentLo
       ui.inspectedChar = sameChar ? mergeHydratedCharacter(ui.inspectedChar, incoming) : incoming;
       putCachedChar(ui.inspectedChar, reg, sid, lang);
       ui.compareDetails[incoming.id] = ui.inspectedChar;
+      upsertOpenTab(ui.inspectedChar, { activate: true });
       if (!sameChar && !hadImmediateCache) {
         ui.selectedBoardId = null;
         ui.selectedNodeId = null;
@@ -3833,6 +4479,7 @@ async function openDirectCharacterProfile(target, container, ctx, { langRev, cur
     ui.modalItem = null;
     putCachedChar(resolvedChar, reg, resolvedChar.serverId || sid, lang);
     ui.compareDetails[resolvedChar.id] = resolvedChar;
+    upsertOpenTab(resolvedChar, { activate: true });
     if (container.querySelector('[data-armory-root]')) draw(container, ctx);
 
     const targetId = resolvedChar.id || charId || cleanName;
@@ -9184,96 +9831,1262 @@ function renderTitlesTab(c, ctx) {
   `;
 }
 
+const COMPARE_GEAR_SLOTS = [
+  { key: 'mainhand', labelDe: 'Hauptwaffe', labelEn: 'Main Hand', rx: /main\s*hand|hauptwaffe|weapon\s*1/i, pos: [1] },
+  { key: 'subhand', labelDe: 'Nebenwaffe', labelEn: 'Sub Hand', rx: /sub\s*hand|off\s*hand|nebenwaffe|guard|shield/i, pos: [2] },
+  { key: 'helmet', labelDe: 'Helm', labelEn: 'Helmet', rx: /helm/i, pos: [3] },
+  { key: 'torso', labelDe: 'Brustschutz', labelEn: 'Torso', rx: /torso|chest|brust|oberteil|cuirass|breastplate|jacket|tunic|robe/i, pos: [5] },
+  { key: 'shoulder', labelDe: 'Schultern', labelEn: 'Shoulders', rx: /shoulder|pauldron|schulter/i, pos: [4] },
+  { key: 'gloves', labelDe: 'Handschuhe', labelEn: 'Gloves', rx: /glove|gauntlet|handschuh/i, pos: [7] },
+  { key: 'pants', labelDe: 'Beinschutz', labelEn: 'Pants', rx: /pant|greave|legging|hose|bein/i, pos: [6] },
+  { key: 'boots', labelDe: 'Stiefel', labelEn: 'Boots', rx: /boot|shoe|sabaton|stiefel|schuh/i, pos: [8] },
+  { key: 'cape', labelDe: 'Umhang', labelEn: 'Cape', rx: /cape|cloak|umhang/i, pos: [19, 9] },
+  { key: 'belt', labelDe: 'Gürtel', labelEn: 'Belt', rx: /belt|g[üu]rtel/i, pos: [17, 15] },
+  { key: 'necklace', labelDe: 'Halskette', labelEn: 'Necklace', rx: /neck|halskette/i, pos: [10] },
+  { key: 'earring1', labelDe: 'Ohrring 1', labelEn: 'Earring 1', rx: /earring\s*1|ohrring\s*1/i, genericRx: /earring|ohrring/i, pos: [11] },
+  { key: 'earring2', labelDe: 'Ohrring 2', labelEn: 'Earring 2', rx: /earring\s*2|ohrring\s*2/i, genericRx: /earring|ohrring/i, pos: [12] },
+  { key: 'ring1', labelDe: 'Ring 1', labelEn: 'Ring 1', rx: /ring\s*1/i, genericRx: /^ring$/i, pos: [13] },
+  { key: 'ring2', labelDe: 'Ring 2', labelEn: 'Ring 2', rx: /ring\s*2/i, genericRx: /^ring$/i, pos: [14] },
+  { key: 'bracelet1', labelDe: 'Armband', labelEn: 'Bracelet', labelDeMulti: 'Armband 1', labelEnMulti: 'Bracelet 1', rx: /bracelet\s*1|armband\s*1/i, genericRx: /bracelet|armband/i, pos: [15, 16] },
+  { key: 'bracelet2', labelDe: 'Armband 2', labelEn: 'Bracelet 2', rx: /bracelet\s*2|armband\s*2/i, genericRx: /bracelet|armband/i, pos: [16], optional: true },
+  { key: 'amulet', labelDe: 'Amulett', labelEn: 'Amulet', rx: /amulet/i, pos: [22, 18] },
+  { key: 'rune1', labelDe: 'Rune 1', labelEn: 'Rune 1', rx: /rune\s*1/i, genericRx: /^rune$/i, pos: [23, 19] },
+  { key: 'rune2', labelDe: 'Rune 2', labelEn: 'Rune 2', rx: /rune\s*2/i, genericRx: /^rune$/i, pos: [24, 20] },
+  { key: 'wings', labelDe: 'Flügel', labelEn: 'Wings', rx: /wing|fl[üu]gel/i, pos: [99] }
+];
+
+const COMPARE_DAEVANION_LORDS = [
+  { key: 'nezekan', label: 'Nezekan', rx: /nezekan|justice|gerechtigkeit/i, id: 11 },
+  { key: 'zikel', label: 'Zikel', rx: /zikel|destruction|zerst[öo]rung/i, id: 12 },
+  { key: 'vaizel', label: 'Vaizel', rx: /vaizel|freedom|freiheit/i, id: 13 },
+  { key: 'triniel', label: 'Triniel', rx: /triniel|death|tod/i, id: 14 },
+  { key: 'azphel', label: 'Azphel', rx: /azphel|asfel/i, id: 16 },
+  { key: 'ariel', label: 'Ariel', rx: /ariel/i, id: 15 },
+  { key: 'marchutan', label: 'Marchutan', rx: /marchutan|destiny|schicksal/i, id: 17 }
+];
+
+function parseStatNumeric(raw) {
+  if (raw === null || raw === undefined) return { val: 0, isPct: false, valid: false };
+  const s = String(raw).trim();
+  if (!s) return { val: 0, isPct: false, valid: false };
+  const isPct = s.includes('%');
+  const m = s.replace(/\s+/g, '').match(/[+-]?\d+(?:[.,]\d+)?/);
+  if (!m) return { val: 0, isPct, valid: false };
+  let numStr = m[0];
+  if (numStr.includes(',') && !numStr.includes('.')) {
+    const parts = numStr.split(',');
+    numStr = parts[1] && parts[1].length === 3 ? parts.join('') : parts.join('.');
+  } else if (numStr.includes(',') && numStr.includes('.')) {
+    numStr = numStr.replace(/,/g, '');
+  }
+  const n = Number(numStr);
+  return { val: Number.isFinite(n) ? n : 0, isPct, valid: Number.isFinite(n) };
+}
+
+function extractCoreStats(c, ctx) {
+  const resPve = getSoulBindingReport(c, 'pve', ctx);
+  const statEntries = Array.isArray(c?.stats) && c.stats.length > 0
+    ? c.stats
+    : (Array.isArray(c?.statList) ? c.statList : []);
+  const eq = Array.isArray(c?.equipment) ? c.equipment : [];
+  const arcanas = Array.isArray(c?.arcanas) ? c.arcanas : [];
+
+  const BASE_ATTR_TYPES = new Set(['STR', 'DEX', 'INT', 'CON', 'AGI', 'WIS', 'ITEMLEVEL']);
+  const acc = {
+    directAttack: 0,
+    directCrit: 0,
+    directAccuracy: 0,
+    directHp: 0,
+    directDefense: 0,
+    attackFlat: 0,
+    attackPct: 0,
+    critFlat: 0,
+    critPct: 0,
+    accuracyFlat: 0,
+    accuracyPct: 0,
+    hpFlat: 0,
+    hpPct: 0,
+    defenseFlat: 0,
+    defensePct: 0,
+    damageBoostPct: 0,
+    pveDmgBoostPct: 0,
+    pvpDmgBoostPct: 0,
+    multiHitPct: 0,
+    combatSpeedPct: 0,
+    cooldownReductionPct: 0
+  };
+
+  const applyStatEntry = (rawId, rawName, numVal, isPct) => {
+    if (!Number.isFinite(numVal) || numVal === 0) return;
+    const id = String(rawId || '').trim().toLowerCase();
+    const nm = String(rawName || '').trim().toLowerCase();
+    const both = `${id} ${nm}`;
+
+    // Skip base attribute points & unrelated resistances/penetrations
+    if (/^(str|dex|int|con|agi|wis|might|dexterity|intelligence|constitution|precision|willpower|macht|agilit[äa]t|intelligenz|gesundheit|wille)$/.test(nm)) return;
+
+    // Cooldown Reduction (often negative e.g. "Cooldown -6.6%" -> +6.6% CDR)
+    if (id === 'cooltime' || id === 'cooldownreduction' || /cooldown|abklingzeit|cooltime/i.test(nm)) {
+      acc.cooldownReductionPct += Math.abs(numVal);
+      return;
+    }
+    // Combat Speed
+    if (id === 'combatspeed' || /combat\s*speed|kampftempo|angriffstempo/i.test(nm)) {
+      acc.combatSpeedPct += numVal;
+      return;
+    }
+    // Multi-Hit Chance
+    if (id === 'additionalhitrate' || /multi-?hit|mehrfachtreffer/i.test(nm)) {
+      acc.multiHitPct += numVal;
+      return;
+    }
+    // PvE Damage Boost (exclude Tolerance / Resist / Defense)
+    if ((id === 'amplifypvedamage' || /pve.*(?:damage|schaden).*(?:boost|amplif|verst[äa]rk|bonus)/i.test(nm)) && !/toleran|resist|reduce|verringer/i.test(nm)) {
+      acc.pveDmgBoostPct += numVal;
+      return;
+    }
+    // PvP Damage Boost
+    if ((id === 'amplifypvpdamage' || /pvp.*(?:damage|schaden).*(?:boost|amplif|verst[äa]rk|bonus)/i.test(nm)) && !/toleran|resist|reduce|verringer/i.test(nm)) {
+      acc.pvpDmgBoostPct += numVal;
+      return;
+    }
+    // General Damage Boost (exclude Weapon/Critical/Back/Front/Skill/Tolerance)
+    if (id === 'amplifyalldamage' || (/^(?:damage\s*boost|schadensverst[äa]rkung|all\s*damage\s*boost)$/i.test(nm.trim()))) {
+      acc.damageBoostPct += numVal;
+      return;
+    }
+    // Attack Power (flat vs %)
+    if ((id === 'weaponfixingdamage' || id === 'damageratio' || /(?:^|\b)(?:attack|angriffskraft|angriff)(?:\s*(?:power|increase|bonus|erh[öo]hung))?$/i.test(nm)) && !/pve|pvp|speed|tempo|back|front|r[üu]ck|boss/i.test(nm)) {
+      if (isPct || id === 'damageratio' || /increase|erh[öo]hung/i.test(nm)) acc.attackPct += numVal;
+      else acc.attackFlat += numVal;
+      return;
+    }
+    // Critical Hit (exclude Critical Damage / Critical Resist / Tolerance)
+    if ((id === 'critical' || /(?:crit(?:ical)?\s*(?:hit|rate|strike)|krit(?:\.|ischer)?\s*treffer)/i.test(nm)) && !/damage|schaden|resist|widerstand|toleran|defense|vert/i.test(nm)) {
+      if (isPct || /increase|erh[öo]hung/i.test(nm)) acc.critPct += numVal;
+      else acc.critFlat += numVal;
+      return;
+    }
+    // Accuracy (exclude Status Effect / Abnormal Accuracy)
+    if ((id === 'weaponaccuracy' || /(?:accuracy|pr[äa]zision|genauigkeit)/i.test(nm)) && !/status|abnormal|zustand|effekt/i.test(both)) {
+      if (isPct || /increase|erh[öo]hung/i.test(nm)) acc.accuracyPct += numVal;
+      else acc.accuracyFlat += numVal;
+      return;
+    }
+    // Max HP (exclude Potion / Heal / Recovery / MP)
+    if ((id === 'hp' || id === 'maxhp' || /^(?:max\.?\s*)?(?:hp|lp|lebenspunkte)(?:\s*(?:increase|erh[öo]hung|bonus))?$/i.test(nm)) && !/potion|trank|heal|heil|reg|recover|mp/i.test(nm)) {
+      if (isPct || /increase|erh[öo]hung/i.test(nm)) acc.hpPct += numVal;
+      else acc.hpFlat += numVal;
+      return;
+    }
+    // Defense (exclude Magic Defense/Resist unless plain Defense)
+    if ((id === 'defense' || /^(?:defense|verteidigung)(?:\s*(?:increase|erh[öo]hung|bonus))?$/i.test(nm)) && !/pvp|pve|magic|magie|crit|krit/i.test(nm)) {
+      if (isPct || /increase|erh[öo]hung/i.test(nm)) acc.defensePct += numVal;
+      else acc.defenseFlat += numVal;
+    }
+  };
+
+  // 1. Parse c.stats (Base/Empyrean Attributes + subStats% + any direct combat stats)
+  const attrList = [];
+  for (const st of statEntries) {
+    if (!st || typeof st !== 'object') continue;
+    const stType = String(st.type || '').trim();
+    const stName = String(st.name || stType).trim();
+    const stVal = Number(st.value || 0);
+    const typeUpper = stType.toUpperCase();
+
+    if (typeUpper !== 'ITEMLEVEL' && !/item\s*level/i.test(stName)) {
+      attrList.push({
+        key: (stType || stName).toLowerCase(),
+        type: stType,
+        name: stName,
+        value: stVal,
+        subStats: Array.isArray(st.subStats) ? st.subStats : []
+      });
+    }
+
+    // Parse derived % effects from statSecondList / subStats (e.g. "Attack increase +13.3%", "Cooldown -6.6%", "Combat Speed +5.1%")
+    if (Array.isArray(st.subStats)) {
+      for (const line of st.subStats) {
+        const sp = splitStatString(String(line || ''));
+        const parsed = parseStatNumeric(sp.value || line);
+        if (parsed.valid) applyStatEntry('', sp.name || line, parsed.val, parsed.isPct);
+      }
+    }
+
+    // Check for explicit non-base-attribute direct combat stats (e.g. if API provides real flat Attack/HP/Crit/Defense in c.stats)
+    if (!BASE_ATTR_TYPES.has(typeUpper) && stVal > 0) {
+      const low = `${stType} ${stName}`.toLowerCase();
+      if (/attack\s*power|^attack$|angriffskraft/i.test(low) && !/might|str|destruction|zikel/i.test(low)) {
+        acc.directAttack = Math.max(acc.directAttack, stVal);
+      } else if (/crit(?:ical)?\s*(?:hit|rate)|krit.*treffer/i.test(low) && !/death|triniel|resist|damage/i.test(low)) {
+        acc.directCrit = Math.max(acc.directCrit, stVal);
+      } else if (/^accuracy$|pr[äa]zision|genauigkeit/i.test(low) && !/agi|freedom|vaizel/i.test(low)) {
+        acc.directAccuracy = Math.max(acc.directAccuracy, stVal);
+      } else if (/max\s*hp|^hp$|lebenspunkte/i.test(low) && !/con|life|yustiel/i.test(low)) {
+        acc.directHp = Math.max(acc.directHp, stVal);
+      } else if (/^defense$|verteidigung/i.test(low) && !/justice|nezekan/i.test(low)) {
+        acc.directDefense = Math.max(acc.directDefense, stVal);
+      }
+    }
+  }
+
+  // 2. Aggregate real Equipment + Arcana stats (mainStats + subStats + manastones)
+  const consumeItemStats = (item) => {
+    if (!item || typeof item !== 'object') return;
+    if (Array.isArray(item.mainStats)) {
+      for (const ms of item.mainStats) {
+        const pVal = parseStatNumeric(ms.value);
+        const pExt = parseStatNumeric(ms.extra);
+        const total = (pVal.valid ? pVal.val : 0) + (pExt.valid ? pExt.val : 0);
+        applyStatEntry('', ms.name, total, pVal.isPct || pExt.isPct);
+      }
+    }
+    if (Array.isArray(item.subStats) && item.subStats.length > 0) {
+      for (const ss of item.subStats) {
+        const parsed = parseStatNumeric(ss.value);
+        if (parsed.valid) applyStatEntry(ss.id, ss.name, parsed.val, parsed.isPct);
+      }
+    } else if (Array.isArray(item.bonusStats)) {
+      for (const line of item.bonusStats) {
+        const sp = splitStatString(String(line || ''));
+        const parsed = parseStatNumeric(sp.value || line);
+        if (parsed.valid) applyStatEntry('', sp.name || line, parsed.val, parsed.isPct);
+      }
+    }
+    if (Array.isArray(item.detailedManastones) && item.detailedManastones.length > 0) {
+      for (const stone of item.detailedManastones) {
+        const parsed = parseStatNumeric(stone.value);
+        if (parsed.valid) applyStatEntry('', stone.name, parsed.val, parsed.isPct);
+      }
+    } else if (Array.isArray(item.manastones)) {
+      for (const line of item.manastones) {
+        const sp = splitStatString(String(line || ''));
+        const parsed = parseStatNumeric(sp.value || line);
+        if (parsed.valid) applyStatEntry('', sp.name || line, parsed.val, parsed.isPct);
+      }
+    }
+  };
+  eq.forEach(consumeItemStats);
+  arcanas.forEach(consumeItemStats);
+
+  const attackPower = acc.directAttack > 0
+    ? Math.round(acc.directAttack)
+    : (acc.attackFlat > 0 ? Math.round(acc.attackFlat * (1 + acc.attackPct / 100)) : 0);
+  const critHit = acc.directCrit > 0
+    ? Math.round(acc.directCrit)
+    : (acc.critFlat > 0 ? Math.round(acc.critFlat * (1 + acc.critPct / 100)) : 0);
+  const accuracy = acc.directAccuracy > 0
+    ? Math.round(acc.directAccuracy)
+    : (acc.accuracyFlat > 0 ? Math.round(acc.accuracyFlat * (1 + acc.accuracyPct / 100)) : 0);
+  const maxHp = acc.directHp > 0
+    ? Math.round(acc.directHp)
+    : (acc.hpFlat > 0 ? Math.round(acc.hpFlat * (1 + acc.hpPct / 100)) : 0);
+  const defense = acc.directDefense > 0
+    ? Math.round(acc.directDefense)
+    : (acc.defenseFlat > 0 ? Math.round(acc.defenseFlat * (1 + acc.defensePct / 100)) : 0);
+
+  return {
+    combatPower: Number(c?.combatPower || 0),
+    itemLevel: computeItemLevel(c),
+    soulBindingPve: Number(resPve?.overallScore || 0),
+    level: Number(c?.level || 0),
+    titlesOwned: Number(c?.titlesOwnedCount || (Array.isArray(c?.titles) ? c.titles.length : 0)),
+    attackPower,
+    attackFlat: Math.round(acc.attackFlat),
+    attackPct: Number(acc.attackPct.toFixed(1)),
+    critHit,
+    critPct: Number(acc.critPct.toFixed(1)),
+    accuracy,
+    maxHp,
+    defense,
+    damageBoostPct: Number(acc.damageBoostPct.toFixed(1)),
+    pveDmgBoostPct: Number(acc.pveDmgBoostPct.toFixed(1)),
+    pvpDmgBoostPct: Number(acc.pvpDmgBoostPct.toFixed(1)),
+    multiHitPct: Number(acc.multiHitPct.toFixed(1)),
+    combatSpeedPct: Number(acc.combatSpeedPct.toFixed(1)),
+    cooldownReductionPct: Number(acc.cooldownReductionPct.toFixed(1)),
+    attrList,
+    hasDeepGear: eq.some((e) => (Array.isArray(e?.mainStats) && e.mainStats.length > 0) || (Array.isArray(e?.subStats) && e.subStats.length > 0))
+  };
+}
+
+function matchEquipmentForCompare(c) {
+  const eq = Array.isArray(c?.equipment) ? c.equipment.filter(Boolean) : [];
+  const used = new Set();
+  const map = new Map();
+
+  // Pass 1: Strict slot name match
+  for (const spec of COMPARE_GEAR_SLOTS) {
+    const hit = eq.find((e) => !used.has(e) && spec.rx.test(String(e.slot || '')));
+    if (hit) {
+      used.add(hit);
+      map.set(spec.key, hit);
+    }
+  }
+  // Pass 2: Generic slot name match (e.g. duplicate "Ring" / "Earring" / "Bracelet" / "Rune")
+  for (const spec of COMPARE_GEAR_SLOTS) {
+    if (map.has(spec.key) || !spec.genericRx) continue;
+    const hit = eq.find((e) => !used.has(e) && spec.genericRx.test(String(e.slot || '')));
+    if (hit) {
+      used.add(hit);
+      map.set(spec.key, hit);
+    }
+  }
+  // Pass 3: SlotPos fallback
+  for (const spec of COMPARE_GEAR_SLOTS) {
+    if (map.has(spec.key)) continue;
+    const hit = eq.find((e) => !used.has(e) && spec.pos.includes(Number(e.slotPos || 0)));
+    if (hit) {
+      used.add(hit);
+      map.set(spec.key, hit);
+    }
+  }
+  // Synthesize Wings from c.petWing if not present in c.equipment
+  if (!map.has('wings') && c?.petWing?.wingName) {
+    map.set('wings', {
+      slot: 'Wings',
+      slotPos: 99,
+      itemName: c.petWing.wingName,
+      rarity: c.petWing.wingGrade || 'Unique',
+      iconUrl: c.petWing.wingIconUrl || '',
+      itemLevel: 0,
+      enchantLevel: 0,
+      exceedLevel: 0,
+      soulBindRate: 0,
+      mainStats: [],
+      subStats: [],
+      detailedManastones: [],
+      manastones: [],
+      isSyntheticWing: true
+    });
+  }
+  return map;
+}
+
+function countItemManastones(item) {
+  if (!item) return 0;
+  if (Array.isArray(item.detailedManastones) && item.detailedManastones.length > 0) return item.detailedManastones.length;
+  if (Array.isArray(item.manastones) && item.manastones.length > 0) return item.manastones.length;
+  return 0;
+}
+
+function formatCompareDeltaBadge(diff, ctx, { suffix = '', decimals = 0, neutralZero = true } = {}) {
+  const rounded = decimals > 0 ? Number(diff.toFixed(decimals)) : Math.round(diff);
+  if (rounded === 0) {
+    return `<span class="a2-cmp-delta is-zero">${neutralZero ? '0' : `0${suffix}`}</span>`;
+  }
+  const cls = rounded > 0 ? 'is-pos' : 'is-neg';
+  const sign = rounded > 0 ? '+' : '';
+  const txt = decimals > 0 ? rounded.toFixed(decimals) : fmtNum(ctx, rounded);
+  return `<span class="a2-cmp-delta ${cls}">${sign}${txt}${suffix}</span>`;
+}
+
+function renderComparePieceDetailColumn(item, ownerName, ownerCol, ctx) {
+  const t = ctx.t || ((de, en) => en);
+  const isEn = resolveEffectiveLang(ctx) === 'en';
+  if (!item) {
+    return `
+      <div class="panel" style="padding:10px 12px;border-style:dashed;opacity:0.65;">
+        <div style="font-size:0.74rem;font-weight:800;color:${ownerCol};margin-bottom:4px;">${esc(ownerName)}</div>
+        <div class="muted" style="font-size:0.74rem;">${t('Kein Item ausgerüstet.', 'No item equipped.')}</div>
+      </div>`;
+  }
+  const r = strictRarity(item.rarity);
+  const mainStats = Array.isArray(item.mainStats) ? item.mainStats : [];
+  const subStats = Array.isArray(item.subStats) && item.subStats.length > 0
+    ? item.subStats
+    : (Array.isArray(item.bonusStats) ? item.bonusStats.map((line) => {
+        const sp = splitStatString(line);
+        return { name: sp.name, value: sp.value, isAdded: false };
+      }) : []);
+  const subSkills = extractSubSkills(item);
+  const stones = Array.isArray(item.detailedManastones) && item.detailedManastones.length > 0
+    ? item.detailedManastones
+    : (Array.isArray(item.manastones) ? item.manastones.map((m) => {
+        const sp = splitStatString(m);
+        return { name: sp.name, value: sp.value, iconUrl: '' };
+      }) : []);
+  const acc = isAccessorySlot(item.slot);
+  const ench = Number(item.enchantLevel || 0);
+  const exc = Number(item.exceedLevel || 0);
+  const ilvl = Number(item.itemLevel || 0);
+  const sb = Number(item.soulBindRate || 0);
+
+  return `
+    <div class="panel" style="padding:10px 12px;border-color:${r.border};background:rgba(12,17,30,0.88);display:flex;flex-direction:column;gap:8px;min-width:0;">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        ${item.iconUrl
+          ? `<img src="${esc(item.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:34px;height:34px;border-radius:7px;border:1.5px solid ${r.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+          : `<div style="width:34px;height:34px;border-radius:7px;border:1.5px solid ${r.border};display:grid;place-items:center;color:${r.text};flex-shrink:0;">◈</div>`}
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:0.66rem;font-weight:800;color:${ownerCol};text-transform:uppercase;letter-spacing:0.05em;">${esc(ownerName)}</div>
+          <div style="font-size:0.82rem;font-weight:800;color:${r.text};line-height:1.22;word-break:break-word;">
+            ${ench > 0 ? `+${ench} ` : ''}${esc(item.itemName)}
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.68rem;color:var(--text-secondary);margin-top:2px;">
+            <span>${r.label}</span>
+            ${ilvl > 0 ? `<span class="mono">iLvl ${ilvl}${item.bonusItemLevel ? ` (+${item.bonusItemLevel})` : ''}</span>` : ''}
+            ${exc > 0 ? `<span class="mono" style="color:#7dd3fc;">♦ Exceed +${exc}</span>` : ''}
+            ${sb > 0 ? `<span class="mono" style="color:#fbbf24;">SB ${sb}%</span>` : ''}
+          </div>
+        </div>
+      </div>
+
+      ${mainStats.length > 0 ? `
+        <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:6px;">
+          <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;margin-bottom:3px;">
+            ${t('Basis- & Exceed-Werte', 'Main & Exceed Stats')}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:2px;font-size:0.73rem;">
+            ${mainStats.map((st) => {
+              const rawExtra = String(st.extra || '').trim();
+              const hasExtra = rawExtra && rawExtra !== '0' && rawExtra !== '0%' && rawExtra !== '+0';
+              const rawVal = String(st.value || '').trim();
+              const valIsZero = !rawVal || rawVal === '0' || rawVal === '0%' || rawVal === '+0';
+              const disp = st.isExceed
+                ? (valIsZero && hasExtra ? rawExtra.replace(/^\+/, '') : `${rawVal}${hasExtra ? ` (+${rawExtra.replace(/^\+/, '')})` : ''}`)
+                : `${rawVal}${hasExtra ? ` (+${rawExtra.replace(/^\+/, '')})` : ''}`;
+              return `
+                <div style="display:flex;justify-content:space-between;gap:8px;color:${st.isExceed ? '#fb923c' : '#e2e8f0'};">
+                  <span>${st.isExceed ? '♦ ' : ''}${esc(translateGearStatName(st.name, isEn))}</span>
+                  <span class="mono" style="font-weight:700;">${esc(disp)}</span>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+
+      ${(subStats.length > 0 || subSkills.length > 0) ? `
+        <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:6px;">
+          <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;margin-bottom:3px;">
+            ✦ ${t('Soul Imprint & Bonus-Werte', 'Soul Imprint & Bonus Stats')}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:2px;font-size:0.73rem;">
+            ${subStats.map((sub) => `
+              <div style="display:flex;justify-content:space-between;gap:8px;color:${sub.isAdded ? '#e9d5ff' : '#cbd5e1'};${sub.isAdded ? 'background:rgba(139,92,246,0.16);padding:2px 6px;border-radius:5px;border:1px solid rgba(167,139,250,0.35);' : ''}">
+                <span>${sub.isAdded ? '✦ ' : '• '}${esc(translateGearStatName(sub.name, isEn))}</span>
+                ${sub.value ? `<span class="mono" style="font-weight:700;">${esc(sub.value)}</span>` : ''}
+              </div>`).join('')}
+            ${subSkills.map((sk) => `
+              <div style="display:flex;justify-content:space-between;gap:8px;color:#7dd3fc;">
+                <span>✦ ${esc(sk.skillName)}</span>
+                <span class="mono" style="font-weight:800;">+${sk.bonusLevel}</span>
+              </div>`).join('')}
+          </div>
+        </div>` : ''}
+
+      ${(stones.length > 0 || item.theostoneName) ? `
+        <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:6px;">
+          <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#fbbf24;margin-bottom:4px;">
+            ${acc ? '◈ Soulstones' : '◆ Manastones'} (${stones.length})
+          </div>
+          ${stones.length > 0 ? `
+            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+              ${stones.map((m) => `
+                <span class="pill" style="font-size:0.67rem;padding:2px 7px;background:rgba(15,23,42,0.85);border-color:rgba(148,163,184,0.28);">
+                  ${esc(translateGearStatName(m.name, isEn))}${m.value ? ` <strong class="mono" style="color:#f8fafc;">${esc(m.value)}</strong>` : ''}
+                </span>`).join('')}
+            </div>` : ''}
+          ${item.theostoneName ? `<div style="margin-top:5px;font-size:0.71rem;color:#38bdf8;">✦ ${esc(item.theostoneName)}</div>` : ''}
+        </div>` : ''}
+    </div>`;
+}
+
 function renderCompareTab(c, ctx) {
   const t = ctx.t || ((de, en) => en);
+  const isEn = resolveEffectiveLang(ctx) === 'en';
+
+  // Candidate pool: Open Tabs first, then current char, Roster, Pinned, Search results
   const poolMap = new Map();
   const addCand = (ch) => {
     if ((!ch?.id && !ch?.name) || isDemoCharacter(ch)) return;
-    const id = ch.id || ch.name;
-    if (!poolMap.has(id)) poolMap.set(id, ch);
+    const id = String(ch.id || ch.name);
+    const existing = poolMap.get(id);
+    if (!existing || ((ch.equipment?.length || 0) > (existing.equipment?.length || 0))) {
+      poolMap.set(id, ch);
+    }
   };
+  for (const tab of ui.openTabs) {
+    addCand(tab.detail || {
+      id: tab.id,
+      name: tab.name,
+      server: tab.server,
+      serverId: tab.serverId,
+      region: tab.region,
+      className: tab.className,
+      combatPower: tab.combatPower,
+      profileImageUrl: tab.profileImageUrl
+    });
+  }
   if (c) addCand(c);
   for (const r of ui.roster) addCand(r);
   for (const p of ui.pinned) addCand(p);
   for (const s of ui.results) addCand(s);
   const candidates = Array.from(poolMap.values());
 
-  const idA = ui.compareIds[0] || c?.id || '';
-  const idB = ui.compareIds[1] || '';
-  const a = ui.compareDetails[idA] || (c?.id === idA ? c : poolMap.get(idA));
-  const b = ui.compareDetails[idB] || (c?.id === idB ? c : poolMap.get(idB));
+  const idA = String(ui.compareIds[0] || c?.id || ui.openTabs[0]?.id || '');
+  let idB = String(ui.compareIds[1] || '');
+  if (!idB && ui.openTabs.length >= 2) {
+    const otherTab = ui.openTabs.find((tab) => String(tab.id) !== idA);
+    if (otherTab) idB = String(otherTab.id);
+  }
+  const resolveChar = (id) => {
+    if (!id) return null;
+    return ui.compareDetails[id]
+      || (c && String(c.id || c.name) === id ? c : null)
+      || ui.openTabs.find((tab) => String(tab.id) === id)?.detail
+      || poolMap.get(id)
+      || null;
+  };
+  const a = resolveChar(idA);
+  const b = resolveChar(idB);
+  const isHydratingAny = ui.compareLoadingIds.has(idA) || ui.compareLoadingIds.has(idB);
 
-  const renderRows = () => {
+  const renderDeepComparisonBody = () => {
     if (!a || !b) {
-      return `<div style="padding:26px;text-align:center;color:var(--text-muted);">${t('Wähle oben zwei Charaktere aus (oder suche einen zweiten Spieler und klicke "Vergleichen").', 'Pick two characters above (or search another player and click "Compare").')}</div>`;
+      return `
+        <div class="card" style="padding:32px 24px;text-align:center;color:var(--text-muted);">
+          <div style="font-size:1rem;font-weight:700;color:var(--text-primary);margin-bottom:6px;">
+            ⇄ ${t('Zwei Charaktere für den Tiefenvergleich auswählen', 'Select Two Characters for Deep Comparison')}
+          </div>
+          <div style="font-size:0.83rem;max-width:560px;margin:0 auto;">
+            ${t(
+              'Öffne mindestens zwei Charaktere in den oberen Armory-Tabs (oder wähle sie in den Dropdowns oben aus), um Stats, alle 20 Ausrüstungs-Slots, 6 Arcanas, 7 Daevanion-Boards und Skills/Stigmas nebeneinander zu vergleichen.',
+              'Open two or more characters in the Armory tabs above (or choose them in the dropdowns above) to compare core stats, all 20 gear slots, 6 Arcanas, 7 Daevanion boards, and Skills/Stigmas side-by-side.'
+            )}
+          </div>
+        </div>`;
     }
+
     const colA = getClassColor(ctx, a.className);
     const colB = getClassColor(ctx, b.className);
-    const resA = getSoulBindingReport(a, 'pve', ctx)?.overallScore || 0;
-    const resB = getSoulBindingReport(b, 'pve', ctx)?.overallScore || 0;
-    const rows = [
-      { label: 'Combat Power', va: a.combatPower || 0, vb: b.combatPower || 0 },
-      { label: 'Item Level', va: computeItemLevel(a), vb: computeItemLevel(b) },
-      { label: 'Soul Binding Rate (PvE)', va: resA, vb: resB, suffix: '%' },
-      { label: 'Level', va: a.level || 0, vb: b.level || 0 },
-      { label: t('Angriffskraft', 'Attack Power'), va: a.attackPower || 0, vb: b.attackPower || 0 },
-      { label: t('Krit. Treffer', 'Critical Hit'), va: a.critRate || 0, vb: b.critRate || 0 },
-      { label: 'Max HP', va: a.maxHp || 0, vb: b.maxHp || 0 },
-      { label: t('Titel gesammelt', 'Titles Owned'), va: a.titlesOwnedCount || 0, vb: b.titlesOwnedCount || 0 }
+    const statsA = extractCoreStats(a, ctx);
+    const statsB = extractCoreStats(b, ctx);
+    const intelA = ui.kiskCharCache[makeKiskCharKey(a)];
+    const intelB = ui.kiskCharCache[makeKiskCharKey(b)];
+    const bdA = computeCombatPowerBreakdown(a, intelA, ctx);
+    const bdB = computeCombatPowerBreakdown(b, intelB, ctx);
+    const eqMapA = matchEquipmentForCompare(a);
+    const eqMapB = matchEquipmentForCompare(b);
+    const hasBracelet2 = Boolean(eqMapA.get('bracelet2') || eqMapB.get('bracelet2'));
+    const activeGearSlots = COMPARE_GEAR_SLOTS.filter((s) => !s.optional || hasBracelet2);
+    const sec = ui.compareSection || 'all';
+    const showSec = (key) => sec === 'all' || sec === key;
+
+    // 1. Core Stats & CP Breakdown
+    const coreRows = [
+      { label: 'Combat Power', va: statsA.combatPower, vb: statsB.combatPower, bold: true },
+      { label: 'Item Level', va: statsA.itemLevel, vb: statsB.itemLevel, bold: true },
+      { label: 'Soul Binding Rate (PvE)', va: statsA.soulBindingPve, vb: statsB.soulBindingPve, suffix: '%' },
+      { label: 'Level', va: statsA.level, vb: statsB.level },
+      { label: t('Titel gesammelt', 'Titles'), va: statsA.titlesOwned, vb: statsB.titlesOwned },
+      { label: t('Angriffskraft (Ausrüstung + %)', 'Attack Power (Gear + %)'), va: statsA.attackPower, vb: statsB.attackPower, noteA: statsA.attackPct > 0 ? `+${statsA.attackPct}%` : '', noteB: statsB.attackPct > 0 ? `+${statsB.attackPct}%` : '' },
+      { label: t('Krit. Treffer', 'Critical Hit'), va: statsA.critHit, vb: statsB.critHit, noteA: statsA.critPct > 0 ? `+${statsA.critPct}%` : '', noteB: statsB.critPct > 0 ? `+${statsB.critPct}%` : '' },
+      { label: t('Präzision', 'Accuracy'), va: statsA.accuracy, vb: statsB.accuracy },
+      { label: 'Max HP', va: statsA.maxHp, vb: statsB.maxHp },
+      { label: t('Verteidigung', 'Defense'), va: statsA.defense, vb: statsB.defense },
+      { label: t('Schadensverstärkung (Alle)', 'Damage Boost (All)'), va: statsA.damageBoostPct, vb: statsB.damageBoostPct, suffix: '%', decimals: 1 },
+      { label: t('PvE-Schadensverstärkung', 'PvE Damage Boost'), va: statsA.pveDmgBoostPct, vb: statsB.pveDmgBoostPct, suffix: '%', decimals: 1 },
+      { label: t('PvP-Schadensverstärkung', 'PvP Damage Boost'), va: statsA.pvpDmgBoostPct, vb: statsB.pvpDmgBoostPct, suffix: '%', decimals: 1 },
+      { label: t('Mehrfachtrefferchance', 'Multi-Hit Chance'), va: statsA.multiHitPct, vb: statsB.multiHitPct, suffix: '%', decimals: 1 },
+      { label: t('Kampftempo', 'Combat Speed'), va: statsA.combatSpeedPct, vb: statsB.combatSpeedPct, suffix: '%', decimals: 1 },
+      { label: t('Abklingzeitverringerung', 'Cooldown Reduction'), va: statsA.cooldownReductionPct, vb: statsB.cooldownReductionPct, suffix: '%', decimals: 1 }
     ];
+
+    // Match PlayNC Base & Empyrean Lord Attributes
+    const attrKeys = [];
+    const attrSeen = new Set();
+    const mapAttrA = new Map();
+    const mapAttrB = new Map();
+    for (const at of statsA.attrList) {
+      mapAttrA.set(at.key, at);
+      if (!attrSeen.has(at.key)) { attrSeen.add(at.key); attrKeys.push(at.key); }
+    }
+    for (const at of statsB.attrList) {
+      mapAttrB.set(at.key, at);
+      if (!attrSeen.has(at.key)) { attrSeen.add(at.key); attrKeys.push(at.key); }
+    }
+
+    // 2. Equipment Summary Totals across all 20 slots
+    let sumEnchA = 0, sumEnchB = 0, sumExcA = 0, sumExcB = 0, sumStonesA = 0, sumStonesB = 0, sumSbA = 0, sumSbB = 0, cntSbA = 0, cntSbB = 0, heroicA = 0, heroicB = 0;
+    for (const slot of activeGearSlots) {
+      const ia = eqMapA.get(slot.key);
+      const ib = eqMapB.get(slot.key);
+      if (ia && !ia.isSyntheticWing) {
+        sumEnchA += Number(ia.enchantLevel || 0);
+        sumExcA += Number(ia.exceedLevel || 0);
+        sumStonesA += countItemManastones(ia);
+        if (Number(ia.soulBindRate || 0) > 0) { sumSbA += Number(ia.soulBindRate); cntSbA++; }
+        if (strictRarity(ia.rarity).key === 'heroic') heroicA++;
+      }
+      if (ib && !ib.isSyntheticWing) {
+        sumEnchB += Number(ib.enchantLevel || 0);
+        sumExcB += Number(ib.exceedLevel || 0);
+        sumStonesB += countItemManastones(ib);
+        if (Number(ib.soulBindRate || 0) > 0) { sumSbB += Number(ib.soulBindRate); cntSbB++; }
+        if (strictRarity(ib.rarity).key === 'heroic') heroicB++;
+      }
+    }
+    const avgSbA = cntSbA > 0 ? Math.round(sumSbA / cntSbA) : 0;
+    const avgSbB = cntSbB > 0 ? Math.round(sumSbB / cntSbB) : 0;
+
+    // 3. Arcanas Matching (6 Tarot Slots)
+    const matchArcanas = (ch) => {
+      const list = Array.isArray(ch?.arcanas) ? ch.arcanas.filter(Boolean) : [];
+      const used = new Set();
+      return ARCANA_SLOT_ORDER.map((meta) => {
+        const hit = list.find((x) => !used.has(x) && Number(x.slotPos) === meta.pos)
+          || list.find((x) => {
+            if (used.has(x)) return false;
+            const sl = String(x.slot || '').toLowerCase();
+            return sl.includes(meta.key.toLowerCase()) || sl.includes(meta.labelDe.toLowerCase()) || sl.includes(meta.labelEn.toLowerCase());
+          })
+          || null;
+        if (hit) used.add(hit);
+        return { meta, item: hit };
+      });
+    };
+    const arcA = matchArcanas(a);
+    const arcB = matchArcanas(b);
+    const summarizeArcanaSets = (ch) => {
+      const list = Array.isArray(ch?.arcanas) ? ch.arcanas.filter(Boolean) : [];
+      const sets = new Map();
+      for (const item of list) {
+        if (!item.setName) continue;
+        sets.set(item.setName, Number(item.setEquippedCount || 0) || ((sets.get(item.setName) || 0) + 1));
+      }
+      return Array.from(sets.entries()).map(([name, count]) => ({ name, count }));
+    };
+    const arcSetsA = summarizeArcanaSets(a);
+    const arcSetsB = summarizeArcanaSets(b);
+
+    // 4. Daevanion Boards (7 Empyrean Lords)
+    const matchDaevBoards = (ch) => {
+      const list = Array.isArray(ch?.daevanionBoards) ? ch.daevanionBoards : [];
+      const out = new Map();
+      for (const lord of COMPARE_DAEVANION_LORDS) {
+        const hit = list.find((bd) => lord.rx.test(String(bd.name || '')) || Number(bd.id) === lord.id) || null;
+        out.set(lord.key, hit);
+      }
+      return out;
+    };
+    const daevA = matchDaevBoards(a);
+    const daevB = matchDaevBoards(b);
+    const totalDaevA = COMPARE_DAEVANION_LORDS.reduce((s, l) => s + Number(daevA.get(l.key)?.openNodeCount || 0), 0);
+    const totalDaevB = COMPARE_DAEVANION_LORDS.reduce((s, l) => s + Number(daevB.get(l.key)?.openNodeCount || 0), 0);
+    const totalDaevMaxA = COMPARE_DAEVANION_LORDS.reduce((s, l) => s + Number(daevA.get(l.key)?.totalNodeCount || 0), 0);
+    const totalDaevMaxB = COMPARE_DAEVANION_LORDS.reduce((s, l) => s + Number(daevB.get(l.key)?.totalNodeCount || 0), 0);
+
+    // 5. Skills & Stigmas Pairing
+    const splitSkills = (ch) => {
+      const all = Array.isArray(ch?.skills) ? ch.skills : [];
+      const stigmasRaw = Array.isArray(ch?.stigmaSkills) && ch.stigmaSkills.length > 0
+        ? ch.stigmaSkills
+        : all.filter((s) => /^(dp|stigma)$/i.test(String(s.category || '')));
+      const stigmas = stigmasRaw.filter((s) => s.equipped && Number(s.skillLevel || 0) > 0);
+      const active = all.filter((s) => !/^(dp|stigma|passive)$/i.test(String(s.category || '')));
+      const passive = all.filter((s) => /passive/i.test(String(s.category || '')));
+      return { stigmas, active, passive };
+    };
+    const skA = splitSkills(a);
+    const skB = splitSkills(b);
+    const pairSkillLists = (listA, listB) => {
+      const map = new Map();
+      const keyOf = (s) => {
+        const idNum = Number(s?.id || 0);
+        if (idNum > 0) return `id:${idNum}`;
+        return `nm:${normalizeSkillMatchKey(s?.name || '')}`;
+      };
+      for (const s of listA) {
+        const k = keyOf(s);
+        map.set(k, { key: k, name: s.name, iconUrl: s.iconUrl || '', a: s, b: null });
+      }
+      for (const s of listB) {
+        const k = keyOf(s);
+        const byNameKey = !map.has(k)
+          ? Array.from(map.keys()).find((mk) => normalizeSkillMatchKey(map.get(mk)?.name) === normalizeSkillMatchKey(s.name))
+          : null;
+        const targetKey = byNameKey || k;
+        if (map.has(targetKey)) {
+          const entry = map.get(targetKey);
+          entry.b = s;
+          if (!entry.iconUrl && s.iconUrl) entry.iconUrl = s.iconUrl;
+        } else {
+          map.set(targetKey, { key: targetKey, name: s.name, iconUrl: s.iconUrl || '', a: null, b: s });
+        }
+      }
+      return Array.from(map.values()).sort((x, y) => {
+        const bothX = x.a && x.b ? 1 : 0;
+        const bothY = y.a && y.b ? 1 : 0;
+        if (bothX !== bothY) return bothY - bothX;
+        const maxLvX = Math.max(Number(x.a?.skillLevel || 0), Number(x.b?.skillLevel || 0));
+        const maxLvY = Math.max(Number(y.a?.skillLevel || 0), Number(y.b?.skillLevel || 0));
+        if (maxLvX !== maxLvY) return maxLvY - maxLvX;
+        return String(x.name || '').localeCompare(String(y.name || ''));
+      });
+    };
+    const pairedStigmas = pairSkillLists(skA.stigmas, skB.stigmas);
+    const pairedActive = pairSkillLists(skA.active, skB.active);
+    const pairedPassive = pairSkillLists(skA.passive, skB.passive);
+    const totalStigmaLvA = skA.stigmas.reduce((s, x) => s + Number(x.skillLevel || 0), 0);
+    const totalStigmaLvB = skB.stigmas.reduce((s, x) => s + Number(x.skillLevel || 0), 0);
+    const totalActiveLvA = skA.active.reduce((s, x) => s + Number(x.skillLevel || 0), 0);
+    const totalActiveLvB = skB.active.reduce((s, x) => s + Number(x.skillLevel || 0), 0);
+
+    const renderGearCell = (item, alignRight) => {
+      if (!item) {
+        return `<div class="muted" style="font-size:0.75rem;${alignRight ? 'text-align:right;width:100%;' : ''}">— ${t('Leer', 'Empty')} —</div>`;
+      }
+      const r = strictRarity(item.rarity);
+      const ench = Number(item.enchantLevel || 0);
+      const exc = Number(item.exceedLevel || 0);
+      const ilvl = Number(item.itemLevel || 0);
+      const sb = Number(item.soulBindRate || 0);
+      const stones = countItemManastones(item);
+      const iconHtml = item.iconUrl
+        ? `<img src="${esc(item.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:6px;border:1.5px solid ${r.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+        : `<div style="width:32px;height:32px;border-radius:6px;border:1.5px solid ${r.border};display:grid;place-items:center;color:${r.text};font-size:0.8rem;flex-shrink:0;">◈</div>`;
+      const metaHtml = `
+        <div style="min-width:0;flex:1;${alignRight ? 'text-align:right;' : ''}">
+          <div style="font-weight:700;font-size:0.79rem;color:${r.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(item.itemName)}">
+            ${ench > 0 ? `<span class="mono">+${ench}</span> ` : ''}${esc(item.itemName)}
+          </div>
+          <div style="display:flex;align-items:center;${alignRight ? 'justify-content:flex-end;' : ''}gap:5px;flex-wrap:wrap;font-size:0.67rem;color:var(--text-secondary);margin-top:2px;">
+            ${ilvl > 0 ? `<span class="mono" style="color:#fbbf24;">iLvl ${ilvl}</span>` : `<span style="color:${r.text};">${r.label}</span>`}
+            ${exc > 0 ? `<span class="mono" style="color:#7dd3fc;">♦+${exc}</span>` : ''}
+            ${sb > 0 ? `<span class="mono" style="color:#fde68a;">SB ${sb}%</span>` : ''}
+            ${stones > 0 ? `<span class="mono muted">◆${stones}</span>` : ''}
+          </div>
+        </div>`;
+      return `<div class="a2-cmp-gear-cell" style="${alignRight ? 'flex-direction:row-reverse;' : ''}">${iconHtml}${metaHtml}</div>`;
+    };
+
+    const miniChip = (prefix, diff, suffix = '') => {
+      if (diff === 0) return '';
+      const cls = diff > 0 ? 'is-pos' : 'is-neg';
+      return `<span class="a2-cmp-mini-chip ${cls}">${prefix} ${diff > 0 ? '+' : ''}${diff}${suffix}</span>`;
+    };
+
     return `
-      <div style="overflow-x:auto;">
-        <table class="table" style="width:100%;">
-          <thead>
-            <tr>
-              <th>${t('Metrik', 'Metric')}</th>
-              <th style="text-align:right;color:${colA};">
-                <div>${renderClassIcon(a.className, 16)} ${esc(a.name)} (${esc(a.className || '')})</div>
-                ${a.title ? `<div style="margin-top:4px;display:flex;justify-content:flex-end;">${renderInGameTitleCrest(a.title, a.titleGrade, a.titles, { size: 'compact' })}</div>` : ''}
-              </th>
-              <th style="text-align:center;">Δ</th>
-              <th style="text-align:left;color:${colB};">
-                <div>${renderClassIcon(b.className, 16)} ${esc(b.name)} (${esc(b.className || '')})</div>
-                ${b.title ? `<div style="margin-top:4px;display:flex;justify-content:flex-start;">${renderInGameTitleCrest(b.title, b.titleGrade, b.titles, { size: 'compact' })}</div>` : ''}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.map((r) => {
-              const diff = Number(r.va) - Number(r.vb);
-              const dCol = diff > 0 ? '#4ade80' : diff < 0 ? '#f87171' : '#94a3b8';
-              const suf = r.suffix || '';
-              return `
+      <!-- Character A vs Character B VS Banner -->
+      <div class="a2-cmp-vs-banner">
+        <div style="display:flex;align-items:center;gap:11px;min-width:0;">
+          ${renderAvatar(a, colA, 48)}
+          <div style="min-width:0;">
+            ${a.title ? `<div style="margin-bottom:3px;">${renderInGameTitleCrest(a.title, a.titleGrade, a.titles, { size: 'compact' })}</div>` : ''}
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:1.05rem;color:${colA};">${esc(a.name)}</strong>
+              <span class="badge" style="font-size:0.68rem;background:${colA}20;color:${colA};border:1px solid ${colA}55;">${renderClassIcon(a.className, 14)} ${esc(armoryClassLabel(a.className, ctx))}</span>
+            </div>
+            <div style="font-size:0.73rem;color:var(--text-secondary);margin-top:2px;">
+              ${esc(a.server || '')}${a.region ? ` · ${esc(String(a.region).toUpperCase())}` : ''}${a.legion ? ` · ⚔ ${esc(a.legion)}` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:0 8px;">
+          <div style="font-size:0.68rem;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#94a3b8;">COMBAT POWER Δ</div>
+          ${formatCompareDeltaBadge(statsA.combatPower - statsB.combatPower, ctx)}
+          <div style="font-size:0.68rem;color:var(--text-muted);" class="mono">
+            iLvl ${statsA.itemLevel - statsB.itemLevel >= 0 ? '+' : ''}${fmtNum(ctx, statsA.itemLevel - statsB.itemLevel)}
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:flex-end;gap:11px;min-width:0;text-align:right;">
+          <div style="min-width:0;">
+            ${b.title ? `<div style="margin-bottom:3px;display:flex;justify-content:flex-end;">${renderInGameTitleCrest(b.title, b.titleGrade, b.titles, { size: 'compact' })}</div>` : ''}
+            <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;">
+              <span class="badge" style="font-size:0.68rem;background:${colB}20;color:${colB};border:1px solid ${colB}55;">${renderClassIcon(b.className, 14)} ${esc(armoryClassLabel(b.className, ctx))}</span>
+              <strong style="font-size:1.05rem;color:${colB};">${esc(b.name)}</strong>
+            </div>
+            <div style="font-size:0.73rem;color:var(--text-secondary);margin-top:2px;">
+              ${esc(b.server || '')}${b.region ? ` · ${esc(String(b.region).toUpperCase())}` : ''}${b.legion ? ` · ⚔ ${esc(b.legion)}` : ''}
+            </div>
+          </div>
+          ${renderAvatar(b, colB, 48)}
+        </div>
+      </div>
+
+      <!-- Sub-Section Filter / Quick Jump Pills -->
+      <div class="a2-cmp-subtabs">
+        ${[
+          { id: 'all', label: `⊞ ${t('Alle Bereiche', 'All Sections')}` },
+          { id: 'stats', label: `📊 ${t('Übersicht & Stats', 'Overview & Stats')}` },
+          { id: 'equipment', label: `⚔ ${t(`Ausrüstung (${activeGearSlots.length} Slots)`, `Equipment (${activeGearSlots.length} Slots)`)}` },
+          { id: 'arcanas', label: '🃏 Arcanas (6)' },
+          { id: 'daevanion', label: '✦ Daevanion (7)' },
+          { id: 'skills', label: `✨ ${t('Skills & Stigmas', 'Skills & Stigmas')}` }
+        ].map((pill) => `
+          <button type="button" data-compare-section="${pill.id}"
+            class="btn btn-sm ${sec === pill.id ? 'btn-primary' : 'btn-ghost'}"
+            style="border:1px solid ${sec === pill.id ? 'rgba(56,189,248,0.65)' : 'var(--border-subtle)'};font-size:0.78rem;">
+            ${pill.label}
+          </button>`).join('')}
+      </div>
+
+      ${showSec('stats') ? `
+        <!-- SECTION 1: CORE STATS & 9-CATEGORY CP BREAKDOWN -->
+        <div class="card a2-cmp-section-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <h4 style="font-size:0.92rem;margin:0;">📊 ${t('Kernwerte & Combat-Stats', 'Core Stats & Combat Attributes')}</h4>
+            <span class="muted" style="font-size:0.72rem;">${t('Berechnet aus echten PlayNC Charakter- & Ausrüstungswerten', 'Computed from live PlayNC character & equipment stats')}</span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="table" style="width:100%;">
+              <thead>
                 <tr>
-                  <td>${r.label}</td>
-                  <td class="mono" style="text-align:right;font-weight:${diff > 0 ? '800' : '500'};">${fmtNum(ctx, r.va)}${suf}</td>
-                  <td class="mono" style="text-align:center;color:${dCol};font-size:0.86em;">${diff === 0 ? '0' : `${diff > 0 ? '+' : ''}${fmtNum(ctx, diff)}${suf}`}</td>
-                  <td class="mono" style="text-align:left;font-weight:${diff < 0 ? '800' : '500'};">${fmtNum(ctx, r.vb)}${suf}</td>
-                </tr>`;
+                  <th>${t('Metrik', 'Metric')}</th>
+                  <th style="text-align:right;color:${colA};">${renderClassIcon(a.className, 15)} ${esc(a.name)}</th>
+                  <th style="text-align:center;">Δ (A − B)</th>
+                  <th style="text-align:left;color:${colB};">${renderClassIcon(b.className, 15)} ${esc(b.name)}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${coreRows.map((r) => {
+                  const va = Number(r.va || 0);
+                  const vb = Number(r.vb || 0);
+                  const diff = va - vb;
+                  const suf = r.suffix || '';
+                  const dec = r.decimals || 0;
+                  const fmtV = (v) => (dec > 0 ? v.toFixed(dec) : fmtNum(ctx, v)) + suf;
+                  return `
+                    <tr>
+                      <td style="font-weight:${r.bold ? '800' : '600'};">${r.label}</td>
+                      <td class="mono" style="text-align:right;font-weight:${diff > 0 || r.bold ? '800' : '500'};color:${diff > 0 ? '#f8fafc' : 'var(--text-secondary)'};">
+                        ${fmtV(va)}${r.noteA ? ` <span class="muted" style="font-size:0.78em;">(${r.noteA})</span>` : ''}
+                      </td>
+                      <td style="text-align:center;">${formatCompareDeltaBadge(diff, ctx, { suffix: suf, decimals: dec })}</td>
+                      <td class="mono" style="text-align:left;font-weight:${diff < 0 || r.bold ? '800' : '500'};color:${diff < 0 ? '#f8fafc' : 'var(--text-secondary)'};">
+                        ${fmtV(vb)}${r.noteB ? ` <span class="muted" style="font-size:0.78em;">(${r.noteB})</span>` : ''}
+                      </td>
+                    </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 9-Category CP Breakdown Side-by-Side -->
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle);">
+            <h4 style="font-size:0.86rem;margin:0 0 8px;">⚡ ${t('9-Kategorien Combat Power Aufschlüsselung', '9-Category Combat Power Breakdown')}</h4>
+            <div style="overflow-x:auto;">
+              <table class="table" style="width:100%;">
+                <thead>
+                  <tr>
+                    <th>${t('Kategorie', 'Category')}</th>
+                    <th style="text-align:right;color:${colA};">${esc(a.name)}</th>
+                    <th style="text-align:center;">Δ CP</th>
+                    <th style="text-align:left;color:${colB};">${esc(b.name)}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${CP_CATEGORY_DEFS.map((def) => {
+                    const rowA = bdA.rows.find((x) => x.key === def.key);
+                    const rowB = bdB.rows.find((x) => x.key === def.key);
+                    const cpA = Number(rowA?.cp || 0);
+                    const cpB = Number(rowB?.cp || 0);
+                    const pctA = Number(rowA?.pct || 0);
+                    const pctB = Number(rowB?.pct || 0);
+                    const diff = cpA - cpB;
+                    return `
+                      <tr>
+                        <td>
+                          <span style="display:inline-flex;align-items:center;gap:7px;font-weight:600;">
+                            <span style="width:8px;height:8px;border-radius:2px;background:${def.color};flex-shrink:0;"></span>
+                            <span>${t(def.labelDe, def.labelEn)}</span>
+                          </span>
+                        </td>
+                        <td class="mono" style="text-align:right;font-weight:${diff > 0 ? '800' : '500'};">
+                          ${fmtNum(ctx, cpA)} <span class="muted" style="font-size:0.76em;">(${pctA.toFixed(1)}%)</span>
+                        </td>
+                        <td style="text-align:center;">${formatCompareDeltaBadge(diff, ctx)}</td>
+                        <td class="mono" style="text-align:left;font-weight:${diff < 0 ? '800' : '500'};">
+                          ${fmtNum(ctx, cpB)} <span class="muted" style="font-size:0.76em;">(${pctB.toFixed(1)}%)</span>
+                        </td>
+                      </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          ${attrKeys.length > 0 ? `
+            <details style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+              <summary style="cursor:pointer;font-size:0.82rem;font-weight:700;color:#7dd3fc;user-select:none;">
+                ✦ ${t(`Basis- & Empyrean-Lord-Attribute vergleichen (${attrKeys.length})`, `Compare Base & Empyrean Lord Attributes (${attrKeys.length})`)}
+              </summary>
+              <div style="overflow-x:auto;margin-top:8px;">
+                <table class="table" style="width:100%;">
+                  <thead>
+                    <tr>
+                      <th>${t('Attribut', 'Attribute')}</th>
+                      <th style="text-align:right;color:${colA};">${esc(a.name)}</th>
+                      <th style="text-align:center;">Δ</th>
+                      <th style="text-align:left;color:${colB};">${esc(b.name)}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${attrKeys.map((k) => {
+                      const atA = mapAttrA.get(k);
+                      const atB = mapAttrB.get(k);
+                      const va = Number(atA?.value || 0);
+                      const vb = Number(atB?.value || 0);
+                      const label = atA?.name || atB?.name || k;
+                      return `
+                        <tr>
+                          <td>${esc(label)}</td>
+                          <td class="mono" style="text-align:right;font-weight:${va > vb ? '800' : '500'};">${fmtNum(ctx, va)}</td>
+                          <td style="text-align:center;">${formatCompareDeltaBadge(va - vb, ctx)}</td>
+                          <td class="mono" style="text-align:left;font-weight:${vb > va ? '800' : '500'};">${fmtNum(ctx, vb)}</td>
+                        </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </details>` : ''}
+        </div>` : ''}
+
+      ${showSec('equipment') ? `
+        <!-- SECTION 2: SLOT-BY-SLOT EQUIPMENT COMPARISON (ALL 20 SLOTS + CLICKABLE EXPAND) -->
+        <div class="card a2-cmp-section-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <div>
+              <h4 style="font-size:0.92rem;margin:0;">⚔ ${t(`Ausrüstungs-Vergleich (${activeGearSlots.length} Slots)`, `Slot-by-Slot Equipment Comparison (${activeGearSlots.length} Slots)`)}</h4>
+              <div class="muted" style="font-size:0.72rem;margin-top:2px;">
+                ${t('Klicke auf einen beliebigen Slot, um Basis-Werte, Soul Imprint & Manastones nebeneinander aufzuklappen.', 'Click any gear slot row to expand individual main/bonus/soul-imprint stats & manastones side-by-side.')}
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.71rem;">
+              <span class="pill mono">Heroic: <strong style="color:${colA};">${heroicA}</strong> vs <strong style="color:${colB};">${heroicB}</strong></span>
+              <span class="pill mono">${t('Verzaub.', 'Enchant')}: <strong>+${sumEnchA}</strong> vs <strong>+${sumEnchB}</strong> (${sumEnchA - sumEnchB >= 0 ? '+' : ''}${sumEnchA - sumEnchB})</span>
+              <span class="pill mono">Exceed: <strong>+${sumExcA}</strong> vs <strong>+${sumExcB}</strong> (${sumExcA - sumExcB >= 0 ? '+' : ''}${sumExcA - sumExcB})</span>
+              <span class="pill mono">Ø SB: <strong>${avgSbA}%</strong> vs <strong>${avgSbB}%</strong></span>
+              <span class="pill mono">◆ ${t('Steine', 'Stones')}: <strong>${sumStonesA}</strong> vs <strong>${sumStonesB}</strong></span>
+            </div>
+          </div>
+
+          <div class="a2-cmp-gear-list">
+            ${activeGearSlots.map((slot) => {
+              const ia = eqMapA.get(slot.key) || null;
+              const ib = eqMapB.get(slot.key) || null;
+              const isOpen = ui.compareExpandedSlots.has(slot.key);
+              const slotLabel = (slot.key === 'bracelet1' && hasBracelet2)
+                ? t(slot.labelDeMulti, slot.labelEnMulti)
+                : t(slot.labelDe, slot.labelEn);
+              const dIlvl = Number(ia?.itemLevel || 0) - Number(ib?.itemLevel || 0);
+              const dEnch = Number(ia?.enchantLevel || 0) - Number(ib?.enchantLevel || 0);
+              const dExc = Number(ia?.exceedLevel || 0) - Number(ib?.exceedLevel || 0);
+              const dSb = Number(ia?.soulBindRate || 0) - Number(ib?.soulBindRate || 0);
+              const dStones = countItemManastones(ia) - countItemManastones(ib);
+              const chips = [
+                miniChip('iLvl', dIlvl),
+                miniChip('+', dEnch),
+                miniChip('♦', dExc),
+                miniChip('SB', dSb, '%'),
+                miniChip('◆', dStones)
+              ].filter(Boolean).join('');
+
+              return `
+                <div class="a2-cmp-gear-row${isOpen ? ' is-open' : ''}">
+                  <div class="a2-cmp-gear-head" data-compare-expand-slot="${esc(slot.key)}" role="button" tabindex="0" aria-expanded="${isOpen ? 'true' : 'false'}">
+                    <div style="display:flex;align-items:center;gap:6px;font-size:0.75rem;font-weight:800;color:#cbd5e1;">
+                      <span style="color:${isOpen ? '#38bdf8' : '#64748b'};font-size:0.72rem;">${isOpen ? '▾' : '▸'}</span>
+                      <span>${esc(slotLabel)}</span>
+                    </div>
+                    ${renderGearCell(ia, true)}
+                    <div class="a2-cmp-delta-chips">
+                      ${chips || `<span class="a2-cmp-mini-chip is-zero">=</span>`}
+                    </div>
+                    ${renderGearCell(ib, false)}
+                  </div>
+                  ${isOpen ? `
+                    <div class="a2-cmp-gear-expand">
+                      ${renderComparePieceDetailColumn(ia, a.name, colA, ctx)}
+                      ${renderComparePieceDetailColumn(ib, b.name, colB, ctx)}
+                    </div>` : ''}
+                </div>`;
             }).join('')}
-          </tbody>
-        </table>
-      </div>`;
+          </div>
+        </div>` : ''}
+
+      ${showSec('arcanas') ? `
+        <!-- SECTION 3: ARCANAS (6 TAROT SLOTS) -->
+        <div class="card a2-cmp-section-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <h4 style="font-size:0.92rem;margin:0;">🃏 ${t('Arcanas Vergleich (6 Tarot-Slots)', 'Arcanas Comparison (6 Tarot Slots)')}</h4>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.72rem;">
+              <span style="color:${colA};font-weight:700;">${esc(a.name)}: ${arcSetsA.length ? arcSetsA.map((s) => `${esc(s.name)} (${s.count}/6)`).join(' · ') : t('Kein Set', 'No Set')}</span>
+              <span class="muted">vs</span>
+              <span style="color:${colB};font-weight:700;">${esc(b.name)}: ${arcSetsB.length ? arcSetsB.map((s) => `${esc(s.name)} (${s.count}/6)`).join(' · ') : t('Kein Set', 'No Set')}</span>
+            </div>
+          </div>
+
+          <div class="a2-cmp-gear-list">
+            ${ARCANA_SLOT_ORDER.map((meta, idx) => {
+              const ia = arcA[idx]?.item || null;
+              const ib = arcB[idx]?.item || null;
+              const slotName = t(meta.labelDe, meta.labelEn);
+              const dEnch = Number(ia?.enchantLevel || 0) - Number(ib?.enchantLevel || 0);
+              const dExc = Number(ia?.exceedLevel || 0) - Number(ib?.exceedLevel || 0);
+              const dIlvl = Number(ia?.itemLevel || 0) - Number(ib?.itemLevel || 0);
+              const chips = [miniChip('+', dEnch), miniChip('♦', dExc), miniChip('iLvl', dIlvl)].filter(Boolean).join('');
+
+              const renderArcCell = (item, alignRight) => {
+                if (!item) return `<div class="muted" style="font-size:0.75rem;${alignRight ? 'text-align:right;width:100%;' : ''}">— ${t('Leer', 'Empty')} —</div>`;
+                const r = strictRarity(item.rarity);
+                const skills = extractSubSkills(item);
+                const ench = Number(item.enchantLevel || 0);
+                const exc = Number(item.exceedLevel || 0);
+                return `
+                  <div style="display:flex;align-items:flex-start;gap:8px;min-width:0;${alignRight ? 'flex-direction:row-reverse;text-align:right;' : ''}">
+                    ${item.iconUrl
+                      ? `<img src="${esc(item.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:34px;height:34px;border-radius:6px;border:1.5px solid ${r.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+                      : `<div style="width:34px;height:34px;border-radius:6px;border:1.5px solid ${r.border};display:grid;place-items:center;flex-shrink:0;">${meta.icon}</div>`}
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-weight:800;font-size:0.79rem;color:${r.text};">
+                        ${ench > 0 ? `<span class="mono">+${ench}</span> ` : ''}${esc(item.itemName)}
+                        ${exc > 0 ? `<span class="mono" style="color:#7dd3fc;font-size:0.86em;"> ♦+${exc}</span>` : ''}
+                      </div>
+                      ${item.setName ? `<div style="font-size:0.68rem;color:#fde68a;margin-top:1px;">✦ ${esc(item.setName)}</div>` : ''}
+                      ${skills.length > 0 ? `
+                        <div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;${alignRight ? 'justify-content:flex-end;' : ''}">
+                          ${skills.map((sk) => `<span class="pill" style="font-size:0.64rem;padding:1px 5px;border-color:rgba(56,189,248,0.4);color:#7dd3fc;">${esc(sk.skillName)} <strong class="mono">+${sk.bonusLevel}</strong></span>`).join('')}
+                        </div>` : ''}
+                    </div>
+                  </div>`;
+              };
+
+              return `
+                <div class="a2-cmp-gear-row">
+                  <div class="a2-cmp-gear-head" style="cursor:default;">
+                    <div style="font-size:0.76rem;font-weight:800;color:#fde68a;">${meta.icon} ${esc(slotName)}</div>
+                    ${renderArcCell(ia, true)}
+                    <div class="a2-cmp-delta-chips">${chips || `<span class="a2-cmp-mini-chip is-zero">=</span>`}</div>
+                    ${renderArcCell(ib, false)}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+
+      ${showSec('daevanion') ? `
+        <!-- SECTION 4: DAEVANION BOARDS (7 EMPYREAN LORDS) -->
+        <div class="card a2-cmp-section-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <h4 style="font-size:0.92rem;margin:0;">✦ ${t('Daevanion-Boards Vergleich (7 Empyrean Lords)', 'Daevanion Boards Comparison (7 Empyrean Lords)')}</h4>
+            <div style="display:flex;align-items:center;gap:8px;font-size:0.76rem;">
+              <span class="mono" style="color:${colA};font-weight:800;">${esc(a.name)}: ${totalDaevA} SP</span>
+              ${formatCompareDeltaBadge(totalDaevA - totalDaevB, ctx, { suffix: ' SP' })}
+              <span class="mono" style="color:${colB};font-weight:800;">${esc(b.name)}: ${totalDaevB} SP</span>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="table" style="width:100%;">
+              <thead>
+                <tr>
+                  <th>${t('Empyrean Lord Board', 'Empyrean Lord Board')}</th>
+                  <th style="text-align:right;color:${colA};">${esc(a.name)}</th>
+                  <th style="text-align:center;">Δ Nodes</th>
+                  <th style="text-align:left;color:${colB};">${esc(b.name)}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${COMPARE_DAEVANION_LORDS.map((lord) => {
+                  const ba = daevA.get(lord.key);
+                  const bb = daevB.get(lord.key);
+                  const openA = Number(ba?.openNodeCount || 0);
+                  const totA = Number(ba?.totalNodeCount || 0);
+                  const openB = Number(bb?.openNodeCount || 0);
+                  const totB = Number(bb?.totalNodeCount || 0);
+                  const pctA = totA > 0 ? Math.min(100, Math.round((openA / totA) * 100)) : 0;
+                  const pctB = totB > 0 ? Math.min(100, Math.round((openB / totB) * 100)) : 0;
+                  const diff = openA - openB;
+                  return `
+                    <tr>
+                      <td style="font-weight:700;">✦ ${esc(lord.label)}</td>
+                      <td style="text-align:right;">
+                        <div class="mono" style="font-weight:${diff > 0 ? '800' : '600'};">${openA}${totA > 0 ? ` / ${totA}` : ''} <span class="muted" style="font-size:0.76em;">(${pctA}%)</span></div>
+                        <div style="height:4px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;margin-top:3px;max-width:160px;margin-left:auto;">
+                          <div style="height:100%;width:${pctA}%;background:${colA};"></div>
+                        </div>
+                      </td>
+                      <td style="text-align:center;">${formatCompareDeltaBadge(diff, ctx)}</td>
+                      <td style="text-align:left;">
+                        <div class="mono" style="font-weight:${diff < 0 ? '800' : '600'};">${openB}${totB > 0 ? ` / ${totB}` : ''} <span class="muted" style="font-size:0.76em;">(${pctB}%)</span></div>
+                        <div style="height:4px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;margin-top:3px;max-width:160px;">
+                          <div style="height:100%;width:${pctB}%;background:${colB};"></div>
+                        </div>
+                      </td>
+                    </tr>`;
+                }).join('')}
+                <tr style="border-top:2px solid rgba(56,189,248,0.35);background:rgba(56,189,248,0.06);">
+                  <td style="font-weight:900;color:#7dd3fc;">${t('Gesamt SP freigeschaltet', 'Total SP Unlocked')}</td>
+                  <td class="mono" style="text-align:right;font-weight:900;color:${colA};">${totalDaevA}${totalDaevMaxA > 0 ? ` / ${totalDaevMaxA}` : ''}</td>
+                  <td style="text-align:center;">${formatCompareDeltaBadge(totalDaevA - totalDaevB, ctx, { suffix: ' SP' })}</td>
+                  <td class="mono" style="text-align:left;font-weight:900;color:${colB};">${totalDaevB}${totalDaevMaxB > 0 ? ` / ${totalDaevMaxB}` : ''}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>` : ''}
+
+      ${showSec('skills') ? `
+        <!-- SECTION 5: SKILLS & STIGMAS COMPARISON -->
+        <div class="card a2-cmp-section-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <h4 style="font-size:0.92rem;margin:0;">✨ ${t('Skills & Stigmas Vergleich', 'Skills & Stigmas Comparison')}</h4>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.73rem;">
+              <span class="pill mono">Stigmas: <strong style="color:${colA};">Lv.${totalStigmaLvA}</strong> vs <strong style="color:${colB};">Lv.${totalStigmaLvB}</strong></span>
+              <span class="pill mono">${t('Aktive', 'Active')}: <strong style="color:${colA};">Lv.${totalActiveLvA}</strong> vs <strong style="color:${colB};">Lv.${totalActiveLvB}</strong></span>
+            </div>
+          </div>
+
+          <!-- Equipped Stigmas -->
+          <div style="margin-bottom:14px;">
+            <div style="font-size:0.76rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#fbbf24;margin-bottom:6px;">
+              ✨ ${t('Ausgerüstete Stigmas', 'Equipped Stigmas')} (${pairedStigmas.length})
+            </div>
+            ${pairedStigmas.length === 0
+              ? `<div class="muted" style="font-size:0.78rem;">${t('Keine Stigma-Daten verfügbar.', 'No stigma data available.')}</div>`
+              : `<div style="overflow-x:auto;">
+                  <table class="table" style="width:100%;">
+                    <thead>
+                      <tr>
+                        <th>Stigma</th>
+                        <th style="text-align:right;color:${colA};">${esc(a.name)}</th>
+                        <th style="text-align:center;">Δ Lv.</th>
+                        <th style="text-align:left;color:${colB};">${esc(b.name)}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${pairedStigmas.map((row) => {
+                        const la = Number(row.a?.skillLevel || 0);
+                        const lb = Number(row.b?.skillLevel || 0);
+                        return `
+                          <tr>
+                            <td>
+                              <div style="display:flex;align-items:center;gap:7px;">
+                                ${row.iconUrl ? `<img src="${esc(row.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:24px;height:24px;border-radius:5px;border:1px solid rgba(245,158,11,0.5);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />` : '<span style="color:#fbbf24;">✦</span>'}
+                                <span style="font-weight:700;">${esc(row.name)}</span>
+                              </div>
+                            </td>
+                            <td class="mono" style="text-align:right;font-weight:${la > lb ? '800' : '500'};color:${la > 0 ? '#fde68a' : 'var(--text-muted)'};">${la > 0 ? `Lv.${la}` : '—'}</td>
+                            <td style="text-align:center;">${formatCompareDeltaBadge(la - lb, ctx)}</td>
+                            <td class="mono" style="text-align:left;font-weight:${lb > la ? '800' : '500'};color:${lb > 0 ? '#fde68a' : 'var(--text-muted)'};">${lb > 0 ? `Lv.${lb}` : '—'}</td>
+                          </tr>`;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>`}
+          </div>
+
+          <!-- Active Skills -->
+          <div>
+            <div style="font-size:0.76rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;margin-bottom:6px;">
+              ⚡ ${t('Aktive Skills', 'Active Skills')} (${pairedActive.length})
+            </div>
+            ${pairedActive.length === 0
+              ? `<div class="muted" style="font-size:0.78rem;">${t('Keine Skill-Daten verfügbar.', 'No active skill data available.')}</div>`
+              : `<div style="overflow-x:auto;max-height:420px;overflow-y:auto;">
+                  <table class="table" style="width:100%;">
+                    <thead>
+                      <tr>
+                        <th>Skill</th>
+                        <th style="text-align:right;color:${colA};">${esc(a.name)}</th>
+                        <th style="text-align:center;">Δ Lv.</th>
+                        <th style="text-align:left;color:${colB};">${esc(b.name)}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${pairedActive.map((row) => {
+                        const la = Number(row.a?.skillLevel || 0);
+                        const lb = Number(row.b?.skillLevel || 0);
+                        return `
+                          <tr>
+                            <td>
+                              <div style="display:flex;align-items:center;gap:7px;">
+                                ${row.iconUrl ? `<img src="${esc(row.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:24px;height:24px;border-radius:5px;border:1px solid rgba(56,189,248,0.45);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />` : '<span style="color:#38bdf8;">⚡</span>'}
+                                <span style="font-weight:600;">${esc(row.name)}</span>
+                              </div>
+                            </td>
+                            <td class="mono" style="text-align:right;font-weight:${la > lb ? '800' : '500'};color:${la > 0 ? '#f8fafc' : 'var(--text-muted)'};">${la > 0 ? `Lv.${la}` : '—'}</td>
+                            <td style="text-align:center;">${formatCompareDeltaBadge(la - lb, ctx)}</td>
+                            <td class="mono" style="text-align:left;font-weight:${lb > la ? '800' : '500'};color:${lb > 0 ? '#f8fafc' : 'var(--text-muted)'};">${lb > 0 ? `Lv.${lb}` : '—'}</td>
+                          </tr>`;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>`}
+          </div>
+
+          ${pairedPassive.length > 0 ? `
+            <details style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+              <summary style="cursor:pointer;font-size:0.8rem;font-weight:700;color:#93c5fd;user-select:none;">
+                🛡 ${t(`Passive Skills vergleichen (${pairedPassive.length})`, `Compare Passive Skills (${pairedPassive.length})`)}
+              </summary>
+              <div style="overflow-x:auto;max-height:340px;overflow-y:auto;margin-top:8px;">
+                <table class="table" style="width:100%;">
+                  <thead>
+                    <tr>
+                      <th>${t('Passiver Skill', 'Passive Skill')}</th>
+                      <th style="text-align:right;color:${colA};">${esc(a.name)}</th>
+                      <th style="text-align:center;">Δ Lv.</th>
+                      <th style="text-align:left;color:${colB};">${esc(b.name)}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${pairedPassive.map((row) => {
+                      const la = Number(row.a?.skillLevel || 0);
+                      const lb = Number(row.b?.skillLevel || 0);
+                      return `
+                        <tr>
+                          <td>
+                            <div style="display:flex;align-items:center;gap:7px;">
+                              ${row.iconUrl ? `<img src="${esc(row.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(56,189,248,0.4);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />` : '<span>🛡</span>'}
+                              <span>${esc(row.name)}</span>
+                            </div>
+                          </td>
+                          <td class="mono" style="text-align:right;font-weight:${la > lb ? '800' : '500'};">${la > 0 ? `Lv.${la}` : '—'}</td>
+                          <td style="text-align:center;">${formatCompareDeltaBadge(la - lb, ctx)}</td>
+                          <td class="mono" style="text-align:left;font-weight:${lb > la ? '800' : '500'};">${lb > 0 ? `Lv.${lb}` : '—'}</td>
+                        </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </details>` : ''}
+        </div>` : ''}
+    `;
   };
 
   return `
-    <div class="card" style="padding:15px 16px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-        <h4 style="font-size:0.94rem;">⇄ ${t('Charakter-Vergleich', 'Character Comparison')}</h4>
+    <div class="card" style="padding:13px 16px;margin-bottom:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <select class="select" data-compare-slot="0" style="min-width:170px;">
+          <h4 style="font-size:0.96rem;margin:0;">⇄ ${t('Tiefen-Charaktervergleich', 'Deep Character Comparison')}</h4>
+          ${isHydratingAny ? `<span class="badge" style="font-size:0.68rem;background:rgba(56,189,248,0.16);color:#7dd3fc;border:1px solid rgba(56,189,248,0.45);display:inline-flex;align-items:center;gap:5px;"><span class="legion-spinner" style="width:10px;height:10px;border-width:1.8px;"></span> ${t('Lade Gear-Details…', 'Loading deep gear…')}</span>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <select class="select" data-compare-slot="0" style="min-width:180px;">
             <option value="">— ${t('Charakter A', 'Character A')} —</option>
-            ${candidates.map((x) => `<option value="${esc(x.id || x.name)}" ${String(idA) === String(x.id || x.name) ? 'selected' : ''}>${esc(x.name)} (${esc(x.className || '')})</option>`).join('')}
+            ${candidates.map((x) => {
+              const cid = String(x.id || x.name);
+              const srv = x.server || x.serverName || '';
+              return `<option value="${esc(cid)}" ${idA === cid ? 'selected' : ''}>${esc(x.name)}${x.className ? ` (${esc(x.className)})` : ''}${srv ? ` · ${esc(srv)}` : ''}</option>`;
+            }).join('')}
           </select>
-          <span style="color:var(--text-muted);font-weight:700;">VS</span>
-          <select class="select" data-compare-slot="1" style="min-width:170px;">
+          <button type="button" class="btn btn-xs btn-ghost" data-compare-swap style="border:1px solid var(--border-subtle);" title="${t('Charakter A & B tauschen', 'Swap Character A & B')}">⇄</button>
+          <select class="select" data-compare-slot="1" style="min-width:180px;">
             <option value="">— ${t('Charakter B', 'Character B')} —</option>
-            ${candidates.map((x) => `<option value="${esc(x.id || x.name)}" ${String(idB) === String(x.id || x.name) ? 'selected' : ''}>${esc(x.name)} (${esc(x.className || '')})</option>`).join('')}
+            ${candidates.map((x) => {
+              const cid = String(x.id || x.name);
+              const srv = x.server || x.serverName || '';
+              return `<option value="${esc(cid)}" ${idB === cid ? 'selected' : ''}>${esc(x.name)}${x.className ? ` (${esc(x.className)})` : ''}${srv ? ` · ${esc(srv)}` : ''}</option>`;
+            }).join('')}
           </select>
         </div>
       </div>
-      ${renderRows()}
     </div>
+    ${renderDeepComparisonBody()}
   `;
 }
 
@@ -9885,6 +11698,8 @@ function draw(container, ctx) {
 
       ${renderFavoriteLegionsBar(ctx)}
 
+      ${renderOpenTabsBar(ctx)}
+
       ${ui.inspectLoading && !c
         ? (ui.directLoadingTarget
             ? `<div class="card a2-direct-loading-card">
@@ -9977,6 +11792,45 @@ function draw(container, ctx) {
 
 function bindEvents(container, ctx) {
   const t = ctx.t || ((de, en) => en);
+
+  // Multi-Character Browser Tabs (Switch, Close, Add +, Compare Open Tabs)
+  container.querySelectorAll('[data-armory-tab-select]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const key = btn.getAttribute('data-armory-tab-select');
+      if (key) switchOpenTab(key, container, ctx);
+    });
+  });
+  container.querySelectorAll('[data-armory-tab-close]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const key = btn.getAttribute('data-armory-tab-close');
+      if (key) closeOpenTab(key, container, ctx);
+    });
+  });
+  container.querySelector('[data-armory-tab-add]')?.addEventListener('click', () => {
+    const searchInput = container.querySelector('[data-armory-search-form] input[name="keyword"]');
+    if (searchInput) {
+      searchInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      searchInput.focus();
+      searchInput.select?.();
+    }
+  });
+  container.querySelector('[data-armory-compare-open-tabs]')?.addEventListener('click', () => {
+    if (ui.openTabs.length < 2) return;
+    const activeTab = ui.openTabs.find((tab) => tab.key === ui.activeTabKey) || ui.openTabs[0];
+    const otherTab = ui.openTabs.find((tab) => tab.key !== activeTab.key) || ui.openTabs[1];
+    if (!activeTab || !otherTab) return;
+    const idA = String(activeTab.id || activeTab.name);
+    const idB = String(otherTab.id || otherTab.name);
+    if (activeTab.detail) ui.compareDetails[idA] = activeTab.detail;
+    if (otherTab.detail) ui.compareDetails[idB] = otherTab.detail;
+    ui.compareIds = [idA, idB];
+    ui.profileTab = 'compare';
+    draw(container, ctx);
+    ensureCompareCharDetail(idA, container, ctx);
+    ensureCompareCharDetail(idB, container, ctx);
+  });
 
   // Mount User Card showcase when Overview tab & toggle active
   const viewerHost = container.querySelector('[data-armory-3d-host]');
@@ -10502,6 +12356,16 @@ function bindEvents(container, ctx) {
         loadGenusInsight(ui.inspectedChar, container, ctx);
         return;
       }
+      if (tab === 'compare') {
+        const idA = String(ui.compareIds[0] || ui.inspectedChar?.id || '');
+        const idB = String(ui.compareIds[1] || (ui.openTabs.find((tb) => String(tb.id) !== idA)?.id || ''));
+        if (idA) ui.compareIds[0] = idA;
+        if (idB) ui.compareIds[1] = idB;
+        draw(container, ctx);
+        if (idA) ensureCompareCharDetail(idA, container, ctx);
+        if (idB) ensureCompareCharDetail(idB, container, ctx);
+        return;
+      }
       draw(container, ctx);
     });
   });
@@ -10600,7 +12464,7 @@ function bindEvents(container, ctx) {
     ui.boardCache = {};
     delete ui.observedSpecCache[makeObservedSpecKey(c)];
     delete ui.kiskCharCache[makeKiskCharKey(c)];
-    await inspectCharacter(c.id, c.region || ui.region, c.serverId || '', container, ctx, { fallbackName: c.name || '' });
+    await inspectCharacter(c.id, c.region || ui.region, c.serverId || '', container, ctx, { fallbackName: c.name || '', keepTab: true });
     ctx.notify?.(t(`${c.name} live von PlayNC aktualisiert.`, `${c.name} refreshed live from PlayNC.`), 'success', 2400);
   });
 
@@ -10636,8 +12500,17 @@ function bindEvents(container, ctx) {
       if (ui.compareIds.length >= 2) ui.compareIds = [ui.compareIds[1], c.id];
       else ui.compareIds.push(c.id);
     }
+    if (ui.compareIds.length < 2 && ui.openTabs.length >= 2) {
+      const other = ui.openTabs.find((tb) => String(tb.id) !== String(c.id));
+      if (other) {
+        if (other.detail) ui.compareDetails[other.id] = other.detail;
+        ui.compareIds = [c.id, other.id];
+      }
+    }
     ui.profileTab = 'compare';
     draw(container, ctx);
+    if (ui.compareIds[0]) ensureCompareCharDetail(ui.compareIds[0], container, ctx);
+    if (ui.compareIds[1]) ensureCompareCharDetail(ui.compareIds[1], container, ctx);
   });
 
   container.querySelectorAll('[data-pin-char]').forEach((btn) => {
@@ -10722,24 +12595,56 @@ function bindEvents(container, ctx) {
       const slotIdx = Number(sel.getAttribute('data-compare-slot'));
       const val = e.target.value;
       ui.compareIds[slotIdx] = val;
-      if (val && !ui.compareDetails[val]) {
-        const cand = ui.roster.find((x) => (x.id || x.name) === val)
-          || ui.pinned.find((x) => x.id === val)
-          || ui.results.find((x) => x.id === val);
-        if (cand) {
-          try {
-            const res = await fetchCharacterDetail(cand.id || cand.name, cand.region || ui.region, cand.serverId || '', true, ctx);
-            if (res?.character) ui.compareDetails[val] = res.character;
-          } catch {}
-        }
-      }
       draw(container, ctx);
+      if (val) {
+        await ensureCompareCharDetail(val, container, ctx);
+      }
+    });
+  });
+
+  container.querySelector('[data-compare-swap]')?.addEventListener('click', () => {
+    const aId = ui.compareIds[0] || ui.inspectedChar?.id || '';
+    const bId = ui.compareIds[1] || (ui.openTabs.find((tb) => String(tb.id) !== String(aId))?.id || '');
+    ui.compareIds = [bId, aId];
+    drawPreservingArmoryState(container, ctx);
+  });
+
+  container.querySelectorAll('[data-compare-section]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sec = btn.getAttribute('data-compare-section');
+      if (sec && sec !== ui.compareSection) {
+        ui.compareSection = sec;
+        drawPreservingArmoryState(container, ctx);
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-compare-expand-slot]').forEach((row) => {
+    const toggleSlot = () => {
+      const key = row.getAttribute('data-compare-expand-slot');
+      if (!key) return;
+      if (ui.compareExpandedSlots.has(key)) ui.compareExpandedSlots.delete(key);
+      else ui.compareExpandedSlots.add(key);
+      drawPreservingArmoryState(container, ctx);
+    };
+    row.addEventListener('click', toggleSlot);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleSlot();
+      }
     });
   });
 }
 
 export async function renderArmory(container, ctx) {
   if (!container) return;
+
+  const isFreshArmoryEntry = !container.querySelector('[data-armory-root]');
+  if (isFreshArmoryEntry) {
+    // Armory ALWAYS starts on Overview when entered fresh from another view
+    ui.profileTab = 'overview';
+  }
 
   if (!_directEventBound && typeof window !== 'undefined') {
     _directEventBound = true;
@@ -10768,6 +12673,7 @@ export async function renderArmory(container, ctx) {
       ctx.state.selectedArmoryServerId = null;
       ctx.state.selectedArmoryRegion = null;
     }
+    loadOpenTabsFromSession(ctx);
     await openDirectCharacterProfile(pendingDirect, container, ctx, { langRev, currentLang });
     return;
   }
@@ -10781,13 +12687,15 @@ export async function renderArmory(container, ctx) {
     ui.resonanceCache = {};
     ui.compareDetails = {};
     ui.modalItem = null;
+    ui.openTabs = ui.openTabs.map((tab) => ({ ...tab, detail: null }));
+    saveOpenTabsToSession();
     fetchServers(ctx).catch(() => {});
     if (ui.inspectedChar?.id || ui.inspectedChar?.name) {
       const targetId = ui.inspectedChar.id || ui.inspectedChar.name;
       const targetName = ui.inspectedChar.name || '';
       const targetReg = ui.inspectedChar.region || ui.region;
       const targetSrv = ui.inspectedChar.serverId || '';
-      await inspectCharacter(targetId, targetReg, targetSrv, container, ctx, { silentLoading: true, fallbackName: targetName });
+      await inspectCharacter(targetId, targetReg, targetSrv, container, ctx, { silentLoading: true, fallbackName: targetName, keepTab: !isFreshArmoryEntry });
       if (ui.profileTab === 'daevanion' && ui.inspectedChar?.daevanionBoards?.length && container.querySelector('[data-armory-root]')) {
         const activeBid = ui.selectedBoardId || ui.inspectedChar.daevanionBoards[0].id;
         await loadDaevanionBoard(activeBid, container, ctx);
@@ -10809,6 +12717,8 @@ export async function renderArmory(container, ctx) {
   if (ctx.state?.armoryQuickSearch) {
     ui.keyword = ctx.state.armoryQuickSearch;
     ctx.state.armoryQuickSearch = null;
+    ui.profileTab = 'overview';
+    loadOpenTabsFromSession(ctx);
     if (!ui.initialized) {
       ui.initialized = true;
       ui.lastLangRev = langRev;
@@ -10828,23 +12738,38 @@ export async function renderArmory(container, ctx) {
     ui.initialized = true;
     ui.lastLangRev = langRev;
     ui.lastLang = currentLang;
+    ui.profileTab = 'overview';
     if (!requestedRegion) {
       ui.region = normalizeRegion(ctx.state?.myCharacter?.region || ctx.state?.settings?.defaultRegion || 'eu');
     }
-    // Load localStorage favorite legions synchronously before first paint for 0ms flicker
+    // Load localStorage favorite legions & sessionStorage open character tabs synchronously before first paint
     if (!ui.favoriteLegionsLoaded && ui.favoriteLegions.length === 0) {
       ui.favoriteLegions = loadFavoriteLegionsLocal();
     }
+    loadOpenTabsFromSession(ctx);
 
+    const restoredActiveTab = !requestedId && ui.openTabs.length > 0
+      ? (ui.openTabs.find((tb) => tb.key === ui.activeTabKey) || ui.openTabs[0])
+      : null;
     const prewarmed = ctx.state?.prewarmedArmory?.character || ctx.state?.prewarmedArmory;
     const myProfile = (prewarmed && typeof prewarmed === 'object' && !isDemoCharacter(prewarmed))
       ? prewarmed
       : ctx.state?.myCharacter?.profile;
-    if (myProfile && !isDemoCharacter(myProfile) && !requestedId) {
+
+    if (restoredActiveTab?.detail && !isDemoCharacter(restoredActiveTab.detail)) {
+      ui.inspectedChar = restoredActiveTab.detail;
+      ui.activeTabKey = restoredActiveTab.key;
+      ui.inspectedSource = 'plaync';
+      ui.compareDetails[restoredActiveTab.detail.id || restoredActiveTab.id] = restoredActiveTab.detail;
+      if (myProfile && !isDemoCharacter(myProfile)) {
+        ui.lastMyCharKey = `${myProfile.id || myProfile.name || ''}:${myProfile.serverId || ''}`;
+      }
+    } else if (myProfile && !isDemoCharacter(myProfile) && !requestedId) {
       ui.inspectedChar = myProfile;
       ui.inspectedSource = 'plaync';
       putCachedChar(myProfile, myProfile.region || ui.region, myProfile.serverId || '', currentLang);
       ui.compareDetails[myProfile.id] = myProfile;
+      upsertOpenTab(myProfile, { activate: true });
       ui.lastMyCharKey = `${myProfile.id || myProfile.name || ''}:${myProfile.serverId || ''}`;
     }
 
@@ -10861,6 +12786,11 @@ export async function renderArmory(container, ctx) {
         ctx.state.openLegionModal = null;
         openLegionModal(reqLegion, container, ctx);
       }
+      return;
+    }
+
+    if (!ui.inspectedChar && restoredActiveTab) {
+      await inspectCharacter(restoredActiveTab.id || restoredActiveTab.name, restoredActiveTab.region || ui.region, restoredActiveTab.serverId ? String(restoredActiveTab.serverId) : '', container, ctx, { fallbackName: restoredActiveTab.name || '' });
       return;
     }
 
@@ -10922,6 +12852,8 @@ export async function renderArmory(container, ctx) {
     if (viewingOldMe) {
       ui.inspectedChar = curMeProf;
       ui.compareDetails[curMeProf.id] = curMeProf;
+      upsertOpenTab(curMeProf, { activate: true });
+      ui.profileTab = 'overview';
       ui.selectedBoardId = null;
       ui.selectedNodeId = null;
       ui.boardAutoFitKey = '';

@@ -28,6 +28,9 @@ public class UserSettings
     public int CombatIdleResetSeconds { get; set; } = 12;
     public string OverlayEditHotkey { get; set; } = "Ctrl+Shift+L";
     public string OverlayToggleHotkey { get; set; } = "Ctrl+Shift+O";
+    public string CombatResetHotkey { get; set; } = "Ctrl+Shift+R";
+    public string QuickSearchHotkey { get; set; } = "Ctrl+K";
+    public string NavBackHotkey { get; set; } = "Alt+Left";
     public string PreferredVoice { get; set; } = "";
     public bool LegionAutoScan { get; set; } = false;
     public bool AutoScanLegionOnArmory { get; set; } = true;
@@ -175,7 +178,7 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.19.0";
+    public string AppVersion { get; set; } = "7.20.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();
@@ -205,6 +208,8 @@ public class UpdateStatusDto
     public bool Sha256Verified { get; set; }
     public bool AutoCheckUpdates { get; set; } = true;
     public bool AutoInstallUpdates { get; set; } = true;
+    public bool SilentInstallPending { get; set; } = false;
+    public string DeferredReason { get; set; } = ""; // "" | "game-active" | "on-exit"
     public bool OnboardingCompleted { get; set; } = false;
     public string LastCheckedUtc { get; set; } = "";
     public string Error { get; set; } = "";

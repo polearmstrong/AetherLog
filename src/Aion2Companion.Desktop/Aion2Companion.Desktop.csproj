@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Aion2Companion.Desktop</RootNamespace>
     <AssemblyName>AetherLog</AssemblyName>
-    <Version>7.19.0</Version>
+    <Version>7.20.0</Version>
     <ApplicationIcon>Assets\AetherLog.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- WPF host uses app.manifest PerMonitorV2 DPI awareness; WinForms is only used for tray icon -->

@@ -1,4 +1,4 @@
-// AetherLog v7.19 Main Application Bootstrap & Coordinator
+// AetherLog v7.20 Main Application Bootstrap & Coordinator
 
 import { api, APP_VERSION } from './api.js';
 import {
@@ -63,9 +63,240 @@ let charPopoverOpen = false;
 let charPopoverManualBindOpen = false;
 let patcherOpen = false;
 let patcherChecking = false;
+let quickActionsOpen = false;
+let setupWizardOpen = false;
 let lastNonZeroQuickVolPct = 85;
 let quickVolSaveTimer = null;
 let isDraggingQuickVol = false;
+
+const MAX_NAV_HISTORY = 40;
+const navHistory = [{ view: 'dashboard', navKey: 'dashboard', subTarget: null }];
+let navHistoryIndex = 0;
+
+function formatHotkeyDisplay(comboStr) {
+  const raw = String(comboStr || '').trim();
+  if (!raw) return '';
+  return raw
+    .split('+')
+    .map((part) => {
+      const low = part.trim().toLowerCase();
+      if (low === 'left' || low === 'arrowleft') return '←';
+      if (low === 'right' || low === 'arrowright') return '→';
+      if (low === 'up' || low === 'arrowup') return '↑';
+      if (low === 'down' || low === 'arrowdown') return '↓';
+      if (low === 'control' || low === 'ctrl' || low === 'strg') return 'Ctrl';
+      if (low === 'alt') return 'Alt';
+      if (low === 'shift') return 'Shift';
+      if (low === 'space' || low === ' ') return 'Space';
+      if (low === 'escape' || low === 'esc') return 'Esc';
+      return part.trim().length === 1 ? part.trim().toUpperCase() : part.trim();
+    })
+    .join('+');
+}
+
+function matchesKeybind(e, comboStr) {
+  if (!e || !comboStr || typeof comboStr !== 'string') return false;
+  const parts = comboStr
+    .split('+')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return false;
+
+  let reqCtrl = false;
+  let reqAlt = false;
+  let reqShift = false;
+  let targetKey = '';
+
+  for (const part of parts) {
+    const low = part.toLowerCase();
+    if (low === 'ctrl' || low === 'control' || low === 'strg' || low === 'cmd' || low === 'meta') {
+      reqCtrl = true;
+    } else if (low === 'alt' || low === 'option') {
+      reqAlt = true;
+    } else if (low === 'shift') {
+      reqShift = true;
+    } else {
+      targetKey = low;
+    }
+  }
+
+  if (!targetKey) return false;
+
+  const hasCtrl = Boolean(e.ctrlKey || e.metaKey);
+  const hasAlt = Boolean(e.altKey);
+  const hasShift = Boolean(e.shiftKey);
+  if (reqCtrl !== hasCtrl || reqAlt !== hasAlt || reqShift !== hasShift) {
+    return false;
+  }
+
+  const keyAliasMap = {
+    left: 'arrowleft',
+    arrowleft: 'arrowleft',
+    '←': 'arrowleft',
+    right: 'arrowright',
+    arrowright: 'arrowright',
+    '→': 'arrowright',
+    up: 'arrowup',
+    arrowup: 'arrowup',
+    '↑': 'arrowup',
+    down: 'arrowdown',
+    arrowdown: 'arrowdown',
+    '↓': 'arrowdown',
+    esc: 'escape',
+    escape: 'escape',
+    space: ' ',
+    spacebar: ' ',
+    del: 'delete',
+    delete: 'delete',
+    ret: 'enter',
+    return: 'enter',
+    enter: 'enter',
+    tab: 'tab',
+    backspace: 'backspace'
+  };
+
+  const normalizedTarget = keyAliasMap[targetKey] || targetKey;
+  const eventKey = String(e.key || '').toLowerCase();
+  const eventCode = String(e.code || '').toLowerCase();
+
+  if (eventKey === normalizedTarget) return true;
+  if (/^f([1-9]|1[0-2])$/.test(normalizedTarget)) {
+    return eventKey === normalizedTarget || eventCode === normalizedTarget;
+  }
+  if (/^[a-z]$/.test(normalizedTarget)) {
+    return eventKey === normalizedTarget || eventCode === `key${normalizedTarget}`;
+  }
+  if (/^[0-9]$/.test(normalizedTarget)) {
+    return eventKey === normalizedTarget || eventCode === `digit${normalizedTarget}` || eventCode === `numpad${normalizedTarget}`;
+  }
+  if (normalizedTarget === ' ') {
+    return eventKey === ' ' || eventCode === 'space';
+  }
+  return eventCode === normalizedTarget;
+}
+
+function closeQuickActionsPopover() {
+  quickActionsOpen = false;
+  const wrap = document.getElementById('topbar-qa-wrap');
+  const btn = document.getElementById('btn-topbar-quick-actions');
+  const pop = document.getElementById('topbar-quick-actions-popover');
+  wrap?.classList.remove('open');
+  btn?.classList.remove('active', 'is-open');
+  btn?.setAttribute('aria-expanded', 'false');
+  if (pop) {
+    pop.classList.remove('open');
+    pop.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function toggleQuickActionsPopover(forceState) {
+  const next = typeof forceState === 'boolean' ? forceState : !quickActionsOpen;
+  if (!next) {
+    closeQuickActionsPopover();
+    return;
+  }
+  closeMeDropdown();
+  quickActionsOpen = true;
+  const wrap = document.getElementById('topbar-qa-wrap');
+  const btn = document.getElementById('btn-topbar-quick-actions');
+  const pop = document.getElementById('topbar-quick-actions-popover');
+  wrap?.classList.add('open');
+  btn?.classList.add('active', 'is-open');
+  btn?.setAttribute('aria-expanded', 'true');
+  if (pop) {
+    pop.classList.add('open');
+    pop.setAttribute('aria-hidden', 'false');
+  }
+  syncQuickVoiceVolumeChrome();
+}
+
+function serializeSubTarget(subTarget) {
+  if (!subTarget) return '';
+  try {
+    return JSON.stringify(subTarget);
+  } catch {
+    return String(subTarget);
+  }
+}
+
+function syncNavHistoryButtons() {
+  const backBtn = document.getElementById('btn-nav-back');
+  const fwdBtn = document.getElementById('btn-nav-forward');
+  const backCombo = formatHotkeyDisplay(state.settings?.navBackHotkey || 'Alt+Left');
+  if (backBtn) {
+    backBtn.disabled = navHistoryIndex <= 0;
+    backBtn.title = t(`Zurück (${backCombo})`, `Back (${backCombo})`);
+  }
+  if (fwdBtn) {
+    fwdBtn.disabled = navHistoryIndex >= navHistory.length - 1;
+    fwdBtn.title = t('Vorwärts (Alt+→)', 'Forward (Alt+→)');
+  }
+}
+
+function pushNavHistory(entry) {
+  if (!entry || typeof entry !== 'object') return;
+  const view = VALID_VIEWS.includes(entry.view) ? entry.view : (state.activeView || 'dashboard');
+  const navKey = entry.navKey || view;
+  const subTarget = entry.subTarget !== undefined ? entry.subTarget : null;
+  const nextItem = { view, navKey, subTarget };
+
+  const current = navHistory[navHistoryIndex];
+  if (
+    current &&
+    current.view === nextItem.view &&
+    current.navKey === nextItem.navKey &&
+    serializeSubTarget(current.subTarget) === serializeSubTarget(nextItem.subTarget)
+  ) {
+    syncNavHistoryButtons();
+    return;
+  }
+
+  if (navHistoryIndex < navHistory.length - 1) {
+    navHistory.splice(navHistoryIndex + 1);
+  }
+  navHistory.push(nextItem);
+  while (navHistory.length > MAX_NAV_HISTORY) {
+    navHistory.shift();
+  }
+  navHistoryIndex = navHistory.length - 1;
+  syncNavHistoryButtons();
+}
+
+function restoreHistoryEntry(entry) {
+  if (!entry) return;
+  const sub = (entry.subTarget && typeof entry.subTarget === 'object') ? entry.subTarget : {};
+  navigate(entry.view, {
+    ...sub,
+    fromHistory: true
+  });
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('aetherlog:nav-restore', { detail: entry }));
+    } catch {}
+  }
+}
+
+function goBack() {
+  if (navHistoryIndex <= 0) {
+    syncNavHistoryButtons();
+    return false;
+  }
+  navHistoryIndex -= 1;
+  restoreHistoryEntry(navHistory[navHistoryIndex]);
+  syncNavHistoryButtons();
+  return true;
+}
+
+function goForward() {
+  if (navHistoryIndex >= navHistory.length - 1) {
+    syncNavHistoryButtons();
+    return false;
+  }
+  navHistoryIndex += 1;
+  restoreHistoryEntry(navHistory[navHistoryIndex]);
+  syncNavHistoryButtons();
+  return true;
+}
 
 function syncGlobalLoadingChrome() {
   const total = Math.max(0, apiLoadingCount + manualLoadingCount);
@@ -790,6 +1021,22 @@ function syncShellChrome() {
       : t('Overlay frei', 'Unlocked');
   }
 
+  // Dynamic Topbar Shortcut Pill & Navigation History tooltips
+  const searchHotkey = formatHotkeyDisplay(s?.quickSearchHotkey || 'Ctrl+K');
+  const searchKbd = document.getElementById('topbar-search-kbd');
+  const searchBtn = document.getElementById('btn-global-search');
+  if (searchKbd) searchKbd.textContent = searchHotkey;
+  if (searchBtn) {
+    searchBtn.title = t(`Globale Suche öffnen (${searchHotkey})`, `Open Global Search (${searchHotkey})`);
+  }
+  const overlayEditCombo = formatHotkeyDisplay(s?.overlay?.hotkeyControls || 'Alt+E');
+  const qaEditBtn = document.getElementById('btn-quick-overlay-edit');
+  const qaEditLbl = qaEditBtn?.querySelector('.action-label');
+  if (qaEditLbl) {
+    qaEditLbl.textContent = `Overlay Edit (${overlayEditCombo})`;
+  }
+  syncNavHistoryButtons();
+
   syncPingChrome();
   syncCombatChrome(state.combat);
   syncQuickVoiceVolumeChrome();
@@ -1311,6 +1558,26 @@ function navigate(view, opts = {}) {
   if (opts?.region) {
     state.selectedArmoryRegion = opts.region;
   }
+
+  if (!opts?.fromHistory) {
+    let subTarget = opts?.subTarget ?? null;
+    if (!subTarget) {
+      if (opts?.directCharacter || opts?.characterId) {
+        subTarget = {
+          ...(opts.characterId ? { characterId: opts.characterId } : {}),
+          ...(opts.serverId !== undefined ? { serverId: opts.serverId } : {}),
+          ...(opts.region ? { region: opts.region } : {}),
+          ...(opts.directCharacter ? { directCharacter: opts.directCharacter } : {})
+        };
+      } else if (opts?.tab) {
+        subTarget = { tab: opts.tab };
+      }
+    }
+    pushNavHistory({ view: target, navKey, subTarget });
+  } else {
+    syncNavHistoryButtons();
+  }
+
   applyStaticI18n();
   syncShellChrome();
   renderActiveView();
@@ -1499,6 +1766,9 @@ const ctx = {
   saveSettings,
   refreshAll,
   navigate,
+  goBack,
+  goForward,
+  pushNavHistory,
   openCharacterInArmory,
   applyStaticI18n,
   computeNextOccurrence,
@@ -1507,6 +1777,7 @@ const ctx = {
   setLoading: setGlobalLoading,
   prewarmActiveArmoryCharacter,
   startGuidedTour,
+  startSetupWizard: openInitialSetupWizard,
   openPatcherModal,
   openChangelogModal: () => openChangelogModal(ctx),
   dismissChangelogBanner
@@ -1721,17 +1992,111 @@ function bindShellEvents() {
     });
   }
 
-  // Global Search (Ctrl+K) & Escape handlers
+  // Topbar Back / Forward Navigation History Buttons + Mouse Back/Forward + Custom Nav Push
+  document.getElementById('btn-nav-back')?.addEventListener('click', () => goBack());
+  document.getElementById('btn-nav-forward')?.addEventListener('click', () => goForward());
+  window.addEventListener('aetherlog:nav-push', (ev) => {
+    const detail = ev?.detail;
+    if (!detail) return;
+    if (typeof detail === 'string') {
+      pushNavHistory({ view: detail, navKey: detail, subTarget: null });
+    } else if (typeof detail === 'object') {
+      pushNavHistory({
+        view: detail.view || state.activeView,
+        navKey: detail.navKey || detail.view || state.activeNavKey,
+        subTarget: detail.subTarget !== undefined ? detail.subTarget : detail
+      });
+    }
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 3) {
+      e.preventDefault();
+      goBack();
+    } else if (e.button === 4) {
+      e.preventDefault();
+      goForward();
+    }
+  });
+
+  // Topbar Collapsible Quick Actions Popover
+  const qaWrap = document.getElementById('topbar-qa-wrap');
+  const qaBtn = document.getElementById('btn-topbar-quick-actions');
+  qaBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleQuickActionsPopover();
+  });
+  document.addEventListener('click', (e) => {
+    if (!quickActionsOpen) return;
+    if (qaWrap?.contains(e.target)) return;
+    closeQuickActionsPopover();
+  });
+
+  // Global Search + Customizable App Keybinds Dispatcher & Escape handlers
   document.getElementById('btn-global-search')?.addEventListener('click', openCmdk);
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      if (cmdkOpen) closeCmdk();
-      else openCmdk();
-    } else if (e.key === 'Escape') {
-      if (patcherOpen) closePatcherModal();
+    // Never intercept keystrokes while the user is actively recording a keybind in Settings
+    if (
+      document.querySelector('.keybind-recorder-btn.is-recording') ||
+      e.target?.closest?.('.is-recording, [data-keybind-recording="true"]')
+    ) {
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (setupWizardOpen) closeInitialSetupWizard();
+      else if (patcherOpen) closePatcherModal();
       else if (cmdkOpen) closeCmdk();
+      else if (quickActionsOpen) closeQuickActionsPopover();
       else if (charPopoverOpen) closeMeDropdown();
+      return;
+    }
+
+    const activeEl = document.activeElement;
+    const isEditable = Boolean(
+      activeEl &&
+      (activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.tagName === 'SELECT' ||
+        activeEl.isContentEditable)
+    );
+
+    const searchCombo = state.settings?.quickSearchHotkey || 'Ctrl+K';
+    const navBackCombo = state.settings?.navBackHotkey || 'Alt+Left';
+    const combatResetCombo = state.settings?.combatResetHotkey || 'Ctrl+Shift+R';
+
+    if (matchesKeybind(e, searchCombo)) {
+      const hasMod = Boolean(e.ctrlKey || e.metaKey || e.altKey);
+      if (!isEditable || hasMod) {
+        e.preventDefault();
+        if (cmdkOpen) closeCmdk();
+        else openCmdk();
+      }
+      return;
+    }
+
+    if (matchesKeybind(e, navBackCombo)) {
+      const hasMod = Boolean(e.ctrlKey || e.metaKey || e.altKey);
+      if (!isEditable || hasMod) {
+        e.preventDefault();
+        goBack();
+      }
+      return;
+    }
+
+    if (matchesKeybind(e, 'Alt+Right')) {
+      e.preventDefault();
+      goForward();
+      return;
+    }
+
+    if (matchesKeybind(e, combatResetCombo)) {
+      const hasMod = Boolean(e.ctrlKey || e.metaKey || e.altKey);
+      if (!isEditable || hasMod) {
+        e.preventDefault();
+        api.resetCombat()
+          .then(() => notify(t('⚔ Kampf-Meter zurückgesetzt', '⚔ Combat meter reset'), 'info', 2200))
+          .catch((err) => notify(err?.message || String(err), 'error'));
+      }
     }
   });
 
@@ -1754,7 +2119,7 @@ function bindShellEvents() {
     navigate('servers');
   });
 
-  // Topbar Dedicated Patcher / Updater Modal Trigger & Clickable v7.19 Changelog Badge
+  // Topbar Dedicated Patcher / Updater Modal Trigger & Clickable v7.20 Changelog Badge
   document.getElementById('topbar-updater-badge')?.addEventListener('click', (e) => {
     if (!state.updateStatus?.updateAvailable) {
       e.stopPropagation();
@@ -2038,7 +2403,7 @@ function syncUpdaterButtonChrome() {
   if (!btn || !iconEl || !labelEl || !badgeEl) return;
 
   const u = state.updateStatus;
-  const curVer = u?.currentVersion || state.health?.version || '7.19.0';
+  const curVer = u?.currentVersion || state.health?.version || '7.20.0';
   const shortVer = curVer.split('.').slice(0, 2).join('.');
   const hasUpdate = Boolean(u?.updateAvailable);
   const st = u?.state || 'idle';
@@ -2049,21 +2414,29 @@ function syncUpdaterButtonChrome() {
 
   if (hasUpdate) {
     const tag = u.releaseTag || (u.latestVersion ? `v${u.latestVersion}` : 'Update');
-    iconEl.textContent = '⬆';
+    iconEl.textContent = st === 'ready' ? '✨' : '⬆';
     if (st === 'downloading') {
-      labelEl.textContent = t('Lädt', 'Downloading');
+      labelEl.textContent = t('Lädt still', 'Downloading');
       badgeEl.textContent = `${pct}%`;
     } else if (st === 'installing') {
       labelEl.textContent = t('Patcht…', 'Patching…');
+      badgeEl.textContent = tag;
+    } else if (st === 'ready') {
+      labelEl.textContent = t('Update bereit', 'Update Ready');
       badgeEl.textContent = tag;
     } else {
       labelEl.textContent = 'Update';
       badgeEl.textContent = tag;
     }
-    btn.title = t(
-      `Neues Update ${tag} verfügbar — Klicken für Patcher & Release Notes`,
-      `New update ${tag} available — click for Patcher & Release Notes`
-    );
+    btn.title = st === 'ready'
+      ? t(
+        `Update ${tag} im Hintergrund geladen & verifiziert — im Client ansehen oder jetzt installieren (kein Fokus-Wechsel im Spiel)`,
+        `Update ${tag} downloaded & verified silently in the background — view in client or install now (never steals game focus)`
+      )
+      : t(
+        `Neues Update ${tag} verfügbar — Klicken für Patcher & Release Notes`,
+        `New update ${tag} available — click for Patcher & Release Notes`
+      );
   } else {
     iconEl.textContent = st === 'up-to-date' ? '✓' : '⬇';
     labelEl.textContent = t('Patcher', 'Patcher');
@@ -2108,7 +2481,7 @@ function renderPatcherModal() {
   root.setAttribute('aria-hidden', 'false');
 
   const u = state.updateStatus || {};
-  const curVer = u.currentVersion || state.health?.version || '7.19.0';
+  const curVer = u.currentVersion || state.health?.version || '7.20.0';
   const latestVer = u.latestVersion || curVer;
   const latestTag = u.releaseTag || `v${latestVer}`;
   const isAdminClient = Boolean(state.health?.isAdminClient);
@@ -2309,29 +2682,50 @@ function renderUpdateBanner() {
   const isDownloading = u.state === 'downloading';
   const isInstalling = u.state === 'installing';
   const isReady = u.state === 'ready';
+  const isSilentPending = Boolean(u.silentInstallPending);
+  const gameActiveDeferred = u.deferredReason === 'game-active';
   const pct = Math.max(0, Math.min(100, Number(u.downloadProgress) || 0));
 
-  const statusText = isInstalling
-    ? t(`Installiere ${verLabel} — AetherLog startet gleich neu…`, `Installing ${verLabel} — AetherLog will restart shortly…`)
+  const titleText = isInstalling
+    ? t(`AetherLog ${verLabel} wird still installiert…`, `Installing AetherLog ${verLabel} silently…`)
     : isDownloading
-      ? t(`Lade AetherLog ${verLabel} herunter (${pct}%)…`, `Downloading AetherLog ${verLabel} (${pct}%)…`)
+      ? t(`Update ${verLabel} wird still im Hintergrund geladen (${pct}%)`, `Downloading update ${verLabel} silently in the background (${pct}%)`)
       : isReady
-        ? t(`AetherLog ${verLabel} bereit${u.sha256Verified ? ' (SHA-256 ✓)' : ''} — Jetzt installieren & neu starten`, `AetherLog ${verLabel} ready${u.sha256Verified ? ' (SHA-256 ✓)' : ''} — Install & restart now`)
-        : t(`Neue Version AetherLog ${verLabel} auf GitHub verfügbar!`, `New version AetherLog ${verLabel} is available on GitHub!`);
+        ? t(`Update ${verLabel} bereit${u.sha256Verified ? ' · SHA-256 ✓' : ''}`, `Update ${verLabel} ready${u.sha256Verified ? ' · SHA-256 ✓' : ''}`)
+        : t(`Neues AetherLog Update ${verLabel} verfügbar`, `New AetherLog update ${verLabel} available`);
+
+  const subText = isInstalling
+    ? t('AetherLog startet gleich im Hintergrund neu — dein Spieltab bleibt unberührt.', 'AetherLog will restart quietly in the background — your game tab stays untouched.')
+    : isDownloading
+      ? t('Läuft unbemerkt im Hintergrund ohne Spielunterbrechung.', 'Runs quietly in the background without interrupting your game.')
+      : isReady
+        ? (gameActiveDeferred
+          ? t('Im Hintergrund heruntergeladen. Aion 2 ist aktiv — wird automatisch still beim Beenden eingespielt (kein Tab-Wechsel), oder jetzt manuell starten.', 'Downloaded in the background. Aion 2 is active — will install quietly on exit (no focus steal), or click to apply now.')
+          : (isSilentPending || u.autoInstallUpdates
+            ? t('Im Hintergrund heruntergeladen & verifiziert — wird beim Beenden still installiert oder jetzt per Klick anwenden.', 'Downloaded & verified silently — installs automatically on exit, or click to apply now.')
+            : t('Im Hintergrund heruntergeladen & verifiziert — jetzt installieren & neu starten.', 'Downloaded & verified silently — install & restart whenever ready.')))
+        : t('Dein lokaler data/-Ordner bleibt vollständig erhalten. Kein Pop-up über dem Spiel.', 'Your local data/ folder is fully preserved. Never pops over your game.');
 
   root.innerHTML = `
-    <div style="margin:8px 18px 0 18px;padding:8px 14px;border-radius:10px;background:linear-gradient(90deg,rgba(14,165,233,0.18),rgba(139,92,246,0.22));border:1px solid rgba(56,189,248,0.48);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:0.82rem;">
-      <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
-        <span style="font-size:1.05rem;">⬆</span>
-        <span style="font-weight:700;color:#f8fafc;">${statusText}</span>
-        ${isDownloading ? `<div style="width:120px;height:6px;border-radius:99px;background:rgba(15,23,42,0.7);overflow:hidden;"><div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#38bdf8,#818cf8);transition:width 0.2s;"></div></div>` : ''}
+    <div class="a2-update-strip ${isReady ? 'is-ready' : ''} ${isDownloading ? 'is-downloading' : ''}" role="status" aria-live="polite">
+      <div class="a2-update-strip-left">
+        <span class="a2-update-strip-icon" aria-hidden="true">${isReady ? '✨' : '⬆'}</span>
+        <div class="a2-update-strip-copy">
+          <div class="a2-update-strip-title-row">
+            <span class="a2-update-strip-pill mono">${verLabel}</span>
+            <strong class="a2-update-strip-title">${titleText}</strong>
+            ${gameActiveDeferred ? `<span class="a2-update-strip-safe-badge">🛡 ${t('Spiel-Fokus geschützt', 'Game Focus Safe')}</span>` : ''}
+          </div>
+          <div class="a2-update-strip-sub">${subText}</div>
+        </div>
+        ${isDownloading ? `<div class="a2-update-strip-progress"><div class="a2-update-strip-progress-fill" style="width:${pct}%;"></div></div>` : ''}
       </div>
-      <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-        <button type="button" class="btn btn-xs" id="btn-banner-open-patcher">📋 ${t('Patch Notes / Details', 'Patch Notes / Details')}</button>
+      <div class="a2-update-strip-actions">
+        <button type="button" class="btn btn-xs" id="btn-banner-open-patcher">📋 ${t('Was ist neu?', 'What\'s New')}</button>
         <button type="button" class="btn btn-xs btn-primary" id="btn-banner-install-update" ${(isDownloading || isInstalling) ? 'disabled' : ''}>
-          ${isInstalling ? t('Installiert…', 'Installing…') : isDownloading ? `${pct}%` : (isReady ? t('⚡ Jetzt installieren', '⚡ Install & Restart') : t('⬇ Update installieren', '⬇ Download & Update'))}
+          ${isInstalling ? t('Installiert…', 'Installing…') : isDownloading ? `${pct}%` : (isReady ? t('⚡ Jetzt aktualisieren', '⚡ Update Now') : t('⬇ Update laden', '⬇ Download & Update'))}
         </button>
-        ${(!isDownloading && !isInstalling) ? `<button type="button" class="btn btn-xs" id="btn-banner-dismiss-update" title="${t('Ausblenden', 'Dismiss')}">×</button>` : ''}
+        ${(!isDownloading && !isInstalling) ? `<button type="button" class="btn btn-xs" id="btn-banner-dismiss-update" title="${t('Leiste ausblenden (Topbar-Hinweis bleibt sichtbar)', 'Hide bar (topbar badge stays visible)')}">×</button>` : ''}
       </div>
     </div>
   `;
@@ -2353,7 +2747,7 @@ function renderUpdateBanner() {
 }
 
 function getCurrentChangelogVersion() {
-  return String(state.health?.version || APP_VERSION || CHANGELOG_VERSION || '7.19.0').trim();
+  return String(state.health?.version || APP_VERSION || CHANGELOG_VERSION || '7.20.0').trim();
 }
 
 function dismissChangelogBanner() {
@@ -2550,12 +2944,17 @@ function renderGuidedTour() {
           </p>
           <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
             <button type="button" class="btn" id="btn-tour-skip">${t('Überspringen', 'Skip')}</button>
+            <button type="button" class="btn" id="btn-tour-setup-direct">⚙ ${t('Grundeinstellungen', 'Initial Setup')}</button>
             <button type="button" class="btn btn-primary btn-cta" id="btn-tour-begin">▶ ${t('Einführung starten', 'Start Guided Tour')}</button>
           </div>
         </div>
       </div>
     `;
     root.querySelector('#btn-tour-skip')?.addEventListener('click', () => closeGuidedTour({ complete: true }));
+    root.querySelector('#btn-tour-setup-direct')?.addEventListener('click', () => {
+      closeGuidedTour({ complete: false });
+      openInitialSetupWizard({ fromOnboarding: true });
+    });
     root.querySelector('#btn-tour-begin')?.addEventListener('click', () => {
       tourStepIndex = 0;
       navigateToTourStep();
@@ -2602,7 +3001,7 @@ function renderGuidedTour() {
           <div style="display:flex;gap:8px;">
             <button type="button" class="btn btn-sm" id="btn-tour-finish-skip">${t('Beenden', 'Skip')}</button>
             <button type="button" class="btn btn-primary btn-sm btn-cta" id="btn-tour-next">
-              ${isLast ? `✓ ${t('Fertig', 'Finish')}` : `${t('Weiter', 'Next')} →`}
+              ${isLast ? `${t('Weiter → Grundeinstellungen', 'Next → Initial Setup')}` : `${t('Weiter', 'Next')} →`}
             </button>
           </div>
         </div>
@@ -2620,9 +3019,8 @@ function renderGuidedTour() {
   });
   root.querySelector('#btn-tour-next')?.addEventListener('click', () => {
     if (isLast) {
-      closeGuidedTour({ complete: true });
-      notify(t('🎓 Einführung abgeschlossen — viel Spaß in Atreia!', '🎓 Guided tour finished — have fun in Atreia!'), 'success');
-      navigate('dashboard');
+      closeGuidedTour({ complete: false });
+      openInitialSetupWizard({ fromOnboarding: true });
     } else {
       tourStepIndex++;
       navigateToTourStep();
@@ -2640,6 +3038,7 @@ function navigateToTourStep() {
 }
 
 function startGuidedTour({ skipAsk = false } = {}) {
+  closeInitialSetupWizard({ complete: false });
   tourActive = true;
   tourStepIndex = skipAsk ? 0 : -1;
   if (skipAsk) {
@@ -2649,8 +3048,304 @@ function startGuidedTour({ skipAsk = false } = {}) {
   }
 }
 
+// ==================== GUIDED INITIAL SETUP WIZARD (GRUNDEINSTELLUNGEN) ====================
+
+let setupWizardState = null;
+
+function closeInitialSetupWizard({ complete = false } = {}) {
+  setupWizardOpen = false;
+  setupWizardState = null;
+  const root = document.getElementById('tour-root');
+  if (root && !tourActive) {
+    root.innerHTML = '';
+    root.setAttribute('aria-hidden', 'true');
+  }
+  if (complete) {
+    void markOnboardingCompleted();
+  }
+}
+
+function openInitialSetupWizard({ fromOnboarding = false } = {}) {
+  tourActive = false;
+  clearTourSpotlights();
+  setupWizardOpen = true;
+  const s = state.settings || {};
+  const ov = s.overlay || {};
+  const curRegion = String(s.defaultRegion || 'eu').toLowerCase();
+  const validRegions = ['eu', 'nae', 'naw', 'la', 'as'];
+  setupWizardState = {
+    fromOnboarding: Boolean(fromOnboarding),
+    language: getActiveLanguage(),
+    defaultRegion: validRegions.includes(curRegion) ? curRegion : 'eu',
+    soundAlertsEnabled: s.soundAlertsEnabled !== false,
+    voiceAlertsEnabled: s.voiceAlertsEnabled !== false,
+    voiceVolumePct: Math.max(0, Math.min(100, Math.round(getEffectiveVoiceVolume(s.voiceVolume) * 100))),
+    alertLeadMinutes: [1, 3, 5, 10].includes(Number(s.alertLeadMinutes)) ? Number(s.alertLeadMinutes) : 5,
+    timerPopupEnabled: ov.timerPopupEnabled !== false,
+    timerPopupFieldBosses: ov.timerPopupFieldBosses !== false,
+    timerPopupWorldBosses: ov.timerPopupWorldBosses !== false,
+    timerPopupEvents: ov.timerPopupEvents !== false,
+    autoStartNpcap: s.autoStartNpcap !== false,
+    overlayEnabled: ov.enabled !== false
+  };
+  renderInitialSetupWizard();
+}
+
+function renderInitialSetupWizard() {
+  const root = document.getElementById('tour-root');
+  if (!root || !setupWizardOpen || !setupWizardState) return;
+  root.setAttribute('aria-hidden', 'false');
+
+  const draft = setupWizardState;
+  const isEn = draft.language === 'en';
+  const lbl = (de, en) => (isEn ? en : de);
+  const s = state.settings || {};
+  const ov = s.overlay || {};
+  const kbEdit = formatHotkeyDisplay(ov.hotkeyControls || 'Alt+E');
+  const kbLock = formatHotkeyDisplay(s.overlayEditHotkey || 'Ctrl+Shift+L');
+  const kbToggle = formatHotkeyDisplay(s.overlayToggleHotkey || 'Ctrl+Shift+O');
+  const kbSearch = formatHotkeyDisplay(s.quickSearchHotkey || 'Ctrl+K');
+  const kbBack = formatHotkeyDisplay(s.navBackHotkey || 'Alt+Left');
+
+  const regions = [
+    { id: 'eu', label: 'EU' },
+    { id: 'nae', label: 'NA East' },
+    { id: 'naw', label: 'NA West' },
+    { id: 'la', label: 'LATAM' },
+    { id: 'as', label: 'Asia' }
+  ];
+  const leadOptions = [1, 3, 5, 10];
+  const volIcon = draft.voiceVolumePct === 0 ? '🔇' : draft.voiceVolumePct < 50 ? '🔉' : '🔊';
+
+  root.innerHTML = `
+    <div class="tour-backdrop" data-setup-backdrop role="dialog" aria-modal="true" aria-label="${escapeHtml(lbl('Grundeinstellungen einrichten', 'Initial Setup'))}">
+      <div class="tour-card setup-wizard-card">
+        <div class="setup-wizard-header">
+          <div class="flex gap-sm" style="align-items:center;">
+            <div class="brand-emblem" style="width:38px;height:38px;font-size:1rem;flex-shrink:0;">⚙</div>
+            <div>
+              <h2 style="margin:0;font-size:1.12rem;color:#f8fafc;">${escapeHtml(lbl('Grundeinstellungen einrichten', 'Initial Setup'))}</h2>
+              <div class="muted" style="font-size:0.78rem;">${escapeHtml(lbl('Stelle Sprache, Region, Timer-Audio & Overlay in 15 Sekunden ein', 'Configure Language, Region, Timer Audio & Overlay in 15 seconds'))}</div>
+            </div>
+          </div>
+          <button type="button" class="btn btn-xs" id="btn-setup-close" title="${escapeHtml(lbl('Schließen', 'Close'))}">✕</button>
+        </div>
+
+        <div class="setup-wizard-body">
+          <!-- 1. Sprache & Region -->
+          <div class="setup-wizard-section">
+            <div class="setup-wizard-section-title">🌍 ${escapeHtml(lbl('1. Sprache & Region', '1. Language & Region'))}</div>
+            <div class="setup-wizard-grid">
+              <div class="setup-wizard-field">
+                <span class="setup-wizard-label">${escapeHtml(lbl('App-Sprache', 'App Language'))}</span>
+                <div class="setup-wizard-toggle-group">
+                  <button type="button" class="setup-wizard-seg-btn ${draft.language === 'de' ? 'active' : ''}" data-setup-lang="de">🇩🇪 Deutsch</button>
+                  <button type="button" class="setup-wizard-seg-btn ${draft.language === 'en' ? 'active' : ''}" data-setup-lang="en">🇬🇧 English</button>
+                </div>
+              </div>
+              <div class="setup-wizard-field">
+                <span class="setup-wizard-label">${escapeHtml(lbl('Standard-Region', 'Default Region'))}</span>
+                <div class="setup-wizard-toggle-group setup-wizard-regions">
+                  ${regions.map((r) => `
+                    <button type="button" class="setup-wizard-seg-btn ${draft.defaultRegion === r.id ? 'active' : ''}" data-setup-region="${r.id}">${escapeHtml(r.label)}</button>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Timer Alerts & Audio -->
+          <div class="setup-wizard-section">
+            <div class="setup-wizard-section-title">🔔 ${escapeHtml(lbl('2. Timer-Alerts & Audio', '2. Timer Alerts & Audio'))}</div>
+            <div class="setup-wizard-row">
+              <label class="setup-wizard-switch">
+                <input type="checkbox" id="setup-sound-alerts" ${draft.soundAlertsEnabled ? 'checked' : ''} />
+                <span>🔊 ${escapeHtml(lbl('Sound-Alerts', 'Sound Alerts'))}</span>
+              </label>
+              <label class="setup-wizard-switch">
+                <input type="checkbox" id="setup-voice-alerts" ${draft.voiceAlertsEnabled ? 'checked' : ''} />
+                <span>🎙 ${escapeHtml(lbl('Sprach-Alerts (Neural TTS)', 'Voice Alerts (Neural TTS)'))}</span>
+              </label>
+              <label class="setup-wizard-switch">
+                <input type="checkbox" id="setup-timer-popups" ${draft.timerPopupEnabled ? 'checked' : ''} />
+                <span>🪟 ${escapeHtml(lbl('Overlay Spawn Pop-ups', 'Overlay Spawn Pop-ups'))}</span>
+              </label>
+            </div>
+
+            <div class="setup-wizard-grid" style="margin-top:0.55rem;">
+              <div class="setup-wizard-field">
+                <div class="flex" style="justify-content:space-between;align-items:center;">
+                  <span class="setup-wizard-label">${volIcon} ${escapeHtml(lbl('Lautstärke', 'Volume'))}</span>
+                  <span id="setup-vol-val" class="mono" style="font-size:0.78rem;font-weight:700;color:var(--accent);">${draft.voiceVolumePct}%</span>
+                </div>
+                <input type="range" id="setup-voice-vol" class="sidebar-volume-slider" min="0" max="100" step="5" value="${draft.voiceVolumePct}" />
+              </div>
+              <div class="setup-wizard-field">
+                <span class="setup-wizard-label">⏱ ${escapeHtml(lbl('Vorwarnzeit', 'Lead Time'))}</span>
+                <div class="setup-wizard-toggle-group">
+                  ${leadOptions.map((m) => `
+                    <button type="button" class="setup-wizard-seg-btn ${draft.alertLeadMinutes === m ? 'active' : ''}" data-setup-lead="${m}">${m} Min</button>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+
+            <div class="setup-wizard-checks">
+              <span class="setup-wizard-label" style="margin-right:4px;">${escapeHtml(lbl('Pop-up-Kategorien:', 'Pop-up Categories:'))}</span>
+              <label class="setup-wizard-check">
+                <input type="checkbox" id="setup-cat-field" ${draft.timerPopupFieldBosses ? 'checked' : ''} />
+                <span>${escapeHtml(lbl('Field-Bosse', 'Field Bosses'))}</span>
+              </label>
+              <label class="setup-wizard-check">
+                <input type="checkbox" id="setup-cat-world" ${draft.timerPopupWorldBosses ? 'checked' : ''} />
+                <span>${escapeHtml(lbl('World-Bosse', 'World Bosses'))}</span>
+              </label>
+              <label class="setup-wizard-check">
+                <input type="checkbox" id="setup-cat-events" ${draft.timerPopupEvents ? 'checked' : ''} />
+                <span>${escapeHtml(lbl('Events', 'Events'))}</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 3. Overlay & Live Capture -->
+          <div class="setup-wizard-section">
+            <div class="setup-wizard-section-title">⚔ ${escapeHtml(lbl('3. Overlay & Live-Erfassung', '3. Overlay & Live Capture'))}</div>
+            <div class="setup-wizard-row">
+              <label class="setup-wizard-switch">
+                <input type="checkbox" id="setup-auto-npcap" ${draft.autoStartNpcap ? 'checked' : ''} />
+                <span>📡 ${escapeHtml(lbl('Npcap Live-Capture automatisch starten', 'Auto-Start Npcap Live Capture'))}</span>
+              </label>
+              <label class="setup-wizard-switch">
+                <input type="checkbox" id="setup-overlay-enabled" ${draft.overlayEnabled ? 'checked' : ''} />
+                <span>🪟 ${escapeHtml(lbl('In-Game Overlay aktivieren', 'Enable In-Game Overlay'))}</span>
+              </label>
+            </div>
+
+            <div class="setup-wizard-keybind-list">
+              <span class="setup-wizard-keybind-chip"><kbd class="kbd-chip">${escapeHtml(kbEdit)}</kbd> ${escapeHtml(lbl('Overlay Edit', 'Overlay Edit'))}</span>
+              <span class="setup-wizard-keybind-chip"><kbd class="kbd-chip">${escapeHtml(kbLock)}</kbd> ${escapeHtml(lbl('Overlay Lock', 'Overlay Lock'))}</span>
+              <span class="setup-wizard-keybind-chip"><kbd class="kbd-chip">${escapeHtml(kbToggle)}</kbd> ${escapeHtml(lbl('Overlay An/Aus', 'Overlay Toggle'))}</span>
+              <span class="setup-wizard-keybind-chip"><kbd class="kbd-chip">${escapeHtml(kbSearch)}</kbd> ${escapeHtml(lbl('Suche', 'Search'))}</span>
+              <span class="setup-wizard-keybind-chip"><kbd class="kbd-chip">${escapeHtml(kbBack)}</kbd> ${escapeHtml(lbl('Zurück', 'Back'))}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="setup-wizard-footer">
+          <button type="button" class="btn btn-sm" id="btn-setup-cancel">${escapeHtml(lbl('Später', 'Later'))}</button>
+          <button type="button" class="btn btn-primary btn-sm btn-cta" id="btn-setup-save">✓ ${escapeHtml(lbl('Speichern & Starten', 'Save & Start'))}</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  root.querySelector('[data-setup-backdrop]')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeInitialSetupWizard({ complete: draft.fromOnboarding });
+  });
+  root.querySelector('#btn-setup-close')?.addEventListener('click', () => {
+    closeInitialSetupWizard({ complete: draft.fromOnboarding });
+  });
+  root.querySelector('#btn-setup-cancel')?.addEventListener('click', () => {
+    closeInitialSetupWizard({ complete: draft.fromOnboarding });
+  });
+
+  root.querySelectorAll('[data-setup-lang]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.language = btn.dataset.setupLang === 'en' ? 'en' : 'de';
+      renderInitialSetupWizard();
+    });
+  });
+
+  root.querySelectorAll('[data-setup-region]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.defaultRegion = btn.dataset.setupRegion || 'eu';
+      renderInitialSetupWizard();
+    });
+  });
+
+  root.querySelectorAll('[data-setup-lead]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.alertLeadMinutes = Number(btn.dataset.setupLead) || 5;
+      renderInitialSetupWizard();
+    });
+  });
+
+  root.querySelector('#setup-sound-alerts')?.addEventListener('change', (e) => {
+    draft.soundAlertsEnabled = Boolean(e.target.checked);
+  });
+  root.querySelector('#setup-voice-alerts')?.addEventListener('change', (e) => {
+    draft.voiceAlertsEnabled = Boolean(e.target.checked);
+  });
+  root.querySelector('#setup-timer-popups')?.addEventListener('change', (e) => {
+    draft.timerPopupEnabled = Boolean(e.target.checked);
+  });
+  root.querySelector('#setup-cat-field')?.addEventListener('change', (e) => {
+    draft.timerPopupFieldBosses = Boolean(e.target.checked);
+  });
+  root.querySelector('#setup-cat-world')?.addEventListener('change', (e) => {
+    draft.timerPopupWorldBosses = Boolean(e.target.checked);
+  });
+  root.querySelector('#setup-cat-events')?.addEventListener('change', (e) => {
+    draft.timerPopupEvents = Boolean(e.target.checked);
+  });
+  root.querySelector('#setup-auto-npcap')?.addEventListener('change', (e) => {
+    draft.autoStartNpcap = Boolean(e.target.checked);
+  });
+  root.querySelector('#setup-overlay-enabled')?.addEventListener('change', (e) => {
+    draft.overlayEnabled = Boolean(e.target.checked);
+  });
+
+  const volSlider = root.querySelector('#setup-voice-vol');
+  const volVal = root.querySelector('#setup-vol-val');
+  volSlider?.addEventListener('input', (e) => {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+    draft.voiceVolumePct = pct;
+    if (volVal) volVal.textContent = `${pct}%`;
+    setLiveVoiceVolume(pct / 100);
+    syncAllVoiceVolumeUis();
+  });
+
+  root.querySelector('#btn-setup-save')?.addEventListener('click', async () => {
+    const saveBtn = root.querySelector('#btn-setup-save');
+    if (saveBtn) saveBtn.disabled = true;
+    const wasOnboarding = draft.fromOnboarding;
+    const next = structuredClone(state.settings || {});
+    next.language = draft.language;
+    next.defaultRegion = draft.defaultRegion;
+    next.soundAlertsEnabled = draft.soundAlertsEnabled;
+    next.voiceAlertsEnabled = draft.voiceAlertsEnabled;
+    next.voiceVolume = draft.voiceVolumePct / 100;
+    next.alertLeadMinutes = draft.alertLeadMinutes;
+    next.autoStartNpcap = draft.autoStartNpcap;
+    next.onboardingCompleted = true;
+    next.overlay = {
+      ...(next.overlay || {}),
+      enabled: draft.overlayEnabled,
+      timerPopupEnabled: draft.timerPopupEnabled,
+      timerPopupFieldBosses: draft.timerPopupFieldBosses,
+      timerPopupWorldBosses: draft.timerPopupWorldBosses,
+      timerPopupEvents: draft.timerPopupEvents
+    };
+
+    closeInitialSetupWizard({ complete: false });
+    setLiveVoiceVolume(next.voiceVolume);
+    await saveSettings(next, { silent: true, rerender: true });
+    syncAllVoiceVolumeUis();
+    if (wasOnboarding) {
+      navigate('dashboard');
+    }
+    notify(
+      next.language === 'en'
+        ? '✓ Initial setup saved — have fun in Atreia!'
+        : '✓ Grundeinstellungen gespeichert — viel Spaß in Atreia!',
+      'success',
+      3800
+    );
+  });
+}
+
 function syncEditionAndVersionChrome() {
-  const ver = state.health?.version || '7.19.0';
+  const ver = state.health?.version || '7.20.0';
   const shortVer = ver.split('.').slice(0, 2).join('.');
   const isAdminClient = Boolean(state.health?.isAdminClient);
   const sub = document.getElementById('sidebar-version-sub');

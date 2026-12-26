@@ -25,6 +25,9 @@ public sealed class UserSettingsDto
     public int CombatIdleResetSeconds { get; set; } = 12;
     public string OverlayEditHotkey { get; set; } = "Ctrl+Shift+L";
     public string OverlayToggleHotkey { get; set; } = "Ctrl+Shift+O";
+    public string CombatResetHotkey { get; set; } = "Ctrl+Shift+R";
+    public string QuickSearchHotkey { get; set; } = "Ctrl+K";
+    public string NavBackHotkey { get; set; } = "Alt+Left";
     public string PreferredVoice { get; set; } = "";
 
     [JsonExtensionData]

@@ -5,13 +5,13 @@ using System.Text.RegularExpressions;
 namespace Aion2Companion.Server.Services;
 
 /// <summary>
-/// Serves rich, accurate, bilingual (DE &amp; EN) AetherLog patch notes for v7.19.0 down to v7.9.0,
+/// Serves rich, accurate, bilingual (DE &amp; EN) AetherLog patch notes for v7.20.0 down to v7.9.0,
 /// optionally enriched with live GitHub Releases metadata from polearmstrong/AetherLog (15-min cache,
 /// graceful offline fallback).
 /// </summary>
 public sealed class ChangelogService : IDisposable
 {
-    public const string CurrentVersion = "7.19.0";
+    public const string CurrentVersion = "7.20.0";
     public const string GitHubOwner = "polearmstrong";
     public const string GitHubRepo = "AetherLog";
     private const string GitHubReleasesApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases?per_page=15";
@@ -279,6 +279,55 @@ public sealed class ChangelogService : IDisposable
     {
         return
         [
+            BuildReleaseDto(
+                version: "7.20.0",
+                tag: "v7.20.0",
+                releaseDate: "2026-04-14",
+                title: isEn
+                    ? "Topbar Quick Actions, Back/Forward Navigation, Guided Setup Wizard, Custom Keybinds, Armory Multi-Tabs & Instance DPS Rankings"
+                    : "Topbar-Schnellaktionen, Zurück/Vorwärts-Navigation, Grundeinstellungen-Assistent, eigene Keybinds, Armory-Multi-Tabs & Instanz-DPS-Rankings",
+                summary: isEn
+                    ? "Major usability & workflow upgrade: Quick Actions move into a sleek collapsible Topbar dropdown, real Back/Forward history navigation (with mouse button & customizable hotkey support), an interactive post-tour Initial Setup Wizard, customizable app & overlay keybinds, Armory multi-tab browsing with deep comparison, and Instance/Boss DPS Rankings."
+                    : "Großes Usability- & Workflow-Update: Schnellaktionen wandern in ein aufklappbares Topbar-Menü, echte Zurück/Vorwärts-Historie (inkl. Maustasten & anpassbarem Hotkey), ein interaktiver Grundeinstellungen-Assistent direkt nach der Tour, anpassbare App- & Overlay-Keybinds, Armory-Multi-Tabs mit Tiefenvergleich sowie Instanz- & Boss-DPS-Rankings.",
+                releaseUrl: $"{GitHubReleasesPageUrl}/tag/v7.20.0",
+                source: "curated",
+                features: isEn
+                    ? [
+                        "Collapsible Topbar Quick Actions (⚡ Actions ▾): moved Overlay Edit/Toggle/Lock/Reset, Combat Simulator, and live Timer Voice Volume out of the left sidebar into a clean floating Topbar popover.",
+                        "Automatic Back & Forward Navigation (← / →): real 40-entry navigation history stack supporting view switches, Armory character jumps, Mouse Buttons 3/4, and customizable Back hotkey (Alt+Left default).",
+                        "Interactive Initial Setup Wizard: launches right after the Guided Tour (and anytime from the Welcome modal or Settings) to configure Language, Region, Timer Audio/Volume/Lead Time, Overlay Spawn Pop-ups, and Auto-Start Npcap in one pass.",
+                        "Customizable App Keybind Dispatcher: configure and live-record shortcuts for Quick Search (Ctrl+K), Navigation Back (Alt+Left), Combat Meter Reset (Ctrl+Shift+R), and Overlay controls.",
+                        "Armory Multi-Tab Character Bar & Deep Compare: inspect multiple characters in parallel tabs with side-by-side slot-level gear diffs.",
+                        "Instance & Boss DPS Rankings API & Leaderboard integration (/api/rankings/dps) with dungeon/boss catalog filtering & DPS Meter attribution.",
+                        "Silent Focus-Safe Auto-Updater: downloads & SHA-256 verifies new releases silently in the background, never steals focus or kicks you out of Aion 2, applies updates invisibly on exit (or via background relaunch), and displays a clear non-intrusive in-client update strip only inside AetherLog."
+                    ]
+                    : [
+                        "Aufklappbare Topbar-Schnellaktionen (⚡ Aktionen ▾): Overlay-Edit/Toggle/Lock/Reset, Combat-Simulator und Live-Timer-Lautstärke sind aus der linken Sidebar in ein elegantes Topbar-Menü umgezogen.",
+                        "Automatische Zurück- & Vorwärts-Navigation (← / →): echte 40-Schritte-Navigationshistorie für Ansichten & Armory-Charakterwechsel inkl. Maustaste 3/4 und anpassbarem Hotkey (Standard: Alt+←).",
+                        "Interaktiver Grundeinstellungen-Assistent: startet direkt nach der Einführungstour (sowie jederzeit im Willkommens-Dialog oder in den Einstellungen) für Sprache, Region, Timer-Audio/Lautstärke/Vorlaufzeit, Overlay-Spawn-Pop-ups und Npcap-Autostart.",
+                        "Anpassbare App-Keybinds: eigene Tastenkürzel für Globale Suche (Strg+K), Zurück-Navigation (Alt+←), Kampf-Meter-Reset (Strg+Shift+R) und Overlay-Steuerung.",
+                        "Armory-Multi-Tab-Leiste & Tiefenvergleich: mehrere Charaktere parallel in Tabs öffnen und Ausrüstung Slot-für-Slot vergleichen.",
+                        "Instanz- & Boss-DPS-Rankings (/api/rankings/dps) mit Dungeon-/Boss-Katalog, Klassenfiltern & DPS-Meter-Kennzeichnung.",
+                        "Lautloses Auto-Update ohne Fokus-Klau: lädt & verifiziert neue Releases still im Hintergrund, kickt dich niemals aus dem Aion-2-Spieltab, installiert unbemerkt beim Beenden (oder per Hintergrund-Neustart) und zeigt im Client eine offensichtliche, nicht-penetrante Update-Leiste."
+                    ],
+                fixes: isEn
+                    ? [
+                        "Keybind dispatcher automatically pauses while recording a new shortcut in Settings so rebinding never triggers unintended navigation or modals.",
+                        "Topbar Quick Actions labels and Timer Volume slider remain fully visible even when the left sidebar is collapsed."
+                    ]
+                    : [
+                        "Der globale Keybind-Dispatcher pausiert automatisch während der Tastenkürzel-Aufnahme in den Einstellungen, sodass beim Umbelegen keine Aktion versehentlich auslöst.",
+                        "Beschriftungen und Lautstärke-Regler im Topbar-Schnellaktionen-Menü bleiben auch bei eingeklappter Sidebar vollständig sichtbar."
+                    ],
+                uiAssets: isEn
+                    ? [
+                        "Cleaner, uncluttered left sidebar focused purely on your character portrait card and primary module navigation.",
+                        "Dynamic Topbar shortcut hint pill and navigation tooltips reflecting your customized keybinds live."
+                    ]
+                    : [
+                        "Aufgeräumte linke Sidebar mit vollem Fokus auf Charakter-Porträtkarte und Hauptnavigation.",
+                        "Dynamische Topbar-Shortcut-Anzeige und Navigations-Tooltips, die deine benutzerdefinierten Keybinds live widerspiegeln."
+                    ]),
             BuildReleaseDto(
                 version: "7.19.0",
                 tag: "v7.19.0",

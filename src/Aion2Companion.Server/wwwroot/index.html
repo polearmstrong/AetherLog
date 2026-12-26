@@ -3,22 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AetherLog v7.19 // Aion 2 Companion</title>
+  <title>AetherLog v7.20 // Aion 2 Companion</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="css/theme.css?v=7.19" />
+  <link rel="stylesheet" href="css/theme.css?v=7.20" />
 </head>
 <body>
   <div id="app-shell" class="app-shell">
     <!-- Left Collapsible Sidebar -->
     <aside class="sidebar" aria-label="Primary Navigation">
       <div class="sidebar-brand">
-        <div class="brand-emblem" title="AetherLog v7.19">A2</div>
+        <div class="brand-emblem" title="AetherLog v7.20">A2</div>
         <div class="brand-text">
           <span class="brand-title">AetherLog <span id="sidebar-edition-badge" class="badge" style="display:none;font-size:0.6rem;padding:1px 5px;margin-left:3px;vertical-align:middle;background:rgba(245,158,11,0.2);color:#fbbf24;border:1px solid rgba(245,158,11,0.5);">ADMIN</span></span>
           <span id="sidebar-version-sub" class="brand-sub is-clickable-version"
-            data-i18n-title-de="Patch-Changelog v7.19 öffnen"
-            data-i18n-title-en="Open Patch Changelog v7.19"
-            title="Patch-Changelog v7.19 öffnen">Aion 2 · v7.19</span>
+            data-i18n-title-de="Patch-Changelog v7.20 öffnen"
+            data-i18n-title-en="Open Patch Changelog v7.20"
+            title="Patch-Changelog v7.20 öffnen">Aion 2 · v7.20</span>
         </div>
         <button id="btn-collapse-sidebar" class="sidebar-collapse-btn"
           data-i18n-title-de="Sidebar ein-/ausklappen"
@@ -118,66 +118,6 @@
           <span class="nav-label" data-i18n-de="Changelog" data-i18n-en="Changelog">Changelog</span>
         </button>
       </nav>
-
-      <div class="sidebar-actions">
-        <div class="sidebar-section-label" data-i18n-de="SCHNELLAKTIONEN" data-i18n-en="QUICK ACTIONS">SCHNELLAKTIONEN</div>
-        <button id="btn-quick-overlay-edit" class="sidebar-action-btn"
-          data-i18n-title-de="In-Game HUD Overlay Bearbeitungsmodus öffnen / schließen (Alt+E)"
-          data-i18n-title-en="Open / close in-game HUD overlay edit mode (Alt+E)"
-          title="In-Game HUD Overlay Bearbeitungsmodus öffnen / schließen (Alt+E)">
-          <span>🪟</span>
-          <span class="action-label" data-i18n-de="Overlay Edit (Alt+E)" data-i18n-en="Overlay Edit (Alt+E)">Overlay Edit (Alt+E)</span>
-        </button>
-        <button id="btn-quick-overlay-toggle" class="sidebar-action-btn"
-          data-i18n-title-de="In-Game HUD Overlay ein-/ausblenden (Strg+Shift+O)"
-          data-i18n-title-en="Show / hide in-game HUD overlay (Ctrl+Shift+O)"
-          title="In-Game HUD Overlay ein-/ausblenden (Strg+Shift+O)">
-          <span>👁</span>
-          <span class="action-label" data-i18n-de="Overlay An / Aus" data-i18n-en="Overlay On / Off">Overlay An / Aus</span>
-        </button>
-        <button id="btn-quick-overlay-lock" class="sidebar-action-btn"
-          data-i18n-title-de="Overlay sperren / entsperren (Strg+Shift+L / Alt+E)"
-          data-i18n-title-en="Lock / unlock overlay (Ctrl+Shift+L / Alt+E)"
-          title="Overlay sperren / entsperren (Strg+Shift+L / Alt+E)">
-          <span id="quick-lock-icon">🔒</span>
-          <span class="action-label" id="quick-lock-label" data-i18n-de="Overlay sperren" data-i18n-en="Lock Overlay">Overlay sperren</span>
-        </button>
-        <button id="btn-quick-overlay-reset" class="sidebar-action-btn"
-          data-i18n-title-de="Overlay entsperren & Position zurücksetzen"
-          data-i18n-title-en="Unlock overlay & reset position"
-          title="Overlay entsperren & Position zurücksetzen">
-          <span>⌖</span>
-          <span class="action-label" data-i18n-de="Overlay Reset" data-i18n-en="Reset Overlay">Overlay Reset</span>
-        </button>
-        <button id="btn-quick-sim" class="sidebar-action-btn"
-          data-i18n-title-de="Live-Simulation starten/stoppen"
-          data-i18n-title-en="Start / stop live combat simulation"
-          title="Live-Simulation starten/stoppen">
-          <span>▶</span>
-          <span class="action-label" id="quick-sim-label" data-i18n-de="Sim starten" data-i18n-en="Start Sim">Sim starten</span>
-        </button>
-
-        <div class="sidebar-volume-card" id="quick-voice-volume-card"
-          data-i18n-title-de="Timer-Sprachlautstärke (0% – 100%)"
-          data-i18n-title-en="Timer voice alert volume (0% – 100%)"
-          title="Timer-Sprachlautstärke (0% – 100%)">
-          <div class="sidebar-volume-head">
-            <button type="button" id="btn-quick-voice-mute" class="sidebar-volume-mute sidebar-volume-mute-btn"
-              data-i18n-title-de="Timer-Audio stummschalten / wiederherstellen"
-              data-i18n-title-en="Mute / restore timer audio"
-              title="Timer-Audio stummschalten / wiederherstellen"
-              aria-label="Toggle Timer Audio Mute">
-              <span id="quick-voice-icon">🔊</span>
-            </button>
-            <span class="sidebar-volume-label action-label" data-i18n-de="Timer-Lautstärke" data-i18n-en="Timer Audio">Timer-Lautstärke</span>
-            <span id="quick-voice-pct" class="sidebar-volume-pct mono action-label">85%</span>
-          </div>
-          <div class="sidebar-volume-slider-row action-label">
-            <input type="range" id="quick-voice-volume" class="sidebar-volume-slider" min="0" max="100" step="5" value="85"
-              aria-label="Timer Voice Volume" />
-          </div>
-        </div>
-      </div>
     </aside>
 
     <!-- Main Column -->
@@ -187,6 +127,18 @@
       </div>
       <header class="topbar">
         <div class="topbar-left">
+          <!-- Navigation History Back / Forward -->
+          <div class="topbar-nav-history" role="group" aria-label="Navigation History">
+            <button id="btn-nav-back" class="topbar-nav-btn" type="button" disabled
+              data-i18n-title-de="Zurück (Alt+←)"
+              data-i18n-title-en="Back (Alt+←)"
+              title="Zurück (Alt+←)" aria-label="Back">←</button>
+            <button id="btn-nav-forward" class="topbar-nav-btn" type="button" disabled
+              data-i18n-title-de="Vorwärts (Alt+→)"
+              data-i18n-title-en="Forward (Alt+→)"
+              title="Vorwärts (Alt+→)" aria-label="Forward">→</button>
+          </div>
+
           <!-- Global Command / Search Trigger (Ctrl+K) -->
           <button id="btn-global-search" class="topbar-search-btn" type="button"
             data-i18n-title-de="Globale Suche öffnen (Strg+K)"
@@ -194,7 +146,7 @@
             title="Globale Suche öffnen (Strg+K)">
             <span>🔍</span>
             <span class="topbar-search-placeholder" data-i18n-de="Suchen…" data-i18n-en="Search…">Suchen…</span>
-            <kbd class="kbd-chip">Ctrl+K</kbd>
+            <kbd id="topbar-search-kbd" class="kbd-chip">Ctrl+K</kbd>
           </button>
 
           <span id="topbar-desktop-pill" class="badge badge-accent" style="display:none;">
@@ -242,6 +194,84 @@
             <strong id="clock-local">--:--</strong>
           </div>
 
+          <!-- Collapsible Topbar Quick Actions -->
+          <div id="topbar-qa-wrap" class="topbar-qa-wrap">
+            <button id="btn-topbar-quick-actions" class="topbar-qa-btn" type="button"
+              aria-haspopup="true" aria-expanded="false" aria-controls="topbar-quick-actions-popover"
+              data-i18n-title-de="Schnellaktionen & Timer-Lautstärke öffnen"
+              data-i18n-title-en="Open Quick Actions & Timer Audio"
+              title="Schnellaktionen & Timer-Lautstärke öffnen">
+              <span class="topbar-qa-icon">⚡</span>
+              <span data-i18n-de="Aktionen" data-i18n-en="Actions">Aktionen</span>
+              <span class="topbar-qa-chevron" aria-hidden="true">▾</span>
+            </button>
+
+            <div id="topbar-quick-actions-popover" class="topbar-qa-popover" role="menu" aria-hidden="true">
+              <div class="topbar-qa-header">
+                <span data-i18n-de="SCHNELLAKTIONEN" data-i18n-en="QUICK ACTIONS">SCHNELLAKTIONEN</span>
+                <span class="topbar-qa-badge mono">HUD · SIM · AUDIO</span>
+              </div>
+              <div class="topbar-qa-list">
+                <button id="btn-quick-overlay-edit" class="sidebar-action-btn" type="button"
+                  data-i18n-title-de="In-Game HUD Overlay Bearbeitungsmodus öffnen / schließen (Alt+E)"
+                  data-i18n-title-en="Open / close in-game HUD overlay edit mode (Alt+E)"
+                  title="In-Game HUD Overlay Bearbeitungsmodus öffnen / schließen (Alt+E)">
+                  <span>🪟</span>
+                  <span class="action-label" data-i18n-de="Overlay Edit (Alt+E)" data-i18n-en="Overlay Edit (Alt+E)">Overlay Edit (Alt+E)</span>
+                </button>
+                <button id="btn-quick-overlay-toggle" class="sidebar-action-btn" type="button"
+                  data-i18n-title-de="In-Game HUD Overlay ein-/ausblenden (Strg+Shift+O)"
+                  data-i18n-title-en="Show / hide in-game HUD overlay (Ctrl+Shift+O)"
+                  title="In-Game HUD Overlay ein-/ausblenden (Strg+Shift+O)">
+                  <span>👁</span>
+                  <span class="action-label" data-i18n-de="Overlay An / Aus" data-i18n-en="Overlay On / Off">Overlay An / Aus</span>
+                </button>
+                <button id="btn-quick-overlay-lock" class="sidebar-action-btn" type="button"
+                  data-i18n-title-de="Overlay sperren / entsperren (Strg+Shift+L / Alt+E)"
+                  data-i18n-title-en="Lock / unlock overlay (Ctrl+Shift+L / Alt+E)"
+                  title="Overlay sperren / entsperren (Strg+Shift+L / Alt+E)">
+                  <span id="quick-lock-icon">🔒</span>
+                  <span class="action-label" id="quick-lock-label" data-i18n-de="Overlay sperren" data-i18n-en="Lock Overlay">Overlay sperren</span>
+                </button>
+                <button id="btn-quick-overlay-reset" class="sidebar-action-btn" type="button"
+                  data-i18n-title-de="Overlay entsperren & Position zurücksetzen"
+                  data-i18n-title-en="Unlock overlay & reset position"
+                  title="Overlay entsperren & Position zurücksetzen">
+                  <span>⌖</span>
+                  <span class="action-label" data-i18n-de="Overlay Reset" data-i18n-en="Reset Overlay">Overlay Reset</span>
+                </button>
+                <button id="btn-quick-sim" class="sidebar-action-btn" type="button"
+                  data-i18n-title-de="Live-Simulation starten/stoppen"
+                  data-i18n-title-en="Start / stop live combat simulation"
+                  title="Live-Simulation starten/stoppen">
+                  <span>▶</span>
+                  <span class="action-label" id="quick-sim-label" data-i18n-de="Sim starten" data-i18n-en="Start Sim">Sim starten</span>
+                </button>
+              </div>
+
+              <div class="sidebar-volume-card topbar-qa-volume" id="quick-voice-volume-card"
+                data-i18n-title-de="Timer-Sprachlautstärke (0% – 100%)"
+                data-i18n-title-en="Timer voice alert volume (0% – 100%)"
+                title="Timer-Sprachlautstärke (0% – 100%)">
+                <div class="sidebar-volume-head">
+                  <button type="button" id="btn-quick-voice-mute" class="sidebar-volume-mute sidebar-volume-mute-btn"
+                    data-i18n-title-de="Timer-Audio stummschalten / wiederherstellen"
+                    data-i18n-title-en="Mute / restore timer audio"
+                    title="Timer-Audio stummschalten / wiederherstellen"
+                    aria-label="Toggle Timer Audio Mute">
+                    <span id="quick-voice-icon">🔊</span>
+                  </button>
+                  <span class="sidebar-volume-label action-label" data-i18n-de="Timer-Lautstärke" data-i18n-en="Timer Audio">Timer-Lautstärke</span>
+                  <span id="quick-voice-pct" class="sidebar-volume-pct mono action-label">85%</span>
+                </div>
+                <div class="sidebar-volume-slider-row action-label">
+                  <input type="range" id="quick-voice-volume" class="sidebar-volume-slider" min="0" max="100" step="5" value="85"
+                    aria-label="Timer Voice Volume" />
+                </div>
+              </div>
+            </div>
+          </div>
+
           <button id="btn-topbar-updater" class="topbar-updater-btn" type="button"
             data-i18n-title-de="In-Client Patcher & GitHub Updates öffnen"
             data-i18n-title-en="Open In-Client Patcher & GitHub Updates"
@@ -249,9 +279,9 @@
             <span id="topbar-updater-icon" class="topbar-updater-icon">⬇</span>
             <span id="topbar-updater-label" data-i18n-de="Patcher" data-i18n-en="Patcher">Patcher</span>
             <span id="topbar-updater-badge" class="topbar-updater-badge mono is-changelog-trigger" role="button" tabindex="0"
-              data-i18n-title-de="Changelog v7.19 öffnen"
-              data-i18n-title-en="Open Changelog v7.19"
-              title="Changelog v7.19 öffnen">v7.19</span>
+              data-i18n-title-de="Changelog v7.20 öffnen"
+              data-i18n-title-en="Open Changelog v7.20"
+              title="Changelog v7.20 öffnen">v7.20</span>
           </button>
 
           <button id="btn-topbar-overlay-lock" class="topbar-overlay-btn" type="button"
@@ -273,7 +303,7 @@
       <div id="changelog-banner-root"></div>
 
       <main id="view-root" class="view-root">
-        <div class="empty-state" data-i18n-de="AetherLog v7.19 wird geladen…" data-i18n-en="Loading AetherLog v7.19…">AetherLog v7.19 wird geladen…</div>
+        <div class="empty-state" data-i18n-de="AetherLog v7.20 wird geladen…" data-i18n-en="Loading AetherLog v7.20…">AetherLog v7.20 wird geladen…</div>
       </main>
     </div>
   </div>
@@ -285,6 +315,6 @@
   <div id="cmdk-root" aria-hidden="true"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=7.19"></script>
+  <script type="module" src="js/app.js?v=7.20"></script>
 </body>
 </html>

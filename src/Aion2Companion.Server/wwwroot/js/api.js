@@ -1,8 +1,8 @@
-// Typed REST + SSE client wrapper for AetherLog v7.19.0 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.20.0 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
-export const APP_VERSION = '7.19.0';
+export const APP_VERSION = '7.20.0';
 const API_BASE = '';
 let _inFlightRequests = 0;
 
@@ -483,7 +483,7 @@ export const api = {
   toggleShopRotationItem: (payload = {}) =>
     request('/api/shop-rotation/toggle', { method: 'POST', body: payload }),
 
-  // Aion2Index Rankings, Character Progression History & Genus Insight (v7.17)
+  // Aion2Index Rankings, Instance DPS Leaderboards, Character Progression History & Genus Insight (v7.20)
   getRankings: (params = {}) => {
     const opts = typeof params === 'object' && params !== null ? params : {};
     return request(`/api/rankings${buildQuery({
@@ -495,6 +495,17 @@ export const api = {
       page: opts.page ?? 1,
       limit: opts.limit ?? 50
     })}`);
+  },
+  getInstanceDpsCatalog: (region = 'eu') =>
+    request(`/api/rankings/dps/catalog${buildQuery({ region: normalizeArmoryRegion(region) })}`),
+  getInstanceDpsRankings: (params = {}) => {
+    const opts = typeof params === 'object' && params !== null ? { ...params } : {};
+    if (opts.region) opts.region = normalizeArmoryRegion(opts.region);
+    if (opts.classKey && !opts.class) {
+      opts.class = opts.classKey;
+      delete opts.classKey;
+    }
+    return request(`/api/rankings/dps${buildQuery(opts)}`);
   },
   getArmoryHistory: (params = {}) => {
     const opts = typeof params === 'object' && params !== null ? params : {};

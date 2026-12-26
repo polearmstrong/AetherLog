@@ -8,6 +8,8 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using Aion2Companion.Server;
 using Aion2Companion.Server.Models;
+using Aion2Companion.Server.Services;
+using Microsoft.Extensions.DependencyInjection;
 using DrawingColor = System.Drawing.Color;
 using DrawingFont = System.Drawing.Font;
 using DrawingFontStyle = System.Drawing.FontStyle;
@@ -101,12 +103,22 @@ public partial class App : WpfApplication
         //    (ClickThrough = true, ShowInTaskbar = false, ShowActivated = false — zero extra window/taskbar clutter)
         StartOverlayInPlayMode();
 
-        // 6. Open native Desktop Window immediately
+        // 6. Open native Desktop Window (respect --silent-update-relaunch / --background so we NEVER steal focus from a game!)
+        bool silentRelaunch = e.Args.Any(a =>
+            string.Equals(a, "--silent-update-relaunch", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
+
         _desktopWindow = new DesktopWindow(_serverHost!.BaseUrl, HandleWebMessageCommand);
         MainWindow = _desktopWindow;
         _desktopWindow.Closed += OnDesktopWindowClosed;
         _desktopWindow.IsVisibleChanged += OnDesktopVisibilityOrStateChanged;
         _desktopWindow.StateChanged += OnDesktopVisibilityOrStateChanged;
+        if (silentRelaunch)
+        {
+            // Never activate or jump in front of Aion 2 / active foreground window on silent auto-update relaunch
+            _desktopWindow.ShowActivated = false;
+            _desktopWindow.WindowState = WindowState.Minimized;
+        }
         _desktopWindow.Show();
 
         UpdateTrayMenuState();
@@ -940,6 +952,17 @@ public partial class App : WpfApplication
 
             if (_serverHost is not null)
             {
+                try
+                {
+                    // If a silent background update was staged while Aion 2 was running, apply it quietly on exit (no popups, no relaunch steal)
+                    var updater = _serverHost.App.Services.GetService<AutoUpdateService>();
+                    updater?.TryApplyStagedUpdateOnShutdown();
+                }
+                catch
+                {
+                    // Non-fatal on shutdown
+                }
+
                 try
                 {
                     _serverHost.App.Lifetime.StopApplication();

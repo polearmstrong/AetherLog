@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private const int WM_HOTKEY = 0x0312;
     private const int HotkeyIdControlsAltE = 0xA250;
     private const int HotkeyIdControlsCustom = 0xA251;
+    private const int HotkeyIdCombatReset = 0xA252;
     private const int GridSnapSize = 16;
     private const long MinWidgetRedrawIntervalMs = 200;
     private const int BoundsChangeTolerancePx = 6;
@@ -128,6 +129,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _settingsSaveDebounceTimer;
     private readonly DispatcherTimer _widgetSaveDebounceTimer;
     private readonly DispatcherTimer _iconRefreshDebounceTimer;
+    private readonly DispatcherTimer _hotkeyToastTimer;
     private readonly bool _enableStandaloneTray;
     private readonly Dictionary<string, ToggleButton> _widgetToggleButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _stylePresetButtons = new(StringComparer.OrdinalIgnoreCase);
@@ -159,6 +161,9 @@ public partial class MainWindow : Window
     private bool _altERegistered;
     private bool _customControlsHotkeyRegistered;
     private string _registeredControlsHotkey = "";
+    private bool _combatResetHotkeyRegistered;
+    private string _registeredCombatResetHotkey = "";
+    private DateTime _lastCombatResetHotkeyUtc = DateTime.MinValue;
 
     private Window? _gamePillWindow;
     private Border? _gamePillBorder;
@@ -170,6 +175,7 @@ public partial class MainWindow : Window
     private Point _pillWindowStartPos;
 
     private WinForms.NotifyIcon? _trayIcon;
+    private WinForms.ToolStripMenuItem? _trayControlsItem;
     private WinForms.ToolStripMenuItem? _trayLockItem;
     private WinForms.ToolStripMenuItem? _trayVisibilityItem;
     private Drawing.Icon? _trayBadgeIcon;
@@ -250,6 +256,7 @@ public partial class MainWindow : Window
     public bool IsEditModeOpen => !_isClickThrough && _isSettingsDrawerOpen;
     public string ActiveLockHotkeyLabel { get; private set; } = "Alt+E / Ctrl+Shift+L";
     public string ActiveVisibilityHotkeyLabel { get; private set; } = "Ctrl+Shift+O / Alt+Shift+O";
+    public string ActiveCombatResetHotkeyLabel { get; private set; } = "Ctrl+Shift+R";
 
     public event Action<bool>? ClickThroughChanged;
     public event Action<bool>? OverlayEnabledChanged;
@@ -355,6 +362,16 @@ public partial class MainWindow : Window
                     RenderWidget(wid, force: true);
                 }
             }
+        };
+
+        _hotkeyToastTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(1900)
+        };
+        _hotkeyToastTimer.Tick += (_, _) =>
+        {
+            _hotkeyToastTimer.Stop();
+            HideHotkeyStatusToast();
         };
 
         if (!_enableStandaloneTray)
@@ -548,7 +565,8 @@ public partial class MainWindow : Window
         RegisterGlobalHotkeysFromSettings(
             _settings.OverlayEditHotkey,
             _settings.OverlayToggleHotkey,
-            _settings.Overlay?.HotkeyControls);
+            _settings.Overlay?.HotkeyControls,
+            _settings.CombatResetHotkey);
 
         // Immediately enforce Play Mode click-through + WS_EX_TOOLWINDOW (no taskbar button!)
         ApplyClickThroughState(_isClickThrough, raiseEvent: false);
@@ -658,6 +676,7 @@ public partial class MainWindow : Window
         _settingsSaveDebounceTimer.Stop();
         _widgetSaveDebounceTimer.Stop();
         _iconRefreshDebounceTimer.Stop();
+        _hotkeyToastTimer.Stop();
         _pendingDebouncedWidgetSave = null;
 
         _gameStateDetector.StateChanged -= OnGameUiStateChanged;
@@ -665,6 +684,7 @@ public partial class MainWindow : Window
         _gameStateDetector.Dispose();
 
         UnregisterControlsHotkeys();
+        UnregisterCombatResetHotkey();
         _hwndSource?.RemoveHook(ControlsHotkeyWndProc);
         _hwndSource = null;
 
@@ -793,22 +813,37 @@ public partial class MainWindow : Window
 
     // ==================== GLOBAL HOTKEYS ====================
 
-    private void RegisterGlobalHotkeysFromSettings(string? editHotkey, string? toggleHotkey, string? controlsHotkey)
+    private void RegisterGlobalHotkeysFromSettings(
+        string? editHotkey,
+        string? toggleHotkey,
+        string? controlsHotkey,
+        string? combatResetHotkey = null)
     {
         if (_isClosed)
         {
             return;
         }
 
-        string normalizedEdit = (editHotkey ?? "Ctrl+Shift+L").Trim();
-        string normalizedToggle = (toggleHotkey ?? "Ctrl+Shift+O").Trim();
+        string normalizedEdit = string.IsNullOrWhiteSpace(editHotkey) ? "Ctrl+Shift+L" : editHotkey.Trim();
+        string normalizedToggle = string.IsNullOrWhiteSpace(toggleHotkey) ? "Ctrl+Shift+O" : toggleHotkey.Trim();
         string normalizedControls = string.IsNullOrWhiteSpace(controlsHotkey) ? "Alt+E" : controlsHotkey.Trim();
+        string normalizedCombatReset = string.IsNullOrWhiteSpace(combatResetHotkey) ? "Ctrl+Shift+R" : combatResetHotkey.Trim();
 
-        if (_hotkeyRegistration is null
+        bool lockOrToggleChanged = _hotkeyRegistration is null
             || !string.Equals(_registeredEditHotkeySetting, normalizedEdit, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(_registeredToggleHotkeySetting, normalizedToggle, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(_registeredToggleHotkeySetting, normalizedToggle, StringComparison.OrdinalIgnoreCase);
+        bool controlsChanged = !string.Equals(_registeredControlsHotkey, normalizedControls, StringComparison.OrdinalIgnoreCase)
+            || (!_altERegistered && !_customControlsHotkeyRegistered);
+        bool combatResetChanged = !string.Equals(_registeredCombatResetHotkey, normalizedCombatReset, StringComparison.OrdinalIgnoreCase)
+            || !_combatResetHotkeyRegistered;
+
+        if (lockOrToggleChanged || controlsChanged || combatResetChanged)
         {
+            // Cleanly unregister all global hotkeys first so swapped combos never collide with stale registrations
+            UnregisterControlsHotkeys();
+            UnregisterCombatResetHotkey();
             _hotkeyRegistration?.Dispose();
+
             _hotkeyRegistration = Win32Interop.RegisterGlobalHotkeys(
                 this,
                 ToggleClickThroughFromHotkey,
@@ -818,17 +853,22 @@ public partial class MainWindow : Window
 
             _registeredEditHotkeySetting = normalizedEdit;
             _registeredToggleHotkeySetting = normalizedToggle;
-        }
 
-        if (!string.Equals(_registeredControlsHotkey, normalizedControls, StringComparison.OrdinalIgnoreCase)
-            || (!_altERegistered && !_customControlsHotkeyRegistered))
-        {
             RegisterControlsHotkeys(normalizedControls);
+            RegisterCombatResetHotkey(normalizedCombatReset);
         }
 
-        string lockPart = _hotkeyRegistration?.RegisteredLockHotkeys ?? "Ctrl+Shift+L";
-        ActiveLockHotkeyLabel = _altERegistered ? $"Alt+E / {lockPart}" : lockPart;
-        ActiveVisibilityHotkeyLabel = _hotkeyRegistration?.RegisteredVisibilityHotkeys ?? "Ctrl+Shift+O";
+        string controlsLabel = string.IsNullOrWhiteSpace(_registeredControlsHotkey) ? "Alt+E" : _registeredControlsHotkey;
+        string lockPart = _hotkeyRegistration?.PrimaryLockHotkey ?? normalizedEdit;
+        ActiveLockHotkeyLabel = (_altERegistered || _customControlsHotkeyRegistered)
+            ? $"{controlsLabel} / {lockPart}"
+            : (_hotkeyRegistration?.RegisteredLockHotkeys ?? normalizedEdit);
+        ActiveVisibilityHotkeyLabel = _hotkeyRegistration?.PrimaryVisibilityHotkey ?? normalizedToggle;
+        ActiveCombatResetHotkeyLabel = string.IsNullOrWhiteSpace(_registeredCombatResetHotkey)
+            ? normalizedCombatReset
+            : _registeredCombatResetHotkey;
+
+        UpdateDisplayedHotkeyHints();
         UpdateTrayMenuLabels();
     }
 
@@ -841,22 +881,39 @@ public partial class MainWindow : Window
             return;
         }
 
-        _registeredControlsHotkey = controlsHotkey;
+        if (Win32Interop.TryParseHotkey(controlsHotkey, out var chord))
+        {
+            _registeredControlsHotkey = chord.DisplayLabel;
+            if (string.Equals(chord.DisplayLabel, "Alt+E", StringComparison.OrdinalIgnoreCase))
+            {
+                _altERegistered = Win32Interop.RegisterHotKey(
+                    hwnd,
+                    HotkeyIdControlsAltE,
+                    chord.Modifiers | Win32Interop.MOD_NOREPEAT,
+                    chord.VirtualKey);
+            }
+            else
+            {
+                _customControlsHotkeyRegistered = Win32Interop.RegisterHotKey(
+                    hwnd,
+                    HotkeyIdControlsCustom,
+                    chord.Modifiers | Win32Interop.MOD_NOREPEAT,
+                    chord.VirtualKey);
+            }
+
+            if (_altERegistered || _customControlsHotkeyRegistered)
+            {
+                return;
+            }
+        }
+
+        // Safe fallback to Alt+E if custom chord was invalid or busy
+        _registeredControlsHotkey = "Alt+E";
         _altERegistered = Win32Interop.RegisterHotKey(
             hwnd,
             HotkeyIdControlsAltE,
             Win32Interop.MOD_ALT | Win32Interop.MOD_NOREPEAT,
             Win32Interop.VK_E);
-
-        if (!string.Equals(controlsHotkey, "Alt+E", StringComparison.OrdinalIgnoreCase)
-            && Win32Interop.TryParseHotkey(controlsHotkey, out var chord))
-        {
-            _customControlsHotkeyRegistered = Win32Interop.RegisterHotKey(
-                hwnd,
-                HotkeyIdControlsCustom,
-                chord.Modifiers | Win32Interop.MOD_NOREPEAT,
-                chord.VirtualKey);
-        }
     }
 
     private void UnregisterControlsHotkeys()
@@ -879,6 +936,153 @@ public partial class MainWindow : Window
         _customControlsHotkeyRegistered = false;
     }
 
+    private void RegisterCombatResetHotkey(string combatResetHotkey)
+    {
+        UnregisterCombatResetHotkey();
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (Win32Interop.TryParseHotkey(combatResetHotkey, out var chord))
+        {
+            _registeredCombatResetHotkey = chord.DisplayLabel;
+            _combatResetHotkeyRegistered = Win32Interop.RegisterHotKey(
+                hwnd,
+                HotkeyIdCombatReset,
+                chord.Modifiers | Win32Interop.MOD_NOREPEAT,
+                chord.VirtualKey);
+        }
+        else
+        {
+            _registeredCombatResetHotkey = "Ctrl+Shift+R";
+        }
+    }
+
+    private void UnregisterCombatResetHotkey()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero && _combatResetHotkeyRegistered)
+        {
+            Win32Interop.UnregisterHotKey(hwnd, HotkeyIdCombatReset);
+        }
+
+        _combatResetHotkeyRegistered = false;
+    }
+
+    private void UpdateDisplayedHotkeyHints()
+    {
+        string controlsLabel = string.IsNullOrWhiteSpace(_settings.Overlay?.HotkeyControls)
+            ? (_registeredControlsHotkey is { Length: > 0 } ? _registeredControlsHotkey : "Alt+E")
+            : _settings.Overlay.HotkeyControls.Trim();
+        string toggleLabel = string.IsNullOrWhiteSpace(ActiveVisibilityHotkeyLabel)
+            ? (string.IsNullOrWhiteSpace(_settings.OverlayToggleHotkey) ? "Ctrl+Shift+O" : _settings.OverlayToggleHotkey.Trim())
+            : ActiveVisibilityHotkeyLabel;
+        string combatResetLabel = string.IsNullOrWhiteSpace(ActiveCombatResetHotkeyLabel)
+            ? (string.IsNullOrWhiteSpace(_settings.CombatResetHotkey) ? "Ctrl+Shift+R" : _settings.CombatResetHotkey.Trim())
+            : ActiveCombatResetHotkeyLabel;
+
+        if (EditBannerText is not null)
+        {
+            EditBannerText.Text = $"OVERLAY EDIT MODE · Drag widgets or menu header · Drag blue corner to resize box · {controlsLabel} or Esc when done";
+        }
+
+        if (DrawerDoneButton is not null)
+        {
+            DrawerDoneButton.ToolTip = $"Done — Exit Edit Mode ({controlsLabel} / Esc)";
+        }
+
+        if (ShowGameButtonLabelText is not null)
+        {
+            ShowGameButtonLabelText.Text = $"Game button ({controlsLabel})";
+        }
+
+        if (DrawerResetCombatButton is not null)
+        {
+            DrawerResetCombatButton.ToolTip = $"Reset current combat encounter ({combatResetLabel})";
+        }
+
+        if (!_enableStandaloneTray && DrawerCloseOverlayButton is not null)
+        {
+            DrawerCloseOverlayButton.ToolTip = $"Hide overlay ({toggleLabel})";
+        }
+
+        if (_gamePillLabel is not null)
+        {
+            _gamePillLabel.Text = controlsLabel;
+        }
+
+        if (_gamePillBorder is not null)
+        {
+            _gamePillBorder.ToolTip = $"AetherLog Overlay Controls ({controlsLabel}) — Click to toggle Edit Mode, drag to move";
+        }
+    }
+
+    private void TriggerCombatResetFromHotkey()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if ((now - _lastCombatResetHotkeyUtc).TotalMilliseconds < 300)
+        {
+            return;
+        }
+        _lastCombatResetHotkeyUtc = now;
+
+        _ = _client.ResetCombatAsync();
+
+        bool isEn = (_settings.Language ?? "de").Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+        string msg = isEn
+            ? $"↻ Combat DPS Reset ({ActiveCombatResetHotkeyLabel})"
+            : $"↻ Kampf-DPS zurückgesetzt ({ActiveCombatResetHotkeyLabel})";
+        ShowHotkeyStatusToast(msg, Color.FromRgb(0x38, 0xBD, 0xF8));
+    }
+
+    private void ShowHotkeyStatusToast(string message, Color accentColor)
+    {
+        if (_isClosed || HotkeyStatusToastBorder is null || HotkeyStatusToastText is null)
+        {
+            return;
+        }
+
+        HotkeyStatusToastText.Text = message;
+        if (HotkeyStatusToastDot is not null)
+        {
+            HotkeyStatusToastDot.Fill = GetFrozenBrush(accentColor);
+        }
+        HotkeyStatusToastBorder.BorderBrush = GetFrozenBrush(Color.FromArgb(0xCC, accentColor.R, accentColor.G, accentColor.B));
+        HotkeyStatusToastBorder.BeginAnimation(OpacityProperty, null);
+        HotkeyStatusToastBorder.Visibility = Visibility.Visible;
+        HotkeyStatusToastBorder.BeginAnimation(
+            OpacityProperty,
+            new DoubleAnimation(HotkeyStatusToastBorder.Opacity, 1.0, TimeSpan.FromMilliseconds(120)));
+
+        _hotkeyToastTimer.Stop();
+        _hotkeyToastTimer.Start();
+    }
+
+    private void HideHotkeyStatusToast()
+    {
+        if (_isClosed || HotkeyStatusToastBorder is null)
+        {
+            return;
+        }
+
+        var fadeOut = new DoubleAnimation(HotkeyStatusToastBorder.Opacity, 0.0, TimeSpan.FromMilliseconds(220));
+        fadeOut.Completed += (_, _) =>
+        {
+            if (!_hotkeyToastTimer.IsEnabled && HotkeyStatusToastBorder is not null)
+            {
+                HotkeyStatusToastBorder.Visibility = Visibility.Collapsed;
+            }
+        };
+        HotkeyStatusToastBorder.BeginAnimation(OpacityProperty, fadeOut);
+    }
+
     private IntPtr ControlsHotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         // Hard Win32 guarantee: in Play Mode (click-through), NEVER activate MainWindow or steal keyboard focus (1,2,3 skills) from Aion 2!
@@ -894,6 +1098,11 @@ public partial class MainWindow : Window
             if (id == HotkeyIdControlsAltE || id == HotkeyIdControlsCustom)
             {
                 Dispatcher.BeginInvoke(ToggleControlsFromHotkeyOrPill);
+                handled = true;
+            }
+            else if (id == HotkeyIdCombatReset)
+            {
+                Dispatcher.BeginInvoke(TriggerCombatResetFromHotkey);
                 handled = true;
             }
         }
@@ -1233,13 +1442,13 @@ public partial class MainWindow : Window
         }
 
         var menu = new WinForms.ContextMenuStrip();
-        var controlsItem = new WinForms.ToolStripMenuItem("Overlay Controls (Alt+E)", null, (_, _) => ToggleControlsDrawerExternal());
+        _trayControlsItem = new WinForms.ToolStripMenuItem("Overlay Controls (Alt+E)", null, (_, _) => ToggleControlsDrawerExternal());
         _trayLockItem = new WinForms.ToolStripMenuItem("Overlay sperren", null, (_, _) => SetClickThroughExternal(!_isClickThrough));
         _trayVisibilityItem = new WinForms.ToolStripMenuItem("Overlay ausblenden", null, (_, _) => ToggleVisibilityExternal());
         var resetPosItem = new WinForms.ToolStripMenuItem("Position zurücksetzen", null, (_, _) => ResetPositionExternal());
         var exitItem = new WinForms.ToolStripMenuItem("Beenden", null, (_, _) => Dispatcher.BeginInvoke(Close));
 
-        menu.Items.Add(controlsItem);
+        menu.Items.Add(_trayControlsItem);
         menu.Items.Add(_trayLockItem);
         menu.Items.Add(_trayVisibilityItem);
         menu.Items.Add(resetPosItem);
@@ -1251,7 +1460,7 @@ public partial class MainWindow : Window
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayBadgeIcon,
-            Text = "AetherLog v7.19 HUD (Alt+E für Controls)",
+            Text = "AetherLog v7.20 HUD (Alt+E für Controls)",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -1265,6 +1474,15 @@ public partial class MainWindow : Window
         if (_trayIcon is null)
         {
             return;
+        }
+
+        string controlsLabel = string.IsNullOrWhiteSpace(_registeredControlsHotkey) ? "Alt+E" : _registeredControlsHotkey;
+        string trayTip = $"AetherLog v7.20 HUD ({controlsLabel} für Controls)";
+        _trayIcon.Text = trayTip.Length <= 63 ? trayTip : trayTip[..63];
+
+        if (_trayControlsItem is not null)
+        {
+            _trayControlsItem.Text = $"Overlay Controls ({controlsLabel})";
         }
 
         if (_trayLockItem is not null)
@@ -1294,6 +1512,7 @@ public partial class MainWindow : Window
             _trayIcon = null;
         }
 
+        _trayControlsItem = null;
         _trayLockItem = null;
         _trayVisibilityItem = null;
 
@@ -3590,6 +3809,12 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(layout.GameButtonHotkey)) ov.HotkeyControls = layout.GameButtonHotkey;
             if (layout.ActiveMonitor is >= 1 and <= 8) ov.MonitorIndex = layout.ActiveMonitor;
 
+            RegisterGlobalHotkeysFromSettings(
+                _settings.OverlayEditHotkey,
+                _settings.OverlayToggleHotkey,
+                _settings.Overlay.HotkeyControls,
+                _settings.CombatResetHotkey);
+
             ApplySettings(_settings, applyPositionAndSize: true);
             RenderAllEnabledWidgets();
         });
@@ -3642,7 +3867,10 @@ public partial class MainWindow : Window
             incoming.Overlay.ShowGameButton = cur.ShowGameButton;
             incoming.Overlay.StylePreset = cur.StylePreset;
             incoming.Overlay.MonitorIndex = cur.MonitorIndex;
-            incoming.Overlay.HotkeyControls = cur.HotkeyControls;
+            if (withinLocalGrace)
+            {
+                incoming.Overlay.HotkeyControls = cur.HotkeyControls;
+            }
             incoming.Overlay.Widgets = cur.Widgets;
         }
         else if (!allowRemoteClickThroughSync)
@@ -3658,7 +3886,8 @@ public partial class MainWindow : Window
         RegisterGlobalHotkeysFromSettings(
             _settings.OverlayEditHotkey,
             _settings.OverlayToggleHotkey,
-            _settings.Overlay.HotkeyControls);
+            _settings.Overlay.HotkeyControls,
+            _settings.CombatResetHotkey);
 
         ApplySettings(_settings, applyPositionAndSize: forceApplyLocalEditable);
         RenderAllEnabledWidgets();

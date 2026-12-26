@@ -986,7 +986,10 @@ export function createDefaultSettings() {
     autoScanLegionOnArmory: true,
     combatIdleResetSeconds: 12,
     overlayEditHotkey: 'Ctrl+Shift+L',
-    overlayToggleHotkey: 'Ctrl+Shift+O'
+    overlayToggleHotkey: 'Ctrl+Shift+O',
+    quickSearchHotkey: 'Ctrl+K',
+    navBackHotkey: 'Alt+Left',
+    combatResetHotkey: 'Ctrl+Shift+R'
   };
 }
 
@@ -1002,7 +1005,7 @@ export const state = {
   },
   health: {
     status: 'connecting',
-    version: '7.18.0',
+    version: '7.20.0',
     edition: 'user',
     isAdminClient: false,
     npcapAvailable: false,

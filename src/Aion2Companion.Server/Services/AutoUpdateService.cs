@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Aion2Companion.Server.Models;
@@ -30,7 +31,14 @@ public sealed class AutoUpdateService : IDisposable
     private string? _downloadedFilePath;
     private string? _expectedSha256;
     private string? _sha256AssetUrl;
+    private bool _installTriggered;
     private bool _disposed;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     public event Action<UpdateStatusDto>? StatusChanged;
 
@@ -127,8 +135,8 @@ public sealed class AutoUpdateService : IDisposable
     {
         try
         {
-            // Wait briefly so desktop UI & overlay finish startup cleanly
-            await Task.Delay(TimeSpan.FromSeconds(6), ct).ConfigureAwait(false);
+            // Wait briefly so desktop UI & overlay finish startup cleanly without stealing focus
+            await Task.Delay(TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
 
             while (!ct.IsCancellationRequested)
             {
@@ -138,17 +146,28 @@ public sealed class AutoUpdateService : IDisposable
                     if (settings.AutoCheckUpdates)
                     {
                         var checkResult = await CheckForUpdatesAsync(ct).ConfigureAwait(false);
-                        if (checkResult.UpdateAvailable && settings.AutoInstallUpdates && !string.IsNullOrWhiteSpace(checkResult.DownloadUrl))
+                        if (checkResult.UpdateAvailable && !string.IsNullOrWhiteSpace(checkResult.DownloadUrl))
                         {
-                            var dlResult = await DownloadUpdateAsync(ct).ConfigureAwait(false);
-                            if (dlResult.State == "ready" && CanAutoInstallNow())
+                            // Always pre-download & SHA-256 verify silently in the background when auto-install is enabled
+                            if (settings.AutoInstallUpdates)
                             {
-                                // Brief window so UI banner is visible before silent upgrade & restart
-                                await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
-                                if (CanAutoInstallNow())
+                                var dlResult = await DownloadUpdateAsync(ct).ConfigureAwait(false);
+                                if (dlResult.State == "ready")
                                 {
-                                    await InstallUpdateAsync(ct).ConfigureAwait(false);
-                                    return;
+                                    if (CanSilentAutoInstallRightNow())
+                                    {
+                                        // Install silently with background relaunch (ShowActivated=false, never steals focus)
+                                        await InstallUpdateAsync(ct, silentRelaunch: true, relaunchAfterInstall: true).ConfigureAwait(false);
+                                        return;
+                                    }
+
+                                    // Aion 2 is running/focused or combat is active -> NEVER kick the player out of the game!
+                                    // Stage silently for exit install and show non-intrusive in-client notice only.
+                                    MutateStatus(s =>
+                                    {
+                                        s.SilentInstallPending = true;
+                                        s.DeferredReason = IsAion2ActiveOrForeground() ? "game-active" : "on-exit";
+                                    });
                                 }
                             }
                         }
@@ -163,7 +182,8 @@ public sealed class AutoUpdateService : IDisposable
                     // Non-fatal background check error
                 }
 
-                await Task.Delay(TimeSpan.FromHours(4), ct).ConfigureAwait(false);
+                // Re-check every 30 minutes so updates roll out quietly in the background
+                await Task.Delay(TimeSpan.FromMinutes(30), ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -172,13 +192,70 @@ public sealed class AutoUpdateService : IDisposable
         }
     }
 
-    private bool CanAutoInstallNow()
+    private bool IsAion2ActiveOrForeground()
     {
         try
         {
-            // Never auto-restart mid-combat!
             var combatSnap = _combat.GetSnapshot();
             if (combatSnap.InCombat && !string.Equals(combatSnap.Mode, "simulator", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // Check if the foreground window belongs to Aion 2 or any fullscreen game launcher
+            var fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero)
+            {
+                _ = GetWindowThreadProcessId(fg, out uint fgPid);
+                if (fgPid > 0)
+                {
+                    try
+                    {
+                        using var fgProc = Process.GetProcessById((int)fgPid);
+                        var name = fgProc.ProcessName ?? "";
+                        if (IsAion2ProcessName(name))
+                        {
+                            return true;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // Also defer immediate restart whenever Aion 2 game client is running at all
+            foreach (var procName in new[] { "Aion2", "AION2", "Aion2-Win64-Shipping", "Aion2Client" })
+            {
+                var procs = Process.GetProcessesByName(procName);
+                try
+                {
+                    if (procs.Length > 0) return true;
+                }
+                finally
+                {
+                    foreach (var p in procs) p.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            // Conservative fallback
+        }
+        return false;
+    }
+
+    private static bool IsAion2ProcessName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        return name.Contains("Aion2", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("PURPLE", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool CanSilentAutoInstallRightNow()
+    {
+        try
+        {
+            // Never interrupt active Aion 2 gameplay or steal focus from a running game tab
+            if (IsAion2ActiveOrForeground())
             {
                 return false;
             }
@@ -191,6 +268,40 @@ public sealed class AutoUpdateService : IDisposable
             }
 
             return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Called on normal Desktop app shutdown: if an update was already downloaded and verified in the background
+    /// while Aion 2 was running, silently apply it in-place without relaunching or popping any window.
+    /// </summary>
+    public bool TryApplyStagedUpdateOnShutdown()
+    {
+        try
+        {
+            var settings = _store.GetSettings();
+            if (!settings.AutoInstallUpdates) return false;
+
+            string? stagedFile;
+            lock (_stateLock)
+            {
+                if (_installTriggered) return false;
+                if (!_status.UpdateAvailable || _status.State != "ready") return false;
+                stagedFile = _downloadedFilePath;
+            }
+
+            if (string.IsNullOrWhiteSpace(stagedFile) || !File.Exists(stagedFile)) return false;
+
+            var procPath = Environment.ProcessPath ?? "";
+            if (!procPath.EndsWith("AetherLog.exe", StringComparison.OrdinalIgnoreCase)) return false;
+
+            _installTriggered = true;
+            var currentInstallDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return LaunchDetachedSilentUpdater(stagedFile, currentInstallDir, relaunchAfterInstall: false, silentRelaunch: true);
         }
         catch
         {
@@ -518,7 +629,10 @@ public sealed class AutoUpdateService : IDisposable
         }
     }
 
-    public async Task<UpdateStatusDto> InstallUpdateAsync(CancellationToken ct = default)
+    public async Task<UpdateStatusDto> InstallUpdateAsync(
+        CancellationToken ct = default,
+        bool silentRelaunch = false,
+        bool relaunchAfterInstall = true)
     {
         var snap = GetStatus();
         if (string.IsNullOrWhiteSpace(_downloadedFilePath) || !File.Exists(_downloadedFilePath))
@@ -565,94 +679,30 @@ public sealed class AutoUpdateService : IDisposable
             MutateStatus(s =>
             {
                 s.State = "installing";
+                s.SilentInstallPending = false;
+                s.DeferredReason = "";
                 s.Error = "";
                 s.LastError = "";
             });
 
+            _installTriggered = true;
             var currentInstallDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            // If Aion 2 is running even during a manual install click, still use --silent-update-relaunch so we never yank focus from the game!
+            bool useSilentRelaunch = silentRelaunch || IsAion2ActiveOrForeground();
 
-            if (filePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            bool launched = LaunchDetachedSilentUpdater(filePath, currentInstallDir, relaunchAfterInstall, useSilentRelaunch);
+            if (!launched)
             {
-                // Silent Inno Setup 6 in-place upgrade targeting the exact current directory (preserves data/ and auto-relaunches!)
-                var args = $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=\"{currentInstallDir}\"";
-                var psi = new ProcessStartInfo
+                _installTriggered = false;
+                return MutateStatus(s =>
                 {
-                    FileName = filePath,
-                    Arguments = args,
-                    UseShellExecute = true,
-                    WorkingDirectory = Path.GetDirectoryName(filePath) ?? Path.GetTempPath()
-                };
-
-                var proc = Process.Start(psi);
-                if (proc is null)
-                {
-                    return MutateStatus(s =>
-                    {
-                        s.State = "error";
-                        s.Error = "Failed to launch installer process.";
-                        s.LastError = s.Error;
-                    });
-                }
-            }
-            else if (filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            {
-                // Portable ZIP self-update: detached PowerShell updater waits for PID exit, extracts (preserving data/), and relaunches AetherLog.exe
-                var updateDir = Path.Combine(Path.GetTempPath(), "AetherLog-Update");
-                Directory.CreateDirectory(updateDir);
-                var scriptPath = Path.Combine(updateDir, "apply-portable-update.ps1");
-                var currentPid = Environment.ProcessId;
-                var escapedZip = filePath.Replace("'", "''");
-                var escapedDir = currentInstallDir.Replace("'", "''");
-
-                var psScript = $@"
-$ErrorActionPreference = 'SilentlyContinue'
-$pidToWait = {currentPid}
-for ($i = 0; $i -lt 80; $i++) {{
-  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
-  Start-Sleep -Milliseconds 250
-}}
-Start-Sleep -Milliseconds 400
-$extractTmp = Join-Path $env:TEMP ('AetherLog-Extract-' + [Guid]::NewGuid().ToString('N'))
-Expand-Archive -Path '{escapedZip}' -DestinationPath $extractTmp -Force
-$srcRoot = Join-Path $extractTmp 'AetherLog'
-if (-not (Test-Path $srcRoot)) {{ $srcRoot = $extractTmp }}
-$items = Get-ChildItem -Path $srcRoot -Force | Where-Object {{ $_.Name -ne 'data' }}
-foreach ($item in $items) {{
-  for ($retry = 0; $retry -lt 5; $retry++) {{
-    try {{
-      Copy-Item -Path $item.FullName -Destination '{escapedDir}' -Recurse -Force -ErrorAction Stop
-      break
-    }} catch {{
-      Start-Sleep -Milliseconds 400
-    }}
-  }}
-}}
-Remove-Item -Path $extractTmp -Recurse -Force -ErrorAction SilentlyContinue
-$exe = Join-Path '{escapedDir}' 'AetherLog.exe'
-if (Test-Path $exe) {{
-  Start-Process -FilePath $exe -WorkingDirectory '{escapedDir}'
-}}
-";
-                await File.WriteAllTextAsync(scriptPath, psScript, ct).ConfigureAwait(false);
-                var psProc = Process.Start(new ProcessStartInfo
-                {
-                    FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
+                    s.State = "error";
+                    s.Error = "Failed to launch silent updater process.";
+                    s.LastError = s.Error;
                 });
-                if (psProc is null)
-                {
-                    return MutateStatus(s =>
-                    {
-                        s.State = "error";
-                        s.Error = "Failed to launch portable updater script.";
-                        s.LastError = s.Error;
-                    });
-                }
             }
 
-            // Gracefully shut down current desktop + overlay instance after returning HTTP 200 so installer can replace files cleanly
+            // Gracefully shut down current desktop + overlay instance after returning HTTP 200 so updater can replace files cleanly
             _ = Task.Run(async () =>
             {
                 await Task.Delay(500).ConfigureAwait(false);
@@ -667,6 +717,7 @@ if (Test-Path $exe) {{
         }
         catch (Exception ex)
         {
+            _installTriggered = false;
             return MutateStatus(s =>
             {
                 s.State = "error";
@@ -678,6 +729,96 @@ if (Test-Path $exe) {{
         {
             _opGate.Release();
         }
+    }
+
+    private static bool LaunchDetachedSilentUpdater(string filePath, string currentInstallDir, bool relaunchAfterInstall, bool silentRelaunch)
+    {
+        var updateDir = Path.Combine(Path.GetTempPath(), "AetherLog-Update");
+        Directory.CreateDirectory(updateDir);
+        var currentPid = Environment.ProcessId;
+        var escapedDir = currentInstallDir.Replace("'", "''");
+        var escapedFile = filePath.Replace("'", "''");
+        var relaunchArgs = silentRelaunch ? "--silent-update-relaunch --wait-mutex" : "--wait-mutex";
+        var relaunchSnippet = relaunchAfterInstall
+            ? $@"
+$exe = Join-Path '{escapedDir}' 'AetherLog.exe'
+if (Test-Path $exe) {{
+  Start-Process -FilePath $exe -ArgumentList '{relaunchArgs}' -WorkingDirectory '{escapedDir}'
+}}"
+            : "";
+
+        if (filePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // Detached completely hidden PowerShell helper: waits for AetherLog exit, runs Inno Setup silently, then relaunches non-intrusively
+            var scriptPath = Path.Combine(updateDir, "apply-installer-update.ps1");
+            var psScript = $@"
+$ErrorActionPreference = 'SilentlyContinue'
+$pidToWait = {currentPid}
+for ($i = 0; $i -lt 80; $i++) {{
+  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
+  Start-Sleep -Milliseconds 250
+}}
+Start-Sleep -Milliseconds 300
+$installerArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /DIR=""{currentInstallDir}""'
+$proc = Start-Process -FilePath '{escapedFile}' -ArgumentList $installerArgs -WindowStyle Hidden -PassThru
+if ($proc) {{ $proc.WaitForExit() }}
+Start-Sleep -Milliseconds 350
+{relaunchSnippet}
+";
+            File.WriteAllText(scriptPath, psScript);
+            var psProc = Process.Start(new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            return psProc is not null;
+        }
+        else if (filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            // Portable ZIP self-update: hidden PowerShell updater waits for PID exit, extracts (preserving data/), and optionally relaunches silently
+            var scriptPath = Path.Combine(updateDir, "apply-portable-update.ps1");
+            var psScript = $@"
+$ErrorActionPreference = 'SilentlyContinue'
+$pidToWait = {currentPid}
+for ($i = 0; $i -lt 80; $i++) {{
+  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
+  Start-Sleep -Milliseconds 250
+}}
+Start-Sleep -Milliseconds 400
+$extractTmp = Join-Path $env:TEMP ('AetherLog-Extract-' + [Guid]::NewGuid().ToString('N'))
+Expand-Archive -Path '{escapedFile}' -DestinationPath $extractTmp -Force
+$srcRoot = Join-Path $extractTmp 'AetherLog'
+if (-not (Test-Path $srcRoot)) {{ $srcRoot = $extractTmp }}
+$items = Get-ChildItem -Path $srcRoot -Force | Where-Object {{ $_.Name -ne 'data' }}
+foreach ($item in $items) {{
+  for ($retry = 0; $retry -lt 5; $retry++) {{
+    try {{
+      Copy-Item -Path $item.FullName -Destination '{escapedDir}' -Recurse -Force -ErrorAction Stop
+      break
+    }} catch {{
+      Start-Sleep -Milliseconds 400
+    }}
+  }}
+}}
+Remove-Item -Path $extractTmp -Recurse -Force -ErrorAction SilentlyContinue
+{relaunchSnippet}
+";
+            File.WriteAllText(scriptPath, psScript);
+            var psProc = Process.Start(new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            return psProc is not null;
+        }
+
+        return false;
     }
 
     private async Task<string?> TryFetchExpectedSha256Async(string? shaUrl, string assetName, CancellationToken ct)
@@ -788,6 +929,8 @@ if (Test-Path $exe) {{
         Sha256Verified = _status.Sha256Verified,
         AutoCheckUpdates = _status.AutoCheckUpdates,
         AutoInstallUpdates = _status.AutoInstallUpdates,
+        SilentInstallPending = _status.SilentInstallPending,
+        DeferredReason = _status.DeferredReason,
         OnboardingCompleted = _status.OnboardingCompleted,
         LastCheckedUtc = _status.LastCheckedUtc,
         Error = _status.Error,

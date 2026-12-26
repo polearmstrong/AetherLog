@@ -1,7 +1,7 @@
 <Window x:Class="Aion2Companion.Overlay.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AetherLog v7.19 HUD"
+        Title="AetherLog v7.20 HUD"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -1017,7 +1017,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Game button (Alt+E)" Foreground="#CBD5E1" FontSize="9.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="ShowGameButtonLabelText" Grid.Column="0" Text="Game button (Alt+E)" Foreground="#CBD5E1" FontSize="9.5" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     <ToggleButton x:Name="ShowGameButtonToggle" Grid.Column="1" Style="{StaticResource SwitchToggleStyle}" IsChecked="True" Click="SwitchToggle_Click" />
                                 </Grid>
 
@@ -1241,5 +1241,34 @@
                 </Grid>
             </Grid>
         </Canvas>
+
+        <!-- CRISP BRIEF IN-GAME HOTKEY STATUS TOAST (100% click-through, non-activating) -->
+        <Border x:Name="HotkeyStatusToastBorder"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,56,0,0"
+                Background="#EE0B1222"
+                BorderBrush="#CC38BDF8"
+                BorderThickness="1.2"
+                CornerRadius="16"
+                Padding="14,6"
+                IsHitTestVisible="False"
+                Opacity="0"
+                Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Ellipse x:Name="HotkeyStatusToastDot"
+                         Width="7"
+                         Height="7"
+                         Fill="#38BDF8"
+                         Margin="0,0,8,0"
+                         VerticalAlignment="Center" />
+                <TextBlock x:Name="HotkeyStatusToastText"
+                           Text="Combat DPS Reset"
+                           Foreground="#F8FAFC"
+                           FontSize="11.5"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

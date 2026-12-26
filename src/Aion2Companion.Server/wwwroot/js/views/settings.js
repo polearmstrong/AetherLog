@@ -1,4 +1,4 @@
-// AetherLog v7.17 — Modern Settings Studio (Themes, Richer Optional Atmospheres, Class Colors, Windows Autostart & UAC Admin Status, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
+// AetherLog v7.20 — Modern Settings Studio (Themes, Atmospheres, Class Colors, Customizable Program & Overlay Keybinds, Windows Autostart & UAC Admin Status, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
 
 import {
   AION2_CLASSES,
@@ -20,6 +20,203 @@ import {
 
 let activeSettingsTab = 'design';
 let lastNonZeroVolPct = 85;
+let stopActiveKeybindCapture = null;
+
+const DEFAULT_KEYBINDS = {
+  overlayControls: 'Alt+E',
+  overlayEditHotkey: 'Ctrl+Shift+L',
+  overlayToggleHotkey: 'Ctrl+Shift+O',
+  combatResetHotkey: 'Ctrl+Shift+R',
+  quickSearchHotkey: 'Ctrl+K',
+  navBackHotkey: 'Alt+Left'
+};
+
+const KEYBIND_DEFINITIONS = [
+  {
+    id: 'overlayControls',
+    path: 'overlay.hotkeyControls',
+    defaultValue: DEFAULT_KEYBINDS.overlayControls,
+    scopeDe: 'In-Game HUD',
+    scopeEn: 'In-Game HUD',
+    titleDe: 'Overlay Edit-Modus (In-Game)',
+    titleEn: 'Overlay Edit Mode (In-Game)',
+    descDe: 'Öffnet/schließt die Overlay-Steuerung und erlaubt Ziehen & Skalieren aller Widgets.',
+    descEn: 'Opens/closes Overlay Controls and unlocks widget dragging & resizing.'
+  },
+  {
+    id: 'overlayEditHotkey',
+    path: 'overlayEditHotkey',
+    defaultValue: DEFAULT_KEYBINDS.overlayEditHotkey,
+    scopeDe: 'In-Game HUD',
+    scopeEn: 'In-Game HUD',
+    titleDe: 'Overlay Sperren / Click-Through',
+    titleEn: 'Overlay Lock / Click-Through',
+    descDe: 'Wechselt direkt zwischen Click-Through Spielmodus und entsperrtem Edit-Modus.',
+    descEn: 'Instantly toggles between locked click-through Play Mode and unlocked Edit Mode.'
+  },
+  {
+    id: 'overlayToggleHotkey',
+    path: 'overlayToggleHotkey',
+    defaultValue: DEFAULT_KEYBINDS.overlayToggleHotkey,
+    scopeDe: 'In-Game HUD',
+    scopeEn: 'In-Game HUD',
+    titleDe: 'Overlay Ein- / Ausblenden',
+    titleEn: 'Overlay Show / Hide',
+    descDe: 'Blendet das gesamte AetherLog In-Game Overlay jederzeit ein oder aus.',
+    descEn: 'Instantly shows or hides the entire AetherLog In-Game Overlay.'
+  },
+  {
+    id: 'combatResetHotkey',
+    path: 'combatResetHotkey',
+    defaultValue: DEFAULT_KEYBINDS.combatResetHotkey,
+    scopeDe: 'In-Game + App',
+    scopeEn: 'In-Game + App',
+    titleDe: 'Combat DPS Reset',
+    titleEn: 'Combat DPS Reset',
+    descDe: 'Setzt das aktuelle DPS-Meter sofort global zurück (auch direkt aus Aion 2).',
+    descEn: 'Immediately resets the active DPS meter globally (works directly inside Aion 2).'
+  },
+  {
+    id: 'quickSearchHotkey',
+    path: 'quickSearchHotkey',
+    defaultValue: DEFAULT_KEYBINDS.quickSearchHotkey,
+    scopeDe: 'Desktop App',
+    scopeEn: 'Desktop App',
+    titleDe: 'Schnellsuche / Suche',
+    titleEn: 'Quick Search',
+    descDe: 'Fokussiert sofort die globale Charakter-, Datenbank- & App-Suche.',
+    descEn: 'Immediately focuses the global character, database & app search bar.'
+  },
+  {
+    id: 'navBackHotkey',
+    path: 'navBackHotkey',
+    defaultValue: DEFAULT_KEYBINDS.navBackHotkey,
+    scopeDe: 'Desktop App',
+    scopeEn: 'Desktop App',
+    titleDe: 'Schritt Zurück / Zurück',
+    titleEn: 'Step Back / Back',
+    descDe: 'Navigiert in der AetherLog-Oberfläche einen Ansichtsschritt zurück.',
+    descEn: 'Navigates one view back in the AetherLog interface.'
+  }
+];
+
+function getKeybindValue(settings, def) {
+  if (def.path === 'overlay.hotkeyControls') {
+    return String(settings?.overlay?.hotkeyControls || '').trim() || def.defaultValue;
+  }
+  return String(settings?.[def.path] || '').trim() || def.defaultValue;
+}
+
+function setKeybindValue(settings, def, value) {
+  if (def.path === 'overlay.hotkeyControls') {
+    settings.overlay = settings.overlay || {};
+    settings.overlay.hotkeyControls = value;
+  } else {
+    settings[def.path] = value;
+  }
+}
+
+function resolveKeyNameFromEvent(e) {
+  const code = String(e.code || '');
+  const key = String(e.key || '');
+
+  if (/^Key([A-Z])$/.test(code)) return code.slice(3);
+  if (/^Digit([0-9])$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+  if (/^Numpad([0-9])$/.test(code)) return `Num${code.slice(6)}`;
+
+  const codeMap = {
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right',
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    Insert: 'Insert',
+    Delete: 'Delete',
+    Home: 'Home',
+    End: 'End',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    Space: 'Space',
+    Tab: 'Tab',
+    Pause: 'Pause',
+    Minus: '-',
+    Equal: '=',
+    Comma: ',',
+    Period: '.',
+    Slash: '/',
+    Semicolon: ';',
+    BracketLeft: '[',
+    BracketRight: ']',
+    Backslash: '\\',
+    Backquote: '`'
+  };
+  if (codeMap[code]) return codeMap[code];
+
+  if (/^[a-zA-Z]$/.test(key)) return key.toUpperCase();
+  if (/^[0-9]$/.test(key)) return key;
+  if (/^F([1-9]|1[0-2])$/i.test(key)) return key.toUpperCase();
+  return null;
+}
+
+function renderKeybindsTab(s, ctx) {
+  return `
+    <div class="stack gap-md">
+      <section class="card stack">
+        <div class="card-header" style="margin-bottom:0;align-items:center;">
+          <div>
+            <h2 class="card-title">⌨ ${ctx.t('Tastenkürzel & Hotkeys', 'Program & Overlay Keybinds')}</h2>
+            <p class="card-subtitle">${ctx.t(
+              'Klicke ein Tastenkürzel an und drücke deine gewünschte Kombination (Ctrl/Alt/Shift + Taste oder F1–F12). Änderungen greifen sofort live ohne Neustart — auch im In-Game Overlay.',
+              'Click any keybind and press your preferred combo (Ctrl/Alt/Shift + key or F1–F12). Changes take effect live immediately without restart — including in the In-Game Overlay.'
+            )}</p>
+          </div>
+          <button type="button" class="btn btn-sm btn-cta" data-action="reset-keybinds">
+            ↺ ${ctx.t('Standard-Keybinds wiederherstellen', 'Reset Default Keybinds')}
+          </button>
+        </div>
+
+        <div class="panel" style="padding:10px 13px;border-color:rgba(56,189,248,0.34);background:rgba(14,24,42,0.52);font-size:0.78rem;color:var(--text-secondary);line-height:1.45;">
+          🛡 <strong style="color:var(--text-primary);">${ctx.t('Aion 2 Skill-Schutz aktiv:', 'Aion 2 Skill Protection Active:')}</strong>
+          ${ctx.t(
+            'Einzelne Buchstaben oder Zahlen ohne Modifikator (z. B. 1–9, WASD) werden automatisch blockiert, damit deine Aion 2 Kampf- & Bewegungstasten niemals abgefangen werden.',
+            'Bare single letters or numbers without a modifier (e.g. 1–9, WASD) are automatically blocked so your Aion 2 combat & movement keys are never hijacked.'
+          )}
+        </div>
+
+        <div class="stack" style="gap:8px;">
+          ${KEYBIND_DEFINITIONS.map(def => {
+            const currentVal = getKeybindValue(s, def);
+            const isDefault = currentVal.toLowerCase() === def.defaultValue.toLowerCase();
+            return `
+              <div class="keybind-recorder-row flex-wrap">
+                <div style="flex:1;min-width:230px;">
+                  <div class="flex gap-sm" style="align-items:center;margin-bottom:3px;">
+                    <strong style="font-size:0.87rem;">${ctx.t(def.titleDe, def.titleEn)}</strong>
+                    <span class="badge badge-idle" style="font-size:0.66rem;padding:2px 7px;">${ctx.t(def.scopeDe, def.scopeEn)}</span>
+                    ${!isDefault ? `<span class="badge badge-accent" style="font-size:0.65rem;padding:2px 6px;">${ctx.t('Angepasst', 'Custom')}</span>` : ''}
+                  </div>
+                  <div class="muted" style="font-size:0.74rem;line-height:1.4;">${ctx.t(def.descDe, def.descEn)}</div>
+                </div>
+                <div class="flex gap-sm" style="align-items:center;flex-shrink:0;">
+                  <span class="muted mono" style="font-size:0.68rem;">${ctx.t('Standard', 'Default')}: ${escapeHtml(def.defaultValue)}</span>
+                  <button
+                    type="button"
+                    class="keybind-recorder-btn"
+                    data-keybind-id="${escapeHtml(def.id)}"
+                    data-current-value="${escapeHtml(currentVal)}"
+                    data-keybind-recording="false"
+                    title="${ctx.t('Klicken, um neues Tastenkürzel aufzunehmen', 'Click to record a new keybind')}"
+                  >${escapeHtml(currentVal)}</button>
+                  ${!isDefault ? `<button type="button" class="keybind-reset-btn" data-reset-keybind-id="${escapeHtml(def.id)}" title="${ctx.t(`Auf Standard (${def.defaultValue}) zurücksetzen`, `Reset to default (${def.defaultValue})`)}">↺</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </section>
+    </div>
+  `;
+}
 
 const REGIONS = [
   { id: 'eu', label: 'Europe (EU)' },
@@ -480,7 +677,7 @@ function renderWidgetsTab(s, ctx) {
 function renderProfileTab(ctx) {
   const s = ctx.state.settings || {};
   const u = ctx.state.updateStatus || {};
-  const curVer = u.currentVersion || ctx.state?.health?.version || '7.17.0';
+  const curVer = u.currentVersion || ctx.state?.health?.version || '7.20.0';
   const latestVer = u.latestVersion || curVer;
   const st = u.state || 'idle';
   const isBusy = st === 'checking' || st === 'downloading' || st === 'installing';
@@ -603,6 +800,9 @@ function renderProfileTab(ctx) {
           <button type="button" class="btn btn-sm" data-action="replay-tour">
             🎓 ${ctx.t('Einführung erneut starten', 'Replay Guided Tour')}
           </button>
+          <button type="button" class="btn btn-sm" data-action="launch-setup-wizard">
+            ⚙ ${ctx.t('Grundeinstellungen-Assistent starten', 'Launch Initial Setup Wizard')}
+          </button>
         </div>
       </section>
 
@@ -653,16 +853,21 @@ function renderProfileTab(ctx) {
 }
 
 export function renderSettings(container, ctx) {
+  if (typeof stopActiveKeybindCapture === 'function') {
+    stopActiveKeybindCapture();
+    stopActiveKeybindCapture = null;
+  }
   const s = ctx.state.settings;
 
   container.innerHTML = `
     <div class="view-header">
       <div>
         <h1 class="view-title">⚙ ${ctx.t('Einstellungen', 'Settings Studio')}</h1>
-        <p class="view-subtitle">${ctx.t('Kompaktes Studio für Themes, Klassenfarben, Neural-Voice Alerts, Npcap, PlayNC API & Profile.', 'Compact studio for themes, class colors, neural voice alerts, Npcap, PlayNC API & profile backups.')}</p>
+        <p class="view-subtitle">${ctx.t('Kompaktes Studio für Themes, Klassenfarben, Tastenkürzel, Neural-Voice Alerts, Npcap, PlayNC API & Profile.', 'Compact studio for themes, class colors, keybinds, neural voice alerts, Npcap, PlayNC API & profile backups.')}</p>
       </div>
       <div class="tabs" role="tablist">
         <button class="tab-btn ${activeSettingsTab === 'design' ? 'active' : ''}" data-stab="design">🎨 ${ctx.t('Design & Klassen', 'Design & Classes')}</button>
+        <button class="tab-btn ${activeSettingsTab === 'keybinds' ? 'active' : ''}" data-stab="keybinds">⌨ ${ctx.t('Tastenkürzel', 'Keybinds')}</button>
         <button class="tab-btn ${activeSettingsTab === 'api' ? 'active' : ''}" data-stab="api">🔊 ${ctx.state?.health?.isAdminClient ? ctx.t('Stimme, Npcap & API', 'Voice, Npcap & API') : ctx.t('Stimme & Client', 'Voice & Client')}</button>
         <button class="tab-btn ${activeSettingsTab === 'widgets' ? 'active' : ''}" data-stab="widgets">⊞ ${ctx.t('Dashboard', 'Dashboard')}</button>
         <button class="tab-btn ${activeSettingsTab === 'profile' ? 'active' : ''}" data-stab="profile">💾 ${ctx.t('Profil & Reset', 'Profile & Reset')}</button>
@@ -671,6 +876,7 @@ export function renderSettings(container, ctx) {
 
     <div id="settings-tab-body">
       ${activeSettingsTab === 'design' ? renderDesignTab(s, ctx) : ''}
+      ${activeSettingsTab === 'keybinds' ? renderKeybindsTab(s, ctx) : ''}
       ${activeSettingsTab === 'api' ? renderAlertsNpcapApiTab(s, ctx) : ''}
       ${activeSettingsTab === 'widgets' ? renderWidgetsTab(s, ctx) : ''}
       ${activeSettingsTab === 'profile' ? renderProfileTab(ctx) : ''}
@@ -686,6 +892,184 @@ function bindSettingsEvents(container, ctx) {
       activeSettingsTab = btn.dataset.stab;
       renderSettings(container, ctx);
     });
+  });
+
+  // Interactive Keybind Recorders (Live Program & Overlay Rebinding)
+  container.querySelectorAll('.keybind-recorder-btn[data-keybind-id]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const def = KEYBIND_DEFINITIONS.find(d => d.id === btn.dataset.keybindId);
+      if (!def) return;
+
+      const wasSameButton = btn.classList.contains('is-recording');
+      if (typeof stopActiveKeybindCapture === 'function') {
+        stopActiveKeybindCapture();
+        stopActiveKeybindCapture = null;
+      }
+      if (wasSameButton) return;
+
+      const prevLabel = btn.dataset.currentValue || getKeybindValue(ctx.state.settings, def);
+      btn.classList.add('is-recording', 'recording');
+      btn.setAttribute('data-keybind-recording', 'true');
+      btn.textContent = ctx.t(
+        '⌨ Tastenkombination drücken… (Esc = Abbruch)',
+        '⌨ Press key combo… (Esc = cancel)'
+      );
+      btn.style.minWidth = '248px';
+
+      const finishRecording = (restoreLabel = true) => {
+        window.removeEventListener('keydown', onKeyDown, true);
+        window.removeEventListener('blur', onWindowBlur);
+        btn.classList.remove('is-recording', 'recording');
+        btn.setAttribute('data-keybind-recording', 'false');
+        btn.style.minWidth = '';
+        if (restoreLabel) {
+          btn.textContent = prevLabel;
+        }
+        if (stopActiveKeybindCapture === cancelHandler) {
+          stopActiveKeybindCapture = null;
+        }
+      };
+
+      const cancelHandler = () => finishRecording(true);
+      const onWindowBlur = () => finishRecording(true);
+
+      const onKeyDown = async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (e.key === 'Escape') {
+          finishRecording(true);
+          ctx.notify(ctx.t('Keybind-Aufnahme abgebrochen.', 'Keybind recording cancelled.'), 'info', 1800);
+          return;
+        }
+
+        // Ignore bare modifier presses while user is building the chord
+        if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) {
+          return;
+        }
+
+        const keyName = resolveKeyNameFromEvent(e);
+        if (!keyName) {
+          ctx.notify(
+            ctx.t('Taste nicht unterstützt. Bitte nutze Ctrl/Alt/Shift + Taste oder F1–F12.', 'Unsupported key. Please use Ctrl/Alt/Shift + key or F1–F12.'),
+            'warn',
+            3000
+          );
+          return;
+        }
+
+        const mods = [];
+        if (e.ctrlKey) mods.push('Ctrl');
+        if (e.altKey) mods.push('Alt');
+        if (e.shiftKey) mods.push('Shift');
+
+        const isFunctionKey = /^F([1-9]|1[0-2])$/.test(keyName);
+        if (mods.length === 0 && !isFunctionKey) {
+          ctx.notify(
+            ctx.t(
+              '⚠ Einzelne Tasten ohne Modifikator (z. B. 1–9, WASD) sind gesperrt, damit Aion 2 Skill-Tasten nie blockiert werden. Nutze Ctrl/Alt/Shift + Taste oder F1–F12.',
+              '⚠ Bare single keys without a modifier (e.g. 1–9, WASD) are blocked so Aion 2 skill keys are never hijacked. Use Ctrl/Alt/Shift + key or F1–F12.'
+            ),
+            'warn',
+            4200
+          );
+          return;
+        }
+
+        const combo = mods.length > 0 ? `${mods.join('+')}+${keyName}` : keyName;
+
+        // Warn & prevent duplicate conflicts across the 6 customizable keybinds
+        const conflict = KEYBIND_DEFINITIONS.find(other =>
+          other.id !== def.id &&
+          getKeybindValue(ctx.state.settings, other).toLowerCase() === combo.toLowerCase()
+        );
+        if (conflict) {
+          ctx.notify(
+            ctx.t(
+              `⚠ Konflikt: "${combo}" wird bereits für "${conflict.titleDe}" verwendet. Bitte wähle eine andere Kombination.`,
+              `⚠ Conflict: "${combo}" is already assigned to "${conflict.titleEn}". Please choose a different combo.`
+            ),
+            'warn',
+            4200
+          );
+          return;
+        }
+
+        finishRecording(false);
+        btn.dataset.currentValue = combo;
+        btn.textContent = combo;
+
+        const next = structuredClone(ctx.state.settings);
+        setKeybindValue(next, def, combo);
+        try {
+          await ctx.saveSettings(next, { silent: true, rerender: false });
+          ctx.notify(
+            ctx.t(
+              `⌨ ${def.titleDe} → ${combo} gespeichert & sofort aktiv!`,
+              `⌨ ${def.titleEn} → ${combo} saved & active immediately!`
+            ),
+            'success',
+            2800
+          );
+          renderSettings(container, ctx);
+        } catch (err) {
+          btn.dataset.currentValue = prevLabel;
+          btn.textContent = prevLabel;
+          ctx.notify(err?.message || String(err), 'error');
+        }
+      };
+
+      stopActiveKeybindCapture = cancelHandler;
+      window.addEventListener('keydown', onKeyDown, true);
+      window.addEventListener('blur', onWindowBlur);
+    });
+  });
+
+  container.querySelectorAll('[data-reset-keybind-id]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const def = KEYBIND_DEFINITIONS.find(d => d.id === btn.dataset.resetKeybindId);
+      if (!def) return;
+      if (typeof stopActiveKeybindCapture === 'function') {
+        stopActiveKeybindCapture();
+        stopActiveKeybindCapture = null;
+      }
+      const next = structuredClone(ctx.state.settings);
+      setKeybindValue(next, def, def.defaultValue);
+      try {
+        await ctx.saveSettings(next, { silent: true, rerender: false });
+        ctx.notify(
+          ctx.t(
+            `↺ ${def.titleDe} → ${def.defaultValue} wiederhergestellt.`,
+            `↺ ${def.titleEn} restored to ${def.defaultValue}.`
+          ),
+          'success',
+          2400
+        );
+        renderSettings(container, ctx);
+      } catch (err) {
+        ctx.notify(err?.message || String(err), 'error');
+      }
+    });
+  });
+
+  container.querySelector('[data-action="reset-keybinds"]')?.addEventListener('click', async () => {
+    if (typeof stopActiveKeybindCapture === 'function') {
+      stopActiveKeybindCapture();
+      stopActiveKeybindCapture = null;
+    }
+    const next = structuredClone(ctx.state.settings);
+    KEYBIND_DEFINITIONS.forEach(def => setKeybindValue(next, def, def.defaultValue));
+    try {
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      ctx.notify(
+        ctx.t('↺ Alle 6 Tastenkürzel auf Standard zurückgesetzt & live aktualisiert.', '↺ All 6 keybinds restored to defaults & rebound live.'),
+        'success',
+        2800
+      );
+      renderSettings(container, ctx);
+    } catch (err) {
+      ctx.notify(err?.message || String(err), 'error');
+    }
   });
 
   // Design & Theme
@@ -1185,7 +1569,7 @@ function bindSettingsEvents(container, ctx) {
       } else if (res?.state === 'error') {
         ctx.notify(res.error || res.lastError || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
       } else {
-        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.17.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.17.0'} is up to date.`), 'success');
+        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.20.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.20.0'} is up to date.`), 'success');
       }
     } catch (err) {
       ctx.notify(err?.message || String(err), 'error');
@@ -1209,6 +1593,14 @@ function bindSettingsEvents(container, ctx) {
 
   container.querySelector('[data-action="replay-tour"]')?.addEventListener('click', () => {
     ctx.startGuidedTour?.({ skipAsk: true });
+  });
+
+  container.querySelector('[data-action="launch-setup-wizard"]')?.addEventListener('click', () => {
+    if (typeof ctx.startSetupWizard === 'function') {
+      ctx.startSetupWizard();
+    } else {
+      ctx.startGuidedTour?.({ skipAsk: true });
+    }
   });
 
   // Profile Export / Import & Reset
