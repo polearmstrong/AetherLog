@@ -93,7 +93,8 @@ public sealed class InventoryShopService
         "ICON_CH_SKILL_",
         "ICON_GT_SKILL_",
         "ICON_DV_SKILL_",
-        "Item/ETC/"
+        "Item/ETC/",
+        "Icon_Item_Usable_Godstone_WP_r_011"
     };
 
     private static readonly Regex SlugRegex = new("[^a-z0-9]+", RegexOptions.Compiled);
@@ -1052,23 +1053,23 @@ public sealed class InventoryShopService
 
     private static string ResolveAuthenticInventoryIcon(InventoryItemDto item) => item.Id switch
     {
-        "inv-amp-01" => $"{Cdn}Icon_Item_Usable_Godstone_WP_r_011.png",
-        "inv-emp-01" => $"{Cdn}Icon_Currency_Box_Normal_Epic_02.png",
-        "inv-mana-01" => $"{Cdn}Icon_Item_Usable_Godstone_WP_r_001.png",
-        "inv-arc-01" => $"{Cdn}Icon_Currency_Get_Title_05_001.png",
-        "inv-cons-01" => $"{Cdn}Icon_Currency_Box_Normal_Epic_02.png",
-        "inv-key-01" => $"{Cdn}Icon_Currency_Get_Title_05_001.png",
+        "inv-amp-01" => $"{Cdn}Icon_Item_Enchant_Amplify_A_001.png",
+        "inv-emp-01" => $"{Cdn}Icon_Item_Craft_Conversion_Crystal_L_lv5_01.png",
+        "inv-mana-01" => $"{Cdn}Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_003.png",
+        "inv-arc-01" => $"{Cdn}Icon_Arcana_Card_Grail_u_PveSet1.png",
+        "inv-cons-01" => $"{Cdn}Icon_Item_Usable_Scroll_AttackSpeed_A_002.png",
+        "inv-key-01" => $"{Cdn}Icon_Arcana_Card_Key_u_PveSet1.png",
         _ => DefaultIconForInventoryCategory(item.Category)
     };
 
     private static string DefaultIconForInventoryCategory(string? category) => NormalizeInventoryCategory(category) switch
     {
         "Equipment" => $"{Cdn}Icon_WP_GS_0108_T06.png",
-        "Stones" => $"{Cdn}Icon_Item_Usable_Godstone_WP_r_001.png",
-        "Arcana" => $"{Cdn}Icon_Currency_Get_Title_05_001.png",
-        "Consumables" => $"{Cdn}Icon_Currency_Box_Normal_Epic_02.png",
-        "Keys" => $"{Cdn}Icon_Currency_Get_Title_05_001.png",
-        "Abyss Loot" => $"{Cdn}Icon_Item_Usable_Godstone_WP_r_006.png",
+        "Stones" => $"{Cdn}Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_003.png",
+        "Arcana" => $"{Cdn}Icon_Arcana_Card_Grail_u_PveSet1.png",
+        "Consumables" => $"{Cdn}Icon_Item_Usable_Scroll_AttackSpeed_A_002.png",
+        "Keys" => $"{Cdn}Icon_Arcana_Card_Key_u_PveSet1.png",
+        "Abyss Loot" => $"{Cdn}Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_001.png",
         _ => $"{Cdn}Icon_Currency_Box_Normal_Epic_02.png"
     };
 
@@ -1076,12 +1077,12 @@ public sealed class InventoryShopService
     {
         Items = new List<InventoryItemDto>
         {
-            new() { Id = "inv-amp-01", Name = "Amplify Stone (Heroic)", Category = "Stones", Rarity = "Heroic", Quantity = 6, EstimatedKinah = 4_200_000, IconUrl = $"{Cdn}Icon_Item_Usable_Godstone_WP_r_011.png", Notes = "Reserved for +15 -> Exceed / Amplification on main weapon" },
-            new() { Id = "inv-emp-01", Name = "Empyrean Trace", Category = "Materials", Rarity = "Unique", Quantity = 42, EstimatedKinah = 185_000, IconUrl = $"{Cdn}Icon_Currency_Box_Normal_Epic_02.png", Notes = "Daevanion Board node unlocks (Zikel / Nezekan)" },
-            new() { Id = "inv-mana-01", Name = "Superior Manastone: Critical Hit +28", Category = "Stones", Rarity = "Unique", Quantity = 14, EstimatedKinah = 920_000, IconUrl = $"{Cdn}Icon_Item_Usable_Godstone_WP_r_001.png", Notes = "Socket reserve for Abyssal Forge: Ludra gear" },
-            new() { Id = "inv-arc-01", Name = "Arcana Seal: Punishing Overture", Category = "Arcana", Rarity = "Heroic", Quantity = 2, EstimatedKinah = 8_500_000, IconUrl = $"{Cdn}Icon_Currency_Get_Title_05_001.png", Notes = "4+2 Meta Arcana set target for PvE DPS" },
-            new() { Id = "inv-cons-01", Name = "Greater Courage Scroll", Category = "Consumables", Rarity = "Special", Quantity = 35, EstimatedKinah = 45_000, IconUrl = $"{Cdn}Icon_Currency_Box_Normal_Epic_02.png", Notes = "Raid burst consumable (+9% Attack Speed & Combat Speed)" },
-            new() { Id = "inv-key-01", Name = "Hidden Cube Key", Category = "Keys", Rarity = "Unique", Quantity = 5, EstimatedKinah = 650_000, IconUrl = $"{Cdn}Icon_Currency_Get_Title_05_001.png", Notes = "Opens Hidden Cubes in Reshanta & Rift zones" }
+            new() { Id = "inv-amp-01", Name = "Amplify Stone (Heroic)", Category = "Stones", Rarity = "Heroic", Quantity = 6, EstimatedKinah = 4_200_000, IconUrl = $"{Cdn}Icon_Item_Enchant_Amplify_A_001.png", Notes = "Reserved for +15 -> Exceed / Amplification on main weapon" },
+            new() { Id = "inv-emp-01", Name = "Empyrean Trace", Category = "Materials", Rarity = "Unique", Quantity = 42, EstimatedKinah = 185_000, IconUrl = $"{Cdn}Icon_Item_Craft_Conversion_Crystal_L_lv5_01.png", Notes = "Daevanion Board node unlocks (Zikel / Nezekan)" },
+            new() { Id = "inv-mana-01", Name = "Superior Manastone: Critical Hit +28", Category = "Stones", Rarity = "Unique", Quantity = 14, EstimatedKinah = 920_000, IconUrl = $"{Cdn}Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_003.png", Notes = "Socket reserve for Abyssal Forge: Ludra gear" },
+            new() { Id = "inv-arc-01", Name = "Arcana Seal: Punishing Overture", Category = "Arcana", Rarity = "Heroic", Quantity = 2, EstimatedKinah = 8_500_000, IconUrl = $"{Cdn}Icon_Arcana_Card_Grail_u_PveSet1.png", Notes = "4+2 Meta Arcana set target for PvE DPS" },
+            new() { Id = "inv-cons-01", Name = "Greater Courage Scroll", Category = "Consumables", Rarity = "Special", Quantity = 35, EstimatedKinah = 45_000, IconUrl = $"{Cdn}Icon_Item_Usable_Scroll_AttackSpeed_A_002.png", Notes = "Raid burst consumable (+9% Attack Speed & Combat Speed)" },
+            new() { Id = "inv-key-01", Name = "Hidden Cube Key", Category = "Keys", Rarity = "Unique", Quantity = 5, EstimatedKinah = 650_000, IconUrl = $"{Cdn}Icon_Arcana_Card_Key_u_PveSet1.png", Notes = "Opens Hidden Cubes in Reshanta & Rift zones" }
         },
         ShopCatalog = CreatePersistedShopCatalog()
     };

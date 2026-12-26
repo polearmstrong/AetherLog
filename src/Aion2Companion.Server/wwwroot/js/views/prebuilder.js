@@ -255,11 +255,13 @@ function ensurePreBuilderDaevStyles() {
     `;
     document.head.appendChild(shared);
   }
-  if (document.getElementById('aetherlog-pb-styles-v717')) return;
+  const oldPbStyle = document.getElementById('aetherlog-pb-styles-v717');
+  if (oldPbStyle) oldPbStyle.remove();
+  if (document.getElementById('aetherlog-pb-styles-v718')) return;
   const style = document.createElement('style');
-  style.id = 'aetherlog-pb-styles-v717';
+  style.id = 'aetherlog-pb-styles-v718';
   style.textContent = `
-    /* AetherLog v7.17 — Pre-Builder Sleek Top Progress Bar, Active-Skill Specialties & Title Plaque */
+    /* AetherLog v7.18 — Pre-Builder Sleek Top Progress Bar, Active-Skill Specialties & 5 Authentic In-Game Title Styles */
     .pb-sync-bar {
       position: relative;
       height: 3px;
@@ -305,30 +307,71 @@ function ensurePreBuilderDaevStyles() {
     .pb-spec-drawer-item.is-selected { border-color: rgba(251, 191, 36, 0.68); background: rgba(245, 158, 11, 0.14); }
     .pb-spec-drawer-item.is-unlocked:hover { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.1); }
     .pb-spec-drawer-item.is-locked { opacity: 0.48; cursor: not-allowed; }
+    /* Authentic Aion 2 In-Game Title Styles (v7.18): Banners, Notched Plaques & Frameless Text */
+    .a2-title-banner {
+      position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px;
+      border-radius: 5px; vertical-align: middle; max-width: 100%; box-sizing: border-box;
+      border: 1.5px solid var(--tb-border, #d4a84f);
+      background: var(--tb-bg, linear-gradient(180deg, #3c2b17 0%, #24190d 58%, #160e07 100%));
+      box-shadow: inset 0 0 0 1px var(--tb-inner, rgba(253, 224, 130, 0.36)), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 3px 10px rgba(0, 0, 0, 0.58), 0 0 12px var(--tb-glow, rgba(245, 158, 11, 0.24));
+    }
+    .a2-title-banner.is-size-compact { padding: 2px 8px 2px 6px; gap: 5px; }
+    .a2-title-banner-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; }
+    .a2-title-banner-text {
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+      font-size: 0.8rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.18;
+      color: var(--tb-text, #ff9f43);
+      text-shadow: -1px -1px 0 rgba(10, 6, 4, 0.96), 1px -1px 0 rgba(10, 6, 4, 0.96), -1px 1px 0 rgba(10, 6, 4, 0.96), 1px 1px 0 rgba(10, 6, 4, 0.96), 0 2px 5px rgba(0, 0, 0, 0.88);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .a2-title-banner.is-size-compact .a2-title-banner-text { font-size: 0.75rem; }
+    .a2-title-banner--transcendence {
+      --tb-border: #d9aa52; --tb-inner: rgba(253, 224, 130, 0.42);
+      --tb-bg: linear-gradient(180deg, #3e2b16 0%, #24180c 56%, #160e06 100%);
+      --tb-text: #ff9f43; --tb-glow: rgba(245, 158, 11, 0.28);
+    }
+    .a2-title-banner--abyss-marshal {
+      --tb-border: #b8a3e8; --tb-inner: rgba(233, 213, 255, 0.42);
+      --tb-bg: linear-gradient(180deg, #322147 0%, #1d132c 56%, #120b1d 100%);
+      --tb-text: #e8ecf8; --tb-glow: rgba(192, 132, 252, 0.34);
+    }
+    .a2-title-banner--winter-event {
+      --tb-border: #e5b865; --tb-inner: rgba(254, 240, 138, 0.38);
+      --tb-bg: linear-gradient(90deg, #3f1420 0%, #1c3125 50%, #3d141f 100%);
+      --tb-text: #c7f9cc; --tb-glow: rgba(239, 68, 68, 0.28);
+    }
     .a2-title-plaque {
-      --plaque-bg: #3e2226; --plaque-bg-end: #291418; --plaque-border: #e88b8b; --plaque-inner-border: rgba(232, 139, 139, 0.52);
-      --plaque-text: #98e05b; --plaque-glow: rgba(232, 139, 139, 0.28);
+      --plaque-bg: #3b1c22; --plaque-bg-end: #241015; --plaque-border: #e88b8b; --plaque-inner-border: rgba(245, 165, 165, 0.58);
+      --plaque-text: #67e8f9; --plaque-glow: rgba(232, 139, 139, 0.32);
       position: relative; display: inline-flex; align-items: center; padding: 2px; background: var(--plaque-border);
       clip-path: polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px);
       filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 8px var(--plaque-glow)); vertical-align: middle; max-width: 100%;
     }
     .a2-title-plaque-inner {
-      display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px;
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 11px;
       background: linear-gradient(180deg, var(--plaque-bg) 0%, var(--plaque-bg-end) 100%);
       box-shadow: inset 0 0 0 1px var(--plaque-inner-border), inset 0 1px 0 rgba(255, 255, 255, 0.12);
       clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
     }
     .a2-title-plaque-text {
-      font-size: 0.76rem; font-weight: 900; letter-spacing: 0.015em; line-height: 1.15; color: var(--plaque-text);
-      text-shadow: -1px -1px 0 rgba(12,6,8,0.95), 1px -1px 0 rgba(12,6,8,0.95), -1px 1px 0 rgba(12,6,8,0.95), 1px 1px 0 rgba(12,6,8,0.95), 0 2px 4px rgba(0,0,0,0.88);
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+      font-size: 0.78rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.15; color: var(--plaque-text);
+      text-shadow: -1px -1px 0 rgba(12,6,8,0.96), 1px -1px 0 rgba(12,6,8,0.96), -1px 1px 0 rgba(12,6,8,0.96), 1px 1px 0 rgba(12,6,8,0.96), 0 2px 4px rgba(0,0,0,0.88);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .a2-title-plaque--divine { --plaque-bg:#3e2226; --plaque-bg-end:#281317; --plaque-border:#e88b8b; --plaque-inner-border:rgba(245,165,165,0.62); --plaque-text:#98e05b; --plaque-glow:rgba(232,139,139,0.34); }
-    .a2-title-plaque--heroic { --plaque-bg:#461921; --plaque-bg-end:#290d12; --plaque-border:#f87171; --plaque-inner-border:rgba(252,165,165,0.6); --plaque-text:#fecaca; --plaque-glow:rgba(239,68,68,0.34); }
-    .a2-title-plaque--unique { --plaque-bg:#3b2a14; --plaque-bg-end:#23180b; --plaque-border:#fbbf24; --plaque-inner-border:rgba(253,224,71,0.58); --plaque-text:#fef08a; --plaque-glow:rgba(245,158,11,0.32); }
-    .a2-title-plaque--special { --plaque-bg:#152b3d; --plaque-bg-end:#0c1a27; --plaque-border:#38bdf8; --plaque-inner-border:rgba(125,211,252,0.56); --plaque-text:#bae6fd; --plaque-glow:rgba(56,189,248,0.3); }
-    .a2-title-plaque--rare { --plaque-bg:#173226; --plaque-bg-end:#0d1f17; --plaque-border:#4ade80; --plaque-inner-border:rgba(134,239,172,0.52); --plaque-text:#98e05b; --plaque-glow:rgba(52,211,153,0.28); }
-    .a2-title-plaque--common { --plaque-bg:#262d3a; --plaque-bg-end:#161b24; --plaque-border:#94a3b8; --plaque-inner-border:rgba(203,213,225,0.44); --plaque-text:#e2e8f0; --plaque-glow:rgba(148,163,184,0.22); }
+    .a2-title-plaque--divine { --plaque-bg:#3b1c22; --plaque-bg-end:#241015; --plaque-border:#e88b8b; --plaque-inner-border:rgba(245,165,165,0.62); --plaque-text:#67e8f9; --plaque-glow:rgba(232,139,139,0.34); }
+    .a2-title-plaque--gold, .a2-title-plaque--unique, .a2-title-plaque--heroic { --plaque-bg:#352c16; --plaque-bg-end:#1e190c; --plaque-border:#e5bc5f; --plaque-inner-border:rgba(253,224,130,0.58); --plaque-text:#f8e6a8; --plaque-glow:rgba(245,180,45,0.32); }
+    .a2-title-frameless {
+      display: inline-flex; align-items: center; gap: 5px; padding: 1px 2px; background: none; border: none;
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+      font-size: 0.82rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.2;
+      color: var(--tf-color, #5eead4);
+      text-shadow: -1px -1px 0 rgba(4,10,16,0.94), 1px -1px 0 rgba(4,10,16,0.94), -1px 1px 0 rgba(4,10,16,0.94), 1px 1px 0 rgba(4,10,16,0.94), 0 0 10px var(--tf-glow, rgba(45,212,191,0.45));
+      vertical-align: middle; max-width: 100%;
+    }
+    .a2-title-frameless--rare { --tf-color: #6ee7b7; --tf-glow: rgba(52, 211, 153, 0.44); }
+    .a2-title-frameless--special { --tf-color: #5eead4; --tf-glow: rgba(45, 212, 191, 0.48); }
+    .a2-title-frameless--common { --tf-color: #67e8f9; --tf-glow: rgba(56, 189, 248, 0.42); }
   `;
   document.head.appendChild(style);
 }
@@ -349,16 +392,126 @@ function resolvePlayNcLang(ctx) {
   return resolveEffectiveLang(ctx) === 'en' ? 'en-US' : 'de-DE';
 }
 
-function renderPbTitlePlaque(titleName, titleGrade, titlesArray) {
+const PB_TITLE_RX_WINTER = /winter|holiday|christmas|solorius|festival|festtag|weihnacht|snowfall|schnee|neujahr|new\s*year|feiertag|202\d\s+winter/i;
+const PB_TITLE_RX_ABYSS_MARSHAL = /abyss\s*\[?season|marshal|marschall|commander|kommandant|oberbefehlshaber|governor|gouverneur|statthalter|supreme|erhaben|great\s*general|großgeneral|\bgeneral\b|star\s*officer|sternenoffizier|guardian\s*general|wächtergeneral|warlord|kriegsherr/i;
+const PB_TITLE_RX_TRANSCENDENCE = /transcendence|transzendenz|\[season\s*\d+\]|\[saison\s*\d+\]|season\s*\d+\s*(conqueror|champion|master|clear|hero|legend|sanctuary|transcend)/i;
+const PB_TITLE_RX_PLAQUE_DIVINE = /divine\s*skill|himmlische\s*kunst|g[öo]ttliche|divine|ludra|first\s*sealer|erste[rn]?\s*versiegler|world\s*first|welterst|first\s*clear|erstbezwinger/i;
+const PB_TITLE_RX_PLAQUE_GOLD = /guiding\s*light|leitlicht|empyrean|sovereign|herrscher|immortal|unsterblich|conqueror|eroberer|sanctuary|sanktuarium|dragon\s*lord|drachenlord/i;
+const PB_TITLE_RX_FRAMELESS = /vanguard\s+of\s+atreia|dweller\s+of\s+the\s+abyssal\s+forge/i;
+
+function classifyPbInGameTitle(titleName, titleGrade, titlesArray) {
   const cleanName = String(titleName || '').trim();
-  if (!cleanName) return '';
   const matched = Array.isArray(titlesArray)
     ? titlesArray.find((ti) => String(ti?.name || '').trim().toLowerCase() === cleanName.toLowerCase())
     : null;
-  const grade = matched?.grade || titleGrade || 'Common';
-  const r = strictRarity(grade);
-  const tier = /divine\s*skill|himmlische\s*kunst|g[öo]ttliche/i.test(cleanName) ? 'divine' : r.key;
-  return `<span class="a2-title-plaque a2-title-plaque--${tier} is-size-compact" title="${esc(`${cleanName} (${r.label})`)}"><span class="a2-title-plaque-inner"><span class="a2-title-plaque-text">${esc(cleanName)}</span></span></span>`;
+  const resolvedGrade = matched?.grade || titleGrade || 'Common';
+  const r = strictRarity(resolvedGrade);
+
+  if (PB_TITLE_RX_WINTER.test(cleanName)) return { style: 'banner', variant: 'winter-event', tag: 'EVENT', rarity: r, matched };
+  if (PB_TITLE_RX_ABYSS_MARSHAL.test(cleanName)) return { style: 'banner', variant: 'abyss-marshal', tag: 'ABYSS', rarity: r, matched };
+  if (PB_TITLE_RX_TRANSCENDENCE.test(cleanName)) return { style: 'banner', variant: 'transcendence', tag: 'SEASON', rarity: r, matched };
+  if (PB_TITLE_RX_PLAQUE_DIVINE.test(cleanName) || /mythic/i.test(String(resolvedGrade))) return { style: 'plaque', variant: 'divine', tag: 'DIVINE', rarity: r, matched };
+  if (PB_TITLE_RX_FRAMELESS.test(cleanName)) return { style: 'frameless', variant: r.key, tag: r.label, rarity: r, matched };
+  if (PB_TITLE_RX_PLAQUE_GOLD.test(cleanName) || r.key === 'heroic' || r.key === 'unique') return { style: 'plaque', variant: 'gold', tag: r.label, rarity: r, matched };
+  return { style: 'frameless', variant: r.key, tag: r.label, rarity: r, matched };
+}
+
+function renderPbBannerSvg(variant, side) {
+  if (variant === 'transcendence') {
+    if (side === 'left') {
+      return `<svg viewBox="0 0 20 22" width="16" height="18" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="pbtg" x1="10" y1="2" x2="10" y2="20" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#bae6fd"/><stop offset="48%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#1d4ed8"/>
+          </linearGradient>
+        </defs>
+        <path d="M10 1.4C10 1.4 17.2 9.4 17.2 14.2C17.2 18.2 14 20.8 10 20.8C6 20.8 2.8 18.2 2.8 14.2C2.8 9.4 10 1.4 10 1.4Z" fill="url(#pbtg)" stroke="#f6c76b" stroke-width="1.5"/>
+        <path d="M8.5 8.5C7.1 10.6 6.4 12.6 6.8 14.4" stroke="#f0f9ff" stroke-width="1.3" stroke-linecap="round" opacity="0.9"/>
+      </svg>`;
+    }
+    return `<svg viewBox="0 0 26 20" width="21" height="16" fill="none" aria-hidden="true">
+      <path d="M2 15.5C6.5 14.5 11.5 10.8 17.5 3.2C20 2.6 22.8 2.2 24.4 2.4C22.4 5.8 19.2 8.8 15.6 10.6C18.6 9.8 21.6 8.8 23.6 7.8C21 11.4 16.4 14 11.4 15.2C14.4 15.1 17.2 14.5 19.6 13.6C15.8 16.8 10.2 18 3.6 17.4L2 15.5Z" fill="#38bdf8" stroke="#f5c451" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M5.5 14.6C10.5 12.8 15.2 9.2 20.2 4.6" stroke="#fde68a" stroke-width="1" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (variant === 'abyss-marshal') {
+    if (side === 'left') {
+      return `<svg viewBox="0 0 22 22" width="17" height="17" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="pbamg" x1="11" y1="2" x2="11" y2="20" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#f5d0fe"/><stop offset="50%" stop-color="#a855f7"/><stop offset="100%" stop-color="#581c87"/>
+          </linearGradient>
+        </defs>
+        <polygon points="11,1.6 19.4,11 11,20.4 2.6,11" fill="url(#pbamg)" stroke="#e2e8f0" stroke-width="1.4"/>
+        <polygon points="11,5.2 15.6,11 11,16.8 6.4,11" fill="rgba(250,232,255,0.42)" stroke="#e9d5ff" stroke-width="0.9"/>
+      </svg>`;
+    }
+    return `<svg viewBox="0 0 26 20" width="21" height="16" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="pbamw" x1="2" y1="16" x2="24" y2="3" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff"/><stop offset="55%" stop-color="#f0abfc"/><stop offset="100%" stop-color="#c026d3"/>
+        </linearGradient>
+      </defs>
+      <path d="M2 15.5C6.8 14.2 12 10.6 17.8 3C20.2 2.4 23 2.1 24.4 2.5C22.4 5.9 19 8.9 15.4 10.6C18.5 9.8 21.4 8.9 23.4 7.9C20.8 11.4 16.4 14.1 11.4 15.2C14.3 15 17 14.4 19.3 13.6C15.5 16.8 10 18 3.6 17.4L2 15.5Z" fill="url(#pbamw)" stroke="#e2e8f0" stroke-width="1.05" stroke-linejoin="round"/>
+    </svg>`;
+  }
+  if (side === 'left') {
+    return `<svg viewBox="0 0 24 22" width="18" height="17" fill="none" aria-hidden="true">
+      <path d="M9.4 7.6C6.6 8.4 4.8 11 4.2 14.4L11 16.2C11.7 13 11.4 9.8 9.4 7.6Z" fill="#f5b942" stroke="#fef08a" stroke-width="1.1"/>
+      <path d="M14.6 7.6C17.4 8.4 19.2 11 19.8 14.4L13 16.2C12.3 13 12.6 9.8 14.6 7.6Z" fill="#eab308" stroke="#fef08a" stroke-width="1.1"/>
+      <circle cx="7.4" cy="16.4" r="1.4" fill="#fde047"/><circle cx="16.6" cy="16.4" r="1.4" fill="#fde047"/>
+      <path d="M12 6.8C9.8 4.4 6.8 4.6 7.4 7.2C8 9 10.4 8.2 12 6.8ZM12 6.8C14.2 4.4 17.2 4.6 16.6 7.2C16 9 13.6 8.2 12 6.8Z" fill="#ef4444" stroke="#fecaca" stroke-width="0.9"/>
+      <circle cx="12" cy="6.8" r="1.5" fill="#dc2626"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 22 22" width="17" height="17" fill="none" aria-hidden="true">
+    <rect x="9" y="2" width="4" height="3" rx="0.8" fill="#fbbf24"/>
+    <circle cx="11" cy="13" r="6.8" fill="#dc2626" stroke="#fde047" stroke-width="1.3"/>
+    <path d="M11 8.5V17.5M6.8 13H15.2M8.1 10.1L13.9 15.9M13.9 10.1L8.1 15.9" stroke="#fef08a" stroke-width="1.15" stroke-linecap="round"/>
+    <circle cx="11" cy="13" r="1.6" fill="#ffffff"/>
+  </svg>`;
+}
+
+function renderPbTitlePlaque(titleName, titleGrade, titlesArray) {
+  const cleanName = String(titleName || '').trim();
+  if (!cleanName) return '';
+  const info = classifyPbInGameTitle(cleanName, titleGrade, titlesArray);
+  const tip = esc(`${cleanName} (${info.tag})`);
+  if (info.style === 'banner') {
+    return `<span class="a2-title-banner a2-title-banner--${info.variant} is-size-compact" title="${tip}">
+      <span class="a2-title-banner-icon">${renderPbBannerSvg(info.variant, 'left')}</span>
+      <span class="a2-title-banner-text">${esc(cleanName)}</span>
+      <span class="a2-title-banner-icon">${renderPbBannerSvg(info.variant, 'right')}</span>
+    </span>`;
+  }
+  if (info.style === 'plaque') {
+    return `<span class="a2-title-plaque a2-title-plaque--${info.variant} is-size-compact" title="${tip}"><span class="a2-title-plaque-inner"><span class="a2-title-plaque-text">${esc(cleanName)}</span></span></span>`;
+  }
+  return `<span class="a2-title-frameless a2-title-frameless--${info.variant}" title="${tip}">${esc(cleanName)}</span>`;
+}
+
+const AION2_CLASS_LABELS = {
+  Gladiator: { de: 'Gladiator', en: 'Gladiator', color: '#60a5fa' },
+  Templar: { de: 'Templer', en: 'Templar', color: '#38bdf8' },
+  Assassin: { de: 'Assassine', en: 'Assassin', color: '#f43f5e' },
+  Ranger: { de: 'Jäger', en: 'Ranger', color: '#4ade80' },
+  Sorcerer: { de: 'Zauberer', en: 'Sorcerer', color: '#c084fc' },
+  Spiritmaster: { de: 'Beschwörer', en: 'Spiritmaster', color: '#2dd4bf' },
+  Cleric: { de: 'Kleriker', en: 'Cleric', color: '#facc15' },
+  Chanter: { de: 'Kantor', en: 'Chanter', color: '#f472b6' },
+  Brawler: { de: 'Raufbold', en: 'Brawler', color: '#fb923c' }
+};
+
+function pbClassLabel(cls, ctx) {
+  const meta = AION2_CLASS_LABELS[cls];
+  if (!meta) return cls || 'Gladiator';
+  return resolveEffectiveLang(ctx) === 'en' ? meta.en : meta.de;
+}
+
+function pbClassColor(cls, ctx) {
+  const fromCtx = typeof ctx?.classColor === 'function' ? ctx.classColor(cls) : '';
+  if (fromCtx && fromCtx !== '#94a3b8' && fromCtx !== '#64748b') return fromCtx;
+  return AION2_CLASS_LABELS[cls]?.color || '#38bdf8';
 }
 
 const AION2_CLASSES = [
@@ -4193,9 +4346,12 @@ function draw(container, ctx) {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <div style="display:inline-flex;align-items:center;gap:6px;">
               ${renderClassIcon(ui.className, 26)}
-              <select class="select" data-pb-class style="min-width:140px;">
-                ${AION2_CLASSES.map((cls) => `<option value="${cls}" ${ui.className === cls ? 'selected' : ''}>${cls}</option>`).join('')}
+              <select class="select" data-pb-class style="min-width:144px;border-color:${pbClassColor(ui.className, ctx)}66;">
+                ${AION2_CLASSES.map((cls) => `<option value="${cls}" ${ui.className === cls ? 'selected' : ''}>${esc(pbClassLabel(cls, ctx))}</option>`).join('')}
               </select>
+              <span class="badge" style="background:${pbClassColor(ui.className, ctx)}1f;color:${pbClassColor(ui.className, ctx)};border:1px solid ${pbClassColor(ui.className, ctx)}55;font-weight:700;font-size:0.72em;">
+                ${esc(pbClassLabel(ui.className, ctx))}
+              </span>
             </div>
             <div style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:8px;border:1px solid var(--border-subtle);background:rgba(var(--surface-2-rgb),0.75);">
               <span style="font-size:0.75em;color:var(--text-muted);">Lv.</span>

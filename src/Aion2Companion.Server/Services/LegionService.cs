@@ -6,12 +6,30 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Aion2Companion.Server.Models;
 
-namespace Aion2Companion.Server.Services;
+namespace Aion2Companion.Server.Models
+{
+    public sealed class FavoriteLegionEntry
+    {
+        public string Key { get; set; } = "";
+        public string LegionName { get; set; } = "";
+        public string Region { get; set; } = "eu";
+        public int ServerId { get; set; }
+        public string ServerName { get; set; } = "";
+        public string Faction { get; set; } = "";
+        public int MemberCount { get; set; }
+        public int AvgCombatPower { get; set; }
+        public string AddedUtc { get; set; } = DateTime.UtcNow.ToString("O");
+    }
+}
+
+namespace Aion2Companion.Server.Services
+{
 
 /// <summary>
 /// Persistent, location-bound multi-source Legion Discovery &amp; Database backed by:
 ///   - data/legions.json (verified Legion rosters)
 ///   - data/server-characters.json (persistent per-server character directory keyed by region:serverId:name)
+///   - data/favorite-legions.json (user-pinned favorite Legions)
 ///   - PlayNC Armory live paginated search + lightweight authoritative /api/character/info verification (Source = "Armory")
 ///   - Live S2C 0x3645 spotted players + priority in-game G-window social roster capture
 /// </summary>
@@ -19,6 +37,7 @@ public sealed class LegionService : IDisposable
 {
     private const string FileName = "legions.json";
     private const string ServerIndexFileName = "server-characters.json";
+    private const string FavoritesFileName = "favorite-legions.json";
     private const string ChromeUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
     private const string ProfileImgHost = "https://profileimg.plaync.com";
@@ -180,6 +199,7 @@ public sealed class LegionService : IDisposable
     private readonly CancellationTokenSource _harvesterCts = new();
     private readonly Task _harvesterTask;
     private readonly object _dbLock = new();
+    private readonly object _favoritesLock = new();
     private readonly object _indexLock = new();
     private readonly object _rateLimitLock = new();
     private readonly object _discoveryLock = new();
@@ -231,6 +251,193 @@ public sealed class LegionService : IDisposable
         });
 
         _harvesterTask = Task.Run(() => RunHarvesterLoopAsync(_harvesterCts.Token));
+    }
+
+    // ==================== FAVORITE LEGIONS PERSISTENCE ====================
+
+    public List<FavoriteLegionEntry> GetFavoriteLegions()
+    {
+        List<FavoriteLegionEntry> favorites;
+        lock (_favoritesLock)
+        {
+            favorites = _store.Read(FavoritesFileName, () => new List<FavoriteLegionEntry>())
+                .Where(f => f is not null && !string.IsNullOrWhiteSpace(f.LegionName))
+                .Select(NormalizeFavoriteEntry)
+                .ToList();
+        }
+
+        // Enrich MemberCount / AvgCombatPower / ServerName / Faction from persisted legions.json when available
+        Dictionary<string, LegionDbRecord>? dbSnapshot = null;
+        lock (_dbLock)
+        {
+            try { dbSnapshot = _store.Read(FileName, CreateEmptyDb); } catch { }
+        }
+
+        if (dbSnapshot is { Count: > 0 })
+        {
+            foreach (var fav in favorites)
+            {
+                if (dbSnapshot.TryGetValue(fav.Key, out var rec) && rec is not null)
+                {
+                    ApplyLiveStatsToFavorite(fav, rec);
+                    continue;
+                }
+
+                var fallbackRec = dbSnapshot.Values.FirstOrDefault(r =>
+                    r is not null &&
+                    string.Equals((r.LegionName ?? "").Trim(), fav.LegionName, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(PlayNcArmoryService.NormalizeRegion(r.Region), fav.Region, StringComparison.OrdinalIgnoreCase) &&
+                    (fav.ServerId <= 0 || r.ServerId == fav.ServerId));
+
+                if (fallbackRec is not null)
+                    ApplyLiveStatsToFavorite(fav, fallbackRec);
+            }
+        }
+
+        return favorites
+            .OrderByDescending(f => f.AddedUtc, StringComparer.Ordinal)
+            .ThenBy(f => f.LegionName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public (bool IsFavorite, List<FavoriteLegionEntry> Favorites) ToggleFavoriteLegion(FavoriteLegionEntry entry)
+    {
+        if (entry is null || string.IsNullOrWhiteSpace(entry.LegionName))
+            return (false, GetFavoriteLegions());
+
+        var normalized = NormalizeFavoriteEntry(entry);
+        bool isFavorite;
+
+        lock (_favoritesLock)
+        {
+            var list = _store.Read(FavoritesFileName, () => new List<FavoriteLegionEntry>())
+                .Where(f => f is not null && !string.IsNullOrWhiteSpace(f.LegionName))
+                .Select(NormalizeFavoriteEntry)
+                .ToList();
+
+            var existingIdx = list.FindIndex(f =>
+                string.Equals(f.Key, normalized.Key, StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(f.LegionName, normalized.LegionName, StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(f.Region, normalized.Region, StringComparison.OrdinalIgnoreCase) &&
+                 (f.ServerId == normalized.ServerId ||
+                  (!string.IsNullOrWhiteSpace(f.ServerName) &&
+                   string.Equals(f.ServerName, normalized.ServerName, StringComparison.OrdinalIgnoreCase)))));
+
+            if (existingIdx >= 0)
+            {
+                list.RemoveAt(existingIdx);
+                isFavorite = false;
+            }
+            else
+            {
+                normalized.AddedUtc = string.IsNullOrWhiteSpace(normalized.AddedUtc)
+                    ? DateTime.UtcNow.ToString("O")
+                    : normalized.AddedUtc;
+                list.Insert(0, normalized);
+                isFavorite = true;
+            }
+
+            _store.Write(FavoritesFileName, list);
+        }
+
+        return (isFavorite, GetFavoriteLegions());
+    }
+
+    public List<FavoriteLegionEntry> RemoveFavoriteLegion(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+            return GetFavoriteLegions();
+
+        var rawKey = key.Trim();
+        string unescapedKey;
+        try { unescapedKey = Uri.UnescapeDataString(rawKey).Trim(); }
+        catch { unescapedKey = rawKey; }
+
+        lock (_favoritesLock)
+        {
+            var list = _store.Read(FavoritesFileName, () => new List<FavoriteLegionEntry>())
+                .Where(f => f is not null && !string.IsNullOrWhiteSpace(f.LegionName))
+                .Select(NormalizeFavoriteEntry)
+                .ToList();
+
+            var removed = list.RemoveAll(f =>
+                string.Equals(f.Key, rawKey, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(f.Key, unescapedKey, StringComparison.OrdinalIgnoreCase));
+
+            if (removed == 0)
+            {
+                list.RemoveAll(f =>
+                    string.Equals(f.LegionName, unescapedKey, StringComparison.OrdinalIgnoreCase));
+            }
+
+            _store.Write(FavoritesFileName, list);
+        }
+
+        return GetFavoriteLegions();
+    }
+
+    private FavoriteLegionEntry NormalizeFavoriteEntry(FavoriteLegionEntry source)
+    {
+        var cleanLegion = (source.LegionName ?? "").Trim();
+        var effectiveServerId = source.ServerId;
+        var normRegion = !string.IsNullOrWhiteSpace(source.Region)
+            ? PlayNcArmoryService.NormalizeRegion(source.Region)
+            : (effectiveServerId > 0 ? ResolveRegion(null, effectiveServerId) : PlayNcArmoryService.NormalizeRegion(_store.GetSettings().DefaultRegion));
+
+        if (effectiveServerId <= 0 && !string.IsNullOrWhiteSpace(source.ServerName))
+        {
+            effectiveServerId = ResolveServerIdFromCatalog(source.ServerName, normRegion);
+        }
+        if (effectiveServerId > 0)
+        {
+            var inferred = PlayNcArmoryService.InferRegionFromServerId(effectiveServerId);
+            if (!string.IsNullOrWhiteSpace(inferred))
+                normRegion = inferred;
+        }
+
+        var serverName = !string.IsNullOrWhiteSpace(source.ServerName)
+            ? PlayNcArmoryService.NormalizeServerName(source.ServerName)
+            : (effectiveServerId > 0 ? PlayNcArmoryService.NormalizeServerName(Aion2CatalogService.ResolveServerName(effectiveServerId)) : "");
+
+        var faction = !string.IsNullOrWhiteSpace(source.Faction)
+            ? NormalizeFaction(source.Faction)
+            : (effectiveServerId > 0 ? Aion2CatalogService.ResolveServerFaction(effectiveServerId) : "");
+
+        var key = !string.IsNullOrWhiteSpace(source.Key) && source.Key.Contains(':')
+            ? source.Key.Trim().ToLowerInvariant()
+            : BuildLegionKey(normRegion, effectiveServerId, cleanLegion);
+
+        return new FavoriteLegionEntry
+        {
+            Key = key,
+            LegionName = cleanLegion,
+            Region = normRegion,
+            ServerId = effectiveServerId,
+            ServerName = serverName,
+            Faction = faction,
+            MemberCount = Math.Max(0, source.MemberCount),
+            AvgCombatPower = Math.Max(0, source.AvgCombatPower),
+            AddedUtc = string.IsNullOrWhiteSpace(source.AddedUtc) ? DateTime.UtcNow.ToString("O") : source.AddedUtc
+        };
+    }
+
+    private static void ApplyLiveStatsToFavorite(FavoriteLegionEntry fav, LegionDbRecord rec)
+    {
+        if (rec.ServerId > 0 && fav.ServerId <= 0)
+            fav.ServerId = rec.ServerId;
+        if (!string.IsNullOrWhiteSpace(rec.ServerName) && string.IsNullOrWhiteSpace(fav.ServerName))
+            fav.ServerName = PlayNcArmoryService.NormalizeServerName(rec.ServerName);
+        if (!string.IsNullOrWhiteSpace(rec.Faction) && string.IsNullOrWhiteSpace(fav.Faction))
+            fav.Faction = NormalizeFaction(rec.Faction);
+
+        var members = rec.Members ?? new List<LegionMemberDto>();
+        if (members.Count > 0)
+        {
+            fav.MemberCount = members.Count;
+            var cps = members.Where(m => m is not null && m.CombatPower > 0).Select(m => m.CombatPower).ToList();
+            if (cps.Count > 0)
+                fav.AvgCombatPower = (int)Math.Round(cps.Average());
+        }
     }
 
     // ==================== PUBLIC API ====================
@@ -4351,4 +4558,6 @@ public sealed class LegionService : IDisposable
         try { _harvesterCts.Dispose(); } catch { }
         try { _http.Dispose(); } catch { }
     }
+}
+
 }

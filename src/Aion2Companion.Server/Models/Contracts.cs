@@ -118,6 +118,9 @@ public class OverlaySettings
     public bool TimerPopupFieldBosses { get; set; } = true;
     public bool TimerPopupWorldBosses { get; set; } = true;
     public bool TimerPopupEvents { get; set; } = true;
+    public double TimerPopupX { get; set; } = -1; // -1 = default top-center auto position
+    public double TimerPopupY { get; set; } = 24;
+    public double TimerPopupScale { get; set; } = 1.0; // 0.65 - 1.85
     public Dictionary<string, OverlayWidgetStateDto> Widgets { get; set; } = new();
 }
 
@@ -172,7 +175,7 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.17.0";
+    public string AppVersion { get; set; } = "7.18.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();

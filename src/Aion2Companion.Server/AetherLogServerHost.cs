@@ -46,7 +46,7 @@ public sealed class SetAutostartRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.17.0";
+    public const string AppVersion = "7.18.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -164,6 +164,7 @@ public static class AetherLogServerHost
         builder.Services.AddSingleton<GameDataService>();
         builder.Services.AddSingleton<VoiceTtsService>();
         builder.Services.AddSingleton<AutoUpdateService>();
+        builder.Services.AddSingleton<ChangelogService>();
 
         var app = builder.Build();
         app.UseCors();
@@ -208,7 +209,8 @@ public static class AetherLogServerHost
         _ = app.Services.GetRequiredService<CommunityStatsService>();
         var pvp = app.Services.GetRequiredService<PvpTrackerService>();
 
-        // Wire live In-Game DB observed specialties (Npcap + Combat History + kisk.app) into Armory
+        // Wire live In-Game DB observed specialties (Npcap + Combat History + kisk.app) & aion2index.com fallback into Armory
+        armory.IndexFallbackService ??= aion2Index;
         armory.ObservedSpecialtiesProvider = (name, cls) => specialties.GetObservedSpecialtyPicksForArmory(name, cls);
         armory.ObservedSpecialtySourcesProvider = (name, cls) => specialties.GetObservedSpecialtySourcesForArmory(name, cls);
 
@@ -609,6 +611,18 @@ public static class AetherLogServerHost
             serverTimeUtc = DateTime.UtcNow.ToString("O")
         }));
 
+        // ==================== IN-APP PATCH CHANGELOG (v7.18) ====================
+
+        app.MapGet("/api/changelog", async (
+            string? lang,
+            ChangelogService changelog,
+            ConfigStore store,
+            CancellationToken ct) =>
+        {
+            var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
+            return Results.Ok(await changelog.GetChangelogAsync(effectiveLang, ct));
+        });
+
         // ==================== GITHUB AUTO-UPDATER ====================
 
         app.MapGet("/api/update/status", (AutoUpdateService updater) =>
@@ -968,14 +982,63 @@ public static class AetherLogServerHost
             string? keyword,
             string? region,
             string? serverId,
+            string? server,
             bool? live,
             string? lang,
             PlayNcArmoryService armory,
+            Aion2IndexService aion2Index,
             ConfigStore store,
             CancellationToken ct) =>
         {
             var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
-            var res = await armory.SearchAsync(keyword, region, serverId, live, ct, effectiveLang);
+            var normalizedRegion = !string.IsNullOrWhiteSpace(region)
+                ? PlayNcArmoryService.NormalizeRegion(region)
+                : PlayNcArmoryService.NormalizeRegion(store.GetSettings().DefaultRegion);
+
+            var effectiveServerId = serverId;
+            if (string.IsNullOrWhiteSpace(effectiveServerId) && !string.IsNullOrWhiteSpace(server))
+            {
+                var resolved = await aion2Index.ResolveServerFromDirectoryAsync(normalizedRegion, server, ct);
+                if (resolved.HasValue && resolved.Value.ServerId > 0)
+                {
+                    effectiveServerId = resolved.Value.ServerId.ToString();
+                    normalizedRegion = PlayNcArmoryService.NormalizeRegion(resolved.Value.Region);
+                }
+            }
+
+            var res = await armory.SearchAsync(keyword, normalizedRegion, effectiveServerId, live, ct, effectiveLang);
+            if ((res.Results is null || res.Results.Count == 0)
+                && !string.IsNullOrWhiteSpace(keyword)
+                && !string.IsNullOrWhiteSpace(server))
+            {
+                var fallback = await aion2Index.GetCharacterDetailFromIndexAsync(normalizedRegion, server, keyword.Trim(), ct);
+                if (fallback is not null)
+                {
+                    res = new ArmorySearchResponse
+                    {
+                        Source = "aion2index",
+                        Results = new List<CharacterSummaryDto>
+                        {
+                            new()
+                            {
+                                Id = fallback.Id,
+                                Name = fallback.Name,
+                                Server = fallback.Server,
+                                ServerId = fallback.ServerId,
+                                Region = PlayNcArmoryService.NormalizeRegion(fallback.Region),
+                                Faction = fallback.Faction,
+                                ClassName = fallback.ClassName,
+                                Level = fallback.Level,
+                                CombatPower = fallback.CombatPower,
+                                Legion = fallback.Legion,
+                                ServerRank = fallback.ServerRank,
+                                ProfileImageUrl = fallback.ProfileImageUrl
+                            }
+                        }
+                    };
+                }
+            }
+
             return Results.Ok(res);
         });
 
@@ -984,6 +1047,7 @@ public static class AetherLogServerHost
             string? name,
             string? region,
             int? serverId,
+            string? server,
             bool? live,
             bool? deep,
             string? lang,
@@ -1000,11 +1064,26 @@ public static class AetherLogServerHost
             if (string.IsNullOrWhiteSpace(effectiveId))
                 return Results.BadRequest(new { error = "Character id or name is required." });
 
+            var effectiveServer = !string.IsNullOrWhiteSpace(server)
+                ? server.Trim()
+                : (httpCtx.Request.Query["serverSlug"].FirstOrDefault()?.Trim()
+                   ?? httpCtx.Request.Query["serverName"].FirstOrDefault()?.Trim());
+
+            var inferredFromServerId = serverId is > 0
+                ? PlayNcArmoryService.InferRegionFromServerId(serverId.Value)
+                : null;
+            var effectiveRegion = !string.IsNullOrWhiteSpace(region)
+                ? PlayNcArmoryService.NormalizeRegion(region)
+                : (!string.IsNullOrWhiteSpace(inferredFromServerId)
+                    ? inferredFromServerId
+                    : PlayNcArmoryService.NormalizeRegion(store.GetSettings().DefaultRegion));
+
             var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
-            var res = await armory.GetCharacterDetailAsync(
+            var res = await armory.GetCharacterDetailByNameOrIdAsync(
                 effectiveId,
-                region,
+                effectiveRegion,
                 serverId,
+                effectiveServer,
                 live,
                 ct,
                 deep ?? true,
@@ -1016,8 +1095,8 @@ public static class AetherLogServerHost
             {
                 var effServerId = detail.ServerId > 0 ? detail.ServerId : (serverId ?? 0);
                 var effRegion = !string.IsNullOrWhiteSpace(detail.Region)
-                    ? detail.Region
-                    : (!string.IsNullOrWhiteSpace(region) ? region : store.GetSettings().DefaultRegion);
+                    ? PlayNcArmoryService.NormalizeRegion(detail.Region)
+                    : effectiveRegion;
 
                 if (!string.IsNullOrWhiteSpace(detail.Id) && !string.IsNullOrWhiteSpace(detail.Name))
                 {
@@ -1061,6 +1140,7 @@ public static class AetherLogServerHost
             string? name,
             string? region,
             int? serverId,
+            string? server,
             bool? live,
             bool? deep,
             string? lang,
@@ -1069,13 +1149,30 @@ public static class AetherLogServerHost
             LegionService legion,
             ConfigStore store,
             CancellationToken ct) =>
-            HandleGetArmoryCharacterAsync(id, name, region, serverId, live, deep, lang, httpCtx, armory, legion, store, ct));
+            HandleGetArmoryCharacterAsync(id, name, region, serverId, server, live, deep, lang, httpCtx, armory, legion, store, ct));
+
+        app.MapGet("/api/armory/detail", (
+            string? id,
+            string? name,
+            string? region,
+            int? serverId,
+            string? server,
+            bool? live,
+            bool? deep,
+            string? lang,
+            HttpContext httpCtx,
+            PlayNcArmoryService armory,
+            LegionService legion,
+            ConfigStore store,
+            CancellationToken ct) =>
+            HandleGetArmoryCharacterAsync(id, name, region, serverId, server, live, deep, lang, httpCtx, armory, legion, store, ct));
 
         app.MapGet("/api/armory/character/deep", (
             string? id,
             string? name,
             string? region,
             int? serverId,
+            string? server,
             bool? live,
             string? lang,
             HttpContext httpCtx,
@@ -1083,13 +1180,14 @@ public static class AetherLogServerHost
             LegionService legion,
             ConfigStore store,
             CancellationToken ct) =>
-            HandleGetArmoryCharacterAsync(id, name, region, serverId, live, true, lang, httpCtx, armory, legion, store, ct));
+            HandleGetArmoryCharacterAsync(id, name, region, serverId, server, live, true, lang, httpCtx, armory, legion, store, ct));
 
         app.MapGet("/api/armory/character/{*id}", (
             string id,
             string? name,
             string? region,
             int? serverId,
+            string? server,
             bool? live,
             bool? deep,
             string? lang,
@@ -1098,7 +1196,7 @@ public static class AetherLogServerHost
             LegionService legion,
             ConfigStore store,
             CancellationToken ct) =>
-            HandleGetArmoryCharacterAsync(id, name, region, serverId, live, deep, lang, httpCtx, armory, legion, store, ct));
+            HandleGetArmoryCharacterAsync(id, name, region, serverId, server, live, deep, lang, httpCtx, armory, legion, store, ct));
 
         app.MapGet("/api/armory/specialties", (
             string? id,
@@ -1262,6 +1360,27 @@ public static class AetherLogServerHost
         });
 
         // ==================== LEGION DATABASE & ROSTER ====================
+
+        // ==================== FAVORITE LEGIONS (v7.18) ====================
+
+        app.MapGet("/api/legion/favorites", (LegionService legion) =>
+            Results.Ok(new { ok = true, favorites = legion.GetFavoriteLegions() }));
+
+        app.MapPost("/api/legion/favorites/toggle", (FavoriteLegionEntry? req, LegionService legion) =>
+        {
+            if (req is null || string.IsNullOrWhiteSpace(req.LegionName))
+                return Results.BadRequest(new { ok = false, error = "Legion name is required." });
+
+            var (isFavorite, favorites) = legion.ToggleFavoriteLegion(req);
+            return Results.Ok(new { ok = true, isFavorite, favorites });
+        });
+
+        app.MapDelete("/api/legion/favorites/{*key}", (string key, LegionService legion) =>
+        {
+            var decodedKey = Uri.UnescapeDataString(key ?? "");
+            var favorites = legion.RemoveFavoriteLegion(decodedKey);
+            return Results.Ok(new { ok = true, key = decodedKey, favorites });
+        });
 
         app.MapGet("/api/armory/legion", async (
             string? name,
@@ -3317,6 +3436,15 @@ public static class AetherLogServerHost
         ov.TimerPopupStayAfterSpawnSeconds = ov.TimerPopupStayAfterSpawnSeconds <= 0
             ? 45
             : Math.Clamp(ov.TimerPopupStayAfterSpawnSeconds, 10, 300);
+        ov.TimerPopupX = double.IsFinite(ov.TimerPopupX)
+            ? (ov.TimerPopupX < 0 ? -1.0 : Math.Round(Math.Clamp(ov.TimerPopupX, 0.0, 1920.0), 1))
+            : -1.0;
+        ov.TimerPopupY = double.IsFinite(ov.TimerPopupY)
+            ? Math.Round(Math.Clamp(ov.TimerPopupY, 0.0, 1080.0), 1)
+            : 24.0;
+        ov.TimerPopupScale = double.IsFinite(ov.TimerPopupScale) && ov.TimerPopupScale > 0
+            ? Math.Round(Math.Clamp(ov.TimerPopupScale, 0.65, 1.85), 2)
+            : 1.0;
     }
 
     private static async Task<IResult> ApplyOverlaySettingsUpdateAsync(
@@ -3372,13 +3500,16 @@ public static class AetherLogServerHost
             if (TryGetInt(ovEl, "monitorIndex", out var mon)) ov.MonitorIndex = Math.Max(1, mon);
             if (TryGetString(ovEl, "hotkeyControls", out var hk) && !string.IsNullOrWhiteSpace(hk)) ov.HotkeyControls = hk.Trim();
 
-            // v7.14 Timer Spawn Popup Settings
+            // v7.14 / v7.18 Timer Spawn Popup Settings (movable & scalable)
             if (TryGetBool(ovEl, "timerPopupEnabled", out var tpEnabled)) ov.TimerPopupEnabled = tpEnabled;
             if (TryGetInt(ovEl, "timerPopupLeadSeconds", out var tpLead)) ov.TimerPopupLeadSeconds = Math.Clamp(tpLead, 15, 3600);
             if (TryGetInt(ovEl, "timerPopupStayAfterSpawnSeconds", out var tpStay)) ov.TimerPopupStayAfterSpawnSeconds = Math.Clamp(tpStay, 10, 300);
             if (TryGetBool(ovEl, "timerPopupFieldBosses", out var tpFb)) ov.TimerPopupFieldBosses = tpFb;
             if (TryGetBool(ovEl, "timerPopupWorldBosses", out var tpWb)) ov.TimerPopupWorldBosses = tpWb;
             if (TryGetBool(ovEl, "timerPopupEvents", out var tpEv)) ov.TimerPopupEvents = tpEv;
+            if (TryGetDouble(ovEl, "timerPopupX", out var tpX) && double.IsFinite(tpX)) ov.TimerPopupX = tpX < 0 ? -1.0 : Math.Round(Math.Clamp(tpX, 0.0, 1920.0), 1);
+            if (TryGetDouble(ovEl, "timerPopupY", out var tpY) && double.IsFinite(tpY)) ov.TimerPopupY = Math.Round(Math.Clamp(tpY, 0.0, 1080.0), 1);
+            if (TryGetDouble(ovEl, "timerPopupScale", out var tpScale) && double.IsFinite(tpScale) && tpScale > 0) ov.TimerPopupScale = Math.Round(Math.Clamp(tpScale, 0.65, 1.85), 2);
 
             // Optional top-level Voice/Alert settings synced from Overlay Timer settings popover
             if (TryGetBool(root, "voiceAlertsEnabled", out var voiceOn)) next.VoiceAlertsEnabled = voiceOn;

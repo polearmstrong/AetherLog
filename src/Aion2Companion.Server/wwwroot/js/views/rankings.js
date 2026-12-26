@@ -1,5 +1,5 @@
-// AetherLog v7.17 — Global Combat Power Rankings & Fastest Climbers Leaderboard
-// Live data via /api/rankings (powered by aion2index.com), 1-click Armory inspect & 100% DE/EN localization
+// AetherLog v7.18 — Global Combat Power Rankings & Fastest Climbers Leaderboard
+// Live data via /api/rankings (powered by aion2index.com), Direct 1-click Armory inspect & 100% DE/EN localization
 
 import {
   renderClassIcon,
@@ -68,6 +68,42 @@ function fmtNum(ctx, val) {
   if (!Number.isFinite(n)) return '0';
   if (typeof ctx?.formatNumber === 'function') return ctx.formatNumber(n);
   return formatNumber(n);
+}
+
+const CLASS_FALLBACK_COLORS = {
+  templar: '#38bdf8',
+  gladiator: '#60a5fa',
+  assassin: '#f43f5e',
+  ranger: '#4ade80',
+  sorcerer: '#c084fc',
+  spiritmaster: '#2dd4bf',
+  elementalist: '#2dd4bf',
+  cleric: '#facc15',
+  chanter: '#f472b6',
+  brawler: '#fb923c'
+};
+
+function normalizeRankingRegion(raw) {
+  const r = String(raw || '').trim().toLowerCase();
+  if (!r) return 'eu';
+  if (r === 'europe' || r === 'eu') return 'eu';
+  if (r === 'na-east' || r === 'na_east' || r === 'naev' || r === 'na' || r === 'nae') return 'nae';
+  if (r === 'na-west' || r === 'na_west' || r === 'naw') return 'naw';
+  if (r === 'sa' || r === 'latam' || r === 'latin-america' || r === 'south-america' || r === 'la') return 'la';
+  if (r === 'asia' || r === 'as') return 'as';
+  if (r === 'korea' || r === 'kr') return 'kr';
+  if (r === 'taiwan' || r === 'tw') return 'tw';
+  return r;
+}
+
+function resolveClassAccent(className, ctx) {
+  const clean = String(className || '').trim();
+  const key = clean.toLowerCase();
+  const fromCtx = typeof ctx?.classColor === 'function' ? ctx.classColor(clean) : '';
+  if (fromCtx && fromCtx !== '#94a3b8' && fromCtx !== '#64748b') return fromCtx;
+  const fromState = classColor(clean);
+  if (fromState && fromState !== '#94a3b8' && fromState !== '#64748b') return fromState;
+  return CLASS_FALLBACK_COLORS[key] || '#38bdf8';
 }
 
 function classLabelLocalized(className, ctx) {
@@ -725,32 +761,59 @@ async function loadRankings(container, ctx) {
 }
 
 function openCharacterInArmory(row, ctx) {
-  if (!row?.name) return;
+  const cleanName = String(row?.name || '').trim();
+  if (!cleanName) return;
+
+  const region = normalizeRankingRegion(row.region || ui.region || 'eu');
+  const serverId = row.serverId ? String(row.serverId) : '';
+  const serverSlug = String(row.serverSlug || '').trim();
+  const serverName = String(row.serverName || serverSlug || '').trim();
+  const factionLower = String(row.faction || '').toLowerCase();
+  const raceId = row.raceId !== undefined && row.raceId !== null && row.raceId !== ''
+    ? Number(row.raceId)
+    : (factionLower === 'elyos' ? 1 : factionLower === 'asmodian' ? 2 : 0);
+
   const target = {
-    characterId: row.name,
-    name: row.name,
-    serverId: row.serverId ? String(row.serverId) : '',
-    server: row.serverName || row.serverSlug || '',
-    region: row.region || 'eu'
+    name: cleanName,
+    region,
+    serverId,
+    serverSlug,
+    serverName,
+    characterId: String(row.characterId || '').trim(),
+    classKey: String(row.classKey || row.className || '').trim().toLowerCase(),
+    className: String(row.className || '').trim(),
+    raceId,
+    faction: String(row.faction || '').trim(),
+    level: Number(row.level || 0),
+    combatPower: Number(row.combatPower || 0),
+    itemLevel: Number(row.itemLevel || 0),
+    profileImage: String(row.profileImage || '').trim()
   };
 
-  if (typeof ctx?.openCharacterInArmory === 'function') {
-    ctx.openCharacterInArmory(target);
-    return;
+  if (typeof window !== 'undefined') {
+    window.__aetherPendingArmoryDirect = target;
+    try {
+      window.dispatchEvent(new CustomEvent('aetherlog:armory-direct', { detail: target }));
+    } catch {}
   }
 
   if (ctx?.state) {
-    ctx.state.selectedArmoryCharacterId = target.characterId;
-    ctx.state.selectedArmoryServerId = target.serverId || null;
+    // Explicitly clear quick-search so Armory NEVER drops into the search bar!
+    ctx.state.armoryQuickSearch = null;
+    ctx.state.selectedArmoryCharacterId = target.characterId || target.name;
+    ctx.state.selectedArmoryServerId = target.serverId || target.serverSlug || target.serverName || null;
     ctx.state.selectedArmoryRegion = target.region;
   }
 
   if (typeof ctx?.navigate === 'function') {
     ctx.navigate('armory', {
-      characterId: target.characterId,
-      serverId: target.serverId || undefined,
+      directCharacter: target,
+      characterId: target.characterId || target.name,
+      serverId: target.serverId || target.serverSlug || target.serverName || undefined,
       region: target.region
     });
+  } else if (typeof ctx?.openCharacterInArmory === 'function') {
+    ctx.openCharacterInArmory(target);
   }
 }
 
@@ -806,8 +869,8 @@ function renderRowsHtml(ctx) {
   return rows.map((row, idx) => {
     const rankNum = Number(row.rank) || ((ui.page - 1) * ui.limit + idx + 1);
     const rankClass = rankNum === 1 ? 'is-rank-1' : rankNum === 2 ? 'is-rank-2' : rankNum === 3 ? 'is-rank-3' : '';
-    const clsName = row.className || 'Gladiator';
-    const clsAccent = (typeof ctx?.classColor === 'function' ? ctx.classColor(clsName) : classColor(clsName)) || '#38bdf8';
+    const clsName = row.className || row.classKey || 'Gladiator';
+    const clsAccent = resolveClassAccent(clsName, ctx);
     const factionLower = String(row.faction || '').toLowerCase();
     const factionDot = factionLower === 'elyos'
       ? `<span class="rk-faction-dot elyos" title="Elyos"></span>`

@@ -8,7 +8,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Aion2Companion.Server.Models;
 
-namespace Aion2Companion.Server.Services;
+namespace Aion2Companion.Server.Services
+{
 
 public class PlayNcArmoryService
 {
@@ -23,9 +24,16 @@ public class PlayNcArmoryService
 
     private readonly ConfigStore _store;
     private readonly SoulResonanceService _resonance;
+    private Aion2IndexService? _indexService;
     private readonly HttpClient _http;
     private readonly List<CharacterDetailDto> _demoCharacters;
     private string _lastLanguage;
+
+    public Aion2IndexService? IndexFallbackService
+    {
+        get => _indexService;
+        set => _indexService = value;
+    }
 
     private sealed record PingSmoothingState(int LastStableMs, int ConsecutiveSpikes, DateTime UpdatedUtc);
 
@@ -122,10 +130,14 @@ public class PlayNcArmoryService
         return bestMatch;
     }
 
-    public PlayNcArmoryService(ConfigStore store, SoulResonanceService? resonance = null)
+    public PlayNcArmoryService(
+        ConfigStore store,
+        SoulResonanceService? resonance = null,
+        Aion2IndexService? indexService = null)
     {
         _store = store;
         _resonance = resonance ?? new SoulResonanceService(store);
+        _indexService = indexService;
         _lastLanguage = NormalizeLangCode(_store.GetSettings().Language);
         _http = new HttpClient
         {
@@ -179,8 +191,33 @@ public class PlayNcArmoryService
     public static string NormalizeRegion(string? region)
     {
         var r = (region ?? "eu").Trim().ToLowerInvariant();
-        if (r is "naev" or "na") return "nae";
-        return r is "eu" or "nae" or "naw" or "la" or "as" or "kr" or "tw" ? r : "eu";
+        if (string.IsNullOrEmpty(r)) return "eu";
+        return r switch
+        {
+            "eu" or "europe" or "emea" => "eu",
+            "nae" or "naev" or "na" or "na-east" or "na_east" or "naeast" or "na east" or "us-east" or "useast" => "nae",
+            "naw" or "na-west" or "na_west" or "nawest" or "na west" or "us-west" or "uswest" => "naw",
+            "la" or "sa" or "latam" or "latin-america" or "latin_america" or "latin america" or "south-america" or "south america" => "la",
+            "as" or "asia" or "sea" or "ap" or "apac" => "as",
+            "kr" or "korea" => "kr",
+            "tw" or "taiwan" => "tw",
+            _ => "eu"
+        };
+    }
+
+    public static string? InferRegionFromServerId(int serverId)
+    {
+        if (serverId <= 0) return null;
+        var mod = serverId >= 2000 ? serverId - 1000 : serverId;
+        return mod switch
+        {
+            >= 1100 and <= 1199 => "nae",
+            >= 1200 and <= 1299 => "naw",
+            >= 1300 and <= 1399 => "eu",
+            >= 1400 and <= 1499 => "la",
+            >= 1500 and <= 1599 => "as",
+            _ => null
+        };
     }
 
     private sealed record PlayNcRoute(
@@ -198,10 +235,25 @@ public class PlayNcArmoryService
         bool IncludeRegionParam,
         bool IsGlobalSearch);
 
-    private PlayNcRoute ResolveRoute(string? regionParam, string? langOverride = null)
+    private PlayNcRoute ResolveRoute(string? regionParam, string? langOverride = null, int? serverIdHint = null)
     {
         var settings = _store.GetSettings();
-        var reg = NormalizeRegion(string.IsNullOrWhiteSpace(regionParam) ? settings.DefaultRegion : regionParam);
+        var inferredFromServer = serverIdHint is > 0 ? InferRegionFromServerId(serverIdHint.Value) : null;
+        string reg;
+        if (!string.IsNullOrWhiteSpace(inferredFromServer))
+        {
+            // Global server IDs (11xx/21xx=nae, 12xx/22xx=naw, 13xx/23xx=eu, 14xx/24xx=la, 15xx/25xx=as)
+            // are strictly non-overlapping and authoritative even if a caller omitted or mismatched region.
+            reg = inferredFromServer;
+        }
+        else if (!string.IsNullOrWhiteSpace(regionParam))
+        {
+            reg = NormalizeRegion(regionParam);
+        }
+        else
+        {
+            reg = NormalizeRegion(settings.DefaultRegion);
+        }
         var effectiveLang = string.IsNullOrWhiteSpace(langOverride) ? settings.Language : langOverride;
         var isDe = (effectiveLang ?? "de").Trim().StartsWith("de", StringComparison.OrdinalIgnoreCase);
 
@@ -1866,9 +1918,10 @@ public class PlayNcArmoryService
         SignalForegroundArmoryBusy(12_000);
         var settings = _store.GetSettings();
         var useLive = liveParam ?? (settings.ArmoryEndpoints?.PreferLiveApi ?? true);
-        var route = ResolveRoute(region, lang);
         var kw = (keyword ?? string.Empty).Trim();
         var srv = (serverId ?? string.Empty).Trim();
+        int? parsedNumericServerId = int.TryParse(srv, out var tmpSrvId) && tmpSrvId > 0 ? tmpSrvId : null;
+        var route = ResolveRoute(region, lang, parsedNumericServerId);
 
         if (!useLive)
         {
@@ -1932,6 +1985,10 @@ public class PlayNcArmoryService
 
             if (!response.IsSuccessStatusCode)
             {
+                var idxFallback = await TrySearchViaIndexFallbackAsync(kw, route.Region, srv, ct);
+                if (idxFallback is not null)
+                    return idxFallback;
+
                 return new ArmorySearchResponse
                 {
                     Source = "error",
@@ -1953,6 +2010,13 @@ public class PlayNcArmoryService
                 results = results
                     .Where(c => c.Server.Contains(srv, StringComparison.OrdinalIgnoreCase))
                     .ToList();
+            }
+
+            if (results.Count == 0 && !string.IsNullOrWhiteSpace(srv) && !srv.Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                var idxFallback = await TrySearchViaIndexFallbackAsync(kw, route.Region, srv, ct);
+                if (idxFallback is not null)
+                    return idxFallback;
             }
 
             var searchResponse = new ArmorySearchResponse
@@ -1982,6 +2046,10 @@ public class PlayNcArmoryService
         }
         catch (Exception ex)
         {
+            var idxFallback = await TrySearchViaIndexFallbackAsync(kw, route.Region, srv, ct);
+            if (idxFallback is not null)
+                return idxFallback;
+
             return new ArmorySearchResponse
             {
                 Source = "error",
@@ -1990,6 +2058,53 @@ public class PlayNcArmoryService
                     : $"PlayNC Armory unreachable ({ex.Message}).",
                 Results = new List<CharacterSummaryDto>()
             };
+        }
+    }
+
+    private async Task<ArmorySearchResponse?> TrySearchViaIndexFallbackAsync(
+        string keyword,
+        string region,
+        string serverHint,
+        CancellationToken ct)
+    {
+        if (_indexService is null || string.IsNullOrWhiteSpace(keyword) || string.IsNullOrWhiteSpace(serverHint) ||
+            serverHint.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        try
+        {
+            var detail = await _indexService.GetCharacterDetailFromIndexAsync(region, serverHint, keyword, ct);
+            if (detail is null)
+                return null;
+
+            return new ArmorySearchResponse
+            {
+                Source = "aion2index",
+                Results = new List<CharacterSummaryDto>
+                {
+                    new()
+                    {
+                        Id = detail.Id,
+                        Name = detail.Name,
+                        Server = detail.Server,
+                        ServerId = detail.ServerId,
+                        Region = detail.Region,
+                        Faction = detail.Faction,
+                        ClassName = detail.ClassName,
+                        Level = detail.Level,
+                        CombatPower = detail.CombatPower,
+                        Legion = detail.Legion,
+                        ServerRank = detail.ServerRank,
+                        ProfileImageUrl = detail.ProfileImageUrl
+                    }
+                }
+            };
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -2156,6 +2271,66 @@ public class PlayNcArmoryService
         string? fallbackName = null)
         => GetCharacterAsync(id, region, serverId, liveParam, ct, deep, lang, fallbackName);
 
+    public async Task<ArmoryCharacterResponse> GetCharacterDetailByNameOrIdAsync(
+        string idOrName,
+        string? region,
+        int? serverId = null,
+        string? serverNameOrSlug = null,
+        bool? liveParam = null,
+        CancellationToken ct = default,
+        bool deep = true,
+        string? lang = null,
+        string? fallbackName = null)
+    {
+        var effectiveServerId = serverId;
+        var effectiveRegion = region;
+
+        if ((effectiveServerId is null or <= 0) && !string.IsNullOrWhiteSpace(serverNameOrSlug))
+        {
+            if (int.TryParse(serverNameOrSlug.Trim(), out var parsedSid) && parsedSid > 0)
+            {
+                effectiveServerId = parsedSid;
+            }
+            else
+            {
+                if (_indexService is not null)
+                {
+                    var dirMatch = await _indexService.ResolveServerFromDirectoryAsync(effectiveRegion, serverNameOrSlug, ct);
+                    if (dirMatch is not null)
+                    {
+                        effectiveServerId = dirMatch.Value.ServerId;
+                        if (string.IsNullOrWhiteSpace(effectiveRegion))
+                            effectiveRegion = dirMatch.Value.Region;
+                    }
+                }
+
+                if (effectiveServerId is null or <= 0)
+                {
+                    var servers = await GetServersAsync(effectiveRegion, ct, lang);
+                    var normTarget = NormalizeServerName(serverNameOrSlug);
+                    var matched = servers.FirstOrDefault(s =>
+                        string.Equals(NormalizeServerName(s.Name), normTarget, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(s.Id, serverNameOrSlug.Trim(), StringComparison.OrdinalIgnoreCase));
+                    if (matched is not null && int.TryParse(matched.Id, out var resolvedId) && resolvedId > 0)
+                        effectiveServerId = resolvedId;
+                }
+            }
+        }
+
+        var response = await GetCharacterAsync(
+            idOrName,
+            effectiveRegion,
+            effectiveServerId,
+            liveParam,
+            ct,
+            deep,
+            lang,
+            fallbackName ?? idOrName,
+            serverNameHint: serverNameOrSlug);
+
+        return response;
+    }
+
     public async Task<ArmoryCharacterResponse> GetCharacterAsync(
         string id,
         string? region,
@@ -2164,12 +2339,13 @@ public class PlayNcArmoryService
         CancellationToken ct,
         bool deep = true,
         string? lang = null,
-        string? fallbackName = null)
+        string? fallbackName = null,
+        string? serverNameHint = null)
     {
         SignalForegroundArmoryBusy(12_000);
         var settings = _store.GetSettings();
         var useLive = liveParam ?? (settings.ArmoryEndpoints?.PreferLiveApi ?? true);
-        var route = ResolveRoute(region, lang);
+        var route = ResolveRoute(region, lang, serverId);
         var cdnBase = string.IsNullOrWhiteSpace(settings.ArmoryEndpoints?.CdnBaseUrl)
             ? DefaultCdnHost
             : settings.ArmoryEndpoints.CdnBaseUrl.TrimEnd('/');
@@ -2194,8 +2370,11 @@ public class PlayNcArmoryService
 
             var unescapedId = SafeUnescape(safeId);
             var effectiveServerId = serverId;
+            var candidateNameForFallback = !string.IsNullOrWhiteSpace(safeFallbackName)
+                ? safeFallbackName
+                : (!IsLikelyPlayNcCharacterId(unescapedId) ? unescapedId : "");
 
-            // Pre-flight name -> real PlayNC characterId resolution (eliminates HTTP 404 when inspecting kisk.app / spotted members!)
+            // Pre-flight name -> real PlayNC characterId resolution (eliminates HTTP 404 when inspecting kisk.app / rankings / spotted members!)
             if (!IsLikelyPlayNcCharacterId(unescapedId))
             {
                 var candidateName = !string.IsNullOrWhiteSpace(safeFallbackName)
@@ -2205,6 +2384,11 @@ public class PlayNcArmoryService
                 var resolved = await ResolveRealCharacterFromSearchAsync(candidateName, route, effectiveServerId, ct);
                 if (resolved is null)
                 {
+                    var indexFallback = await TryLoadFromAion2IndexFallbackAsync(
+                        route, effectiveServerId, serverNameHint, candidateName, ct);
+                    if (indexFallback is not null)
+                        return indexFallback;
+
                     return new ArmoryCharacterResponse
                     {
                         Source = "error",
@@ -2220,6 +2404,7 @@ public class PlayNcArmoryService
                     effectiveServerId = resolved.Value.ServerId;
                 if (string.IsNullOrWhiteSpace(safeFallbackName))
                     safeFallbackName = candidateName;
+                candidateNameForFallback = safeFallbackName;
             }
 
             var fastKey = $"{route.Region}:{route.LangParam}:{effectiveServerId ?? 0}:{unescapedId}:False";
@@ -2265,7 +2450,15 @@ public class PlayNcArmoryService
                 return task;
             });
 
-            return await sharedTask.WaitAsync(ct);
+            var liveResult = await sharedTask.WaitAsync(ct);
+            if (liveResult.Character is null && !string.IsNullOrWhiteSpace(candidateNameForFallback))
+            {
+                var indexFallback = await TryLoadFromAion2IndexFallbackAsync(
+                    route, effectiveServerId, serverNameHint, candidateNameForFallback, ct);
+                if (indexFallback is not null)
+                    return indexFallback;
+            }
+            return liveResult;
         }
 
         return new ArmoryCharacterResponse
@@ -2276,6 +2469,56 @@ public class PlayNcArmoryService
                 : (route.IsDe ? "Demo-Profil geladen (PlayNC Live-API deaktiviert)." : "Demo profile loaded (PlayNC Live API disabled)."),
             Character = WithResonance(FindDemoCharacter(safeId), route.IsDe)
         };
+    }
+
+    private async Task<ArmoryCharacterResponse?> TryLoadFromAion2IndexFallbackAsync(
+        PlayNcRoute route,
+        int? serverId,
+        string? serverNameHint,
+        string candidateName,
+        CancellationToken ct)
+    {
+        if (_indexService is null || string.IsNullOrWhiteSpace(candidateName))
+            return null;
+
+        var serverArg = !string.IsNullOrWhiteSpace(serverNameHint)
+            ? serverNameHint.Trim()
+            : (serverId is > 0 ? ResolveServerNameById(route.Region, serverId.Value) : "");
+        if (string.IsNullOrWhiteSpace(serverArg) && serverId is > 0)
+            serverArg = serverId.Value.ToString();
+        if (string.IsNullOrWhiteSpace(serverArg))
+            return null;
+
+        try
+        {
+            var indexDetail = await _indexService.GetCharacterDetailFromIndexAsync(
+                route.Region,
+                serverArg,
+                candidateName,
+                ct);
+            if (indexDetail is null)
+                return null;
+
+            FinalizeDerivedFields(indexDetail, route.IsDe);
+            var key = $"{route.Region}:{route.LangParam}:{indexDetail.ServerId}:{indexDetail.Id}:True";
+            PruneExpiredCachesIfNeeded();
+            _characterCache[key] = (DateTime.UtcNow.AddMinutes(5), indexDetail);
+            try { CharacterProfileFetched?.Invoke(indexDetail); } catch { }
+
+            return new ArmoryCharacterResponse
+            {
+                Source = "aion2index",
+                Character = indexDetail
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private sealed record CharacterInfoEquipAttempt(
@@ -3208,7 +3451,7 @@ public class PlayNcArmoryService
         }
 
         var settings = _store.GetSettings();
-        var route = ResolveRoute(region, lang);
+        var route = ResolveRoute(region, lang, serverId);
         var cdnBase = string.IsNullOrWhiteSpace(settings.ArmoryEndpoints?.CdnBaseUrl)
             ? DefaultCdnHost
             : settings.ArmoryEndpoints.CdnBaseUrl.TrimEnd('/');
@@ -3421,11 +3664,14 @@ public class PlayNcArmoryService
                 ProfileImageUrl = NormalizeProfileImageUrl(GetStr(profile, "profileImage", "profileImageUrl")),
                 Title = cleanTitleName,
                 TitleGrade = string.IsNullOrWhiteSpace(rawTitleGrade) ? "" : NormalizeRarity(rawTitleGrade),
-                AbyssRankTitle = GetStr(profile, "abyssRankName", "gradeName") ?? "",
+                AbyssRankTitle = NormalizeAbyssRankTitle(GetStr(profile, "abyssRankName", "abyssGradeName", "gradeName"), GetInt(profile, 0, "abyssGradeId", "gradeId")),
                 AbyssRankPoints = GetInt(profile, 0, "abyssPoint", "abyssPoints"),
                 AvailableSkillPoints = Math.Max(0, level * 4 + 20),
                 LastUpdatedUtc = DateTime.UtcNow.ToString("O")
             };
+
+            // Parse PlayNC ranking.rankingList / root.rankingList / root.abyss for authoritative Abyss Rank, Points & Position
+            ExtractAbyssRankFromPlayNcInfo(root, profile, detail);
 
             // Parse title section (ownedCount, totalCount, titleList + Attack/Defense/Etc category summaries)
             if (root.TryGetProperty("title", out var titleObj) && titleObj.ValueKind == JsonValueKind.Object)
@@ -3646,6 +3892,233 @@ public class PlayNcArmoryService
         {
             return null;
         }
+    }
+
+    private static void ExtractAbyssRankFromPlayNcInfo(JsonElement root, JsonElement profile, CharacterDetailDto detail)
+    {
+        // 1. Check root.ranking.rankingList or root.rankingList
+        JsonElement rankingArr = default;
+        if (root.TryGetProperty("ranking", out var rankObj) && rankObj.ValueKind == JsonValueKind.Object)
+        {
+            if (rankObj.TryGetProperty("rankingList", out var rl) && rl.ValueKind == JsonValueKind.Array)
+                rankingArr = rl;
+            else if (rankObj.TryGetProperty("list", out var l2) && l2.ValueKind == JsonValueKind.Array)
+                rankingArr = l2;
+        }
+        else if (root.TryGetProperty("rankingList", out var directRl) && directRl.ValueKind == JsonValueKind.Array)
+        {
+            rankingArr = directRl;
+        }
+
+        if (rankingArr.ValueKind == JsonValueKind.Array)
+        {
+            JsonElement? bestAbyssEntry = null;
+            int bestScore = -1;
+
+            foreach (var entry in rankingArr.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object) continue;
+                var contentsType = GetInt(entry, 0, "rankingContentsType", "contentsType");
+                var contentsName = (GetStr(entry, "rankingContentsName", "contentsName", "name") ?? "").Trim();
+                var rawGradeName = (GetStr(entry, "gradeName", "abyssRankName", "rankName", "tierName") ?? "").Trim();
+                var gradeId = GetInt(entry, 0, "gradeId", "grade", "abyssGradeId");
+                var point = GetInt(entry, 0, "point", "points", "abyssPoint", "abyssPoints", "score");
+                var rank = GetInt(entry, 0, "rank", "ranking", "rankPosition");
+
+                bool isAbyssContent = contentsType == 1 ||
+                                      contentsName.Contains("abyss", StringComparison.OrdinalIgnoreCase) ||
+                                      contentsName.Contains("abgrund", StringComparison.OrdinalIgnoreCase) ||
+                                      contentsName.Contains("어비스", StringComparison.OrdinalIgnoreCase);
+
+                var normalizedTitle = NormalizeAbyssRankTitle(rawGradeName, isAbyssContent ? gradeId : 0);
+                int score = 0;
+                if (isAbyssContent) score += 100;
+                if (!string.IsNullOrWhiteSpace(normalizedTitle)) score += 20;
+                if (point > 0) score += 10;
+                if (rank > 0) score += 5;
+
+                if (score > bestScore && (isAbyssContent || !string.IsNullOrWhiteSpace(normalizedTitle)))
+                {
+                    bestScore = score;
+                    bestAbyssEntry = entry;
+                }
+                else if (rank > 0 && detail.ServerRank <= 0)
+                {
+                    detail.ServerRank = rank;
+                }
+            }
+
+            if (bestAbyssEntry is { ValueKind: JsonValueKind.Object } abyssEl)
+            {
+                var rawGrade = GetStr(abyssEl, "gradeName", "abyssRankName", "rankName", "tierName");
+                var gradeId = GetInt(abyssEl, 0, "gradeId", "grade", "abyssGradeId");
+                var normalized = NormalizeAbyssRankTitle(rawGrade, gradeId);
+                if (!string.IsNullOrWhiteSpace(normalized))
+                    detail.AbyssRankTitle = normalized;
+
+                var pts = GetInt(abyssEl, 0, "point", "points", "abyssPoint", "abyssPoints");
+                if (pts > 0)
+                    detail.AbyssRankPoints = pts;
+
+                var pos = GetInt(abyssEl, 0, "rank", "ranking", "rankPosition");
+                if (pos > 0)
+                    detail.ServerRank = pos;
+            }
+        }
+
+        // 2. Check root.abyss / root.abyssRank nested object if present
+        foreach (var prop in new[] { "abyss", "abyssRank", "abyssInfo" })
+        {
+            if (root.TryGetProperty(prop, out var aObj) && aObj.ValueKind == JsonValueKind.Object)
+            {
+                if (string.IsNullOrWhiteSpace(detail.AbyssRankTitle))
+                {
+                    var rawGrade = GetStr(aObj, "gradeName", "abyssRankName", "rankName", "name");
+                    var gradeId = GetInt(aObj, 0, "gradeId", "grade", "tier");
+                    var normalized = NormalizeAbyssRankTitle(rawGrade, gradeId);
+                    if (!string.IsNullOrWhiteSpace(normalized))
+                        detail.AbyssRankTitle = normalized;
+                }
+                if (detail.AbyssRankPoints <= 0)
+                {
+                    var pts = GetInt(aObj, 0, "point", "points", "abyssPoint", "abyssPoints");
+                    if (pts > 0) detail.AbyssRankPoints = pts;
+                }
+                if (detail.ServerRank <= 0)
+                {
+                    var pos = GetInt(aObj, 0, "rank", "ranking", "rankPosition");
+                    if (pos > 0) detail.ServerRank = pos;
+                }
+            }
+        }
+
+        // 3. Final fallback check on profile-level rank/grade fields (never fabricates if absent)
+        if (string.IsNullOrWhiteSpace(detail.AbyssRankTitle))
+        {
+            var profGrade = GetStr(profile, "abyssRankName", "abyssGradeName", "gradeName");
+            var profGradeId = GetInt(profile, 0, "abyssGradeId", "gradeId");
+            var normalized = NormalizeAbyssRankTitle(profGrade, profGradeId);
+            if (!string.IsNullOrWhiteSpace(normalized))
+                detail.AbyssRankTitle = normalized;
+        }
+    }
+
+    public static string NormalizeAbyssRankTitle(string? rawTitle, int gradeId = 0)
+    {
+        var raw = (rawTitle ?? "").Trim();
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            var clean = HtmlTagRegex.Replace(raw, "").Trim();
+            var lower = clean.ToLowerInvariant();
+
+            // Canonical Aion 2 Abyss Rank Ladder (EN / DE / KR)
+            if (lower.Contains("governor") || lower.Contains("statthalter") || lower.Contains("총사령관"))
+                return "Governor";
+            if (lower.Contains("marshal") || lower.Contains("marschall"))
+                return "Marshal";
+            if (lower.Contains("commander") || lower.Contains("kommandant") || lower.Contains("사령관"))
+                return "Commander";
+            if (lower.Contains("great general") || lower.Contains("großgeneral") || lower.Contains("grossgeneral") || lower.Contains("대장군"))
+                return "Great General";
+            if (lower.Contains("general") || lower.Contains("장군"))
+                return "General";
+
+            var starMatch = Regex.Match(clean, @"(?:([1-5])\s*[-\s]?(?:star|stern|성)|\b([1-5])\s*★)", RegexOptions.IgnoreCase);
+            if (starMatch.Success)
+            {
+                var stars = starMatch.Groups[1].Success ? starMatch.Groups[1].Value : starMatch.Groups[2].Value;
+                return $"{stars}-Star Officer";
+            }
+
+            if (lower.Contains("officer") || lower.Contains("offizier") || lower.Contains("장교"))
+            {
+                var digit = Regex.Match(clean, @"[1-5]");
+                if (digit.Success)
+                    return $"{digit.Value}-Star Officer";
+            }
+
+            if (lower.Contains("soldier") || lower.Contains("soldat") || lower.Contains("병"))
+            {
+                var rankDigit = Regex.Match(clean, @"[1-9]");
+                if (rankDigit.Success)
+                    return $"Soldier, Rank {rankDigit.Value}";
+            }
+
+            return clean;
+        }
+
+        return gradeId switch
+        {
+            1 => "Soldier, Rank 9",
+            2 => "Soldier, Rank 8",
+            3 => "Soldier, Rank 7",
+            4 => "Soldier, Rank 6",
+            5 => "Soldier, Rank 5",
+            6 => "Soldier, Rank 4",
+            7 => "Soldier, Rank 3",
+            8 => "Soldier, Rank 2",
+            9 => "Soldier, Rank 1",
+            10 => "1-Star Officer",
+            11 => "2-Star Officer",
+            12 => "3-Star Officer",
+            13 => "4-Star Officer",
+            14 => "5-Star Officer",
+            15 => "General",
+            16 => "Great General",
+            17 => "Commander",
+            18 => "Governor",
+            _ => ""
+        };
+    }
+
+    public static int ResolveAbyssRankTier(string? rankTitle, int gradeId = 0)
+    {
+        if (gradeId is >= 1 and <= 18)
+            return gradeId;
+
+        var norm = NormalizeAbyssRankTitle(rankTitle, 0);
+        if (string.IsNullOrWhiteSpace(norm))
+            return 0;
+
+        return norm switch
+        {
+            "Soldier, Rank 9" => 1,
+            "Soldier, Rank 8" => 2,
+            "Soldier, Rank 7" => 3,
+            "Soldier, Rank 6" => 4,
+            "Soldier, Rank 5" => 5,
+            "Soldier, Rank 4" => 6,
+            "Soldier, Rank 3" => 7,
+            "Soldier, Rank 2" => 8,
+            "Soldier, Rank 1" => 9,
+            "1-Star Officer" => 10,
+            "2-Star Officer" => 11,
+            "3-Star Officer" => 12,
+            "4-Star Officer" => 13,
+            "5-Star Officer" => 14,
+            "General" => 15,
+            "Great General" => 16,
+            "Commander" => 17,
+            "Governor" or "Marshal" => 18,
+            _ => 0
+        };
+    }
+
+    public static AbyssRankSummaryDto ResolveAbyssRankSummary(CharacterDetailDto? detail)
+    {
+        if (detail is null)
+            return new AbyssRankSummaryDto();
+
+        var title = NormalizeAbyssRankTitle(detail.AbyssRankTitle, 0);
+        var tier = ResolveAbyssRankTier(title, 0);
+        return new AbyssRankSummaryDto
+        {
+            RankName = title,
+            Tier = tier,
+            GradeId = tier,
+            Points = detail.AbyssRankPoints,
+            RankPosition = detail.ServerRank
+        };
     }
 
     private static void ApplyPlayNcEquipmentAndSkills(CharacterDetailDto detail, string json, string cdnBase, bool isDe = false)
@@ -4589,13 +5062,13 @@ public class PlayNcArmoryService
         var c = raw.Trim();
         return c.ToLowerInvariant() switch
         {
-            "elementalist" or "beschwörer" or "spiritmaster" or "정령성" => "Spiritmaster",
-            "fighter" or "kämpfer" or "brawler" or "권성" => "Brawler",
-            "gladiator" or "검성" => "Gladiator",
+            "elementalist" or "beschwörer" or "beschwoerer" or "spiritmaster" or "정령성" => "Spiritmaster",
+            "fighter" or "kämpfer" or "kaempfer" or "faustkämpfer" or "faustkaempfer" or "raufbold" or "brawler" or "권성" or "무도가" or "격투가" => "Brawler",
+            "gladiator" or "gladi" or "검성" => "Gladiator",
             "templar" or "templer" or "수호성" => "Templar",
             "assassin" or "assassine" or "살성" => "Assassin",
-            "ranger" or "jäger" or "궁성" => "Ranger",
-            "sorcerer" or "zauberer" or "마도성" => "Sorcerer",
+            "ranger" or "jäger" or "jaeger" or "waldläufer" or "waldlaeufer" or "궁성" => "Ranger",
+            "sorcerer" or "zauberer" or "magier" or "마도성" => "Sorcerer",
             "cleric" or "kleriker" or "치유성" => "Cleric",
             "chanter" or "kantor" or "호법성" => "Chanter",
             _ => c
@@ -4753,18 +5226,60 @@ public class PlayNcArmoryService
             },
             "nae" => new[]
             {
-                ("1101", "Meslamtaeda", "Beritra", 94),
-                ("1102", "Kaisinel", "Marchutan", 98)
+                ("1101", "Siel", "Israphel", 94),
+                ("1102", "Nezekan", "Zikel", 95),
+                ("1103", "Vaizel", "Triniel", 96),
+                ("1104", "Kaisinel", "Lumiel", 96),
+                ("1105", "Yustiel", "Marchutan", 97),
+                ("1106", "Ariel", "Azphel", 95),
+                ("1107", "Fregion", "Ereshkigal", 96),
+                ("1108", "Meslamtaeda", "Beritra", 97),
+                ("1109", "Hithanya", "Nemon", 98)
+            },
+            "naw" => new[]
+            {
+                ("1201", "Siel", "Israphel", 146),
+                ("1202", "Nezekan", "Zikel", 148),
+                ("1203", "Vaizel", "Triniel", 148),
+                ("1204", "Kaisinel", "Lumiel", 149),
+                ("1205", "Yustiel", "Marchutan", 150)
+            },
+            "la" => new[]
+            {
+                ("1401", "Siel", "Israphel", 192),
+                ("1402", "Nezekan", "Zikel", 194),
+                ("1403", "Vaizel", "Triniel", 195),
+                ("1404", "Kaisinel", "Lumiel", 195),
+                ("1405", "Yustiel", "Marchutan", 196),
+                ("1406", "Ariel", "Azphel", 194)
+            },
+            "as" => new[]
+            {
+                ("1501", "Siel", "Israphel", 182),
+                ("1502", "Nezekan", "Zikel", 184),
+                ("1503", "Vaizel", "Triniel", 185),
+                ("1504", "Kaisinel", "Lumiel", 186),
+                ("1505", "Yustiel", "Marchutan", 185),
+                ("1506", "Ariel", "Azphel", 184),
+                ("1507", "Fregion", "Ereshkigal", 186),
+                ("1508", "Meslamtaeda", "Beritra", 187),
+                ("1509", "Hithanya", "Nemon", 186),
+                ("1510", "Nania", "Hadala", 188)
             },
             "kr" => new[]
             {
                 ("1001", "Siel-KR", "Israphel-KR", 220),
                 ("1002", "Ariel-KR", "Azphel-KR", 226)
             },
+            "tw" => new[]
+            {
+                ("1001", "Siel-TW", "Israphel-TW", 238),
+                ("1002", "Ariel-TW", "Azphel-TW", 242)
+            },
             _ => new[]
             {
-                ("1301", "Ariel", "Azphel", 24),
-                ("1304", "Kaisinel", "Lumiel", 25)
+                ("1301", "Siel", "Israphel", 24),
+                ("1306", "Ariel", "Azphel", 24)
             }
         };
 
@@ -4958,5 +5473,20 @@ public class PlayNcArmoryService
             DaevanionNodes = boardDtos.Select(b => $"{b.Name} ({b.OpenNodeCount}/{b.TotalNodeCount} · {b.OpenPercent}%)").ToList(),
             LastUpdatedUtc = DateTime.UtcNow.ToString("O")
         };
+    }
+}
+
+}
+
+namespace Aion2Companion.Server.Models
+{
+    public sealed class AbyssRankSummaryDto
+    {
+        public string RankName { get; set; } = "";
+        public int Tier { get; set; }
+        public int GradeId { get; set; }
+        public int Points { get; set; }
+        public int RankPosition { get; set; }
+        public string IconUrl { get; set; } = "";
     }
 }

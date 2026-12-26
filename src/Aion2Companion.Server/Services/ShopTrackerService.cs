@@ -22,6 +22,9 @@ public sealed class ShopTrackerService
 {
     private const string FileName = "shop-tracker.json";
 
+    public const string PlayNcCdnResourcesBase = "https://assets.playnccdn.com/static-aion2-gamedata/resources/";
+    private const string CustomCategoryIconFile = "Icon_Currency_Box_Normal_Legend_01.png";
+
     public const string SyncTransparencyTooltipDe =
         "Live Npcap erfasst neue Käufe, Substanzumwandlungen & Dungeon-Clears automatisch solange AetherLog läuft. " +
         "PlayNC sendet beim bloßen Öffnen bereits ausverkaufter In-Game-Shops keine TCP-Bestandsdaten — " +
@@ -64,7 +67,7 @@ public sealed class ShopTrackerService
         public string Notes { get; set; } = "";
     }
 
-    private sealed record CategoryMeta(string Id, string LabelDe, string LabelEn);
+    private sealed record CategoryMeta(string Id, string LabelDe, string LabelEn, string IconFile);
 
     private sealed record BuiltInShopTemplate(
         string Id,
@@ -79,15 +82,16 @@ public sealed class ShopTrackerService
         string CurrencyEn,
         string CurrencyDe,
         string NotesEn,
-        string NotesDe);
+        string NotesDe,
+        string IconFile);
 
     private static readonly CategoryMeta[] BuiltInCategories =
     {
-        new("energy", "Odyle / Odella-Energie & Crafting", "Odyle / Odella Energy & Crafting"),
-        new("nightmare", "Nightmare Shop", "Nightmare Shop"),
-        new("abyss", "Abyss Trade Shop", "Abyss Trade Shop"),
-        new("shugo", "Shugo Festival & Schlüssel", "Shugo Festival & Keys"),
-        new("supply", "Befehle, Versorgung & Legion", "Commands, Supply & Legion")
+        new("energy", "Odyle / Odella-Energie & Crafting", "Odyle / Odella Energy & Crafting", "Icon_Item_Odenergy_A_001.png"),
+        new("nightmare", "Nightmare Shop", "Nightmare Shop", "Icon_Item_Dungeon_Reward_Tickt_A_02.png"),
+        new("abyss", "Abyss Trade Shop", "Abyss Trade Shop", "Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_003.png"),
+        new("shugo", "Shugo Festival & Schlüssel", "Shugo Festival & Keys", "Icon_Item_Usable_Candy_ShugoPD_02.png"),
+        new("supply", "Befehle, Versorgung & Legion", "Commands, Supply & Legion", "Icon_Item_QuestScroll_A_001.png")
     };
 
     private static readonly BuiltInShopTemplate[] BuiltInTemplates =
@@ -106,7 +110,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Crafting Materials",
             CurrencyDe: "Herstellungsmaterial",
             NotesEn: "Weekly character-bound Substance Morph craft limit (4 per char).",
-            NotesDe: "Wöchentliches Charakter-Limit für Substanzumwandlung (4 pro Char)."),
+            NotesDe: "Wöchentliches Charakter-Limit für Substanzumwandlung (4 pro Char).",
+            IconFile: "Icon_Recipe_Conversion_001.png"),
         new(
             Id: "shop-energy-morph-server",
             Category: "energy",
@@ -120,7 +125,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Crafting Materials",
             CurrencyDe: "Herstellungsmaterial",
             NotesEn: "Shared weekly Substance Morph quota across all characters on the same server (16 per server).",
-            NotesDe: "Serverweit geteiltes Substanzumwandlungs-Kontingent für alle Charaktere auf demselben Server (16 pro Server)."),
+            NotesDe: "Serverweit geteiltes Substanzumwandlungs-Kontingent für alle Charaktere auf demselben Server (16 pro Server).",
+            IconFile: "Icon_Item_Gather_Od_A_u_001.png"),
         new(
             Id: "shop-energy-wind-breeze",
             Category: "energy",
@@ -134,7 +140,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Kinah",
             CurrencyDe: "Kinah",
             NotesEn: "Weekly Kinah purchase in the Special / Membership Shop (4 per char).",
-            NotesDe: "Wöchentlicher Kinah-Kauf im Spezial- / Abo-Shop (4 pro Char)."),
+            NotesDe: "Wöchentlicher Kinah-Kauf im Spezial- / Abo-Shop (4 pro Char).",
+            IconFile: "Icon_Item_Odenergy_A_001.png"),
         new(
             Id: "shop-energy-daily-cap",
             Category: "energy",
@@ -148,7 +155,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Odyle Energy",
             CurrencyDe: "Odyle-Energie",
             NotesEn: "Spend Odyle Energy in Expedition / Conquest dungeons before hitting the 560/840 cap!",
-            NotesDe: "Odyle-Energie in Expeditions- / Eroberungs-Dungeons vor dem 560/840-Cap verbrauchen!"),
+            NotesDe: "Odyle-Energie in Expeditions- / Eroberungs-Dungeons vor dem 560/840-Cap verbrauchen!",
+            IconFile: "Icon_Item_Odenergy_A_001.png"),
 
         // ==================== NIGHTMARE SHOP ====================
         new(
@@ -164,7 +172,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Phantasmal Fragments",
             CurrencyDe: "Phantasma-Fragmente",
             NotesEn: "Weekly Nightmare Trade Shop quota for bound Stigma Shards (5 per char).",
-            NotesDe: "Wöchentliches Nightmare-Shop-Kontingent für gebundene Stigma-Scherben (5 pro Char)."),
+            NotesDe: "Wöchentliches Nightmare-Shop-Kontingent für gebundene Stigma-Scherben (5 pro Char).",
+            IconFile: "Icon_StigmaShard.png"),
         new(
             Id: "shop-nightmare-daevanion",
             Category: "nightmare",
@@ -178,7 +187,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Phantasmal Fragments",
             CurrencyDe: "Phantasma-Fragmente",
             NotesEn: "Weekly Daevanion Crystals for Empyrean Lord Daevanion boards (5 per char).",
-            NotesDe: "Wöchentliche Daevanion-Kristalle für Empyrean-Lord-Daevanion-Boards (5 pro Char)."),
+            NotesDe: "Wöchentliche Daevanion-Kristalle für Empyrean-Lord-Daevanion-Boards (5 pro Char).",
+            IconFile: "Icon_Item_Usable_Potion_Skillpoint_007.png"),
         new(
             Id: "shop-nightmare-soul-codex",
             Category: "nightmare",
@@ -192,7 +202,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Phantasmal Fragments",
             CurrencyDe: "Phantasma-Fragmente",
             NotesEn: "Weekly Soul Codex entries from Nightmare Trade Shop (5 per char).",
-            NotesDe: "Wöchentliche Seelenkodex-Einträge aus dem Nightmare-Tauschshop (5 pro Char)."),
+            NotesDe: "Wöchentliche Seelenkodex-Einträge aus dem Nightmare-Tauschshop (5 pro Char).",
+            IconFile: "Icon_Arcana_Parchment_u_PveSet2.png"),
         new(
             Id: "shop-nightmare-attempts",
             Category: "nightmare",
@@ -206,7 +217,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Nightmare Entries",
             CurrencyDe: "Nightmare-Eintritte",
             NotesEn: "2 daily attempts added (max stack 14) — clear regularly to avoid capping.",
-            NotesDe: "2 tägliche Versuche (max. 14 stapelbar) — regelmäßig abschließen."),
+            NotesDe: "2 tägliche Versuche (max. 14 stapelbar) — regelmäßig abschließen.",
+            IconFile: "Icon_Item_Dungeon_Reward_Tickt_A_02.png"),
 
         // ==================== ABYSS TRADE SHOP ====================
         new(
@@ -222,7 +234,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Abyss Points",
             CurrencyDe: "Abyss-Punkte (AP)",
             NotesEn: "Weekly Abyss Trade Shop quota for Stigma Shards (5 per char).",
-            NotesDe: "Wöchentliches Abyss-Tauschshop-Kontingent für Stigma-Scherben (5 pro Char)."),
+            NotesDe: "Wöchentliches Abyss-Tauschshop-Kontingent für Stigma-Scherben (5 pro Char).",
+            IconFile: "Icon_StigmaShard.png"),
         new(
             Id: "shop-abyss-potential",
             Category: "abyss",
@@ -236,7 +249,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Abyss Points",
             CurrencyDe: "Abyss-Punkte (AP)",
             NotesEn: "Weekly Unique Potential Stones exchanged for Abyss Points (5 per char).",
-            NotesDe: "Wöchentliche Einzigartige Potenzialsteine gegen Abyss-Punkte (5 pro Char)."),
+            NotesDe: "Wöchentliche Einzigartige Potenzialsteine gegen Abyss-Punkte (5 pro Char).",
+            IconFile: "Icon_Item_Usable_Enchant_Surpass_A_004.png"),
         new(
             Id: "shop-abyss-manastones",
             Category: "abyss",
@@ -250,7 +264,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Abyss Points",
             CurrencyDe: "Abyss-Punkte (AP)",
             NotesEn: "Weekly Lesser Abyssal Manastones for weapons & armor (10 per char).",
-            NotesDe: "Wöchentliche Geringe Abyss-Manasteine für Waffen & Rüstung (10 pro Char)."),
+            NotesDe: "Wöchentliche Geringe Abyss-Manasteine für Waffen & Rüstung (10 pro Char).",
+            IconFile: "Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_001.png"),
         new(
             Id: "shop-abyss-soulstones",
             Category: "abyss",
@@ -264,7 +279,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Abyss Points",
             CurrencyDe: "Abyss-Punkte (AP)",
             NotesEn: "Weekly Lesser Abyssal Soulstones for accessories (10 per char).",
-            NotesDe: "Wöchentliche Geringe Abyss-Seelensteine für Accessoires (10 pro Char)."),
+            NotesDe: "Wöchentliche Geringe Abyss-Seelensteine für Accessoires (10 pro Char).",
+            IconFile: "Icon_Item_Usable_Enchant_SoulStone_Abyss_A_r_001.png"),
 
         // ==================== SHUGO FESTIVAL & KEYS ====================
         new(
@@ -280,7 +296,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Centuryroot Tokens",
             CurrencyDe: "Jahrhundertwurzel-Marken",
             NotesEn: "Weekly Shugo Festival exchange for Stigma Shards (3 per char).",
-            NotesDe: "Wöchentlicher Shugo-Festival-Tausch für Stigma-Scherben (3 pro Char)."),
+            NotesDe: "Wöchentlicher Shugo-Festival-Tausch für Stigma-Scherben (3 pro Char).",
+            IconFile: "Icon_StigmaShard.png"),
         new(
             Id: "shop-shugo-soul-crystals",
             Category: "shugo",
@@ -294,7 +311,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Centuryroot Tokens",
             CurrencyDe: "Jahrhundertwurzel-Marken",
             NotesEn: "Weekly bound Soul Crystals from Shugo Festival Shop (5 per char).",
-            NotesDe: "Wöchentliche gebundene Seelenkristalle aus dem Shugo-Festival-Shop (5 pro Char)."),
+            NotesDe: "Wöchentliche gebundene Seelenkristalle aus dem Shugo-Festival-Shop (5 pro Char).",
+            IconFile: "Icon_Item_Soulcrystal_All.png"),
         new(
             Id: "shop-shugo-keys",
             Category: "shugo",
@@ -308,7 +326,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Festival Keys",
             CurrencyDe: "Festival-Schlüssel",
             NotesEn: "Spend daily Shugo Festival Instance keys (2 per char).",
-            NotesDe: "Tägliche Shugo-Festival-Instanz-Schlüssel nutzen (2 pro Char)."),
+            NotesDe: "Tägliche Shugo-Festival-Instanz-Schlüssel nutzen (2 pro Char).",
+            IconFile: "Icon_Item_Currency_Drop_Junk_A_r_076.png"),
         new(
             Id: "shop-shugo-dim-keys",
             Category: "shugo",
@@ -322,7 +341,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Invasion Keys",
             CurrencyDe: "Invasions-Schlüssel",
             NotesEn: "Spend daily Dimensional Invasion keys (2 per char).",
-            NotesDe: "Tägliche Schlüssel für die Dimensionsinvasion nutzen (2 pro Char)."),
+            NotesDe: "Tägliche Schlüssel für die Dimensionsinvasion nutzen (2 pro Char).",
+            IconFile: "Icon_Item_Dungeon_Reward_Tickt_A_01.png"),
 
         // ==================== SUPPLY (Commands, Supply & Legion) ====================
         new(
@@ -338,7 +358,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Kinah",
             CurrencyDe: "Kinah",
             NotesEn: "Weekly Kinah Command Scrolls for Home Territory & Abyss orders (20 per char).",
-            NotesDe: "Wöchentliche Befehlsrollen gegen Kinah für Gebiets- & Abyss-Aufträge (20 pro Char)."),
+            NotesDe: "Wöchentliche Befehlsrollen gegen Kinah für Gebiets- & Abyss-Aufträge (20 pro Char).",
+            IconFile: "Icon_Item_QuestScroll_A_001.png"),
         new(
             Id: "shop-supply-duty-missions",
             Category: "supply",
@@ -352,7 +373,8 @@ public sealed class ShopTrackerService
             CurrencyEn: "Daily Quota",
             CurrencyDe: "Tageskontingent",
             NotesEn: "Complete 5 daily Duty Board missions before 07:00 UTC reset.",
-            NotesDe: "5 tägliche Dienstmissionen vor dem 07:00-UTC-Reset abschließen."),
+            NotesDe: "5 tägliche Dienstmissionen vor dem 07:00-UTC-Reset abschließen.",
+            IconFile: "Icon_Item_QuestScroll_Christmas_Event_A_c_001.png"),
         new(
             Id: "shop-supply-requests",
             Category: "supply",
@@ -366,11 +388,52 @@ public sealed class ShopTrackerService
             CurrencyEn: "Daily Quota",
             CurrencyDe: "Tageskontingent",
             NotesEn: "Complete 3 daily Abyss / Territory Supply requests.",
-            NotesDe: "3 tägliche Abyss- / Gebiets-Versorgungsaufträge erledigen.")
+            NotesDe: "3 tägliche Abyss- / Gebiets-Versorgungsaufträge erledigen.",
+            IconFile: "Icon_Currency_Box_AchievementGroup_step_4.png")
     };
 
     private static readonly Dictionary<string, BuiltInShopTemplate> BuiltInById =
         BuiltInTemplates.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly Dictionary<string, string> CategoryIconUrlMap = BuildCategoryIconUrlMap();
+    private static readonly Dictionary<string, string> BuiltInItemIconUrlMap =
+        BuiltInTemplates.ToDictionary(
+            t => t.Id,
+            t => PlayNcCdnResourcesBase + t.IconFile,
+            StringComparer.OrdinalIgnoreCase);
+
+    private static Dictionary<string, string> BuildCategoryIconUrlMap()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cat in BuiltInCategories)
+            map[cat.Id] = PlayNcCdnResourcesBase + cat.IconFile;
+        map["custom"] = PlayNcCdnResourcesBase + CustomCategoryIconFile;
+        return map;
+    }
+
+    public static string ResolveCategoryIconUrl(string? categoryId)
+    {
+        if (!string.IsNullOrWhiteSpace(categoryId) &&
+            CategoryIconUrlMap.TryGetValue(categoryId.Trim(), out var url))
+        {
+            return url;
+        }
+        return PlayNcCdnResourcesBase + CustomCategoryIconFile;
+    }
+
+    public static string ResolveItemIconUrl(string? itemId, string? category = null)
+    {
+        if (!string.IsNullOrWhiteSpace(itemId) &&
+            BuiltInItemIconUrlMap.TryGetValue(itemId.Trim(), out var url))
+        {
+            return url;
+        }
+        return ResolveCategoryIconUrl(category);
+    }
+
+    public static IReadOnlyDictionary<string, string> GetCategoryIconUrls() => CategoryIconUrlMap;
+
+    public static IReadOnlyDictionary<string, string> GetBuiltInItemIconUrls() => BuiltInItemIconUrlMap;
 
     private readonly ConfigStore _store;
     private readonly CharacterSyncService _me;

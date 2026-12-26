@@ -1,4 +1,4 @@
-// AetherLog v7.17 Main Application Bootstrap & Coordinator
+// AetherLog v7.18 Main Application Bootstrap & Coordinator
 
 import { api } from './api.js';
 import {
@@ -14,6 +14,7 @@ import {
   formatDuration,
   classColor,
   getClassIconUrl,
+  getClassLabel,
   renderClassIcon,
   rarityInfo,
   soulBindingTierInfo,
@@ -42,6 +43,7 @@ import { renderDatabase } from './views/database.js';
 import { renderRankings } from './views/rankings.js';
 import { renderShopRotation } from './views/shopRotation.js';
 import { renderSettings } from './views/settings.js';
+import { renderChangelog, openChangelogModal, markChangelogSeen, CHANGELOG_VERSION, SEEN_CHANGELOG_STORAGE_KEY } from './views/changelog.js';
 
 const viewRoot = document.getElementById('view-root');
 const toastRoot = document.getElementById('toast-root');
@@ -439,7 +441,10 @@ function renderMeSwitcherDropdown() {
             placeholder="${t('Charaktername…', 'Character name…')}" required />
           <select name="region" class="me-switcher-bind-select" aria-label="Region">
             <option value="eu" ${defaultRegion === 'eu' ? 'selected' : ''}>EU</option>
-            <option value="na" ${defaultRegion === 'na' ? 'selected' : ''}>NA</option>
+            <option value="nae" ${(defaultRegion === 'nae' || defaultRegion === 'na') ? 'selected' : ''}>NAE</option>
+            <option value="naw" ${defaultRegion === 'naw' ? 'selected' : ''}>NAW</option>
+            <option value="la" ${defaultRegion === 'la' ? 'selected' : ''}>LA</option>
+            <option value="as" ${defaultRegion === 'as' ? 'selected' : ''}>AS</option>
             <option value="kr" ${defaultRegion === 'kr' ? 'selected' : ''}>KR</option>
             <option value="tw" ${defaultRegion === 'tw' ? 'selected' : ''}>TW</option>
           </select>
@@ -822,6 +827,7 @@ async function handleLanguageSwitchReload(lang) {
     try {
       window.dispatchEvent(new CustomEvent('aetherlog:language-changed', { detail: { lang, playNcLang } }));
     } catch {}
+    renderChangelogWhatsNewBanner();
 
     // Immediately re-render current view so static chrome & labels flip instantaneously
     renderActiveView();
@@ -1099,7 +1105,8 @@ const VALID_VIEWS = [
   'database',
   'rankings',
   'shopRotation',
-  'settings'
+  'settings',
+  'changelog'
 ];
 
 function openCharacterInArmory(target, serverIdArg, regionArg) {
@@ -1114,25 +1121,55 @@ function openCharacterInArmory(target, serverIdArg, regionArg) {
       return;
     }
     if (/^\d+$/.test(clean) || clean.length > 24) {
-      navigate('armory', { characterId: clean, serverId: serverIdArg || '', region: regionArg || undefined });
+      navigate('armory', {
+        characterId: clean,
+        serverId: serverIdArg || '',
+        region: regionArg || undefined,
+        directCharacter: {
+          characterId: clean,
+          serverId: serverIdArg || '',
+          region: regionArg || 'eu'
+        }
+      });
     } else {
       state.armoryQuickSearch = clean;
-      navigate('armory', { serverId: serverIdArg || '', region: regionArg || undefined });
+      navigate('armory', {
+        serverId: serverIdArg || '',
+        region: regionArg || undefined,
+        directCharacter: {
+          name: clean,
+          serverId: serverIdArg || '',
+          region: regionArg || 'eu'
+        }
+      });
     }
     return;
   }
   const id = String(target.characterId || target.id || '').trim();
   const name = String(target.name || target.characterName || '').trim();
-  const serverId = target.serverId || target.serverSlug || target.server || serverIdArg || '';
+  const serverId = target.serverId || serverIdArg || '';
+  const serverSlug = target.serverSlug || '';
+  const serverName = target.serverName || target.server || '';
   const region = target.region || regionArg || undefined;
+  const directCharacter = {
+    name,
+    region: region || 'eu',
+    serverId,
+    serverSlug,
+    serverName,
+    characterId: id,
+    classKey: target.classKey || target.className || '',
+    raceId: target.raceId ?? null
+  };
   if (name) {
     state.armoryQuickSearch = name;
   }
-  if (id) {
-    navigate('armory', { characterId: id, serverId, region });
-  } else {
-    navigate('armory', { serverId, region });
-  }
+  navigate('armory', {
+    characterId: id || undefined,
+    serverId: serverId || serverSlug || serverName || '',
+    region,
+    directCharacter
+  });
 }
 
 function navigate(view, opts = {}) {
@@ -1151,6 +1188,9 @@ function navigate(view, opts = {}) {
   } else if (view === 'shop-rotation') {
     normalized = 'shopRotation';
     navKey = 'shopRotation';
+  } else if (view === 'patch-notes' || view === 'releases') {
+    normalized = 'changelog';
+    navKey = 'changelog';
   }
 
   const prevView = state.activeView;
@@ -1163,6 +1203,21 @@ function navigate(view, opts = {}) {
 
   state.activeView = target;
   state.activeNavKey = navKey;
+  if (opts?.directCharacter && typeof opts.directCharacter === 'object') {
+    const dc = { ...opts.directCharacter };
+    if (typeof window !== 'undefined') {
+      window.__aetherPendingArmoryDirect = dc;
+    }
+    if (dc.characterId || dc.id) {
+      state.selectedArmoryCharacterId = dc.characterId || dc.id;
+    }
+    if (dc.serverId || dc.serverSlug || dc.serverName) {
+      state.selectedArmoryServerId = dc.serverId || dc.serverSlug || dc.serverName;
+    }
+    if (dc.region) {
+      state.selectedArmoryRegion = dc.region;
+    }
+  }
   if (opts?.characterId) {
     state.selectedArmoryCharacterId = opts.characterId;
     state.selectedArmoryServerId = opts.serverId ?? null;
@@ -1173,6 +1228,11 @@ function navigate(view, opts = {}) {
   applyStaticI18n();
   syncShellChrome();
   renderActiveView();
+  if (opts?.directCharacter && typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('aetherlog:armory-direct', { detail: opts.directCharacter }));
+    } catch {}
+  }
 }
 
 // ==================== GLOBAL SEARCH (Ctrl+K) ====================
@@ -1214,7 +1274,8 @@ function renderCmdk() {
     { view: 'armory', icon: '🛡', title: 'Armory', group: t('Charakter', 'Character') },
     { view: 'prebuilder', icon: '✦', title: 'Soul Binding & Pre-Builder', group: t('Charakter', 'Character') },
     { view: 'servers', icon: '🌐', title: t('Server & Live-Ping', 'Servers & Live Ping'), group: t('Welt & System', 'World & System') },
-    { view: 'settings', icon: '⚙', title: t('Einstellungen', 'Settings'), group: t('Welt & System', 'World & System') }
+    { view: 'settings', icon: '⚙', title: t('Einstellungen', 'Settings'), group: t('Welt & System', 'World & System') },
+    { view: 'changelog', icon: '📋', title: t('Changelog & Patch Notes', 'Changelog & Patch Notes'), group: t('Welt & System', 'World & System') }
   ].filter(item => !q || item.title.toLowerCase().includes(q) || item.group.toLowerCase().includes(q));
 
   const charMatches = [...(state.roster || []), ...(state.pinned || [])]
@@ -1334,6 +1395,7 @@ const ctx = {
   notify,
   classColor,
   getClassIconUrl,
+  getClassLabel,
   renderClassIcon,
   rarityInfo,
   soulBindingTierInfo,
@@ -1359,7 +1421,9 @@ const ctx = {
   setLoading: setGlobalLoading,
   prewarmActiveArmoryCharacter,
   startGuidedTour,
-  openPatcherModal
+  openPatcherModal,
+  openChangelogModal: () => openChangelogModal(ctx),
+  dismissChangelogBanner
 };
 
 function renderActiveView() {
@@ -1405,6 +1469,9 @@ function renderActiveView() {
         break;
       case 'settings':
         renderSettings(viewRoot, ctx);
+        break;
+      case 'changelog':
+        renderChangelog(viewRoot, ctx);
         break;
       default:
         renderDashboard(viewRoot, ctx);
@@ -1585,7 +1652,23 @@ function bindShellEvents() {
     navigate('servers');
   });
 
-  // Topbar Dedicated Patcher / Updater Modal Trigger
+  // Topbar Dedicated Patcher / Updater Modal Trigger & Clickable v7.18 Changelog Badge
+  document.getElementById('topbar-updater-badge')?.addEventListener('click', (e) => {
+    if (!state.updateStatus?.updateAvailable) {
+      e.stopPropagation();
+      openChangelogModal(ctx);
+    }
+  });
+  document.getElementById('topbar-updater-badge')?.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && !state.updateStatus?.updateAvailable) {
+      e.preventDefault();
+      e.stopPropagation();
+      openChangelogModal(ctx);
+    }
+  });
+  document.getElementById('sidebar-version-sub')?.addEventListener('click', () => {
+    navigate('changelog');
+  });
   document.getElementById('btn-topbar-updater')?.addEventListener('click', () => {
     openPatcherModal();
   });
@@ -1853,7 +1936,7 @@ function syncUpdaterButtonChrome() {
   if (!btn || !iconEl || !labelEl || !badgeEl) return;
 
   const u = state.updateStatus;
-  const curVer = u?.currentVersion || state.health?.version || '7.17.0';
+  const curVer = u?.currentVersion || state.health?.version || '7.18.0';
   const shortVer = curVer.split('.').slice(0, 2).join('.');
   const hasUpdate = Boolean(u?.updateAvailable);
   const st = u?.state || 'idle';
@@ -1883,6 +1966,10 @@ function syncUpdaterButtonChrome() {
     iconEl.textContent = st === 'up-to-date' ? '✓' : '⬇';
     labelEl.textContent = t('Patcher', 'Patcher');
     badgeEl.textContent = `v${shortVer}`;
+    badgeEl.title = t(
+      `Patch-Changelog v${curVer} öffnen`,
+      `Open Patch Changelog v${curVer}`
+    );
     btn.title = t(
       `AetherLog v${curVer} · In-Client Patcher & GitHub Updates öffnen`,
       `AetherLog v${curVer} · Open In-Client Patcher & GitHub Updates`
@@ -1919,7 +2006,7 @@ function renderPatcherModal() {
   root.setAttribute('aria-hidden', 'false');
 
   const u = state.updateStatus || {};
-  const curVer = u.currentVersion || state.health?.version || '7.17.0';
+  const curVer = u.currentVersion || state.health?.version || '7.18.0';
   const latestVer = u.latestVersion || curVer;
   const latestTag = u.releaseTag || `v${latestVer}`;
   const isAdminClient = Boolean(state.health?.isAdminClient);
@@ -2160,6 +2247,53 @@ function renderUpdateBanner() {
   root.querySelector('#btn-banner-dismiss-update')?.addEventListener('click', () => {
     updateBannerDismissedTag = u.releaseTag || `v${u.latestVersion}`;
     renderUpdateBanner();
+  });
+}
+
+function dismissChangelogBanner() {
+  markChangelogSeen(CHANGELOG_VERSION);
+}
+
+function renderChangelogWhatsNewBanner() {
+  const root = document.getElementById('changelog-banner-root');
+  if (!root) return;
+  let seen = '';
+  try {
+    seen = String(window.localStorage?.getItem(SEEN_CHANGELOG_STORAGE_KEY) || '').trim();
+  } catch {
+    seen = CHANGELOG_VERSION;
+  }
+  if (seen === CHANGELOG_VERSION) {
+    root.innerHTML = '';
+    return;
+  }
+
+  root.innerHTML = `
+    <div class="a2-changelog-banner" role="status">
+      <div class="a2-changelog-banner-left">
+        <span class="a2-changelog-banner-spark" aria-hidden="true">✨</span>
+        <span class="a2-changelog-banner-text">
+          ${t(
+            `Neu in AetherLog v${CHANGELOG_VERSION} — Changelog ansehen`,
+            `New in AetherLog v${CHANGELOG_VERSION} — View Changelog`
+          )}
+        </span>
+      </div>
+      <div class="a2-changelog-banner-actions">
+        <button type="button" class="btn btn-xs btn-primary" id="btn-changelog-banner-open">
+          📋 ${t('Changelog ansehen', 'View Changelog')}
+        </button>
+        <button type="button" class="btn btn-xs" id="btn-changelog-banner-dismiss" title="${t('Ausblenden', 'Dismiss')}">✕</button>
+      </div>
+    </div>
+  `;
+
+  root.querySelector('#btn-changelog-banner-open')?.addEventListener('click', () => {
+    markChangelogSeen(CHANGELOG_VERSION);
+    navigate('changelog');
+  });
+  root.querySelector('#btn-changelog-banner-dismiss')?.addEventListener('click', () => {
+    markChangelogSeen(CHANGELOG_VERSION);
   });
 }
 
@@ -2409,7 +2543,7 @@ function startGuidedTour({ skipAsk = false } = {}) {
 }
 
 function syncEditionAndVersionChrome() {
-  const ver = state.health?.version || '7.17.0';
+  const ver = state.health?.version || '7.18.0';
   const shortVer = ver.split('.').slice(0, 2).join('.');
   const isAdminClient = Boolean(state.health?.isAdminClient);
   const sub = document.getElementById('sidebar-version-sub');
@@ -2433,6 +2567,7 @@ async function boot() {
 
   await refreshAll();
   syncEditionAndVersionChrome();
+  renderChangelogWhatsNewBanner();
 
   // Global Speed Optimization: silently pre-warm active character Armory right after boot (<50ms Armory open!)
   setTimeout(() => {

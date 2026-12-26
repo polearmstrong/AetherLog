@@ -36,7 +36,20 @@ export const DEFAULT_CLASS_COLORS = {
   Elementalist: '#2dd4bf',
   Cleric: '#facc15',
   Chanter: '#f472b6',
-  Brawler: '#fb923c'
+  Brawler: '#f97316'
+};
+
+export const CLASS_LABELS = {
+  gladiator: { de: 'Gladiator', en: 'Gladiator' },
+  templar: { de: 'Templer', en: 'Templar' },
+  assassin: { de: 'Assassine', en: 'Assassin' },
+  ranger: { de: 'Jäger', en: 'Ranger' },
+  sorcerer: { de: 'Zauberer', en: 'Sorcerer' },
+  spiritmaster: { de: 'Beschwörer', en: 'Spiritmaster' },
+  elementalist: { de: 'Beschwörer', en: 'Elementalist' },
+  cleric: { de: 'Kleriker', en: 'Cleric' },
+  chanter: { de: 'Kantor', en: 'Chanter' },
+  brawler: { de: 'Brawler', en: 'Brawler' }
 };
 
 const CLASS_ICON_SLUGS = {
@@ -79,25 +92,38 @@ const CLASS_ICON_SLUGS = {
   '18': 'chanter',
   brawler: 'brawler',
   raufbold: 'brawler',
+  brw: 'brawler',
   gt: 'brawler',
+  gauntlet: 'brawler',
   '19': 'brawler'
 };
+
+export function getClassSlug(className) {
+  const raw = String(className || '').trim().toLowerCase();
+  if (!raw) return 'gladiator';
+  if (CLASS_ICON_SLUGS[raw]) return CLASS_ICON_SLUGS[raw];
+  for (const [key, slug] of Object.entries(CLASS_ICON_SLUGS)) {
+    if (key.length > 2 && raw.includes(key)) return slug;
+  }
+  return 'gladiator';
+}
+
+export function getClassLabel(className, langOverride) {
+  const raw = String(className || '').trim();
+  if (!raw) return '';
+  const slug = getClassSlug(raw);
+  const entry = CLASS_LABELS[slug];
+  if (!entry) return raw;
+  const lang = String(langOverride || getActiveLanguage() || 'de').toLowerCase().startsWith('en') ? 'en' : 'de';
+  return entry[lang] || raw;
+}
 
 /**
  * Resolve the official Aion 2 class icon PNG path (/assets/classes/{slug}.png).
  */
 export function getClassIconUrl(className) {
-  const raw = String(className || '').trim().toLowerCase();
-  if (!raw) return '/assets/classes/gladiator.png';
-  if (CLASS_ICON_SLUGS[raw]) {
-    return `/assets/classes/${CLASS_ICON_SLUGS[raw]}.png`;
-  }
-  for (const [key, slug] of Object.entries(CLASS_ICON_SLUGS)) {
-    if (key.length > 2 && raw.includes(key)) {
-      return `/assets/classes/${slug}.png`;
-    }
-  }
-  return '/assets/classes/gladiator.png';
+  const slug = getClassSlug(className);
+  return `/assets/classes/${slug}.png`;
 }
 
 /**
@@ -105,10 +131,10 @@ export function getClassIconUrl(className) {
  */
 export function renderClassIcon(className, size = 20, extraClass = '') {
   const url = getClassIconUrl(className);
-  const label = escapeHtml(className || 'Class');
+  const label = escapeHtml(getClassLabel(className) || className || 'Class');
   const px = Math.max(12, Math.min(72, Number(size) || 20));
   const cls = extraClass ? `class-icon-img ${extraClass}` : 'class-icon-img';
-  return `<img src="${url}" alt="${label}" title="${label}" class="${cls}" width="${px}" height="${px}" style="width:${px}px;height:${px}px;" loading="lazy" />`;
+  return `<img src="${url}" alt="${label}" title="${label}" class="${cls}" width="${px}" height="${px}" style="width:${px}px;height:${px}px;" loading="lazy" decoding="async" />`;
 }
 
 export const NEURAL_VOICES = [
@@ -946,6 +972,9 @@ export function createDefaultSettings() {
       timerPopupFieldBosses: true,
       timerPopupWorldBosses: true,
       timerPopupEvents: true,
+      timerPopupX: -1,
+      timerPopupY: 24,
+      timerPopupScale: 1.0,
       widgets: {}
     },
     classColors: { ...DEFAULT_CLASS_COLORS },
@@ -973,7 +1002,7 @@ export const state = {
   },
   health: {
     status: 'connecting',
-    version: '7.17.0',
+    version: '7.18.0',
     edition: 'user',
     isAdminClient: false,
     npcapAvailable: false,
@@ -1021,6 +1050,9 @@ export const state = {
   dashboardEditMode: false,
   selectedArmoryCharacterId: null,
   selectedArmoryServerId: null,
+  selectedArmoryRegion: null,
+  favoriteLegions: [],
+  changelog: null,
   overlayEditorInitialTab: null,
   prewarmedArmory: null,
   databaseCategories: null,
@@ -1174,10 +1206,14 @@ export function classColor(name) {
   const custom = state.settings?.classColors?.[name];
   if (custom) return custom;
   if (DEFAULT_CLASS_COLORS[name]) return DEFAULT_CLASS_COLORS[name];
-  const lower = name.toLowerCase();
+  const lower = String(name).trim().toLowerCase();
   for (const [k, v] of Object.entries(state.settings?.classColors || DEFAULT_CLASS_COLORS)) {
     if (k.toLowerCase() === lower) return v;
   }
+  const slug = getClassSlug(name);
+  const canonical = slug.charAt(0).toUpperCase() + slug.slice(1);
+  if (state.settings?.classColors?.[canonical]) return state.settings.classColors[canonical];
+  if (DEFAULT_CLASS_COLORS[canonical]) return DEFAULT_CLASS_COLORS[canonical];
   return '#818cf8';
 }
 
@@ -1354,6 +1390,7 @@ export function applyPresetToSettings(settings, presetId) {
 if (typeof window !== 'undefined') {
   window.__aetherLang = getActiveLanguage();
   window.getClassIconUrl = getClassIconUrl;
+  window.getClassLabel = getClassLabel;
   window.renderClassIcon = renderClassIcon;
   window.speakAlert = speakAlert;
   window.speakVoiceAlert = speakAlert;

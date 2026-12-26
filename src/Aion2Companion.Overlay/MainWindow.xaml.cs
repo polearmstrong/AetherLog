@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -26,6 +29,16 @@ public partial class MainWindow : Window
     private const long MinWidgetRedrawIntervalMs = 180;
     private const int BoundsChangeTolerancePx = 6;
     private const double LootPopupFreshWindowSeconds = 10.0;
+    private const double MinTimerPopupScale = 0.65;
+    private const double MaxTimerPopupScale = 1.85;
+    private const double DefaultTimerPopupY = 24.0;
+    private const double DefaultTimerPopupBaseWidth = 380.0;
+    private const double DefaultTimerPopupBaseHeight = 86.0;
+
+    private static readonly HttpClient _overlaySettingsHttp = new()
+    {
+        Timeout = TimeSpan.FromSeconds(4)
+    };
 
     private sealed class WidgetHost
     {
@@ -96,6 +109,15 @@ public partial class MainWindow : Window
     private readonly Queue<string> _dismissedTimerPopupOrder = new();
     private int _testPopupCycleIndex;
     private DateTime _lastLocalTestPopupUtc = DateTime.MinValue;
+    private bool _isDraggingTimerPopup;
+    private Point _timerPopupDragStartCanvasPt;
+    private double _timerPopupDragStartLeft;
+    private double _timerPopupDragStartTop;
+    private bool _isResizingTimerPopup;
+    private Point _timerPopupResizeStartCanvasPt;
+    private double _timerPopupResizeStartScale = 1.0;
+    private bool _timerPopupPreviewInitialized;
+    private string _timerPopupPreviewLang = "";
 
     private Win32Interop.HotkeyRegistration? _hotkeyRegistration;
     private HwndSource? _hwndSource;
@@ -399,6 +421,7 @@ public partial class MainWindow : Window
             _lastAppliedCanvasVisibility = Visibility.Collapsed;
             _lastAppliedCanvasOpacity = 0.0;
             EditBackdropLayer.Visibility = Visibility.Collapsed;
+            TimerPopupContainer.Visibility = Visibility.Collapsed;
             TimerPopupToastHost.Visibility = Visibility.Collapsed;
             _timerPopupAnimTimer.Stop();
 
@@ -512,7 +535,7 @@ public partial class MainWindow : Window
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (!IsLoaded || _isDragging || _resizingHost is not null || _isDraggingControlsMenu)
+        if (!IsLoaded || _isDragging || _resizingHost is not null || _isDraggingControlsMenu || _isDraggingTimerPopup || _isResizingTimerPopup)
         {
             return;
         }
@@ -520,6 +543,7 @@ public partial class MainWindow : Window
         SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
         PositionControlsCardInsideViewport();
         PositionGamePillInsideViewport();
+        PositionAndScaleTimerPopupContainer();
     }
 
     private void OnGameBoundsChanged()
@@ -535,7 +559,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_isClosed || _isDragging || _resizingHost is not null)
+        if (_isClosed || _isDragging || _resizingHost is not null || _isDraggingTimerPopup || _isResizingTimerPopup)
         {
             return;
         }
@@ -547,7 +571,7 @@ public partial class MainWindow : Window
     {
         base.OnDpiChanged(oldDpi, newDpi);
 
-        if (_isClosed || !IsLoaded || _isDragging || _resizingHost is not null || _isDraggingControlsMenu)
+        if (_isClosed || !IsLoaded || _isDragging || _resizingHost is not null || _isDraggingControlsMenu || _isDraggingTimerPopup || _isResizingTimerPopup)
         {
             return;
         }
@@ -562,6 +586,7 @@ public partial class MainWindow : Window
             SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
             PositionControlsCardInsideViewport();
             PositionGamePillInsideViewport();
+            PositionAndScaleTimerPopupContainer();
         }, DispatcherPriority.Loaded);
     }
 
@@ -645,6 +670,7 @@ public partial class MainWindow : Window
                             SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
                             PositionControlsCardInsideViewport();
                             PositionGamePillInsideViewport();
+                            PositionAndScaleTimerPopupContainer();
                         }
                         return;
                     }
@@ -673,6 +699,7 @@ public partial class MainWindow : Window
                     SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
                     PositionControlsCardInsideViewport();
                     PositionGamePillInsideViewport();
+                    PositionAndScaleTimerPopupContainer();
                 }
             }
         }
@@ -1163,7 +1190,7 @@ public partial class MainWindow : Window
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayBadgeIcon,
-            Text = "AetherLog v7.17 HUD (Alt+E für Controls)",
+            Text = "AetherLog v7.18 HUD (Alt+E für Controls)",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -1338,6 +1365,10 @@ public partial class MainWindow : Window
                 OverlayCanvas.Opacity = 0.0;
                 _lastAppliedCanvasVisibility = Visibility.Collapsed;
                 _lastAppliedCanvasOpacity = 0.0;
+            }
+            if (TimerPopupContainer.Visibility != Visibility.Collapsed)
+            {
+                TimerPopupContainer.Visibility = Visibility.Collapsed;
             }
             if (TimerPopupToastHost.Visibility != Visibility.Collapsed)
             {
@@ -3117,6 +3148,7 @@ public partial class MainWindow : Window
             incoming.Overlay.TimerPopupFieldBosses = cur.TimerPopupFieldBosses;
             incoming.Overlay.TimerPopupWorldBosses = cur.TimerPopupWorldBosses;
             incoming.Overlay.TimerPopupEvents = cur.TimerPopupEvents;
+            CopyTimerPopupGeometry(cur, incoming.Overlay);
             incoming.VoiceAlertsEnabled = _settings.VoiceAlertsEnabled;
             incoming.VoiceVolume = _settings.VoiceVolume;
             incoming.AlertLeadMinutes = _settings.AlertLeadMinutes;
@@ -3355,6 +3387,9 @@ public partial class MainWindow : Window
         ov.Width = defaults["damage-meter"].W;
         ov.Scale = 1.0;
         ov.ClickThrough = false;
+        SetTimerPopupX(ov, -1);
+        SetTimerPopupY(ov, DefaultTimerPopupY);
+        SetTimerPopupScale(ov, 1.0);
 
         _controlsMenuHasCustomPos = false;
         _isControlsCollapsed = false;
@@ -3445,6 +3480,8 @@ public partial class MainWindow : Window
             _draggedHost = null;
             _resizingHost = null;
             _isDraggingControlsMenu = false;
+            _isDraggingTimerPopup = false;
+            _isResizingTimerPopup = false;
             _selectedWidgetId = null;
             if (_isSettingsDrawerOpen)
             {
@@ -3463,6 +3500,7 @@ public partial class MainWindow : Window
         UpdateTrayMenuLabels();
         UpdateGamePillVisibility();
         UpdateAutoHideVisualState(animate: false);
+        SyncTimerPopupHostVisibility();
         if (renderWidgets)
         {
             RenderAllEnabledWidgets(force: true);
@@ -4276,6 +4314,10 @@ public partial class MainWindow : Window
             UpdateTimerPopupLeadButtons(ov.TimerPopupLeadSeconds);
             UpdateTimerPopupStayButtons(ov.TimerPopupStayAfterSpawnSeconds);
 
+            double popupScale = GetTimerPopupScale(ov);
+            TimerPopupScaleSlider.Value = popupScale;
+            TimerPopupScaleValueText.Text = $"{(int)Math.Round(popupScale * 100)}%";
+
             VoiceAlertsToggle.IsChecked = _settings.VoiceAlertsEnabled;
             double voiceVol = Math.Clamp(_settings.VoiceVolume, 0.0, 1.0);
             VoiceVolumeSlider.Value = voiceVol;
@@ -4478,6 +4520,8 @@ public partial class MainWindow : Window
         UpdateAutoHideVisualState(animate: false);
         SyncDrawerControlsFromSettings();
         SyncSelectedWidgetInspector();
+        PositionAndScaleTimerPopupContainer();
+        SyncTimerPopupHostVisibility();
     }
 
     // ==================== RENDER DISPATCHERS FOR ALL 35 WIDGETS ====================
@@ -10000,7 +10044,7 @@ public partial class MainWindow : Window
 
     private void EnsureTimerPopupAnimTimerState()
     {
-        if (_isClosed || _activeTimerPopups.Count == 0 || TimerPopupToastHost.Visibility != Visibility.Visible)
+        if (_isClosed || _activeTimerPopups.Count == 0 || TimerPopupContainer.Visibility != Visibility.Visible || TimerPopupToastHost.Visibility != Visibility.Visible)
         {
             if (_timerPopupAnimTimer.IsEnabled)
             {
@@ -10022,23 +10066,613 @@ public partial class MainWindow : Window
         }
     }
 
+    // ==================== v7.18 MOVABLE & SCALABLE TIMER SPAWN POP-UP ENGINE ====================
+
+    private static bool TryGetOverlayExtDouble(OverlaySettingsDto ov, string key, out double val)
+    {
+        val = 0;
+        if (ov.ExtensionData is null) return false;
+        foreach (var kv in ov.ExtensionData)
+        {
+            if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase)
+                && kv.Value.ValueKind == JsonValueKind.Number
+                && kv.Value.TryGetDouble(out val)
+                && double.IsFinite(val))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void SetOverlayExtDouble(OverlaySettingsDto ov, string camelKey, double value)
+    {
+        ov.ExtensionData ??= new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        // Remove any differently-cased duplicate key before writing canonical camelCase
+        foreach (var existingKey in ov.ExtensionData.Keys.Where(k => string.Equals(k, camelKey, StringComparison.OrdinalIgnoreCase) && !string.Equals(k, camelKey, StringComparison.Ordinal)).ToList())
+        {
+            ov.ExtensionData.Remove(existingKey);
+        }
+        ov.ExtensionData[camelKey] = JsonSerializer.SerializeToElement(value);
+    }
+
+    private static double GetTimerPopupX(OverlaySettingsDto ov)
+    {
+        if (TryGetOverlayExtDouble(ov, "timerPopupX", out var x))
+        {
+            return x < 0 ? -1.0 : Math.Clamp(x, 0.0, 1920.0);
+        }
+        return -1.0;
+    }
+
+    private static double GetTimerPopupY(OverlaySettingsDto ov)
+    {
+        if (TryGetOverlayExtDouble(ov, "timerPopupY", out var y))
+        {
+            return Math.Clamp(y, 0.0, 1080.0);
+        }
+        return DefaultTimerPopupY;
+    }
+
+    private static double GetTimerPopupScale(OverlaySettingsDto ov)
+    {
+        if (TryGetOverlayExtDouble(ov, "timerPopupScale", out var sc) && sc > 0.0)
+        {
+            return Math.Round(Math.Clamp(sc, MinTimerPopupScale, MaxTimerPopupScale), 2);
+        }
+        return 1.0;
+    }
+
+    private static void SetTimerPopupX(OverlaySettingsDto ov, double x)
+    {
+        double clean = x < 0 ? -1.0 : Math.Round(Math.Clamp(x, 0.0, 1920.0), 1);
+        SetOverlayExtDouble(ov, "timerPopupX", clean);
+    }
+
+    private static void SetTimerPopupY(OverlaySettingsDto ov, double y)
+    {
+        double clean = Math.Round(Math.Clamp(y, 0.0, 1080.0), 1);
+        SetOverlayExtDouble(ov, "timerPopupY", clean);
+    }
+
+    private static void SetTimerPopupScale(OverlaySettingsDto ov, double scale)
+    {
+        double clean = Math.Round(Math.Clamp(scale, MinTimerPopupScale, MaxTimerPopupScale), 2);
+        SetOverlayExtDouble(ov, "timerPopupScale", clean);
+    }
+
+    private static void CopyTimerPopupGeometry(OverlaySettingsDto source, OverlaySettingsDto target)
+    {
+        SetTimerPopupX(target, GetTimerPopupX(source));
+        SetTimerPopupY(target, GetTimerPopupY(source));
+        SetTimerPopupScale(target, GetTimerPopupScale(source));
+    }
+
+    private void EnsureTimerPopupEditPreviewCard()
+    {
+        string lang = (_settings.Language ?? "de").Trim().ToLowerInvariant();
+        if (_timerPopupPreviewInitialized && string.Equals(_timerPopupPreviewLang, lang, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        bool isEn = lang.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+        var sampleTimer = _timers.FirstOrDefault(t =>
+            string.Equals(t.Category, "FieldBoss", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t.Category, "WorldBoss", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t.Category, "Boss", StringComparison.OrdinalIgnoreCase));
+
+        string previewTitle = !string.IsNullOrWhiteSpace(sampleTimer?.Name)
+            ? sampleTimer.Name
+            : (isEn ? "Field Boss Spawn Preview" : "Feldboss Spawn-Vorschau");
+        string previewZone = !string.IsNullOrWhiteSpace(sampleTimer?.Zone)
+            ? sampleTimer.Zone
+            : (isEn ? "Edit Mode · Drag & Scale" : "Edit-Modus · Ziehen & Skalieren");
+
+        var previewEntry = BuildTimerPopupToastCard(
+            cycleKey: "edit-preview",
+            timerId: "edit-preview",
+            title: previewTitle,
+            zone: previewZone,
+            serverName: _detectedCharacter?.ServerName ?? _settings.DefaultServer ?? "",
+            kind: TimerPopupKind.FieldBoss,
+            spawnUtc: DateTime.UtcNow.AddSeconds(165),
+            leadSeconds: 180,
+            stayAfterSpawnSeconds: 45,
+            isTest: false);
+
+        previewEntry.CountdownText.Text = "02:45";
+        previewEntry.CountdownSubText.Text = isEn ? "SPAWN IN" : "SPAWNT IN";
+        previewEntry.PhaseBadgeText.Text = isEn ? "FIELD BOSS · EDIT PREVIEW" : "FIELD BOSS · VORSCHAU";
+        previewEntry.ProgressFillCol.Width = new GridLength(0.68, GridUnitType.Star);
+        previewEntry.ProgressEmptyCol.Width = new GridLength(0.32, GridUnitType.Star);
+
+        TimerPopupEditPreviewHost.Child = previewEntry.RootBorder;
+        _timerPopupPreviewInitialized = true;
+        _timerPopupPreviewLang = lang;
+    }
+
+    private (double ScaledWidth, double ScaledHeight) MeasureTimerPopupScaledSize(double scale)
+    {
+        double baseW = TimerPopupBodyFrame.ActualWidth > 120 ? TimerPopupBodyFrame.ActualWidth : DefaultTimerPopupBaseWidth;
+        double headerH = !_isClickThrough ? 28.0 : 0.0;
+        double bodyH = TimerPopupBodyFrame.ActualHeight > 40 ? TimerPopupBodyFrame.ActualHeight : DefaultTimerPopupBaseHeight;
+        double baseH = bodyH + headerH;
+        return (baseW * scale, baseH * scale);
+    }
+
+    private void PositionAndScaleTimerPopupContainer()
+    {
+        if (_isClosed) return;
+
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        double scale = GetTimerPopupScale(ov);
+        double logicalX = GetTimerPopupX(ov);
+        double logicalY = GetTimerPopupY(ov);
+
+        if (Math.Abs(TimerPopupScaleTransform.ScaleX - scale) >= 0.001)
+        {
+            TimerPopupScaleTransform.ScaleX = scale;
+            TimerPopupScaleTransform.ScaleY = scale;
+        }
+
+        double canvasW = GetCanvasWidth();
+        double canvasH = GetCanvasHeight();
+        var (scaledW, scaledH) = MeasureTimerPopupScaledSize(scale);
+
+        double targetX = logicalX < 0
+            ? (canvasW - scaledW) / 2.0
+            : LogicalToCanvasX((int)Math.Round(logicalX));
+        double targetY = LogicalToCanvasY((int)Math.Round(logicalY));
+
+        double maxX = Math.Max(6.0, canvasW - scaledW - 6.0);
+        double maxY = Math.Max(6.0, canvasH - scaledH - 6.0);
+        targetX = Math.Round(Math.Clamp(targetX, 6.0, maxX), 1);
+        targetY = Math.Round(Math.Clamp(targetY, 6.0, maxY), 1);
+
+        double curLeft = Canvas.GetLeft(TimerPopupContainer);
+        double curTop = Canvas.GetTop(TimerPopupContainer);
+        if (double.IsNaN(curLeft) || Math.Abs(curLeft - targetX) >= 0.5)
+        {
+            Canvas.SetLeft(TimerPopupContainer, targetX);
+        }
+        if (double.IsNaN(curTop) || Math.Abs(curTop - targetY) >= 0.5)
+        {
+            Canvas.SetTop(TimerPopupContainer, targetY);
+        }
+
+        int pct = (int)Math.Round(scale * 100);
+        string posTag = logicalX < 0
+            ? $"Auto · Y:{(int)Math.Round(logicalY)}"
+            : $"{(int)Math.Round(logicalX)},{(int)Math.Round(logicalY)}";
+        TimerPopupEditMetaText.Text = $"{pct}% · {posTag}";
+    }
+
     private void SyncTimerPopupHostVisibility()
     {
         var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        bool isEditMode = !_isClickThrough;
         bool allowed = !_isClosed
             && _initialRenderReady
             && !_isOverlayDisabledByUser
             && ov.Enabled
             && Visibility == Visibility.Visible
             && OverlayCanvas.Visibility == Visibility.Visible
-            && _activeTimerPopups.Count > 0;
+            && (_activeTimerPopups.Count > 0 || isEditMode);
 
-        var targetVis = allowed ? Visibility.Visible : Visibility.Collapsed;
-        if (TimerPopupToastHost.Visibility != targetVis)
+        var targetContainerVis = allowed ? Visibility.Visible : Visibility.Collapsed;
+        if (TimerPopupContainer.Visibility != targetContainerVis)
         {
-            TimerPopupToastHost.Visibility = targetVis;
+            TimerPopupContainer.Visibility = targetContainerVis;
+        }
+
+        if (TimerPopupContainer.IsHitTestVisible != isEditMode)
+        {
+            TimerPopupContainer.IsHitTestVisible = isEditMode;
+        }
+
+        var editVis = (allowed && isEditMode) ? Visibility.Visible : Visibility.Collapsed;
+        if (TimerPopupEditHeader.Visibility != editVis) TimerPopupEditHeader.Visibility = editVis;
+        if (TimerPopupDashedFrame.Visibility != editVis) TimerPopupDashedFrame.Visibility = editVis;
+        if (TimerPopupDragThumb.Visibility != editVis) TimerPopupDragThumb.Visibility = editVis;
+        if (TimerPopupResizeThumb.Visibility != editVis) TimerPopupResizeThumb.Visibility = editVis;
+
+        if (allowed)
+        {
+            bool hasLive = _activeTimerPopups.Count > 0;
+            var liveVis = hasLive ? Visibility.Visible : Visibility.Collapsed;
+            var previewVis = (!hasLive && isEditMode) ? Visibility.Visible : Visibility.Collapsed;
+
+            if (previewVis == Visibility.Visible)
+            {
+                EnsureTimerPopupEditPreviewCard();
+            }
+
+            if (TimerPopupToastHost.Visibility != liveVis) TimerPopupToastHost.Visibility = liveVis;
+            if (TimerPopupEditPreviewHost.Visibility != previewVis) TimerPopupEditPreviewHost.Visibility = previewVis;
+
+            PositionAndScaleTimerPopupContainer();
+        }
+        else
+        {
+            if (TimerPopupToastHost.Visibility != Visibility.Collapsed) TimerPopupToastHost.Visibility = Visibility.Collapsed;
+            if (TimerPopupEditPreviewHost.Visibility != Visibility.Collapsed) TimerPopupEditPreviewHost.Visibility = Visibility.Collapsed;
         }
 
         EnsureTimerPopupAnimTimerState();
+    }
+
+    private void ApplyTimerPopupScaleLive(double nextScale, bool persistImmediately)
+    {
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        double clamped = Math.Round(Math.Clamp(nextScale, MinTimerPopupScale, MaxTimerPopupScale), 2);
+        SetTimerPopupScale(ov, clamped);
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+
+        _isUpdatingDrawerControls = true;
+        try
+        {
+            TimerPopupScaleSlider.Value = clamped;
+            TimerPopupScaleValueText.Text = $"{(int)Math.Round(clamped * 100)}%";
+        }
+        finally
+        {
+            _isUpdatingDrawerControls = false;
+        }
+
+        PositionAndScaleTimerPopupContainer();
+
+        if (persistImmediately)
+        {
+            PersistTimerPopupSettingsImmediately();
+        }
+        else
+        {
+            ScheduleDebouncedSettingsSave();
+        }
+    }
+
+    private void PersistTimerPopupSettingsImmediately()
+    {
+        if (_isClosed || !_hasSyncedSettingsFromServer)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+
+        var patchJson = JsonSerializer.Serialize(new
+        {
+            timerPopupEnabled = ov.TimerPopupEnabled,
+            timerPopupLeadSeconds = ov.TimerPopupLeadSeconds,
+            timerPopupStayAfterSpawnSeconds = ov.TimerPopupStayAfterSpawnSeconds,
+            timerPopupFieldBosses = ov.TimerPopupFieldBosses,
+            timerPopupWorldBosses = ov.TimerPopupWorldBosses,
+            timerPopupEvents = ov.TimerPopupEvents,
+            timerPopupX = GetTimerPopupX(ov),
+            timerPopupY = GetTimerPopupY(ov),
+            timerPopupScale = GetTimerPopupScale(ov)
+        });
+        string settingsJson = OverlayClient.SerializeSettingsSnapshot(_settings);
+        string endpointUrl = $"{_client.BaseUrl}/api/overlay/settings";
+
+        _ = Task.Run(async () =>
+        {
+            bool overlayOk = false;
+            try
+            {
+                using var content = new StringContent(patchJson, Encoding.UTF8, "application/json");
+                using var resp = await _overlaySettingsHttp.PutAsync(endpointUrl, content).ConfigureAwait(false);
+                overlayOk = resp.IsSuccessStatusCode;
+            }
+            catch
+            {
+                overlayOk = false;
+            }
+
+            if (!overlayOk)
+            {
+                await _client.SaveSettingsJsonAsync(settingsJson).ConfigureAwait(false);
+            }
+        });
+    }
+
+    private void TimerPopupDragThumb_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (_isClickThrough) return;
+        _isDraggingTimerPopup = true;
+        _timerPopupDragStartCanvasPt = Mouse.GetPosition(OverlayCanvas);
+        double curLeft = Canvas.GetLeft(TimerPopupContainer);
+        double curTop = Canvas.GetTop(TimerPopupContainer);
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        var (scaledW, _) = MeasureTimerPopupScaledSize(GetTimerPopupScale(ov));
+        _timerPopupDragStartLeft = double.IsNaN(curLeft) ? Math.Max(6.0, (GetCanvasWidth() - scaledW) / 2.0) : curLeft;
+        _timerPopupDragStartTop = double.IsNaN(curTop) ? LogicalToCanvasY((int)DefaultTimerPopupY) : curTop;
+        Panel.SetZIndex(TimerPopupContainer, 95000);
+    }
+
+    private void TimerPopupDragThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (!_isDraggingTimerPopup || _isClickThrough) return;
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        double scale = GetTimerPopupScale(ov);
+        var (scaledW, scaledH) = MeasureTimerPopupScaledSize(scale);
+        var curPt = Mouse.GetPosition(OverlayCanvas);
+
+        double rawLeft = _timerPopupDragStartLeft + (curPt.X - _timerPopupDragStartCanvasPt.X);
+        double rawTop = _timerPopupDragStartTop + (curPt.Y - _timerPopupDragStartCanvasPt.Y);
+
+        if (ov.SnapToGrid)
+        {
+            rawLeft = Math.Round(rawLeft / GridSnapSize) * GridSnapSize;
+            rawTop = Math.Round(rawTop / GridSnapSize) * GridSnapSize;
+        }
+
+        double maxLeft = Math.Max(6.0, GetCanvasWidth() - scaledW - 6.0);
+        double maxTop = Math.Max(6.0, GetCanvasHeight() - scaledH - 6.0);
+        double clampedLeft = Math.Round(Math.Clamp(rawLeft, 6.0, maxLeft), 1);
+        double clampedTop = Math.Round(Math.Clamp(rawTop, 6.0, maxTop), 1);
+
+        Canvas.SetLeft(TimerPopupContainer, clampedLeft);
+        Canvas.SetTop(TimerPopupContainer, clampedTop);
+
+        int logicalX = CanvasToLogicalX(clampedLeft);
+        int logicalY = CanvasToLogicalY(clampedTop);
+        SetTimerPopupX(ov, logicalX);
+        SetTimerPopupY(ov, logicalY);
+        _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        TimerPopupEditMetaText.Text = $"{(int)Math.Round(scale * 100)}% · {logicalX},{logicalY}";
+    }
+
+    private void TimerPopupDragThumb_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (!_isDraggingTimerPopup) return;
+        _isDraggingTimerPopup = false;
+        PersistTimerPopupSettingsImmediately();
+    }
+
+    private void TimerPopupResizeThumb_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (_isClickThrough) return;
+        _isResizingTimerPopup = true;
+        _timerPopupResizeStartCanvasPt = Mouse.GetPosition(OverlayCanvas);
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        _timerPopupResizeStartScale = GetTimerPopupScale(ov);
+    }
+
+    private void TimerPopupResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (!_isResizingTimerPopup || _isClickThrough) return;
+
+        var curPt = Mouse.GetPosition(OverlayCanvas);
+        double dx = curPt.X - _timerPopupResizeStartCanvasPt.X;
+        double dy = curPt.Y - _timerPopupResizeStartCanvasPt.Y;
+        double scaleDelta = ((dx / DefaultTimerPopupBaseWidth) * 0.72) + ((dy / Math.Max(80.0, DefaultTimerPopupBaseHeight * 1.4)) * 0.28);
+        double nextScale = Math.Round(Math.Clamp(_timerPopupResizeStartScale + scaleDelta, MinTimerPopupScale, MaxTimerPopupScale), 2);
+        ApplyTimerPopupScaleLive(nextScale, persistImmediately: false);
+    }
+
+    private void TimerPopupResizeThumb_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (!_isResizingTimerPopup) return;
+        _isResizingTimerPopup = false;
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        double snapped = Math.Round(GetTimerPopupScale(ov) * 20.0) / 20.0;
+        ApplyTimerPopupScaleLive(snapped, persistImmediately: true);
+    }
+
+    private void TimerPopupContainer_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_isClickThrough) return;
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        double step = e.Delta > 0 ? 0.05 : -0.05;
+        ApplyTimerPopupScaleLive(GetTimerPopupScale(ov) + step, persistImmediately: true);
+        e.Handled = true;
+    }
+
+    private void TimerPopupScaleDown_Click(object sender, RoutedEventArgs e)
+    {
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ApplyTimerPopupScaleLive(GetTimerPopupScale(ov) - 0.05, persistImmediately: true);
+    }
+
+    private void TimerPopupScaleUp_Click(object sender, RoutedEventArgs e)
+    {
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ApplyTimerPopupScaleLive(GetTimerPopupScale(ov) + 0.05, persistImmediately: true);
+    }
+
+    private void TimerPopupScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isUpdatingDrawerControls || !IsLoaded) return;
+        ApplyTimerPopupScaleLive(e.NewValue, persistImmediately: true);
+    }
+
+    private void TimerPopupResetPosButton_Click(object sender, RoutedEventArgs e)
+    {
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        SetTimerPopupX(ov, -1.0);
+        SetTimerPopupY(ov, DefaultTimerPopupY);
+        ApplyTimerPopupScaleLive(1.0, persistImmediately: true);
+    }
+
+    private void TimerPopupGearButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClickThrough) return;
+        if (string.Equals(_inlinePopoverWidgetId, "__timer-popup__", StringComparison.OrdinalIgnoreCase))
+        {
+            CloseInlineWidgetPopover();
+            return;
+        }
+        OpenTimerPopupInlinePopover();
+    }
+
+    private void OpenTimerPopupInlinePopover()
+    {
+        CloseInlineWidgetPopover();
+        if (_isClickThrough) return;
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        bool isEn = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase);
+
+        var rootStack = new StackPanel();
+
+        // Header
+        var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var closeBtn = new Button
+        {
+            Style = (Style)FindResource("CloseButtonStyle"),
+            Content = "×",
+            Width = 20,
+            Height = 20,
+            FontSize = 12,
+            ToolTip = "Close"
+        };
+        closeBtn.Click += (_, _) => CloseInlineWidgetPopover();
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        hdr.Children.Add(closeBtn);
+
+        var resetBtn = new Button
+        {
+            Style = (Style)FindResource("IconButtonStyle"),
+            Content = "⌖ Auto",
+            FontSize = 9.5,
+            Padding = new Thickness(6, 2, 6, 2),
+            Margin = new Thickness(0, 0, 4, 0),
+            ToolTip = isEn ? "Reset to Top-Center & 100%" : "Auf Top-Center & 100% zurücksetzen"
+        };
+        resetBtn.Click += (_, _) =>
+        {
+            SetTimerPopupX(ov, -1.0);
+            SetTimerPopupY(ov, DefaultTimerPopupY);
+            ApplyTimerPopupScaleLive(1.0, persistImmediately: true);
+            OpenTimerPopupInlinePopover();
+        };
+        DockPanel.SetDock(resetBtn, Dock.Right);
+        hdr.Children.Add(resetBtn);
+
+        hdr.Children.Add(new TextBlock
+        {
+            Text = "🔔 Timer Spawn Pop-up",
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+            FontSize = 11.5,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        rootStack.Children.Add(hdr);
+
+        // Scale Slider (65% - 185%)
+        double curScale = GetTimerPopupScale(ov);
+        var scaleRow = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+        var scaleValText = new TextBlock
+        {
+            Text = $"{(int)Math.Round(curScale * 100)}%",
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 10,
+            FontWeight = FontWeights.Bold
+        };
+        DockPanel.SetDock(scaleValText, Dock.Right);
+        scaleRow.Children.Add(scaleValText);
+        scaleRow.Children.Add(new TextBlock
+        {
+            Text = isEn ? "Pop-up Scale (65%–185%)" : "Pop-up Größe (65%–185%)",
+            Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+            FontSize = 9.5,
+            FontWeight = FontWeights.SemiBold
+        });
+        rootStack.Children.Add(scaleRow);
+
+        var scaleSlider = new Slider
+        {
+            Style = (Style)FindResource("DarkSliderStyle"),
+            Minimum = MinTimerPopupScale,
+            Maximum = MaxTimerPopupScale,
+            TickFrequency = 0.05,
+            IsSnapToTickEnabled = true,
+            Value = curScale,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        scaleSlider.ValueChanged += (_, args) =>
+        {
+            double nextSc = Math.Round(Math.Clamp(args.NewValue, MinTimerPopupScale, MaxTimerPopupScale), 2);
+            scaleValText.Text = $"{(int)Math.Round(nextSc * 100)}%";
+            ApplyTimerPopupScaleLive(nextSc, persistImmediately: true);
+        };
+        rootStack.Children.Add(scaleSlider);
+
+        void ApplyPopupOpt()
+        {
+            _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
+            SyncDrawerControlsFromSettings();
+            UpdateTimerPopupsTick();
+            PersistTimerPopupSettingsImmediately();
+        }
+
+        CheckBox MakeOptCheck(string label, bool initial, Action<bool> setter)
+        {
+            var cb = new CheckBox
+            {
+                Content = label,
+                IsChecked = initial,
+                Foreground = GetFrozenBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                FontSize = 10,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            cb.Checked += (_, _) => { setter(true); ApplyPopupOpt(); };
+            cb.Unchecked += (_, _) => { setter(false); ApplyPopupOpt(); };
+            return cb;
+        }
+
+        rootStack.Children.Add(MakeOptCheck(isEn ? "Enable Spawn Pop-ups" : "Spawn Pop-ups aktiv", ov.TimerPopupEnabled, v => ov.TimerPopupEnabled = v));
+        rootStack.Children.Add(MakeOptCheck("Field Bosses", ov.TimerPopupFieldBosses, v => ov.TimerPopupFieldBosses = v));
+        rootStack.Children.Add(MakeOptCheck("World Bosses", ov.TimerPopupWorldBosses, v => ov.TimerPopupWorldBosses = v));
+        rootStack.Children.Add(MakeOptCheck("Events", ov.TimerPopupEvents, v => ov.TimerPopupEvents = v));
+
+        var testBtn = new Button
+        {
+            Style = (Style)FindResource("DoneButtonStyle"),
+            Background = GetFrozenBrush(Color.FromRgb(0xD9, 0x77, 0x06)),
+            BorderBrush = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+            Content = "🔔 Test Spawn Popup",
+            FontSize = 10,
+            Padding = new Thickness(8, 4.5, 8, 4.5),
+            Margin = new Thickness(0, 7, 0, 0)
+        };
+        testBtn.Click += (_, _) => TriggerTestSpawnPopup();
+        rootStack.Children.Add(testBtn);
+
+        var popBorder = new Border
+        {
+            Width = 236,
+            Background = GetFrozenBrush(Color.FromArgb(0xF6, 0x0A, 0x0F, 0x1D)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0xCC, 0xF5, 0x9E, 0x0B)),
+            BorderThickness = new Thickness(1.2),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(10, 9, 10, 9),
+            Child = rootStack
+        };
+
+        double hostLeft = Canvas.GetLeft(TimerPopupContainer);
+        double hostTop = Canvas.GetTop(TimerPopupContainer);
+        var (scaledW, scaledH) = MeasureTimerPopupScaledSize(curScale);
+        if (double.IsNaN(hostLeft)) hostLeft = 770;
+        if (double.IsNaN(hostTop)) hostTop = 24;
+
+        double canvasW = GetCanvasWidth();
+        double canvasH = GetCanvasHeight();
+        double popLeft = hostLeft + scaledW + 10;
+        if (popLeft + 244 > canvasW) popLeft = Math.Max(8, hostLeft - 246);
+        double popTop = Math.Clamp(hostTop, 8, Math.Max(8, canvasH - 250));
+
+        Canvas.SetLeft(popBorder, popLeft);
+        Canvas.SetTop(popBorder, popTop);
+        Panel.SetZIndex(popBorder, 99990);
+
+        OverlayCanvas.Children.Add(popBorder);
+        _inlineWidgetPopover = popBorder;
+        _inlinePopoverWidgetId = "__timer-popup__";
     }
 }

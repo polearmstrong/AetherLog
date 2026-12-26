@@ -1,8 +1,8 @@
-// Typed REST + SSE client wrapper for AetherLog v7.17.0 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.18.0 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
-export const APP_VERSION = '7.17.0';
+export const APP_VERSION = '7.18.0';
 const API_BASE = '';
 let _inFlightRequests = 0;
 
@@ -73,6 +73,30 @@ function resolveLang(explicitLang) {
   return getPlayNcLang();
 }
 
+const VALID_ARMORY_REGIONS = new Set(['eu', 'nae', 'naw', 'la', 'as', 'kr', 'tw']);
+const ARMORY_REGION_ALIASES = {
+  europe: 'eu',
+  'na-east': 'nae',
+  naeast: 'nae',
+  na: 'nae',
+  'na-west': 'naw',
+  nawest: 'naw',
+  latam: 'la',
+  'latin-america': 'la',
+  sa: 'la',
+  asia: 'as',
+  korea: 'kr',
+  taiwan: 'tw'
+};
+
+export function normalizeArmoryRegion(region, fallback = 'eu') {
+  const raw = String(region ?? '').trim().toLowerCase();
+  if (!raw) return fallback;
+  if (VALID_ARMORY_REGIONS.has(raw)) return raw;
+  if (ARMORY_REGION_ALIASES[raw]) return ARMORY_REGION_ALIASES[raw];
+  return fallback;
+}
+
 export const api = {
   // Health, My Account Roster & Settings
   getHealth: () => request('/api/health'),
@@ -95,28 +119,29 @@ export const api = {
 
   // Armory, Deep PlayNC, Daevanion, Soul Binding Rate & Servers + Live Ping
   getServers: (region = 'eu', lang) =>
-    request(`/api/armory/servers${buildQuery({ region, lang: resolveLang(lang) })}`),
+    request(`/api/armory/servers${buildQuery({ region: normalizeArmoryRegion(region), lang: resolveLang(lang) })}`),
 
   getLivePing: (region = 'eu') =>
-    request(`/api/servers/ping${buildQuery({ region })}`, { silentLoading: true }),
+    request(`/api/servers/ping${buildQuery({ region: normalizeArmoryRegion(region) })}`, { silentLoading: true }),
 
   getServerPairings: (region = 'eu') =>
-    request(`/api/servers/pairings${buildQuery({ region })}`),
+    request(`/api/servers/pairings${buildQuery({ region: normalizeArmoryRegion(region) })}`),
 
   updateServerPairing: (payload) =>
     request('/api/servers/pairings', { method: 'PUT', body: payload }),
 
   resetServerPairings: (region = 'eu') =>
-    request(`/api/servers/pairings${buildQuery({ region })}`, { method: 'DELETE' }),
+    request(`/api/servers/pairings${buildQuery({ region: normalizeArmoryRegion(region) })}`, { method: 'DELETE' }),
 
   searchArmory: (keywordOrOpts = '', region = 'eu', serverId = '', live = true, lang) => {
     const opts = typeof keywordOrOpts === 'object' && keywordOrOpts !== null
       ? keywordOrOpts
       : { keyword: keywordOrOpts, region, serverId, live, lang };
     return request(`/api/armory/search${buildQuery({
-      keyword: opts.keyword ?? '',
-      region: opts.region ?? 'eu',
+      keyword: opts.keyword ?? opts.name ?? '',
+      region: normalizeArmoryRegion(opts.region, 'eu'),
       serverId: opts.serverId ?? '',
+      server: opts.server ?? opts.serverSlug ?? '',
       live: opts.live !== undefined ? opts.live : true,
       lang: resolveLang(opts.lang)
     })}`);
@@ -165,8 +190,9 @@ export const api = {
     return request(`/api/armory/character${buildQuery({
       id: opts.id ?? '',
       name: fallbackName,
-      region: opts.region ?? 'eu',
+      region: normalizeArmoryRegion(opts.region, 'eu'),
       serverId: opts.serverId ?? '',
+      server: opts.server ?? opts.serverSlug ?? opts.serverName ?? '',
       live: opts.live !== undefined ? opts.live : true,
       deep: opts.deep !== undefined ? opts.deep : true,
       lang: resolveLang(opts.lang)
@@ -183,9 +209,38 @@ export const api = {
     return api.getCharacter({
       ...extra,
       id: idOrOpts,
-      region: region ?? extra.region ?? 'eu',
+      region: normalizeArmoryRegion(region ?? extra.region, 'eu'),
       serverId: serverId ?? extra.serverId ?? '',
+      server: extra.server ?? extra.serverSlug ?? extra.serverName ?? '',
       name: extra.name ?? extra.fallbackName ?? ''
+    });
+  },
+
+  getArmoryDetail: (idOrOpts, region = 'eu', serverId = '', opts = {}) => {
+    const merged = typeof idOrOpts === 'object' && idOrOpts !== null
+      ? idOrOpts
+      : {
+          ...(typeof opts === 'object' && opts !== null ? opts : { name: typeof opts === 'string' ? opts : '' }),
+          id: idOrOpts,
+          region,
+          serverId
+        };
+    const normalizedRegion = normalizeArmoryRegion(merged.region, 'eu');
+    const fallbackName = String(merged.name ?? merged.fallbackName ?? '').trim();
+    return request(`/api/armory/detail${buildQuery({
+      id: merged.id ?? merged.characterId ?? '',
+      name: fallbackName,
+      region: normalizedRegion,
+      serverId: merged.serverId ?? '',
+      server: merged.server ?? merged.serverSlug ?? merged.serverName ?? '',
+      live: merged.live !== undefined ? merged.live : true,
+      deep: merged.deep !== undefined ? merged.deep : true,
+      lang: resolveLang(merged.lang)
+    })}`, merged.silentLoading ? { silentLoading: true } : {}).catch((err) => {
+      if (err?.status === 404) {
+        return api.getCharacter({ ...merged, region: normalizedRegion });
+      }
+      throw err;
     });
   },
 
@@ -193,29 +248,31 @@ export const api = {
     const opts = typeof idOrOpts === 'object' && idOrOpts !== null
       ? idOrOpts
       : { id: idOrOpts, region, serverId, lang, name };
+    const normalizedRegion = normalizeArmoryRegion(opts.region, 'eu');
     const fallbackName = String(opts.name ?? opts.fallbackName ?? '').trim();
     return request(`/api/armory/character/deep${buildQuery({
       id: opts.id ?? '',
       name: fallbackName,
-      region: opts.region ?? 'eu',
+      region: normalizedRegion,
       serverId: opts.serverId ?? '',
+      server: opts.server ?? opts.serverSlug ?? '',
       lang: resolveLang(opts.lang)
     })}`).catch((err) => {
       if (err?.status === 404) {
-        return api.getCharacter({ ...opts, live: true, deep: true });
+        return api.getCharacter({ ...opts, region: normalizedRegion, live: true, deep: true });
       }
       throw err;
     });
   },
 
   getCharacterSpecialties: (id, region = 'eu', serverId = '') =>
-    request(`/api/armory/specialties${buildQuery({ id: id ?? '', region: region ?? 'eu', serverId: serverId ?? '' })}`),
+    request(`/api/armory/specialties${buildQuery({ id: id ?? '', region: normalizeArmoryRegion(region), serverId: serverId ?? '' })}`),
 
   saveCharacterSpecialties: (payload) =>
     request('/api/armory/specialties', { method: 'PUT', body: payload }),
 
   resetCharacterSpecialties: (id, region = 'eu', serverId = '') =>
-    request(`/api/armory/specialties${buildQuery({ id: id ?? '', region: region ?? 'eu', serverId: serverId ?? '' })}`, { method: 'DELETE' }),
+    request(`/api/armory/specialties${buildQuery({ id: id ?? '', region: normalizeArmoryRegion(region), serverId: serverId ?? '' })}`, { method: 'DELETE' }),
 
   getDaevanionBoard: (idOrOpts, boardId = 11, region = 'eu', serverId = '', lang) => {
     const opts = typeof idOrOpts === 'object' && idOrOpts !== null
@@ -223,7 +280,7 @@ export const api = {
       : { id: idOrOpts, boardId, region, serverId, lang };
     return request(`/api/armory/daevanion${buildQuery({
       id: opts.id ?? '',
-      region: opts.region ?? 'eu',
+      region: normalizeArmoryRegion(opts.region),
       serverId: opts.serverId ?? '',
       boardId: opts.boardId ?? 11,
       lang: resolveLang(opts.lang)
@@ -236,7 +293,7 @@ export const api = {
       : { id: idOrOpts, mode, region, serverId, lang };
     return request(`/api/armory/resonance${buildQuery({
       id: opts.id ?? '',
-      region: opts.region ?? 'eu',
+      region: normalizeArmoryRegion(opts.region),
       serverId: opts.serverId ?? '',
       mode: opts.mode ?? 'pve',
       lang: resolveLang(opts.lang)
@@ -247,9 +304,9 @@ export const api = {
   pinCharacter: (character) => request('/api/armory/pinned', { method: 'POST', body: character }),
   unpinCharacter: (id) => request(`/api/armory/pinned/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Legion Roster Database (Location-Bound PlayNC Armory Discovery + In-Game S2C Harvester + Batch Import)
+  // Legion Roster Database (Location-Bound PlayNC Armory Discovery + In-Game S2C Harvester + Batch Import + Favorites)
   getLegion: (name, serverId = '', region = 'eu') =>
-    request(`/api/armory/legion${buildQuery({ name, serverId, region })}`),
+    request(`/api/armory/legion${buildQuery({ name, serverId, region: normalizeArmoryRegion(region) })}`),
   discoverLegion: ({ legionName, name, serverId = 0, region = 'eu', faction = '', deepScan = true, background = false } = {}) => {
     const cleanName = legionName || name || '';
     return request('/api/armory/legion/discover', {
@@ -257,7 +314,7 @@ export const api = {
       body: {
         legionName: cleanName,
         serverId: Number(serverId) || 0,
-        region: region || 'eu',
+        region: normalizeArmoryRegion(region),
         faction: faction || '',
         deepScan: deepScan !== false,
         background: Boolean(background)
@@ -266,7 +323,7 @@ export const api = {
   },
   startLegionDiscovery: (payload = {}) => api.discoverLegion(payload),
   getLegionDiscoveryStatus: (name, serverId = '', region = 'eu') =>
-    request(`/api/armory/legion/discover/status${buildQuery({ name, serverId, region })}`),
+    request(`/api/armory/legion/discover/status${buildQuery({ name, serverId, region: normalizeArmoryRegion(region) })}`),
   stopLegionDiscovery: ({ legionName, name, serverId = 0, region = 'eu' } = {}) => {
     const cleanName = legionName || name || '';
     return request('/api/armory/legion/discover/stop', {
@@ -275,7 +332,7 @@ export const api = {
         legionName: cleanName,
         name: cleanName,
         serverId: Number(serverId) || 0,
-        region: region || 'eu'
+        region: normalizeArmoryRegion(region)
       }
     });
   },
@@ -284,10 +341,13 @@ export const api = {
   batchImportLegion: (payload) =>
     request('/api/armory/legion/batch', { method: 'POST', body: payload }),
   refreshLegion: (name, serverId = '', region = 'eu') =>
-    request(`/api/armory/legion/refresh${buildQuery({ name, serverId, region })}`, {
+    request(`/api/armory/legion/refresh${buildQuery({ name, serverId, region: normalizeArmoryRegion(region) })}`, {
       method: 'POST',
-      body: { legionName: name, name, serverId: Number(serverId) || 0, region }
+      body: { legionName: name, name, serverId: Number(serverId) || 0, region: normalizeArmoryRegion(region) }
     }),
+  getFavoriteLegions: () => request('/api/legion/favorites'),
+  toggleFavoriteLegion: (entry) => request('/api/legion/favorites/toggle', { method: 'POST', body: entry }),
+  removeFavoriteLegion: (key) => request(`/api/legion/favorites/${encodeURIComponent(key)}`, { method: 'DELETE' }),
 
   // Pre-Builder & Meta Guides
   getPreBuilderMeta: (classNameOrOpts = 'Gladiator', mode = 'pve', level = 45, lang) => {
@@ -498,7 +558,9 @@ export const api = {
     })}`);
   },
 
-  // System / Admin Elevation, Windows Autostart & GitHub Auto-Updater
+  // System / Admin Elevation, Windows Autostart, In-App Changelog & GitHub Auto-Updater
+  getChangelog: (lang) =>
+    request(`/api/changelog${buildQuery({ lang: lang || getShortLang() })}`),
   elevateAdmin: () => request('/api/system/elevate', { method: 'POST' }),
   getAutostart: () => request('/api/system/autostart', { silentLoading: true }),
   setAutostart: (enabled) => request('/api/system/autostart', { method: 'POST', body: { enabled: Boolean(enabled) } }),

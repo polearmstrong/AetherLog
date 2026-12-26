@@ -25,6 +25,7 @@ public sealed class Aion2IndexService
     private static readonly TimeSpan RankingsCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan HistoryCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan GenusCacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CharacterDetailCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan DirectoryCacheTtl = TimeSpan.FromHours(6);
 
     private static readonly Regex NextPushRegex = new(
@@ -72,7 +73,9 @@ public sealed class Aion2IndexService
         ["nae"] = "NA East",
         ["naw"] = "NA West",
         ["la"] = "Latin America",
-        ["as"] = "Asia"
+        ["as"] = "Asia",
+        ["kr"] = "Korea",
+        ["tw"] = "Taiwan"
     };
 
     private readonly ConfigStore _store;
@@ -83,6 +86,7 @@ public sealed class Aion2IndexService
     private readonly ConcurrentDictionary<string, CacheEntry<object>> _rankingsCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CacheEntry<object>> _historyCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CacheEntry<object>> _genusCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CacheEntry<CharacterDetailDto>> _characterDetailCache = new(StringComparer.OrdinalIgnoreCase);
 
     private volatile ServerDirectorySnapshot? _directoryCache;
 
@@ -527,6 +531,815 @@ public sealed class Aion2IndexService
         _genusCache[cacheKey] = new CacheEntry<object>(DateTime.UtcNow.Add(GenusCacheTtl), result);
         PruneCacheIfNeeded(_genusCache, 120);
         return result;
+    }
+
+    public async Task<(string Region, int ServerId, string ServerName, string ServerSlug)?> ResolveServerFromDirectoryAsync(
+        string? region,
+        string? server,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(server))
+            return null;
+
+        var normRegion = NormalizeRegionParam(region);
+        var directory = await EnsureServerDirectoryAsync(ct).ConfigureAwait(false);
+        var entry = ResolveServerEntry(directory, normRegion, server);
+        if (entry is null)
+            return null;
+
+        return (entry.Region, entry.Id, entry.Name, entry.Slug);
+    }
+
+    public async Task<CharacterDetailDto?> GetCharacterDetailFromIndexAsync(
+        string region,
+        string serverSlugOrName,
+        string name,
+        CancellationToken ct = default)
+    {
+        var cleanName = (name ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanName))
+            return null;
+
+        var normRegion = NormalizeRegionParam(region);
+        if (int.TryParse((serverSlugOrName ?? "").Trim(), out var rawSrvId) && rawSrvId > 0)
+        {
+            var inferred = PlayNcArmoryService.InferRegionFromServerId(rawSrvId);
+            if (!string.IsNullOrWhiteSpace(inferred))
+                normRegion = inferred;
+        }
+        if (string.IsNullOrEmpty(normRegion))
+            normRegion = "eu";
+
+        var directory = await EnsureServerDirectoryAsync(ct).ConfigureAwait(false);
+        var resolvedServer = ResolveServerEntry(directory, normRegion, serverSlugOrName);
+        if (resolvedServer is not null && !string.IsNullOrWhiteSpace(resolvedServer.Region))
+            normRegion = resolvedServer.Region;
+
+        var serverSlug = resolvedServer?.Slug ?? SlugifyServer(serverSlugOrName);
+        var serverDisplay = resolvedServer?.Name ?? NormalizeServerDisplay(serverSlugOrName);
+        var serverId = resolvedServer?.Id ?? (int.TryParse((serverSlugOrName ?? "").Trim(), out var parsedId) ? parsedId : 0);
+
+        if (string.IsNullOrWhiteSpace(serverSlug) || int.TryParse(serverSlug, out _))
+        {
+            // Fallback to catalog server name when serverId was supplied and directory was empty
+            if (serverId > 0)
+            {
+                var catName = Aion2CatalogService.ResolveServerName(serverId);
+                if (!string.IsNullOrWhiteSpace(catName))
+                {
+                    serverDisplay = NormalizeServerDisplay(catName);
+                    serverSlug = SlugifyServer(catName);
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(serverSlug) || int.TryParse(serverSlug, out _))
+            return null;
+
+        var cacheKey = $"char|{normRegion}|{serverSlug}|{cleanName.ToLowerInvariant()}";
+        if (_characterDetailCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+        {
+            return cached.Value;
+        }
+
+        try
+        {
+            var url = $"{BaseUrl}/c/{Uri.EscapeDataString(normRegion)}/{Uri.EscapeDataString(serverSlug)}/{Uri.EscapeDataString(cleanName)}";
+            using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            var html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var rsc = ExtractRscText(html);
+            if (string.IsNullOrWhiteSpace(rsc))
+                return null;
+
+            var detail = ParseCharacterDetailFromRsc(rsc, normRegion, serverId, serverDisplay, serverSlug, cleanName);
+            if (detail is null)
+                return null;
+
+            _characterDetailCache[cacheKey] = new CacheEntry<CharacterDetailDto>(DateTime.UtcNow.Add(CharacterDetailCacheTtl), detail);
+            PruneCacheIfNeeded(_characterDetailCache, 120);
+            return detail;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static CharacterDetailDto? ParseCharacterDetailFromRsc(
+        string rsc,
+        string fallbackRegion,
+        int fallbackServerId,
+        string fallbackServerDisplay,
+        string serverSlug,
+        string fallbackName)
+    {
+        var profileJson = ExtractJsonObjectAfterKey(rsc, "\"profile\":");
+        if (string.IsNullOrWhiteSpace(profileJson))
+            return null;
+
+        string charName = fallbackName;
+        string avatarUrl = "";
+        string region = fallbackRegion;
+        string serverName = fallbackServerDisplay;
+        int serverId = fallbackServerId;
+        int raceId = 0;
+        string className = "";
+        int level = 45;
+        int combatPower = 0;
+
+        try
+        {
+            using var pDoc = JsonDocument.Parse(profileJson);
+            var p = pDoc.RootElement;
+            var parsedName = GetStr(p, "name");
+            if (!string.IsNullOrWhiteSpace(parsedName))
+                charName = parsedName.Trim();
+
+            var rawAvatar = GetStr(p, "avatar");
+            avatarUrl = ResolveAssetUrl(rawAvatar);
+            if (serverId <= 0)
+                serverId = ExtractServerIdFromProfileImage(rawAvatar);
+            if (serverId <= 0)
+                serverId = ExtractServerIdFromProfileImage(avatarUrl);
+
+            var pReg = NormalizeRegionParam(GetStr(p, "region"));
+            if (!string.IsNullOrWhiteSpace(pReg))
+                region = pReg;
+
+            var pSrv = NormalizeServerDisplay(GetStr(p, "server"));
+            if (!string.IsNullOrWhiteSpace(pSrv))
+                serverName = pSrv;
+
+            raceId = GetInt(p, "raceId");
+            var rawClass = GetStr(p, "className");
+            var rawClassKey = GetStr(p, "classKey");
+            className = MapClassKeyToDisplay(!string.IsNullOrWhiteSpace(rawClass) ? rawClass : rawClassKey);
+            var pLv = GetInt(p, "level");
+            if (pLv > 0) level = pLv;
+            combatPower = GetInt(p, "combatPower");
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(charName))
+            return null;
+
+        if (raceId == 0 && serverId > 0)
+            raceId = serverId >= 2000 ? 2 : 1;
+
+        var faction = raceId == 2 ? "Asmodian" : "Elyos";
+        var effectiveServerDisplay = !string.IsNullOrWhiteSpace(serverName)
+            ? serverName
+            : ToTitleCase(serverSlug);
+
+        var detail = new CharacterDetailDto
+        {
+            Id = $"idx-{region}-{serverId}-{charName}",
+            Name = charName,
+            Server = effectiveServerDisplay,
+            ServerId = serverId,
+            Region = region,
+            Faction = faction,
+            ClassName = string.IsNullOrWhiteSpace(className) ? "Gladiator" : className,
+            Level = level,
+            CombatPower = combatPower,
+            ProfileImageUrl = avatarUrl,
+            AvailableSkillPoints = Math.Max(0, level * 4 + 20),
+            LastUpdatedUtc = DateTime.UtcNow.ToString("O")
+        };
+
+        // 1. Equipped Title (appears right after {"text":"Title:"}]," "]}],"<Title>")
+        var titleMarkerIdx = rsc.IndexOf("\"text\":\"Title:\"", StringComparison.Ordinal);
+        if (titleMarkerIdx >= 0)
+        {
+            var titleSlice = rsc.Substring(titleMarkerIdx, Math.Min(320, rsc.Length - titleMarkerIdx));
+            var tm = Regex.Match(titleSlice, @"\}\]\s*,\s*""([^""\s][^""]{0,119})""\s*\]");
+            if (!tm.Success)
+                tm = Regex.Match(titleSlice, @"\]\s*,\s*""([^""\s][^""]{0,119})""\s*\]");
+            if (tm.Success)
+            {
+                var candidateTitle = tm.Groups[1].Value.Trim();
+                if (!string.IsNullOrWhiteSpace(candidateTitle) &&
+                    !candidateTitle.StartsWith('$') &&
+                    !string.Equals(candidateTitle, "Title:", StringComparison.OrdinalIgnoreCase))
+                {
+                    detail.Title = candidateTitle;
+                }
+            }
+        }
+
+        // 2. Legion from /legion/{reg}/{server}/{legionName}
+        var legionMatch = Regex.Match(rsc, @"""href"":""/legion/[^/""]+/[^/""]+/([^""]+)""");
+        if (legionMatch.Success)
+        {
+            try
+            {
+                detail.Legion = Uri.UnescapeDataString(legionMatch.Groups[1].Value).Trim();
+            }
+            catch
+            {
+                detail.Legion = legionMatch.Groups[1].Value.Trim();
+            }
+        }
+
+        // 3. Item Level from "children":"Item level" card
+        var ilMarkerIdx = rsc.IndexOf("\"children\":\"Item level\"", StringComparison.OrdinalIgnoreCase);
+        if (ilMarkerIdx >= 0)
+        {
+            var ilSlice = rsc.Substring(ilMarkerIdx, Math.Min(360, rsc.Length - ilMarkerIdx));
+            var ilMatch = NumberCellRegex.Match(ilSlice);
+            if (ilMatch.Success)
+            {
+                var parsedIl = ParseFormattedInt(ilMatch.Groups[1].Value);
+                if (parsedIl > 0)
+                    detail.ItemLevel = parsedIl;
+            }
+        }
+
+        // 4. Server Rank from "#80 on Nezekan"
+        var srvRankMatch = Regex.Match(rsc, @"#([\d,]+)\s+on\s+[A-Za-z]");
+        if (srvRankMatch.Success)
+        {
+            var parsedRank = ParseFormattedInt(srvRankMatch.Groups[1].Value);
+            if (parsedRank > 0)
+                detail.ServerRank = parsedRank;
+        }
+
+        // 5. Real Abyss Rank (only if genuinely exposed in RSC payload — zero fabrication)
+        ParseAbyssRankFromRsc(rsc, detail);
+
+        // 6. Equipment, Arcanas, Wings & Pet from the primary "tiles":[...] block
+        var equipTilesJson = ExtractJsonArrayAfterKey(rsc, "\"tiles\":");
+        if (!string.IsNullOrWhiteSpace(equipTilesJson))
+        {
+            ParseEquipmentTilesFromRsc(equipTilesJson, detail);
+        }
+
+        // 7. Appearance / Skins from the "tiles":[...] block following "id":"appearance"
+        var appearanceIdx = rsc.IndexOf("\"id\":\"appearance\"", StringComparison.OrdinalIgnoreCase);
+        if (appearanceIdx >= 0)
+        {
+            var appearanceSlice = rsc[appearanceIdx..];
+            var skinTilesJson = ExtractJsonArrayAfterKey(appearanceSlice, "\"tiles\":");
+            if (!string.IsNullOrWhiteSpace(skinTilesJson))
+            {
+                ParseSkinTilesFromRsc(skinTilesJson, detail);
+            }
+        }
+
+        // 8. Attributes / Stats
+        ParseAttributesFromRsc(rsc, detail);
+
+        // 9. Daevanion Boards
+        ParseDaevanionBoardsFromRsc(rsc, detail);
+
+        // 10. Skills (resolving $Lxx RSC chunk references)
+        ParseSkillsFromRsc(rsc, detail);
+
+        return detail;
+    }
+
+    private static void ParseAbyssRankFromRsc(string rsc, CharacterDetailDto detail)
+    {
+        var abyssObjJson = ExtractJsonObjectAfterKey(rsc, "\"abyssRank\":")
+            ?? ExtractJsonObjectAfterKey(rsc, "\"abyss\":");
+        if (!string.IsNullOrWhiteSpace(abyssObjJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(abyssObjJson);
+                var root = doc.RootElement;
+                var rawTitle = GetStr(root, "gradeName");
+                if (string.IsNullOrWhiteSpace(rawTitle)) rawTitle = GetStr(root, "rankName");
+                if (string.IsNullOrWhiteSpace(rawTitle)) rawTitle = GetStr(root, "name");
+                if (string.IsNullOrWhiteSpace(rawTitle)) rawTitle = GetStr(root, "title");
+                var gradeId = GetInt(root, "gradeId");
+                if (gradeId <= 0) gradeId = GetInt(root, "grade");
+                var pts = GetInt(root, "point");
+                if (pts <= 0) pts = GetInt(root, "points");
+                if (pts <= 0) pts = GetInt(root, "abyssPoints");
+                var pos = GetInt(root, "rank");
+
+                var normalized = PlayNcArmoryService.NormalizeAbyssRankTitle(rawTitle, gradeId);
+                if (!string.IsNullOrWhiteSpace(normalized))
+                    detail.AbyssRankTitle = normalized;
+                if (pts > 0)
+                    detail.AbyssRankPoints = pts;
+                if (pos > 0 && detail.ServerRank <= 0)
+                    detail.ServerRank = pos;
+                return;
+            }
+            catch { }
+        }
+
+        var gradeNameMatch = Regex.Match(rsc, @"""(?:abyssRankName|gradeName)""\s*:\s*""([^""]{2,64})""");
+        if (gradeNameMatch.Success)
+        {
+            var normalized = PlayNcArmoryService.NormalizeAbyssRankTitle(gradeNameMatch.Groups[1].Value, 0);
+            if (!string.IsNullOrWhiteSpace(normalized))
+                detail.AbyssRankTitle = normalized;
+        }
+
+        var apMatch = Regex.Match(rsc, @"""(?:abyssPoint|abyssPoints)""\s*:\s*(\d+)");
+        if (apMatch.Success && int.TryParse(apMatch.Groups[1].Value, out var apVal) && apVal > 0)
+        {
+            detail.AbyssRankPoints = apVal;
+        }
+    }
+
+    private static void ParseEquipmentTilesFromRsc(string tilesJson, CharacterDetailDto detail)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(tilesJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return;
+
+            var petWing = new CharacterPetWingDto();
+            bool hasPetWing = false;
+            int fallbackSlotPos = 21;
+
+            foreach (var tile in doc.RootElement.EnumerateArray())
+            {
+                if (tile.ValueKind != JsonValueKind.Object) continue;
+                var key = GetStr(tile, "key");
+                var rawSlot = GetStr(tile, "slot");
+                var itemName = GetStr(tile, "name");
+                if (string.IsNullOrWhiteSpace(itemName)) continue;
+
+                var grade = NormalizeGradeName(GetStr(tile, "grade"));
+                var iconUrl = ResolveAssetUrl(GetStr(tile, "icon"));
+
+                if (string.Equals(rawSlot, "Pet", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("pet-", StringComparison.OrdinalIgnoreCase))
+                {
+                    petWing.PetName = itemName;
+                    petWing.PetIconUrl = iconUrl;
+                    petWing.PetLevel = ParseLevelFromSubtitle(GetStr(tile, "subtitle"));
+                    if (petWing.PetLevel <= 0) petWing.PetLevel = 1;
+                    hasPetWing = true;
+                    continue;
+                }
+
+                if (string.Equals(rawSlot, "Wings", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rawSlot, "Wing", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("wing-", StringComparison.OrdinalIgnoreCase))
+                {
+                    petWing.WingName = itemName;
+                    petWing.WingGrade = grade;
+                    petWing.WingIconUrl = iconUrl;
+                    hasPetWing = true;
+                    continue;
+                }
+
+                int itemId = ExtractItemIdFromTileKey(key);
+                bool isArcana = key.StartsWith("Arcana", StringComparison.OrdinalIgnoreCase) ||
+                                rawSlot.StartsWith("Arcana", StringComparison.OrdinalIgnoreCase);
+
+                int slotPos = MapTileKeyToSlotPos(key, rawSlot, isArcana, ref fallbackSlotPos);
+                var slotDto = new EquipmentSlotDto
+                {
+                    Slot = isArcana ? MapArcanaSlotDisplay(slotPos, rawSlot) : MapGearSlotDisplay(key, rawSlot),
+                    SlotPos = slotPos,
+                    ItemId = itemId,
+                    ItemName = itemName,
+                    Rarity = grade,
+                    EnchantLevel = GetInt(tile, "enchantLevel"),
+                    ExceedLevel = GetInt(tile, "exceedLevel"),
+                    IconUrl = iconUrl
+                };
+
+                if (tile.TryGetProperty("tooltip", out var tip) && tip.ValueKind == JsonValueKind.Object)
+                {
+                    ApplyIndexTileTooltip(slotDto, tip, isArcana);
+                }
+
+                if (isArcana)
+                    detail.Arcanas.Add(slotDto);
+                else
+                    detail.Equipment.Add(slotDto);
+            }
+
+            detail.Equipment = detail.Equipment.OrderBy(e => e.SlotPos).ToList();
+            detail.Arcanas = detail.Arcanas.OrderBy(a => a.SlotPos).ToList();
+            if (hasPetWing)
+                detail.PetWing = petWing;
+        }
+        catch
+        {
+            // Keep partial character detail if equipment JSON differs
+        }
+    }
+
+    private static void ApplyIndexTileTooltip(EquipmentSlotDto slot, JsonElement tip, bool isArcana)
+    {
+        var category = GetStr(tip, "category");
+        if (!string.IsNullOrWhiteSpace(category))
+        {
+            slot.WeaponType = category;
+            if (isArcana)
+                slot.Slot = category;
+        }
+
+        // "itemLevel": "126(+36)" or "90(+4)"
+        var rawIl = GetStr(tip, "itemLevel");
+        if (!string.IsNullOrWhiteSpace(rawIl))
+        {
+            var m = Regex.Match(rawIl, @"(\d+)(?:\s*\(\+?(\d+)\))?");
+            if (m.Success && int.TryParse(m.Groups[1].Value, out var baseLv))
+            {
+                slot.ItemLevel = baseLv;
+                slot.BaseItemLevel = baseLv;
+                if (m.Groups[2].Success && int.TryParse(m.Groups[2].Value, out var bonusLv))
+                    slot.BonusItemLevel = bonusLv;
+            }
+        }
+
+        var bindRate = GetInt(tip, "soulBindRate");
+        if (bindRate > 0)
+            slot.SoulBindRate = bindRate;
+
+        // mainStats: [{"name":"Attack","text":"618–683(+304)"}]
+        if (tip.TryGetProperty("mainStats", out var msArr) && msArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var ms in msArr.EnumerateArray())
+            {
+                if (ms.ValueKind != JsonValueKind.Object) continue;
+                var mName = GetStr(ms, "name");
+                var mText = GetStr(ms, "text");
+                if (string.IsNullOrWhiteSpace(mName)) continue;
+
+                var val = mText;
+                var extra = "";
+                var extraMatch = Regex.Match(mText, @"^(.+?)\((\+[^)]+)\)$");
+                if (extraMatch.Success)
+                {
+                    val = extraMatch.Groups[1].Value.Trim();
+                    extra = extraMatch.Groups[2].Value.Trim();
+                }
+
+                slot.MainStats.Add(new ItemStatLineDto
+                {
+                    Name = mName,
+                    Value = val,
+                    Extra = extra,
+                    IsExceed = false
+                });
+            }
+        }
+
+        // subStats: [{"name":"Might","text":"42"}]
+        if (tip.TryGetProperty("subStats", out var subArr) && subArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var st in subArr.EnumerateArray())
+            {
+                if (st.ValueKind != JsonValueKind.Object) continue;
+                var sName = GetStr(st, "name");
+                var sVal = GetStr(st, "text").Trim();
+                if (string.IsNullOrWhiteSpace(sName)) continue;
+
+                slot.SubStats.Add(new ItemSubStatDto
+                {
+                    Name = sName,
+                    Value = sVal,
+                    IsAdded = GetBool(st, "added")
+                });
+
+                if (string.IsNullOrWhiteSpace(sVal))
+                {
+                    slot.BonusStats.Add(sName);
+                }
+                else
+                {
+                    var prefix = (sVal.StartsWith('+') || sVal.StartsWith('-')) ? "" : "+";
+                    slot.BonusStats.Add($"{sName} {prefix}{sVal}");
+                }
+            }
+        }
+
+        // manastones: [{"text":"Block+10","grade":"Rare","empty":false,"icon":...}]
+        if (tip.TryGetProperty("manastones", out var stoneArr) && stoneArr.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (var st in stoneArr.EnumerateArray())
+            {
+                if (st.ValueKind != JsonValueKind.Object) continue;
+                if (GetBool(st, "empty")) { idx++; continue; }
+                var txt = GetStr(st, "text").Trim();
+                if (string.IsNullOrWhiteSpace(txt)) { idx++; continue; }
+
+                slot.Manastones.Add(txt);
+                string stoneName = txt;
+                string stoneVal = "";
+                var splitIdx = txt.LastIndexOf('+');
+                if (splitIdx > 0)
+                {
+                    stoneName = txt[..splitIdx].Trim();
+                    stoneVal = txt[splitIdx..].Trim();
+                }
+
+                slot.DetailedManastones.Add(new ItemManastoneDto
+                {
+                    Name = stoneName,
+                    Value = stoneVal,
+                    Grade = NormalizeGradeName(GetStr(st, "grade")),
+                    IconUrl = ResolveAssetUrl(GetStr(st, "icon")),
+                    SlotPos = idx
+                });
+                idx++;
+            }
+        }
+
+        // theostone: {"name":..., "description":..., "icon":...}
+        if (tip.TryGetProperty("theostone", out var theoEl) && theoEl.ValueKind == JsonValueKind.Object)
+        {
+            var tName = GetStr(theoEl, "name");
+            if (!string.IsNullOrWhiteSpace(tName))
+            {
+                slot.TheostoneName = tName;
+                slot.TheostoneDesc = GetStr(theoEl, "description");
+                slot.TheostoneIconUrl = ResolveAssetUrl(GetStr(theoEl, "icon"));
+                var tGrade = GetStr(theoEl, "grade");
+                slot.TheostoneGrade = string.IsNullOrWhiteSpace(tGrade) ? "Rare" : NormalizeGradeName(tGrade);
+            }
+        }
+
+        // skills (Arcana / Gear passive skills): [{"name":"Whirlwind","level":4,"icon":...}]
+        if (tip.TryGetProperty("skills", out var skArr) && skArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var sk in skArr.EnumerateArray())
+            {
+                if (sk.ValueKind != JsonValueKind.Object) continue;
+                var skName = GetStr(sk, "name");
+                if (string.IsNullOrWhiteSpace(skName)) continue;
+                var skLv = GetInt(sk, "level");
+                slot.SubSkills.Add(new ArcanaSkillBonusDto
+                {
+                    SkillId = GetInt(sk, "id"),
+                    SkillName = skName.Trim(),
+                    BonusLevel = skLv > 0 ? skLv : 1,
+                    IconUrl = ResolveAssetUrl(GetStr(sk, "icon")),
+                    IsAdded = GetBool(sk, "added")
+                });
+            }
+        }
+
+        // set info if exposed
+        if (tip.TryGetProperty("set", out var setEl) && setEl.ValueKind == JsonValueKind.Object)
+        {
+            var setName = GetStr(setEl, "name");
+            if (!string.IsNullOrWhiteSpace(setName))
+            {
+                slot.SetName = setName;
+                slot.SetEquippedCount = GetInt(setEl, "equippedCount");
+                slot.SetBonuses = ExtractStringList(setEl, "bonuses");
+            }
+        }
+    }
+
+    private static void ParseSkinTilesFromRsc(string tilesJson, CharacterDetailDto detail)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(tilesJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return;
+
+            int pos = 1;
+            foreach (var tile in doc.RootElement.EnumerateArray())
+            {
+                if (tile.ValueKind != JsonValueKind.Object) continue;
+                var name = GetStr(tile, "name");
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                var key = GetStr(tile, "key");
+                var slotName = GetStr(tile, "slot");
+                var lowerSlot = slotName.ToLowerInvariant();
+                var category = lowerSlot.Contains("wing") ? "Wing"
+                    : (lowerSlot.Contains("weapon") || lowerSlot.Contains("hand") || lowerSlot.Contains("fist") ||
+                       lowerSlot.Contains("sword") || lowerSlot.Contains("bow") || lowerSlot.Contains("staff"))
+                        ? "Weapon"
+                    : (lowerSlot is "helmet" or "torso" or "shoulder" or "gloves" or "pants" or "boots" or "cape" or "cloak")
+                        ? "Armor"
+                    : "Cosmetic";
+
+                detail.Skins.Add(new EquippedSkinDto
+                {
+                    SlotPos = pos++,
+                    SlotName = string.IsNullOrWhiteSpace(slotName) ? "Skin" : slotName,
+                    ItemId = ExtractItemIdFromTileKey(key),
+                    Name = name.Trim(),
+                    Rarity = NormalizeGradeName(GetStr(tile, "grade")),
+                    IconUrl = ResolveAssetUrl(GetStr(tile, "icon")),
+                    Category = category
+                });
+            }
+        }
+        catch { }
+    }
+
+    private static void ParseAttributesFromRsc(string rsc, CharacterDetailDto detail)
+    {
+        var attrCodes = new[] { "STR", "DEX", "INT", "CON", "AGI", "WIS", "VIT", "WIL" };
+        var seenTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var code in attrCodes)
+        {
+            var marker = $"\"{code}\",{{\"card\":";
+            var idx = rsc.IndexOf(marker, StringComparison.Ordinal);
+            if (idx < 0 || !seenTypes.Add(code)) continue;
+
+            var slice = rsc.Substring(idx, Math.Min(1600, rsc.Length - idx));
+            var nameMatch = Regex.Match(slice, @"""text-\[15px\] font-semibold text-text"",""children"":""([^""]+)""");
+            var valMatch = Regex.Match(slice, @"""ml-auto font-mono text-xl font-semibold text-text"",""children"":(\d+)");
+            if (!valMatch.Success) continue;
+
+            var statName = nameMatch.Success ? nameMatch.Groups[1].Value.Trim() : code;
+            var statVal = ParseFormattedInt(valMatch.Groups[1].Value);
+
+            var subStats = new List<string>();
+            foreach (Match li in Regex.Matches(slice, @"""li"",""([^""]+)"",\{""className"":""text-\[13px\] text-soft"""))
+            {
+                var line = li.Groups[1].Value.Trim();
+                if (!string.IsNullOrWhiteSpace(line) && !subStats.Contains(line))
+                    subStats.Add(line);
+            }
+
+            detail.Stats.Add(new CharacterStatDto
+            {
+                Name = statName,
+                Type = code,
+                Value = statVal,
+                SubStats = subStats
+            });
+
+            if (code == "STR" && detail.AttackPower == 0) detail.AttackPower = statVal;
+            else if (code == "AGI" && detail.Accuracy == 0) detail.Accuracy = statVal;
+            else if (code == "CON" && detail.MaxHp == 0) detail.MaxHp = statVal;
+            else if (code == "WIS" && detail.MagicResist == 0) detail.MagicResist = statVal;
+        }
+    }
+
+    private static void ParseDaevanionBoardsFromRsc(string rsc, CharacterDetailDto detail)
+    {
+        var matches = Regex.Matches(
+            rsc,
+            @"""div"",""(\d{1,4})"",\{""className"":""flex flex-col gap-1\.5"".*?(?:""font-medium"",""children"":""([^""]+)"").*?""children"":\[(\d+),"" / "",(\d+),"" · "",(\d+),""%""\]",
+            RegexOptions.Singleline);
+
+        var seenIds = new HashSet<int>();
+        foreach (Match m in matches)
+        {
+            if (!int.TryParse(m.Groups[1].Value, out var boardId)) continue;
+            if (!seenIds.Add(boardId)) continue;
+
+            var bName = m.Groups[2].Value.Trim();
+            var openCnt = ParseFormattedInt(m.Groups[3].Value);
+            var totalCnt = ParseFormattedInt(m.Groups[4].Value);
+            var pct = ParseFormattedInt(m.Groups[5].Value);
+            if (string.IsNullOrWhiteSpace(bName)) continue;
+
+            detail.DaevanionBoards.Add(new DaevanionBoardSummaryDto
+            {
+                Id = boardId,
+                Name = bName,
+                OpenNodeCount = openCnt,
+                TotalNodeCount = totalCnt,
+                OpenPercent = pct
+            });
+            detail.DaevanionNodes.Add($"{bName} ({openCnt}/{totalCnt} · {pct}%)");
+        }
+    }
+
+    private static void ParseSkillsFromRsc(string rsc, CharacterDetailDto detail)
+    {
+        // Build RSC chunk line map so $Lxx skill nodes and Lv chips resolve cleanly
+        var lineMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var rawLine in rsc.Split('\n'))
+        {
+            var colonIdx = rawLine.IndexOf(':');
+            if (colonIdx <= 0 || colonIdx > 8) continue;
+            var key = rawLine[..colonIdx].Trim();
+            if (key.Length > 0 && !lineMap.ContainsKey(key))
+                lineMap[key] = rawLine[(colonIdx + 1)..];
+        }
+
+        var skillsHeadingIdx = rsc.IndexOf("\"children\":\"Skills\"", StringComparison.Ordinal);
+        if (skillsHeadingIdx < 0) return;
+
+        var sectionEnd = rsc.IndexOf("\"id\":\"appearance\"", skillsHeadingIdx, StringComparison.OrdinalIgnoreCase);
+        var sectionSlice = sectionEnd > skillsHeadingIdx
+            ? rsc.Substring(skillsHeadingIdx, Math.Min(4000, sectionEnd - skillsHeadingIdx))
+            : rsc.Substring(skillsHeadingIdx, Math.Min(4000, rsc.Length - skillsHeadingIdx));
+
+        // Expand $Lxx chunk references in-place (2 passes) so each skill stays paired with its exact Lv chip
+        var blob = Regex.Replace(sectionSlice, @"""\$L([0-9a-f]+)""", m =>
+            lineMap.TryGetValue(m.Groups[1].Value, out var target) ? target : m.Value);
+        blob = Regex.Replace(blob, @"""\$L([0-9a-f]+)""", m =>
+            lineMap.TryGetValue(m.Groups[1].Value, out var target) ? target : m.Value);
+        var seenSkills = new HashSet<int>();
+        var skillMatches = Regex.Matches(
+            blob,
+            @"""div"",""(\d{6,9})"",\{""className"":""flex items-center gap-3[^""]*"".*?""src"":""([^""]+)"".*?""flex-grow"",""children"":""([^""]+)"".*?""Lv\s*(\d+)""",
+            RegexOptions.Singleline);
+
+        foreach (Match m in skillMatches)
+        {
+            if (!int.TryParse(m.Groups[1].Value, out var skId) || !seenSkills.Add(skId))
+                continue;
+
+            var iconUrl = ResolveAssetUrl(m.Groups[2].Value);
+            var skName = m.Groups[3].Value.Trim();
+            var skLv = ParseFormattedInt(m.Groups[4].Value);
+            if (string.IsNullOrWhiteSpace(skName)) continue;
+
+            var isPassive = iconUrl.Contains("Passive", StringComparison.OrdinalIgnoreCase);
+            detail.Skills.Add(new CharacterSkillDto
+            {
+                Id = skId,
+                Name = skName,
+                Category = isPassive ? "Passive" : "Active",
+                SkillLevel = skLv,
+                Equipped = true,
+                IconUrl = iconUrl
+            });
+        }
+    }
+
+    private static int ExtractItemIdFromTileKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return 0;
+        var dashIdx = key.LastIndexOf('-');
+        if (dashIdx >= 0 && dashIdx + 1 < key.Length && int.TryParse(key[(dashIdx + 1)..], out var id))
+            return id;
+        return 0;
+    }
+
+    private static int MapTileKeyToSlotPos(string key, string rawSlot, bool isArcana, ref int fallbackPos)
+    {
+        if (isArcana)
+        {
+            var m = Regex.Match(key + " " + rawSlot, @"Arcana\s*(\d)", RegexOptions.IgnoreCase);
+            if (m.Success && int.TryParse(m.Groups[1].Value, out var idx) && idx is >= 1 and <= 6)
+                return 40 + idx;
+            return 41;
+        }
+
+        var prefix = key.Split('-')[0].Trim().ToLowerInvariant();
+        var slotLower = (rawSlot ?? "").Trim().ToLowerInvariant();
+
+        return (prefix, slotLower) switch
+        {
+            ("mainhand", _) or (_, "main hand") => 1,
+            ("subhand", _) or (_, "sub hand") or (_, "off hand") => 2,
+            ("helmet", _) or (_, "helmet") => 3,
+            ("torso", _) or (_, "torso") or (_, "chest") => 4,
+            ("shoulder", _) or (_, "shoulder") or (_, "pauldrons") => 5,
+            ("gloves", _) or (_, "gloves") => 6,
+            ("pants", _) or (_, "pants") or (_, "greaves") => 7,
+            ("boots", _) or (_, "boots") => 8,
+            ("cape", _) or (_, "cape") or (_, "cloak") => 9,
+            ("necklace", _) or (_, "necklace") => 10,
+            ("earring1", _) => 11,
+            ("earring2", _) => 12,
+            ("ring1", _) => 13,
+            ("ring2", _) => 14,
+            ("belt", _) or (_, "belt") => 15,
+            ("bracelet1", _) => 16,
+            ("bracelet2", _) => 17,
+            ("amulet", _) or (_, "amulet") => 18,
+            ("rune1", _) => 19,
+            ("rune2", _) => 20,
+            _ => fallbackPos++
+        };
+    }
+
+    private static string MapArcanaSlotDisplay(int slotPos, string rawSlot) => slotPos switch
+    {
+        41 => "Chalice",
+        42 => "Parchment",
+        43 => "Compass",
+        44 => "Bell",
+        45 => "Mirror",
+        46 => "Scales",
+        _ => string.IsNullOrWhiteSpace(rawSlot) ? "Arcana" : rawSlot
+    };
+
+    private static string MapGearSlotDisplay(string key, string rawSlot)
+    {
+        var prefix = (key ?? "").Split('-')[0].Trim();
+        if (!string.IsNullOrWhiteSpace(prefix) && !int.TryParse(prefix, out _))
+            return prefix;
+        return string.IsNullOrWhiteSpace(rawSlot) ? "Gear" : rawSlot;
     }
 
     // ==================== RANKINGS IMPLEMENTATION ====================
@@ -2036,12 +2849,14 @@ public sealed class Aion2IndexService
         if (string.IsNullOrEmpty(r) || r == "all" || r == "global") return "";
         return r switch
         {
-            "naev" or "na-east" or "na_east" or "naeast" => "nae",
-            "na-west" or "na_west" or "nawest" => "naw",
-            "sa" or "latam" or "latin-america" => "la",
-            "asia" => "as",
-            "europe" => "eu",
-            "eu" or "nae" or "naw" or "la" or "as" => r,
+            "na" or "naev" or "na-east" or "na_east" or "naeast" or "na east" or "us-east" or "useast" => "nae",
+            "na-west" or "na_west" or "nawest" or "na west" or "us-west" or "uswest" => "naw",
+            "sa" or "latam" or "latin-america" or "latin_america" or "latin america" or "south-america" or "south america" => "la",
+            "asia" or "sea" or "ap" or "apac" => "as",
+            "europe" or "emea" => "eu",
+            "korea" => "kr",
+            "taiwan" => "tw",
+            "eu" or "nae" or "naw" or "la" or "as" or "kr" or "tw" => r,
             _ => r
         };
     }
@@ -2055,12 +2870,12 @@ public sealed class Aion2IndexService
             "templar" or "templer" or "12" => "templar",
             "gladiator" or "gladi" or "11" => "gladiator",
             "assassin" or "assassine" or "13" => "assassin",
-            "ranger" or "jäger" or "jaeger" or "14" => "ranger",
-            "sorcerer" or "zauberer" or "15" => "sorcerer",
+            "ranger" or "jäger" or "jaeger" or "waldläufer" or "waldlaeufer" or "14" => "ranger",
+            "sorcerer" or "zauberer" or "magier" or "15" => "sorcerer",
             "spiritmaster" or "elementalist" or "beschwörer" or "beschwoerer" or "16" => "spiritmaster",
             "cleric" or "kleriker" or "17" => "cleric",
             "chanter" or "kantor" or "18" => "chanter",
-            "brawler" or "fighter" or "raufbold" or "19" => "brawler",
+            "brawler" or "fighter" or "raufbold" or "kämpfer" or "kaempfer" or "faustkämpfer" or "faustkaempfer" or "권성" or "무도가" or "19" or "45" or "46" or "47" or "48" => "brawler",
             _ => c
         };
     }
@@ -2071,14 +2886,14 @@ public sealed class Aion2IndexService
         return c switch
         {
             "templar" or "templer" => "Templar",
-            "gladiator" => "Gladiator",
+            "gladiator" or "gladi" => "Gladiator",
             "assassin" or "assassine" => "Assassin",
-            "ranger" => "Ranger",
-            "sorcerer" => "Sorcerer",
-            "elementalist" or "spiritmaster" => "Spiritmaster",
-            "cleric" => "Cleric",
-            "chanter" => "Chanter",
-            "fighter" or "brawler" => "Brawler",
+            "ranger" or "jäger" or "jaeger" or "waldläufer" or "waldlaeufer" => "Ranger",
+            "sorcerer" or "zauberer" or "magier" => "Sorcerer",
+            "elementalist" or "spiritmaster" or "beschwörer" or "beschwoerer" => "Spiritmaster",
+            "cleric" or "kleriker" => "Cleric",
+            "chanter" or "kantor" => "Chanter",
+            "fighter" or "brawler" or "raufbold" or "kämpfer" or "kaempfer" or "faustkämpfer" or "faustkaempfer" or "권성" or "무도가" => "Brawler",
             "" => "",
             _ => ToTitleCase(c)
         };

@@ -1,6 +1,6 @@
-// AetherLog v7.17 — Precision Visual Overlay Editor & Unified Layouts Studio
+// AetherLog v7.18 — Precision Visual Overlay Editor & Unified Layouts Studio
 // Full Dark Precision Grid (#070a11), True Responsive 8-Way Box Resize, Independent Font Scale,
-// Single stageScale projection (1920x1080), ALL 35 Widgets with Realistic Live-Styled MMO HUD Previews,
+// Single stageScale projection (1920x1080), ALL 35 Widgets + Movable/Scalable Timer Spawn Pop-up with Realistic Live-Styled MMO HUD Previews,
 // 4-Category Picker, Per-Widget Inspector, 8 Visual Mini-Preview Style Cards, Layouts & A2OV-/A2WL- Share Codes (EN & DE).
 
 import { AION2_CLASS_ABBR, DEFAULT_CLASS_COLORS, getClassIconUrl, hexToRgbString, escapeHtml, computeNextOccurrence, rarityInfo } from '../state.js';
@@ -10,6 +10,11 @@ const VIRTUAL_H = 1080;
 const SNAP_STEP = 16;
 const MIN_FONT_SCALE = 0.75;
 const MAX_FONT_SCALE = 1.60;
+const MIN_TIMER_POPUP_SCALE = 0.65;
+const MAX_TIMER_POPUP_SCALE = 1.85;
+const TIMER_POPUP_BASE_W = 380;
+const TIMER_POPUP_BASE_H = 86;
+const DEFAULT_TIMER_POPUP_Y = 24;
 const NARROW_THRESHOLD = 260;
 const XS_THRESHOLD = 195;
 const SHORT_THRESHOLD = 130;
@@ -81,6 +86,7 @@ const WIDGET_GROUPS = [
     labelEn: 'World and travel',
     items: [
       { id: 'event-alerts', icon: '🔔', labelDe: 'Event-Alerts', labelEn: 'Event Alerts', x: 768, y: 32, baseW: 400, baseH: 66, minW: 180, maxW: 720, minH: 50, maxH: 140, defaultOn: true },
+      { id: 'timer-popup', icon: '🚨', labelDe: 'Timer Spawn Pop-up', labelEn: 'Timer Spawn Pop-up', x: 770, y: 24, baseW: 380, baseH: 86, minW: 247, maxW: 703, minH: 56, maxH: 159, defaultOn: true, isTimerPopup: true },
       { id: 'flight-time', icon: '🪽', labelDe: 'Flugzeit', labelEn: 'Flight Time', x: 896, y: 608, baseW: 170, baseH: 46, minW: 120, maxW: 420, minH: 36, maxH: 96, defaultOn: false },
       { id: 'hidden-cubes', icon: '🧊', labelDe: 'Versteckte Würfel', labelEn: 'Hidden Cubes', x: 1536, y: 560, baseW: 340, baseH: 88, minW: 180, maxW: 600, minH: 56, maxH: 180, defaultOn: false },
       { id: 'loot-popup', icon: '🎁', labelDe: 'Loot-Popup', labelEn: 'Loot Popup', x: 1536, y: 672, baseW: 340, baseH: 96, minW: 180, maxW: 600, minH: 58, maxH: 180, defaultOn: false },
@@ -378,6 +384,110 @@ function getGlobalUiScale(settings) {
   return clamp(Number.isFinite(raw) && raw > 0 ? raw : 1.0, 0.75, 1.50);
 }
 
+function getTimerPopupScale(ov) {
+  const raw = Number(ov?.timerPopupScale);
+  return Math.round(clamp(Number.isFinite(raw) && raw > 0 ? raw : 1.0, MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE) * 100) / 100;
+}
+
+function syncTimerPopupWidgetFromOverlay(ov, existing = null) {
+  const scale = getTimerPopupScale(ov);
+  const w = Math.round(TIMER_POPUP_BASE_W * scale);
+  const h = Math.round(TIMER_POPUP_BASE_H * scale);
+  const rawX = Number(ov?.timerPopupX);
+  const rawY = Number(ov?.timerPopupY);
+  const isAutoX = !Number.isFinite(rawX) || rawX < 0;
+  const x = isAutoX
+    ? Math.round((VIRTUAL_W - w) / 2)
+    : clamp(Math.round(rawX), 0, Math.max(0, VIRTUAL_W - w));
+  const y = Number.isFinite(rawY) && rawY >= 0
+    ? clamp(Math.round(rawY), 0, Math.max(0, VIRTUAL_H - h))
+    : DEFAULT_TIMER_POPUP_Y;
+  const target = existing || {
+    id: 'timer-popup',
+    category: 'world-travel',
+    label: 'Timer Spawn Pop-up',
+    customOptions: {}
+  };
+  target.id = 'timer-popup';
+  target.category = 'world-travel';
+  target.label = 'Timer Spawn Pop-up';
+  target.enabled = ov?.timerPopupEnabled !== false;
+  target.x = x;
+  target.y = y;
+  target.w = w;
+  target.h = h;
+  target.scale = scale;
+  target.opacity = 1.0;
+  target.fontScale = 1.0;
+  target.autoCompact = false;
+  target.showHeader = false;
+  target.showBackground = false;
+  target.compactMode = false;
+  target.maxItems = 2;
+  target._isAutoX = isAutoX;
+  return target;
+}
+
+async function persistOverlayPopupPatchHelper(ctx, patch) {
+  const next = structuredClone(ctx.state.settings);
+  if (!next.overlay) next.overlay = {};
+  Object.assign(next.overlay, patch);
+  ctx.state.settings = next;
+  try {
+    let res = null;
+    if (ctx.api?.saveOverlaySettings) {
+      res = await ctx.api.saveOverlaySettings(patch);
+    } else {
+      const r = await fetch('/api/overlay/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      res = r.ok ? await r.json().catch(() => null) : null;
+    }
+    if (res?.settings) {
+      ctx.state.settings = res.settings;
+    } else if (res?.overlay && ctx.state.settings) {
+      ctx.state.settings.overlay = res.overlay;
+    } else if (!res) {
+      await ctx.saveSettings?.(next, { silent: true, rerender: false });
+    }
+    ctx.syncChrome?.();
+  } catch {
+    await ctx.saveSettings?.(next, { silent: true, rerender: false });
+  }
+}
+
+async function triggerTestSpawnPopupAction(container, ctx) {
+  const t = ctx.t || ((de) => de);
+  if (ui.testingPopup) return;
+  ui.testingPopup = true;
+  draw(container, ctx);
+  try {
+    const res = ctx.api?.testTimerPopup
+      ? await ctx.api.testTimerPopup({ category: 'field-boss' })
+      : await fetch('/api/timers/test-popup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category: 'field-boss' })
+        }).then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json().catch(() => ({ ok: true }));
+        });
+    const title = res?.title || res?.event?.title || t('Test Spawn-Popup', 'Test Spawn Popup');
+    ctx.notify?.(
+      t(`🔔 Overlay Spawn-Popup gesendet: ${title}`, `🔔 Overlay Spawn Popup triggered: ${title}`),
+      'success',
+      3400
+    );
+  } catch (err) {
+    ctx.notify?.(err?.message || t('Spawn-Popup Test fehlgeschlagen.', 'Test Spawn Popup failed.'), 'error');
+  } finally {
+    ui.testingPopup = false;
+    if (container.querySelector('[data-ov-editor-root]')) draw(container, ctx);
+  }
+}
+
 function localizeLayoutMeta(ly, isEn) {
   const key = String(ly?.id || '').toLowerCase();
   const known = QUICK_LAYOUT_DEFAULTS[key];
@@ -424,6 +534,13 @@ function ensureWidgetsMap(settings) {
 
   for (const def of ALL_WIDGET_DEFS) {
     const existing = ov.widgets[def.id];
+    if (def.isTimerPopup) {
+      ov.widgets[def.id] = syncTimerPopupWidgetFromOverlay(ov, existing);
+      if (ov.widgets[def.id].enabled) {
+        ui.pinnedInList.add(def.id);
+      }
+      continue;
+    }
     const cached = ui.widgetPrefsCache.get(def.id);
     const bounds = getWidgetBounds(def);
     if (!existing) {
@@ -555,6 +672,20 @@ async function persistSingleWidget(ctx, wid) {
   const map = ensureWidgetsMap(s);
   const w = map[wid];
   if (!w) return;
+
+  if (wid === 'timer-popup') {
+    const scale = Math.round(clamp(Number(w.scale) || getTimerPopupScale(ov), MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE) * 100) / 100;
+    const popupX = w._isAutoX ? -1 : Math.round(clamp(Number(w.x) || 0, 0, VIRTUAL_W));
+    const popupY = Math.round(clamp(Number(w.y) || DEFAULT_TIMER_POPUP_Y, 0, VIRTUAL_H));
+    await persistOverlayPopupPatchHelper(ctx, {
+      timerPopupEnabled: Boolean(w.enabled),
+      timerPopupX: popupX,
+      timerPopupY: popupY,
+      timerPopupScale: scale
+    });
+    return;
+  }
+
   cacheWidgetPrefs(w);
 
   if (wid === 'damage-meter') {
@@ -616,6 +747,7 @@ async function pushOverlayWidgets(ctx, nextSettings) {
   ctx.state.settings = nextSettings;
 
   const widgetList = ALL_WIDGET_DEFS
+    .filter((def) => !def.isTimerPopup)
     .map((def, idx) => (map[def.id] ? serializeWidgetForApi(map[def.id], ov, idx) : null))
     .filter(Boolean);
   const payload = {
@@ -1449,6 +1581,62 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     // ===================== WORLD AND TRAVEL (8) =====================
+    case 'timer-popup': {
+      const now = new Date();
+      const bossTimers = (timers || [])
+        .filter((tm) => {
+          const cat = String(tm.category || '').toLowerCase();
+          return cat.includes('boss') || cat.includes('field');
+        })
+        .map((tm) => ({ tm, occ: computeNextOccurrence(tm, now) }))
+        .sort((a, b) => a.occ.secondsRemaining - b.occ.secondsRemaining);
+      const sample = bossTimers[0]?.tm || null;
+      const bossTitle = sample?.name || t('Feldboss Spawn-Vorschau', 'Field Boss Spawn Preview');
+      const bossZone = [sample?.zone, sample?.serverName || meSrv].filter(Boolean).join(' · ') || t('Drag & Scale im Editor', 'Drag & Scale in Editor');
+      const cdText = bossTimers[0]?.occ?.formattedCountdown || '02:45';
+      const popScalePct = Math.round(getTimerPopupScale(ov) * 100);
+      return `
+        <div style="
+          width:${TIMER_POPUP_BASE_W}px;
+          height:${TIMER_POPUP_BASE_H}px;
+          border-radius:11px;
+          background:linear-gradient(110deg, rgba(29,11,16,0.96), rgba(7,11,22,0.95));
+          border:1.5px solid rgba(239,68,68,0.82);
+          box-shadow:0 0 0 1px rgba(251,191,36,0.32) inset, 0 10px 26px rgba(0,0,0,0.62);
+          display:flex;
+          flex-direction:column;
+          overflow:hidden;
+        ">
+          <div style="flex:1;display:flex;align-items:center;gap:11px;padding:8px 12px;">
+            <div style="
+              width:44px;height:44px;border-radius:10px;flex-shrink:0;
+              background:radial-gradient(circle at 40% 35%, rgba(251,191,36,0.44), rgba(239,68,68,0.16));
+              border:1.2px solid rgba(251,191,36,0.72);
+              display:grid;place-items:center;font-size:21px;
+            ">👹</div>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;">
+              <div style="display:flex;align-items:center;gap:5px;">
+                <span class="mono" style="
+                  padding:1px 5px;border-radius:4px;
+                  background:rgba(239,68,68,0.22);
+                  border:1px solid rgba(251,191,36,0.58);
+                  color:#fbbf24;font-size:8.5px;font-weight:800;letter-spacing:0.06em;
+                ">FIELD BOSS · ${popScalePct}%</span>
+              </div>
+              <div style="font-size:13.5px;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(bossTitle)}</div>
+              <div style="font-size:10px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(bossZone)}</div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;flex-shrink:0;min-width:68px;">
+              <div class="mono" style="font-size:18px;font-weight:800;color:#fde047;line-height:1.1;">${esc(cdText)}</div>
+              <div class="mono" style="font-size:8.5px;font-weight:700;color:#94a3b8;letter-spacing:0.06em;">${t('SPAWNT IN', 'SPAWN IN')}</div>
+            </div>
+          </div>
+          <div style="height:3px;background:rgba(5,8,18,0.68);">
+            <div style="width:68%;height:100%;background:linear-gradient(90deg,#ef4444,#fbbf24);"></div>
+          </div>
+        </div>`;
+    }
+
     case 'event-alerts': {
       const showProg = getOpt(w, 'showProgress', true);
       const now = new Date();
@@ -1848,6 +2036,37 @@ function getResponsiveModeLabel(w, isEn) {
 }
 
 function applyWidgetGeometryDom(el, w, def, stageScale, globalScale) {
+  if (def?.isTimerPopup) {
+    const popScale = Math.round(clamp(Number(w.scale) || 1.0, MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE) * 100) / 100;
+    const realW = Math.round(TIMER_POPUP_BASE_W * popScale);
+    const realH = Math.round(TIMER_POPUP_BASE_H * popScale);
+    w.scale = popScale;
+    w.w = realW;
+    w.h = realH;
+    w.x = clamp(Math.round(Number(w.x) || 0), 0, Math.max(0, VIRTUAL_W - realW));
+    w.y = clamp(Math.round(Number(w.y) || 0), 0, Math.max(0, VIRTUAL_H - realH));
+
+    el.style.left = `${(w.x * stageScale).toFixed(2)}px`;
+    el.style.top = `${(w.y * stageScale).toFixed(2)}px`;
+    el.style.width = `${(realW * stageScale).toFixed(2)}px`;
+    el.style.height = `${(realH * stageScale).toFixed(2)}px`;
+    el.classList.toggle('is-near-top', w.y < 52);
+
+    const content = el.querySelector('.ql-scale-content');
+    if (content) {
+      content.style.width = `${TIMER_POPUP_BASE_W}px`;
+      content.style.height = `${TIMER_POPUP_BASE_H}px`;
+      content.style.transform = `scale(${(stageScale * popScale).toFixed(5)})`;
+    }
+
+    const badge = el.querySelector('[data-ql-badge]');
+    if (badge) {
+      const posLabel = w._isAutoX ? `Auto,${Math.round(w.y)}` : `${Math.round(w.x)},${Math.round(w.y)}`;
+      badge.textContent = `🚨 ${Math.round(popScale * 100)}% · ${posLabel}`;
+    }
+    return;
+  }
+
   const bounds = getWidgetBounds(def);
   const realW = clamp(Math.round(Number(w.w) || def.baseW), bounds.minW, bounds.maxW);
   const realH = clamp(Math.round(Number(w.h) || def.baseH), bounds.minH, bounds.maxH);
@@ -1980,26 +2199,34 @@ function renderCanvasWidgetsHtml(s, ctx) {
     const def = WIDGET_DEF_BY_ID.get(w.id);
     if (!def) return '';
     const isSel = ui.selectedWidgetId === w.id;
+    const isTimerPopup = Boolean(def.isTimerPopup);
     const bounds = getWidgetBounds(def);
-    const realW = clamp(Math.round(Number(w.w) || def.baseW), bounds.minW, bounds.maxW);
-    const realH = clamp(Math.round(Number(w.h) || def.baseH), bounds.minH, bounds.maxH);
+    const popScale = isTimerPopup ? clamp(Number(w.scale) || getTimerPopupScale(ov), MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE) : 1.0;
+    const realW = isTimerPopup ? Math.round(TIMER_POPUP_BASE_W * popScale) : clamp(Math.round(Number(w.w) || def.baseW), bounds.minW, bounds.maxW);
+    const realH = isTimerPopup ? Math.round(TIMER_POPUP_BASE_H * popScale) : clamp(Math.round(Number(w.h) || def.baseH), bounds.minH, bounds.maxH);
     const leftPx = (w.x * stageScale).toFixed(2);
     const topPx = (w.y * stageScale).toFixed(2);
     const widthPx = (realW * stageScale).toFixed(2);
     const heightPx = (realH * stageScale).toFixed(2);
     const wOpacity = clamp(Number(w.opacity ?? globalOpacity), 0.15, 1.0);
-    const showBg = w.showBackground !== false;
+    const showBg = !isTimerPopup && w.showBackground !== false;
     const fontScale = getWidgetFontScale(w);
     const effFontScale = clamp(fontScale * globalScale, 0.75, 1.80);
-    const autoCompact = getAutoCompact(w);
+    const autoCompact = !isTimerPopup && getAutoCompact(w);
     const respClasses = [
       autoCompact && realW < NARROW_THRESHOLD ? 'ql-narrow' : '',
       autoCompact && realW < XS_THRESHOLD ? 'ql-xs' : '',
       autoCompact && realH < SHORT_THRESHOLD ? 'ql-short' : ''
     ].filter(Boolean).join(' ');
-    const scaledRadius = Math.max(3, Math.round(preset.radius * stageScale));
+    const scaledRadius = Math.max(3, Math.round((isTimerPopup ? 11 : preset.radius) * stageScale * (isTimerPopup ? popScale : 1)));
     const fsTag = Math.round(fontScale * 100) !== 100 ? ` · A:${Math.round(fontScale * 100)}%` : '';
     const nearTopCls = w.y < 52 ? ' is-near-top' : '';
+    const contentW = isTimerPopup ? TIMER_POPUP_BASE_W : realW;
+    const contentH = isTimerPopup ? TIMER_POPUP_BASE_H : realH;
+    const contentScale = isTimerPopup ? (stageScale * popScale) : stageScale;
+    const badgeLabel = isTimerPopup
+      ? `🚨 ${Math.round(popScale * 100)}% · ${w._isAutoX ? `Auto,${Math.round(w.y)}` : `${Math.round(w.x)},${Math.round(w.y)}`}`
+      : `${realW}×${realH} · ${Math.round(w.x)},${Math.round(w.y)}${fsTag}`;
 
     return `
       <div class="ql-widget ${isSel ? 'is-selected' : ''}${nearTopCls}" data-ql-widget="${esc(w.id)}" style="
@@ -2012,15 +2239,17 @@ function renderCanvasWidgetsHtml(s, ctx) {
         <div class="ql-widget-surface" data-ql-surface style="
           opacity:${menuMul};
           background:${showBg ? `rgba(${bgRgb}, ${wOpacity})` : 'transparent'};
-          border:${showBg ? `1px solid rgba(${borderRgb}, ${isSel ? '0.92' : '0.48'})` : `1px dashed rgba(${borderRgb}, ${isSel ? '0.8' : '0.28'})`};
+          border:${isTimerPopup
+            ? `1.5px dashed rgba(245, 158, 11, ${isSel ? '0.96' : '0.68'})`
+            : (showBg ? `1px solid rgba(${borderRgb}, ${isSel ? '0.92' : '0.48'})` : `1px dashed rgba(${borderRgb}, ${isSel ? '0.8' : '0.28'})`)};
           border-radius:${scaledRadius}px;
           backdrop-filter:${showBg ? `blur(${Math.max(4, Math.round(preset.blur * stageScale * 1.4))}px)` : 'none'};
           box-shadow:${showBg ? '0 10px 28px rgba(0,0,0,0.52)' : 'none'};
         ">
           <div class="ql-scale-content ${respClasses}" data-ql-content="${esc(w.id)}" style="
-            width:${realW}px;
-            height:${realH}px;
-            transform:scale(${stageScale.toFixed(5)});
+            width:${contentW}px;
+            height:${contentH}px;
+            transform:scale(${contentScale.toFixed(5)});
             transform-origin:top left;
             --ql-font-scale:${effFontScale.toFixed(3)};
           ">
@@ -2028,7 +2257,7 @@ function renderCanvasWidgetsHtml(s, ctx) {
           </div>
         </div>
         <div class="ql-widget-outline"></div>
-        <div class="ql-size-badge" data-ql-badge>${realW}×${realH} · ${Math.round(w.x)},${Math.round(w.y)}${fsTag}</div>
+        <div class="ql-size-badge" data-ql-badge>${badgeLabel}</div>
         <div class="ql-edge ql-edge-n" data-ql-resize="n" title="${t('Höhe anpassen (Nord)', 'Resize height (N)')}"></div>
         <div class="ql-edge ql-edge-s" data-ql-resize="s" title="${t('Höhe anpassen (Süd)', 'Resize height (S)')}"></div>
         <div class="ql-edge ql-edge-w" data-ql-resize="w" title="${t('Breite anpassen (West)', 'Resize width (W)')}"></div>
@@ -2048,6 +2277,93 @@ function renderWidgetInspectorHtml(w, def, ctx) {
   const t = ctx.t || ((de) => de);
   const isEn = ctx.state?.settings?.language === 'en';
   const lbl = isEn ? def.labelEn : def.labelDe;
+
+  if (def.isTimerPopup) {
+    const ov = ctx.state?.settings?.overlay || {};
+    const popScale = getTimerPopupScale(ov);
+    const popLead = Number(ov.timerPopupLeadSeconds) || 180;
+    const popStay = Number(ov.timerPopupStayAfterSpawnSeconds) || 45;
+    const popField = ov.timerPopupFieldBosses !== false;
+    const popWorld = ov.timerPopupWorldBosses !== false;
+    const popEvents = ov.timerPopupEvents !== false;
+    const posDesc = w._isAutoX
+      ? `${t('Auto Top-Center', 'Auto Top-Center')} · Y:${Math.round(w.y)}`
+      : `X:${Math.round(w.x)} Y:${Math.round(w.y)}`;
+
+    return `
+      <div class="ql-inspector" data-ql-inspector="${esc(w.id)}" style="border-color:rgba(245,158,11,0.52);">
+        <div class="flex-between" style="gap:6px;">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+            <span>🚨</span>
+            <div style="min-width:0;">
+              <div style="font-size:0.8rem;font-weight:800;color:#fde68a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(lbl)}</div>
+              <div class="mono text-muted" style="font-size:0.66rem;" id="ql-insp-coords">
+                ${Math.round(popScale * 100)}% · ${posDesc}
+              </div>
+            </div>
+          </div>
+          <button type="button" class="ql-icon-btn" data-insp-close title="${t('Schließen', 'Close')}">✕</button>
+        </div>
+
+        <div class="ql-insp-font-hero" style="border-color:rgba(245,158,11,0.4);background:rgba(245,158,11,0.08);">
+          <div class="flex-between" style="gap:6px;">
+            <span style="font-size:0.75rem;font-weight:800;color:#fde68a;">⤢ ${t('Pop-up Skalierung', 'Pop-up Scale')}</span>
+            <span class="ql-insp-font-badge" id="ql-insp-lbl-popupScale" style="background:rgba(245,158,11,0.22);color:#fef08a;">${Math.round(popScale * 100)}%</span>
+          </div>
+          <input type="range" min="${MIN_TIMER_POPUP_SCALE.toFixed(2)}" max="${MAX_TIMER_POPUP_SCALE.toFixed(2)}" step="0.05" data-insp-popup-scale value="${popScale.toFixed(2)}" />
+          <div class="flex-between" style="font-size:0.63rem;color:var(--text-muted);">
+            <span>65%</span>
+            <span>${t('Ziehbar & skalierbar im Overlay', 'Draggable & scalable in HUD')}</span>
+            <span>185%</span>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <div class="form-group">
+            <label class="form-label"><span>${t('Vorlauf', 'Lead Time')}</span></label>
+            <select class="select mono" data-insp-popup-num="timerPopupLeadSeconds" style="font-size:0.72rem;padding:4px 6px;">
+              <option value="60" ${popLead === 60 ? 'selected' : ''}>60s (1m)</option>
+              <option value="180" ${popLead === 180 ? 'selected' : ''}>180s (3m)</option>
+              <option value="300" ${popLead === 300 ? 'selected' : ''}>300s (5m)</option>
+              <option value="600" ${popLead === 600 ? 'selected' : ''}>600s (10m)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label"><span>${t('Nach Spawn', 'Stay After')}</span></label>
+            <select class="select mono" data-insp-popup-num="timerPopupStayAfterSpawnSeconds" style="font-size:0.72rem;padding:4px 6px;">
+              <option value="30" ${popStay === 30 ? 'selected' : ''}>30s</option>
+              <option value="45" ${popStay === 45 ? 'selected' : ''}>45s</option>
+              <option value="60" ${popStay === 60 ? 'selected' : ''}>60s</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:5px;">
+          <label class="pill" style="cursor:pointer;gap:4px;font-size:0.68rem;padding:2px 7px;">
+            <input type="checkbox" data-insp-popup-bool="timerPopupFieldBosses" ${popField ? 'checked' : ''} />
+            <span>👹 ${t('Fieldbosse', 'Field Bosses')}</span>
+          </label>
+          <label class="pill" style="cursor:pointer;gap:4px;font-size:0.68rem;padding:2px 7px;">
+            <input type="checkbox" data-insp-popup-bool="timerPopupWorldBosses" ${popWorld ? 'checked' : ''} />
+            <span>👑 ${t('World-Bosse', 'World Bosses')}</span>
+          </label>
+          <label class="pill" style="cursor:pointer;gap:4px;font-size:0.68rem;padding:2px 7px;">
+            <input type="checkbox" data-insp-popup-bool="timerPopupEvents" ${popEvents ? 'checked' : ''} />
+            <span>🌐 ${t('Events', 'Events')}</span>
+          </label>
+        </div>
+
+        <div class="ql-insp-actions">
+          <button type="button" class="btn btn-sm" data-insp-test-popup ${ui.testingPopup ? 'disabled' : ''} style="justify-content:center;border-color:rgba(245,158,11,0.55);color:#fde68a;">
+            🔔 ${t('Test Spawn Popup', 'Test Spawn Popup')}
+          </button>
+          <button type="button" class="btn btn-sm" data-insp-popup-reset style="justify-content:center;">
+            ⌖ ${t('Top-Center (100%)', 'Top-Center (100%)')}
+          </button>
+        </div>
+      </div>`;
+  }
+
   const bounds = getWidgetBounds(def);
   const curW = clamp(Math.round(Number(w.w) || def.baseW), bounds.minW, bounds.maxW);
   const curH = clamp(Math.round(Number(w.h) || def.baseH), bounds.minH, bounds.maxH);
@@ -2435,9 +2751,22 @@ function renderRightOverlaysTabHtml(s, widgets, ctx) {
             </label>
           </div>
 
-          <button type="button" class="btn btn-sm" data-action="test-timer-popup" ${ui.testingPopup ? 'disabled' : ''} style="width:100%;justify-content:center;border-color:rgba(245,158,11,0.52);color:#fde68a;">
-            🔔 ${ui.testingPopup ? t('Sende Popup…', 'Sending Popup…') : t('Spawn-Popup testen', 'Test Spawn Popup')}
-          </button>
+          <div class="form-group" style="${popOn ? '' : 'opacity:0.5;'}">
+            <label class="form-label">
+              <span>⤢ ${t('Pop-up Skalierung', 'Pop-up Scale')}</span>
+              <span class="mono" id="ql-lbl-timerPopupScale" style="color:#fde68a;">${Math.round(getTimerPopupScale(ov) * 100)}%</span>
+            </label>
+            <input type="range" min="${MIN_TIMER_POPUP_SCALE.toFixed(2)}" max="${MAX_TIMER_POPUP_SCALE.toFixed(2)}" step="0.05" data-ov-popup-scale value="${getTimerPopupScale(ov).toFixed(2)}" ${dis} />
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr auto;gap:6px;">
+            <button type="button" class="btn btn-sm" data-action="test-timer-popup" ${ui.testingPopup ? 'disabled' : ''} style="justify-content:center;border-color:rgba(245,158,11,0.52);color:#fde68a;">
+              🔔 ${ui.testingPopup ? t('Sende Popup…', 'Sending Popup…') : t('Test Spawn Popup', 'Test Spawn Popup')}
+            </button>
+            <button type="button" class="btn btn-sm" data-action="reset-timer-popup-pos" title="${t('Position & Größe auf Top-Center (100%) zurücksetzen', 'Reset position & scale to Top-Center (100%)')}">
+              ⌖
+            </button>
+          </div>
         </div>
       `;
     })()}
@@ -2923,6 +3252,56 @@ function wireCanvasInteractions(container, ctx) {
           const dx = (ev.clientX - startClientX) / stageScale;
           const dy = (ev.clientY - startClientY) / stageScale;
 
+          if (def.isTimerPopup) {
+            const startScale = clamp(Number(w.scale) || getTimerPopupScale(settings.overlay), MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE);
+            const signedDx = dir.includes('w') ? -dx : (dir.includes('e') ? dx : 0);
+            const signedDy = dir.includes('n') ? -dy : (dir.includes('s') ? dy : 0);
+            const deltaScale = dir.includes('e') || dir.includes('w')
+              ? (signedDx / TIMER_POPUP_BASE_W)
+              : (signedDy / TIMER_POPUP_BASE_H);
+            const nextScale = Math.round(clamp(startScale + deltaScale, MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE) * 20) / 20;
+            const nextW = Math.round(TIMER_POPUP_BASE_W * nextScale);
+            const nextH = Math.round(TIMER_POPUP_BASE_H * nextScale);
+            let nextX = dir.includes('w') ? (startRight - nextW) : startX;
+            let nextY = dir.includes('n') ? (startBottom - nextH) : startY;
+            nextX = Math.round(clamp(nextX, 0, Math.max(0, VIRTUAL_W - nextW)));
+            nextY = Math.round(clamp(nextY, 0, Math.max(0, VIRTUAL_H - nextH)));
+
+            if (Math.abs(nextScale - w.scale) >= 0.001 || nextX !== w.x || nextY !== w.y) {
+              changed = true;
+            }
+            w.scale = nextScale;
+            w.w = nextW;
+            w.h = nextH;
+            w.x = nextX;
+            w.y = nextY;
+            if (!settings.overlay) settings.overlay = {};
+            settings.overlay.timerPopupScale = nextScale;
+            if (!w._isAutoX || dir.includes('w')) {
+              w._isAutoX = false;
+              settings.overlay.timerPopupX = nextX;
+            }
+            settings.overlay.timerPopupY = nextY;
+
+            applyWidgetGeometryDom(el, w, def, stageScale, globalScale);
+
+            const scaleRng = container.querySelector('[data-ov-popup-scale]');
+            const scaleLbl = container.querySelector('#ql-lbl-timerPopupScale');
+            if (scaleRng) scaleRng.value = nextScale.toFixed(2);
+            if (scaleLbl) scaleLbl.textContent = `${Math.round(nextScale * 100)}%`;
+
+            const insp = container.querySelector(`[data-ql-inspector="${CSS.escape(wid)}"]`);
+            if (insp) {
+              const iRng = insp.querySelector('[data-insp-popup-scale]');
+              const iLbl = insp.querySelector('#ql-insp-lbl-popupScale');
+              const coords = insp.querySelector('#ql-insp-coords');
+              if (iRng) iRng.value = nextScale.toFixed(2);
+              if (iLbl) iLbl.textContent = `${Math.round(nextScale * 100)}%`;
+              if (coords) coords.textContent = `${Math.round(nextScale * 100)}% · ${w._isAutoX ? `Auto · Y:${w.y}` : `X:${w.x} Y:${w.y}`}`;
+            }
+            return;
+          }
+
           let newX = startX;
           let newY = startY;
           let newW = startW;
@@ -3054,6 +3433,12 @@ function wireCanvasInteractions(container, ctx) {
 
         w.x = Math.round(nx);
         w.y = Math.round(ny);
+        if (def.isTimerPopup) {
+          w._isAutoX = false;
+          if (!settings.overlay) settings.overlay = {};
+          settings.overlay.timerPopupX = w.x;
+          settings.overlay.timerPopupY = w.y;
+        }
 
         el.style.left = `${(w.x * stageScale).toFixed(2)}px`;
         el.style.top = `${(w.y * stageScale).toFixed(2)}px`;
@@ -3062,11 +3447,15 @@ function wireCanvasInteractions(container, ctx) {
         const fsTag = Math.round(fontScale * 100) !== 100 ? ` · A:${Math.round(fontScale * 100)}%` : '';
         const badge = el.querySelector('[data-ql-badge]');
         if (badge) {
-          badge.textContent = `${effW}×${effH} · ${w.x},${w.y}${fsTag}`;
+          badge.textContent = def.isTimerPopup
+            ? `🚨 ${Math.round((Number(w.scale) || 1.0) * 100)}% · ${w.x},${w.y}`
+            : `${effW}×${effH} · ${w.x},${w.y}${fsTag}`;
         }
         const coords = container.querySelector('#ql-insp-coords');
         if (coords && ui.selectedWidgetId === wid) {
-          coords.textContent = `${effW}×${effH} · X:${w.x} Y:${w.y}`;
+          coords.textContent = def.isTimerPopup
+            ? `${Math.round((Number(w.scale) || 1.0) * 100)}% · X:${w.x} Y:${w.y}`
+            : `${effW}×${effH} · X:${w.x} Y:${w.y}`;
         }
       };
 
@@ -3117,6 +3506,73 @@ function wireInspectorEvents(container, ctx) {
     updateSelectionVisuals(container, ui.selectedWidgetId);
     refreshInspectorSlot(container, ctx);
   });
+
+  if (def.isTimerPopup) {
+    const scaleInp = insp.querySelector('[data-insp-popup-scale]');
+    if (scaleInp) {
+      scaleInp.addEventListener('input', () => {
+        const { s, w, box } = getWidgetAndBox();
+        if (!w) return;
+        const nextScale = Math.round(clamp(Number(scaleInp.value) || 1.0, MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE) * 100) / 100;
+        if (!s.overlay) s.overlay = {};
+        s.overlay.timerPopupScale = nextScale;
+        w.scale = nextScale;
+        w.w = Math.round(TIMER_POPUP_BASE_W * nextScale);
+        w.h = Math.round(TIMER_POPUP_BASE_H * nextScale);
+        if (w._isAutoX) {
+          w.x = Math.round((VIRTUAL_W - w.w) / 2);
+        } else {
+          w.x = clamp(w.x, 0, Math.max(0, VIRTUAL_W - w.w));
+        }
+        w.y = clamp(w.y, 0, Math.max(0, VIRTUAL_H - w.h));
+        const lbl = insp.querySelector('#ql-insp-lbl-popupScale');
+        if (lbl) lbl.textContent = `${Math.round(nextScale * 100)}%`;
+        const coords = insp.querySelector('#ql-insp-coords');
+        if (coords) coords.textContent = `${Math.round(nextScale * 100)}% · ${w._isAutoX ? `Auto · Y:${w.y}` : `X:${w.x} Y:${w.y}`}`;
+        const panelRng = container.querySelector('[data-ov-popup-scale]');
+        const panelLbl = container.querySelector('#ql-lbl-timerPopupScale');
+        if (panelRng) panelRng.value = nextScale.toFixed(2);
+        if (panelLbl) panelLbl.textContent = `${Math.round(nextScale * 100)}%`;
+        if (box) applyWidgetGeometryDom(box, w, def, ui.stageScale, getGlobalUiScale(s));
+      });
+      scaleInp.addEventListener('change', async () => {
+        await persistSingleWidget(ctx, 'timer-popup');
+      });
+    }
+
+    insp.querySelector('[data-insp-popup-reset]')?.addEventListener('click', async () => {
+      await persistOverlayPopupPatchHelper(ctx, {
+        timerPopupX: -1,
+        timerPopupY: DEFAULT_TIMER_POPUP_Y,
+        timerPopupScale: 1.0
+      });
+      draw(container, ctx);
+    });
+
+    insp.querySelector('[data-insp-test-popup]')?.addEventListener('click', async () => {
+      await triggerTestSpawnPopupAction(container, ctx);
+    });
+
+    insp.querySelectorAll('[data-insp-popup-bool]').forEach((chk) => {
+      chk.onchange = async () => {
+        const key = chk.getAttribute('data-insp-popup-bool');
+        if (!key) return;
+        await persistOverlayPopupPatchHelper(ctx, { [key]: Boolean(chk.checked) });
+        draw(container, ctx);
+      };
+    });
+
+    insp.querySelectorAll('[data-insp-popup-num]').forEach((sel) => {
+      sel.onchange = async () => {
+        const key = sel.getAttribute('data-insp-popup-num');
+        if (!key) return;
+        const val = Math.max(1, parseInt(sel.value, 10) || (key === 'timerPopupLeadSeconds' ? 180 : 45));
+        await persistOverlayPopupPatchHelper(ctx, { [key]: val });
+        draw(container, ctx);
+      };
+    });
+    return;
+  }
 
   insp.querySelector('[data-insp-reset-size]')?.addEventListener('click', async () => {
     const { s, w, box } = getWidgetAndBox();
@@ -3307,7 +3763,11 @@ async function applyQuickOrSavedLayout(layoutId, container, ctx) {
     const enabledSet = new Set(preset.enabledIds);
     ui.pinnedInList.clear();
     for (const def of ALL_WIDGET_DEFS) {
-      map[def.id].enabled = enabledSet.has(def.id);
+      if (def.isTimerPopup) {
+        map[def.id].enabled = next.overlay.timerPopupEnabled !== false;
+      } else {
+        map[def.id].enabled = enabledSet.has(def.id);
+      }
       if (map[def.id].enabled) ui.pinnedInList.add(def.id);
     }
     next.overlay.activeLayoutId = layoutId;
@@ -3698,28 +4158,8 @@ function wireEvents(container, ctx) {
     else el.onclick = handler;
   });
 
-  // OVERLAY SPAWN POPUP settings (v7.14 — persisted via PUT /api/overlay/settings)
-  const persistOverlayPopupPatch = async (patch) => {
-    const next = structuredClone(ctx.state.settings);
-    if (!next.overlay) next.overlay = {};
-    Object.assign(next.overlay, patch);
-    ctx.state.settings = next;
-    try {
-      const res = ctx.api?.saveOverlaySettings
-        ? await ctx.api.saveOverlaySettings(patch)
-        : null;
-      if (res?.settings) {
-        ctx.state.settings = res.settings;
-      } else if (res?.overlay && ctx.state.settings) {
-        ctx.state.settings.overlay = res.overlay;
-      } else if (!res) {
-        await ctx.saveSettings?.(next, { silent: true, rerender: false });
-      }
-      ctx.syncChrome?.();
-    } catch {
-      await ctx.saveSettings?.(next, { silent: true, rerender: false });
-    }
-  };
+  // OVERLAY SPAWN POPUP settings (v7.14 / v7.18 — persisted via PUT /api/overlay/settings)
+  const persistOverlayPopupPatch = (patch) => persistOverlayPopupPatchHelper(ctx, patch);
 
   container.querySelectorAll('[data-ov-popup-bool]').forEach((chk) => {
     chk.onchange = async () => {
@@ -3739,33 +4179,46 @@ function wireEvents(container, ctx) {
     };
   });
 
-  container.querySelector('[data-action="test-timer-popup"]')?.addEventListener('click', async () => {
-    if (ui.testingPopup) return;
-    ui.testingPopup = true;
+  const panelPopupScale = container.querySelector('[data-ov-popup-scale]');
+  if (panelPopupScale) {
+    panelPopupScale.addEventListener('input', () => {
+      const s = ctx.state?.settings || {};
+      if (!s.overlay) s.overlay = {};
+      const nextScale = Math.round(clamp(Number(panelPopupScale.value) || 1.0, MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE) * 100) / 100;
+      s.overlay.timerPopupScale = nextScale;
+      const lbl = container.querySelector('#ql-lbl-timerPopupScale');
+      if (lbl) lbl.textContent = `${Math.round(nextScale * 100)}%`;
+
+      const map = ensureWidgetsMap(s);
+      const w = map['timer-popup'];
+      const def = WIDGET_DEF_BY_ID.get('timer-popup');
+      const box = container.querySelector('[data-ql-widget="timer-popup"]');
+      if (w && def && box) {
+        applyWidgetGeometryDom(box, w, def, ui.stageScale, getGlobalUiScale(s));
+      }
+      const inspRng = container.querySelector('[data-insp-popup-scale]');
+      const inspLbl = container.querySelector('#ql-insp-lbl-popupScale');
+      if (inspRng) inspRng.value = nextScale.toFixed(2);
+      if (inspLbl) inspLbl.textContent = `${Math.round(nextScale * 100)}%`;
+    });
+    panelPopupScale.addEventListener('change', async () => {
+      const nextScale = Math.round(clamp(Number(panelPopupScale.value) || 1.0, MIN_TIMER_POPUP_SCALE, MAX_TIMER_POPUP_SCALE) * 100) / 100;
+      await persistOverlayPopupPatch({ timerPopupScale: nextScale });
+    });
+  }
+
+  container.querySelector('[data-action="reset-timer-popup-pos"]')?.addEventListener('click', async () => {
+    await persistOverlayPopupPatch({
+      timerPopupX: -1,
+      timerPopupY: DEFAULT_TIMER_POPUP_Y,
+      timerPopupScale: 1.0
+    });
     draw(container, ctx);
-    try {
-      const res = ctx.api?.testTimerPopup
-        ? await ctx.api.testTimerPopup({ category: 'field-boss' })
-        : await fetch('/api/timers/test-popup', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ category: 'field-boss' })
-          }).then((r) => {
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            return r.json().catch(() => ({ ok: true }));
-          });
-      const title = res?.title || res?.event?.title || t('Test Spawn-Popup', 'Test Spawn Popup');
-      ctx.notify?.(
-        t(`🔔 Overlay Spawn-Popup gesendet: ${title}`, `🔔 Overlay Spawn Popup triggered: ${title}`),
-        'success',
-        3400
-      );
-    } catch (err) {
-      ctx.notify?.(err?.message || t('Spawn-Popup Test fehlgeschlagen.', 'Test Spawn Popup failed.'), 'error');
-    } finally {
-      ui.testingPopup = false;
-      if (container.querySelector('[data-ov-editor-root]')) draw(container, ctx);
-    }
+    ctx.notify?.(t('⌖ Timer Spawn Pop-up auf Top-Center (100%) zurückgesetzt.', '⌖ Timer Spawn Pop-up reset to Top-Center (100%).'), 'success');
+  });
+
+  container.querySelector('[data-action="test-timer-popup"]')?.addEventListener('click', async () => {
+    await triggerTestSpawnPopupAction(container, ctx);
   });
 
   // Layouts tab controls
@@ -3805,6 +4258,11 @@ function wireEvents(container, ctx) {
       } else {
         ensureWidgetsMap(ctx.state.settings);
       }
+      await persistOverlayPopupPatchHelper(ctx, {
+        timerPopupX: -1,
+        timerPopupY: DEFAULT_TIMER_POPUP_Y,
+        timerPopupScale: 1.0
+      });
       ctx.syncChrome?.();
       draw(container, ctx);
       ctx.notify?.(t(`⌖ Alle ${ALL_WIDGET_DEFS.length} Widget-Positionen & Größen zurückgesetzt.`, `⌖ All ${ALL_WIDGET_DEFS.length} widget positions & sizes reset to default.`), 'success');

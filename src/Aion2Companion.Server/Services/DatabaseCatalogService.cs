@@ -671,7 +671,7 @@ public sealed class DatabaseCatalogService
         int size,
         CancellationToken ct)
     {
-        var url = $"{PlayNcDictItemUrl}?keyword={Uri.EscapeDataString(keyword)}&page={page}&size={size}";
+        var url = $"{PlayNcDictItemUrl}?searchKeyword={Uri.EscapeDataString(keyword)}&page={page}&size={size}";
         using var resp = await _http.GetAsync(url, ct);
         if (!resp.IsSuccessStatusCode)
             return (new List<LiveDictItemDto>(), 0);
@@ -842,7 +842,7 @@ public sealed class DatabaseCatalogService
             bool isPassive = cls is not null && subDigits >= 70;
 
             var iconUrl = isTheostone
-                ? $"{Cdn}Icon_Item_Usable_Godstone_WP_r_011.png"
+                ? $"{Cdn}Icon_Item_Usable_Godstone_WP_r_006.png"
                 : _catalog.GetSkillIconUrl(skillId);
 
             string desc = isTheostone
@@ -911,9 +911,7 @@ public sealed class DatabaseCatalogService
                 Name = fixedName,
                 SubCategory = mob.IsBoss ? "Boss" : mob.IsDummy ? "Training Dummy" : "NPC / Monster",
                 Rarity = mob.IsBoss ? "Heroic" : mob.IsDummy ? "Rare" : "Unique",
-                IconUrl = mob.IsBoss
-                    ? $"{Cdn}Icon_WP_GS_0110_T05.png"
-                    : $"{Cdn}Icon_Currency_Get_Title_05_001.png",
+                IconUrl = _catalog.ResolveBossOrNpcIconUrl(mobId, fixedName),
                 Description = desc,
                 LocationOrSource = mob.IsBoss ? "Sanctuary / World / Dungeon" : "Atreia Open World",
                 Meta = new Dictionary<string, string>
@@ -1212,7 +1210,7 @@ public sealed class DatabaseCatalogService
                     "Legendärer feuergeschmiedeter Heroic-Dolch für hohe Angriffsgeschwindigkeit und Back-Attack-Krits.",
                     "Tahabata Raid / Endgame Drop", "Tahabata Raid / Endgame-Drop",
                     ("ItemLevel", "100"), ("MaxEnhance", "+15 / Exceed +5"), ("Class", "Assassin")),
-                Seed("itm-amplify-stone", "items", "Amplify Stone (Heroic)", "Enhancement Material", "Heroic", $"{Cdn}Icon_Item_Usable_Godstone_WP_r_011.png",
+                Seed("itm-amplify-stone", "items", "Amplify Stone (Heroic)", "Enhancement Material", "Heroic", $"{Cdn}Icon_Item_Enchant_Amplify_A_001.png",
                     "Required for Exceed / Amplification ranks beyond +15 on Heroic weapons and armor.",
                     "Material für Exceed / Amplification-Stufen nach +15 auf Heroic-Waffen und -Rüstungen.",
                     "Abyssal Forge / World Boss / Black Market", "Abyssal Forge / World Boss / Schwarzmarkt",
@@ -1263,22 +1261,22 @@ public sealed class DatabaseCatalogService
                     "30-Min Raid-Food: +110 Angriffskraft, +75 Kritischer Treffer, +1.400 Max HP.",
                     "Sanctum / Pandaemonium Culinary Master", "Sanctum / Pandaemonium Kochmeister",
                     ("Profession", "Cooking"), ("Duration", "30m")),
-                Seed("rec-combat-scroll", "recipes", "Greater Scroll of Combat Speed", "Alchemy Lv.40", "Unique", $"{Cdn}Icon_Item_Usable_Godstone_WP_r_004.png",
+                Seed("rec-combat-scroll", "recipes", "Greater Scroll of Combat Speed", "Alchemy Lv.40", "Unique", $"{Cdn}Icon_Item_Usable_Scroll_AttackSpeed_A_002.png",
                     "Increases Attack & Cast Speed by +12% for 15 minutes.",
                     "Erhöht Angriffs- & Zaubergeschwindigkeit 15 Minuten lang um +12%.",
                     "Alchemy Guild / Supply Requests", "Alchemie-Gilde / Supply Requests",
                     ("Profession", "Alchemy"), ("Duration", "15m")),
-                Seed("rec-amplify-craft", "recipes", "Refined Amplify Crystal", "Smithing Lv.45", "Heroic", $"{Cdn}Icon_Item_Usable_Godstone_WP_r_011.png",
+                Seed("rec-amplify-craft", "recipes", "Refined Amplify Crystal", "Smithing Lv.45", "Heroic", $"{Cdn}Icon_Item_Enchant_Amplify_A_004.png",
                     "Transmutes 10x Abyssal Ore + 4x Empyrean Essence into 1x Heroic Amplify Stone.",
                     "Wandelt 10x Abyssal Ore + 4x Empyrean Essence in 1x Heroic Amplify Stone um.",
                     "Blacksmithing Master / Field Boss Drop", "Schmiedemeister / Field-Boss-Drop",
                     ("Profession", "Smithing"), ("Output", "Amplify Stone")),
-                Seed("rec-healing-serum", "recipes", "Abyssal Recovery Serum", "Alchemy Lv.45", "Unique", $"{Cdn}Icon_Item_Usable_Godstone_WP_r_005.png",
+                Seed("rec-healing-serum", "recipes", "Abyssal Recovery Serum", "Alchemy Lv.45", "Unique", $"{Cdn}Icon_Item_Usable_Potion_HP_Dot_A_002.png",
                     "Instantly restores 8,500 HP & 3,200 MP (30s cooldown).",
                     "Stellt sofort 8.500 HP & 3.200 MP wieder her (30s Abklingzeit).",
                     "Alchemy Master", "Alchemie-Meister",
                     ("Profession", "Alchemy"), ("Cooldown", "30s")),
-                Seed("rec-manastone-synth", "recipes", "Superior Manastone Synthesis", "Handicrafting Lv.45", "Unique", $"{Cdn}Icon_Item_Usable_Godstone_WP_r_001.png",
+                Seed("rec-manastone-synth", "recipes", "Superior Manastone Synthesis", "Handicrafting Lv.45", "Unique", $"{Cdn}Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_003.png",
                     "Combines 3x Intermediate Manastones into 1x selectable Superior Manastone.",
                     "Kombiniert 3x Mittlere Manastones zu 1x Superior Manastone nach Wahl.",
                     "Handicrafting Guild", "Handwerksgilde",
@@ -1319,7 +1317,7 @@ public sealed class DatabaseCatalogService
                     "Besiege Ludra im 10-Spieler Sanctuary Raid ohne Gruppen-Wipe.",
                     "Abyssal Forge: Ludra", "Abyssal Forge: Ludra",
                     ("Points", "500"), ("Reward", "Title 'Forgebreaker' (+45 ATK)")),
-                Seed("ach-soulbind-master", "achievements", "100% Soul Binding Mastery", "Gear Mastery", "Heroic", $"{Cdn}Icon_Item_Usable_Godstone_WP_r_011.png",
+                Seed("ach-soulbind-master", "achievements", "100% Soul Binding Mastery", "Gear Mastery", "Heroic", $"{Cdn}Icon_Item_Enchant_Soulselect_A_001.png",
                     "Reach 100.0% Soul Binding Rate across your weapon and core Heroic armor pieces.",
                     "Erreiche 100,0% Soul Binding Rate auf Hauptwaffe und Heroic-Kernrüstung.",
                     "Character Progression", "Charakter-Fortschritt",
@@ -1403,12 +1401,12 @@ public sealed class DatabaseCatalogService
                     "Liefere 20x Abyssal Ore an den Fraktions-Quartiermeister für Kinah & Potential Stones.",
                     "Sanctum / Pandaemonium Supply Officer", "Sanctum / Pandaemonium Versorgungsoffizier",
                     ("Type", "Regular"), ("Reward", "280,000 Kinah + 2x Potential Stone")),
-                Seed("sup-emergency-forge", "supply-requests", "Emergency Supply: Forge Reinforcement", "Emergency Supply", "Heroic", $"{Cdn}Icon_Item_Usable_Godstone_WP_r_011.png",
+                Seed("sup-emergency-forge", "supply-requests", "Emergency Supply: Forge Reinforcement", "Emergency Supply", "Heroic", $"{Cdn}Icon_Item_Enchant_Amplify_A_003.png",
                     "Time-limited emergency request with elevated chance for Heroic Amplify Stones.",
                     "Zeitlich begrenzter Notfall-Auftrag mit erhöhter Chance auf Heroic Amplify Stones.",
                     "Reshanta Forward Base", "Reshanta Vorposten",
                     ("Type", "Emergency"), ("Reward", "1x Amplify Stone + 500,000 Kinah")),
-                Seed("sup-alchemy-elixir", "supply-requests", "Regular Supply: Combat Elixirs", "Regular Supply (Daily)", "Unique", $"{Cdn}Icon_Item_Usable_Godstone_WP_r_005.png",
+                Seed("sup-alchemy-elixir", "supply-requests", "Regular Supply: Combat Elixirs", "Regular Supply (Daily)", "Unique", $"{Cdn}Icon_Item_Usable_Potion_HP_Dot_A_002.png",
                     "Provide 10x Recovery Serums for Empyrean Traces & crafting XP.",
                     "Stelle 10x Recovery Serums bereit für Empyrean Traces & Handwerks-EP.",
                     "Supply Board", "Versorgungsbrett",
@@ -1635,32 +1633,32 @@ public sealed class DatabaseCatalogService
             },
             ["arcanas"] = new()
             {
-                Seed("arc-chalice", "arcanas", "Slot 41 — Chalice", "Arcana Slot 1", "Heroic", $"{Cdn}Icon_ACC_ER_Sun_08.png",
+                Seed("arc-chalice", "arcanas", "Slot 41 — Chalice", "Arcana Slot 1", "Heroic", $"{Cdn}Icon_Arcana_Grail_u_PveSet2.png",
                     "Primary slot for offensive core skill levels (+1 to +3) and Attack Power.",
                     "Hauptslot für offensive Kern-Skill-Stufen (+1 bis +3) und Angriffskraft.",
                     "Abyssal Forge / Transcendence", "Abyssal Forge / Transcendence",
                     ("SlotPos", "41"), ("MetaSet", "Punishing Overture (4pc)")),
-                Seed("arc-parchment", "arcanas", "Slot 42 — Parchment", "Arcana Slot 2", "Heroic", $"{Cdn}Icon_ACC_ER_0088.png",
+                Seed("arc-parchment", "arcanas", "Slot 42 — Parchment", "Arcana Slot 2", "Heroic", $"{Cdn}Icon_Arcana_Parchment_u_PveSet2.png",
                     "Rolls Combat Speed alongside Stigma & passive skill level bonuses.",
                     "Rollt Kampfgeschwindigkeit sowie Stigma- & Passiv-Skill-Stufen.",
                     "Abyssal Forge / Field Boss", "Abyssal Forge / Field Boss",
                     ("SlotPos", "42"), ("MetaSet", "Punishing Overture (4pc)")),
-                Seed("arc-compass", "arcanas", "Slot 43 — Compass", "Arcana Slot 3", "Heroic", $"{Cdn}Icon_ACC_ER_0075.png",
+                Seed("arc-compass", "arcanas", "Slot 43 — Compass", "Arcana Slot 3", "Heroic", $"{Cdn}Icon_Arcana_Compass_u_PveSet2.png",
                     "Focuses on Critical Hit, Accuracy, and Boss Damage lines.",
                     "Fokus auf Kritischer Treffer, Präzision und Boss-Schaden.",
                     "Transcendence Dungeons", "Transcendence Dungeons",
                     ("SlotPos", "43"), ("MetaSet", "Punishing Overture (4pc)")),
-                Seed("arc-bell", "arcanas", "Slot 44 — Bell", "Arcana Slot 4", "Heroic", $"{Cdn}Icon_ACC_ER_0025.png",
+                Seed("arc-bell", "arcanas", "Slot 44 — Bell", "Arcana Slot 4", "Heroic", $"{Cdn}Icon_Arcana_Bell_u_PveSet2.png",
                     "Typically completes the 4pc Punishing Overture set bonus for maximum DPS.",
                     "Vervollständigt typischerweise den 4er-Setbonus für maximalen DPS.",
                     "Sanctuary / Nightmare", "Sanctuary / Nightmare",
                     ("SlotPos", "44"), ("MetaSet", "Punishing Overture (4pc)")),
-                Seed("arc-mirror", "arcanas", "Slot 45 — Mirror", "Arcana Slot 5", "Unique", $"{Cdn}Icon_ACC_Ring_0025.png",
+                Seed("arc-mirror", "arcanas", "Slot 45 — Mirror", "Arcana Slot 5", "Unique", $"{Cdn}Icon_Arcana_Mirror_u_PveSet2.png",
                     "Part of the flexible 2pc combination (+5% Attack Power or +6% PvP Attack).",
                     "Teil der flexiblen 2er-Set-Kombination (+5% Angriffskraft oder +6% PvP-Angriff).",
                     "Expedition Conquest / Black Market", "Expedition Conquest / Schwarzmarkt",
                     ("SlotPos", "45"), ("MetaSet", "2pc Flex (Sovereign / Tempest)")),
-                Seed("arc-scales", "arcanas", "Slot 46 — Scales", "Arcana Slot 6", "Unique", $"{Cdn}Icon_ACC_ER_0015.png",
+                Seed("arc-scales", "arcanas", "Slot 46 — Scales", "Arcana Slot 6", "Unique", $"{Cdn}Icon_Arcana_Card_Libra_u_PveSet1.png",
                     "Second flexible 2pc slot ideal for capping Accuracy or Max HP.",
                     "Zweiter Slot für den 2er-Setbonus; ideal für fehlende Präzision oder Max HP.",
                     "Expedition Conquest / Black Market", "Expedition Conquest / Schwarzmarkt",

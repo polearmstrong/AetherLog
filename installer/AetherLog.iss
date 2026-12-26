@@ -2,7 +2,7 @@
 ; Inno Setup 6 Installer Script (Windows x64)
 
 #ifndef AppVersion
-  #define AppVersion "7.17.0"
+  #define AppVersion "7.18.0"
 #endif
 
 #ifndef PublishDir

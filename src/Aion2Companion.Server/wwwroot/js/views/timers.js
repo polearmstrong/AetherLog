@@ -1,12 +1,13 @@
-// AetherLog v7.17 — Modern Field Bosses Table, Event Alerts & Drop Alerts
+// AetherLog v7.18 — Authoritative Field Bosses Table, Event Alerts & Drop Alerts
 // Tab 1: Scannable Field Bosses Table (Zone filter pills w/ live counts, Faction expand toggle,
-//        | Alerts on & | No alert grouped sections, Boss Crest Avatars w/ faction dot,
+//        | Alerts on & | No alert grouped sections, Authentic PlayNC CDN Boss Portraits w/ tier border & faction dot,
 //        PlayNC CDN drop icons w/ rarity frames & tooltips, Map Pin location popover,
-//        live ticking countdowns, freshness sync label, 1-click kill sync, iOS Alert switches).
-// Tab 2: Event Alerts Table (| Alerts on & | No alert, per-event lead time, Sound + ▶ Test Play,
-//        At start toggle, Windows/Overlay Popup toggle, master Alert toggle) + Alert Settings drawer
-//        (Neural Voice, Volume 0-100%, Overlay Spawn Pop-ups + Test Spawn Popup) + Drop Alerts card.
-// 100% bilingual DE / EN with zero mixed-language labels.
+//        live ticking countdowns, strictly authoritative live server & Npcap sync, iOS Alert switches).
+// Tab 2: Event Alerts Table (Authentic PlayNC CDN Event Icons, | Alerts on & | No alert, per-event lead time,
+//        Sound + ▶ Test Play, At start toggle, Windows/Overlay Popup toggle, master Alert toggle)
+//        + Alert Settings drawer (Neural Voice, Volume 0-100%, Overlay Spawn Pop-ups + Test Spawn Popup)
+//        + Drop Alerts card.
+// 100% bilingual DE / EN with zero mixed-language labels and ZERO manual timer manipulation.
 
 import {
   playAlertChime,
@@ -14,13 +15,11 @@ import {
   getEffectiveVoiceVolume
 } from '../state.js';
 
-const WEEKDAYS_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const TIMER_CATEGORIES = ['Events', 'WorldBoss', 'FieldBoss', 'Custom'];
-const KILL_SYNC_STORAGE_KEY = 'aetherlog_fieldboss_kills_v1';
+const PLAYNC_CDN_BASE = 'https://assets.playnccdn.com/static-aion2-gamedata/resources/';
+const LEGACY_KILL_SYNC_STORAGE_KEY = 'aetherlog_fieldboss_kills_v1';
 const EVENT_PREFS_STORAGE_KEY = 'aetherlog_event_alert_prefs_v1';
 const DROP_ALERTS_STORAGE_KEY = 'aetherlog_drop_alerts_v1';
-const STYLE_ELEMENT_ID = 'aetherlog-timers-v717-styles';
+const STYLE_ELEMENT_ID = 'aetherlog-timers-v718-styles';
 
 const REGION_META = {
   altgard: { en: 'Altgard', de: 'Altgard', faction: 'Asmodian', bg: 'rgba(139,92,246,0.16)', border: 'rgba(167,139,250,0.42)', text: '#c4b5fd' },
@@ -100,9 +99,6 @@ const ui = {
   sortBy: 'status', // status | name | region
   settingsOpen: false,
   pinnedPopoverBossId: null,
-  timerModalOpen: false,
-  editingTimerId: null,
-  timerDraft: null,
   testingVoice: false,
   testingQueue: false,
   testingPopup: false,
@@ -250,14 +246,26 @@ function injectTimersStyles() {
     .a2-boss-table tbody td { padding:9px 12px; vertical-align:middle; }
     .a2t-boss-cell { display:flex; align-items:center; gap:10px; min-width:210px; }
     .a2t-boss-avatar {
-      position:relative; width:38px; height:38px; border-radius:10px; flex-shrink:0;
+      position:relative; width:40px; height:40px; border-radius:10px; flex-shrink:0;
       display:flex; align-items:center; justify-content:center;
-      border:1px solid rgba(148,163,184,0.22); overflow:visible;
-      box-shadow:inset 0 1px 0 rgba(255,255,255,0.12);
+      border:1.5px solid rgba(148,163,184,0.28); overflow:visible;
+      box-shadow:inset 0 1px 0 rgba(255,255,255,0.14), 0 3px 10px rgba(0,0,0,0.34);
+    }
+    .a2t-boss-avatar-inner {
+      width:100%; height:100%; border-radius:8.5px; overflow:hidden;
+      display:flex; align-items:center; justify-content:center;
+    }
+    .a2t-boss-portrait-img {
+      width:100%; height:100%; object-fit:cover; display:block;
+      transition:transform 0.18s ease;
+    }
+    .a2-boss-table tbody tr:hover .a2t-boss-portrait-img { transform:scale(1.06); }
+    .a2t-boss-portrait-fb {
+      width:100%; height:100%; align-items:center; justify-content:center;
     }
     .a2t-fac-dot {
       position:absolute; right:-3px; bottom:-3px; width:11px; height:11px; border-radius:50%;
-      border:2px solid #0b101c; box-shadow:0 0 6px rgba(0,0,0,0.65);
+      border:2px solid #0b101c; box-shadow:0 0 6px rgba(0,0,0,0.65); z-index:2;
     }
     .a2t-boss-name { font-weight:750; font-size:0.86rem; color:#f8fafc; line-height:1.25; display:flex; align-items:center; gap:5px; }
     .a2t-boss-sub { font-size:0.73rem; color:#94a3b8; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:250px; }
@@ -344,9 +352,16 @@ function injectTimersStyles() {
       box-shadow:0 14px 32px rgba(0,0,0,0.38);
     }
     .a2t-event-icon {
-      width:34px; height:34px; border-radius:9px; flex-shrink:0;
+      width:36px; height:36px; border-radius:9px; flex-shrink:0; overflow:hidden;
       display:flex; align-items:center; justify-content:center; font-size:1rem;
-      border:1px solid rgba(148,163,184,0.22);
+      border:1.5px solid rgba(148,163,184,0.26);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,0.1), 0 3px 10px rgba(0,0,0,0.28);
+    }
+    .a2t-event-icon-img {
+      width:100%; height:100%; object-fit:cover; display:block;
+    }
+    .a2t-event-icon-fb {
+      width:100%; height:100%; align-items:center; justify-content:center;
     }
     .a2t-sound-cell { display:inline-flex; align-items:center; gap:5px; }
     .a2t-play-btn {
@@ -559,7 +574,15 @@ function parseIsoMs(iso) {
   return Number.isFinite(ms) ? ms : null;
 }
 
-// ==================== KILL-SYNC, EVENT PREFS & DROP ALERTS STORAGE ====================
+// ==================== EVENT PREFS & DROP ALERTS STORAGE ====================
+
+function purgeLegacyManualKillOverrides() {
+  try {
+    window.localStorage?.removeItem(LEGACY_KILL_SYNC_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadJsonStorage(key, fallback) {
   try {
@@ -577,33 +600,6 @@ function saveJsonStorage(key, value) {
     window.localStorage?.setItem(key, JSON.stringify(value));
   } catch {
     // ignore storage quota errors
-  }
-}
-
-function loadKillSyncMap() {
-  return loadJsonStorage(KILL_SYNC_STORAGE_KEY, {});
-}
-
-function getKillSyncEntry(timerId) {
-  if (!timerId) return null;
-  const entry = loadKillSyncMap()[timerId];
-  return entry && Number.isFinite(entry.respawnAtMs) ? entry : null;
-}
-
-function setKillSyncEntry(timerId, killedAtMs, intervalHours, source = 'manual') {
-  const map = loadKillSyncMap();
-  const safeHours = Math.max(1, Number(intervalHours) || 4);
-  const respawnAtMs = killedAtMs + safeHours * 3600_000;
-  map[timerId] = { killedAtMs, respawnAtMs, intervalHours: safeHours, source };
-  saveJsonStorage(KILL_SYNC_STORAGE_KEY, map);
-  return map[timerId];
-}
-
-function clearKillSyncEntry(timerId) {
-  const map = loadKillSyncMap();
-  if (timerId in map) {
-    delete map[timerId];
-    saveJsonStorage(KILL_SYNC_STORAGE_KEY, map);
   }
 }
 
@@ -724,9 +720,9 @@ async function speakNaturalAlert(ctx, text, { force = false } = {}) {
   return false;
 }
 
-// ==================== OCCURRENCE COMPUTATION ====================
+// ==================== AUTHORITATIVE OCCURRENCE COMPUTATION ====================
 
-function isKillSyncSupported(timer) {
+function isIntervalBossTimer(timer) {
   const norm = normalizeCategory(timer?.category);
   return norm === 'FieldBoss' || (norm === 'WorldBoss' && timer?.scheduleType === 'interval_hours');
 }
@@ -734,34 +730,23 @@ function isKillSyncSupported(timer) {
 function computeOcc(ctx, timer, now) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
-  const localEntry = getKillSyncEntry(timer?.id);
   const serverKilledMs = parseIsoMs(timer?.lastKilledUtc);
   const serverObservedMs = parseIsoMs(timer?.lastObservedUtc);
   const durationMin = Math.max(1, Number(timer?.openDurationMinutes || timer?.durationMinutes) || 20);
   const durationMs = durationMin * 60_000;
 
-  // Priority 1: Live per-server `nextSpawnUtc` whenever present & valid
+  // Priority 1: Live per-server `nextSpawnUtc` whenever present & valid (strictly authoritative)
   const nextSpawnMs = parseIsoMs(timer?.nextSpawnUtc);
   const liveValidityFloorMs = nowMs - Math.max(20 * 60_000, durationMs);
   if (nextSpawnMs !== null && nextSpawnMs > liveValidityFloorMs) {
     const rawSrc = String(timer?.spawnSource || 'live-server').toLowerCase();
-    const isManualMatch = Boolean(
-      localEntry &&
-      localEntry.source === 'manual' &&
-      Number.isFinite(localEntry.respawnAtMs) &&
-      Math.abs(localEntry.respawnAtMs - nextSpawnMs) <= 15_000
-    );
-    const spawnSource = isManualMatch
-      ? 'manual'
-      : (rawSrc === 'npcap-kill' || rawSrc === 'npcap')
-        ? 'npcap-kill'
-        : rawSrc === 'schedule'
-          ? 'schedule'
-          : 'live-server';
+    const spawnSource = (rawSrc === 'npcap-kill' || rawSrc === 'npcap')
+      ? 'npcap-kill'
+      : rawSrc === 'schedule'
+        ? 'schedule'
+        : 'live-server';
 
-    const observedMs = isManualMatch
-      ? localEntry?.killedAtMs ?? serverObservedMs
-      : (serverObservedMs ?? serverKilledMs ?? localEntry?.killedAtMs ?? null);
+    const observedMs = serverObservedMs ?? serverKilledMs ?? null;
 
     if (nowMs >= nextSpawnMs && nowMs < nextSpawnMs + durationMs) {
       const remainingSec = Math.max(0, Math.ceil((nextSpawnMs + durationMs - nowMs) / 1000));
@@ -773,8 +758,8 @@ function computeOcc(ctx, timer, now) {
         endsAt: new Date(nextSpawnMs + durationMs),
         formattedCountdown: formatCountdownPretty(remainingSec),
         progressPercent: elapsedPct,
-        isKillSynced: spawnSource === 'npcap-kill' || spawnSource === 'manual',
-        killedAtMs: serverKilledMs ?? localEntry?.killedAtMs ?? null,
+        isKillSynced: spawnSource === 'npcap-kill',
+        killedAtMs: serverKilledMs ?? null,
         observedAtMs: observedMs,
         spawnSource
       };
@@ -791,42 +776,20 @@ function computeOcc(ctx, timer, now) {
         endsAt: new Date(nextSpawnMs + durationMs),
         formattedCountdown: formatCountdownPretty(remainingSec),
         progressPercent,
-        isKillSynced: spawnSource === 'npcap-kill' || spawnSource === 'manual',
-        killedAtMs: serverKilledMs ?? localEntry?.killedAtMs ?? null,
+        isKillSynced: spawnSource === 'npcap-kill',
+        killedAtMs: serverKilledMs ?? null,
         observedAtMs: observedMs,
         spawnSource
       };
     }
   }
 
-  let effectiveKilledMs = null;
-  let killSyncSource = null;
-
-  if (serverKilledMs !== null && localEntry && Number.isFinite(localEntry.killedAtMs)) {
-    if (Math.abs(localEntry.killedAtMs - serverKilledMs) <= 10_000) {
-      effectiveKilledMs = localEntry.killedAtMs;
-      killSyncSource = localEntry.source === 'npcap' ? 'npcap' : 'manual';
-    } else if (serverKilledMs > localEntry.killedAtMs) {
-      effectiveKilledMs = serverKilledMs;
-      killSyncSource = 'npcap';
-    } else {
-      effectiveKilledMs = localEntry.killedAtMs;
-      killSyncSource = localEntry.source === 'npcap' ? 'npcap' : 'manual';
-    }
-  } else if (serverKilledMs !== null) {
-    effectiveKilledMs = serverKilledMs;
-    killSyncSource = 'npcap';
-  } else if (localEntry && Number.isFinite(localEntry.killedAtMs)) {
-    effectiveKilledMs = localEntry.killedAtMs;
-    killSyncSource = localEntry.source === 'npcap' ? 'npcap' : 'manual';
-  }
-
-  if (effectiveKilledMs !== null && isKillSyncSupported(timer)) {
-    const intervalH = Math.max(1, Number(timer?.intervalHours) || Number(localEntry?.intervalHours) || 4);
+  // Priority 2: Automatic Npcap-observed boss kill timestamp from server
+  if (serverKilledMs !== null && isIntervalBossTimer(timer)) {
+    const intervalH = Math.max(1, Number(timer?.intervalHours) || 4);
     const intervalMs = intervalH * 3600_000;
-    const spawnSource = killSyncSource === 'npcap' ? 'npcap-kill' : 'manual';
 
-    let spawnMs = effectiveKilledMs + intervalMs;
+    let spawnMs = serverKilledMs + intervalMs;
     if (nowMs >= spawnMs + durationMs) {
       const elapsedCycles = Math.floor((nowMs - spawnMs) / intervalMs) + 1;
       spawnMs += elapsedCycles * intervalMs;
@@ -842,9 +805,9 @@ function computeOcc(ctx, timer, now) {
         formattedCountdown: formatCountdownPretty(remainingSec),
         progressPercent: Math.min(100, Math.max(0, ((nowMs - spawnMs) / durationMs) * 100)),
         isKillSynced: true,
-        killedAtMs: effectiveKilledMs,
-        observedAtMs: effectiveKilledMs,
-        spawnSource
+        killedAtMs: serverKilledMs,
+        observedAtMs: serverKilledMs,
+        spawnSource: 'npcap-kill'
       };
     }
 
@@ -857,20 +820,21 @@ function computeOcc(ctx, timer, now) {
       formattedCountdown: formatCountdownPretty(remainingSec),
       progressPercent: Math.min(100, Math.max(0, (1 - remainingSec / (intervalMs / 1000)) * 100)),
       isKillSynced: true,
-      killedAtMs: effectiveKilledMs,
-      observedAtMs: effectiveKilledMs,
-      spawnSource
+      killedAtMs: serverKilledMs,
+      observedAtMs: serverKilledMs,
+      spawnSource: 'npcap-kill'
     };
   }
 
+  // Priority 3: Authoritative regional schedule
   if (ctx?.computeNextOccurrence) {
     const base = ctx.computeNextOccurrence(timer, nowDate);
     return {
       ...base,
       formattedCountdown: formatCountdownPretty(base.secondsRemaining),
-      isKillSynced: effectiveKilledMs !== null,
-      killedAtMs: effectiveKilledMs,
-      observedAtMs: serverObservedMs ?? effectiveKilledMs,
+      isKillSynced: serverKilledMs !== null,
+      killedAtMs: serverKilledMs,
+      observedAtMs: serverObservedMs ?? serverKilledMs,
       spawnSource: base.spawnSource || 'schedule'
     };
   }
@@ -889,31 +853,50 @@ function computeOcc(ctx, timer, now) {
   };
 }
 
-// ==================== VISUAL BOSS PORTRAIT CREST & EVENT ICONS ====================
+// ==================== AUTHENTIC PLAYNC CDN BOSS PORTRAITS & EVENT ICONS ====================
+
+function resolveBossPortraitUrl(item, faction) {
+  const direct = String(item?.bossIconUrl || item?.portraitIconUrl || '').trim();
+  if (direct) return direct;
+
+  const isWorld = normalizeCategory(item?.category) === 'WorldBoss';
+  if (isWorld) return `${PLAYNC_CDN_BASE}icon_AD_pic_A_MOB_AbBoss_01.png`;
+  if (faction === 'Elyos') return `${PLAYNC_CDN_BASE}icon_AD_pic_L_l_AbGuardian_01.png`;
+  return `${PLAYNC_CDN_BASE}icon_AD_pic_D_l_AbGuardian_02.png`;
+}
 
 function renderBossPortraitHtml(item, regionKey, faction) {
   const isWorld = normalizeCategory(item.category) === 'WorldBoss';
   const isEndgame = Number(item.intervalHours) >= 8 || Number(item.level) >= 61;
   const facColor = faction === 'Asmodian' ? '#a855f7' : (faction === 'Elyos' ? '#fbbf24' : '#38bdf8');
-  const bgStyle = isWorld
-    ? 'background:linear-gradient(135deg, rgba(168,85,247,0.34), rgba(244,63,94,0.22));border-color:rgba(192,132,252,0.52);'
+  const frameStyle = isWorld
+    ? 'background:linear-gradient(135deg, rgba(168,85,247,0.34), rgba(244,63,94,0.24));border-color:#c084fc;box-shadow:0 0 12px rgba(192,132,252,0.28), inset 0 1px 0 rgba(255,255,255,0.16);'
     : isEndgame
-      ? 'background:linear-gradient(135deg, rgba(239,68,68,0.28), rgba(249,115,22,0.18));border-color:rgba(251,146,60,0.5);'
+      ? 'background:linear-gradient(135deg, rgba(239,68,68,0.28), rgba(245,158,11,0.2));border-color:#fb923c;box-shadow:0 0 10px rgba(249,115,22,0.22), inset 0 1px 0 rgba(255,255,255,0.14);'
       : faction === 'Elyos'
-        ? 'background:linear-gradient(135deg, rgba(56,189,248,0.22), rgba(245,158,11,0.16));border-color:rgba(251,191,36,0.38);'
-        : 'background:linear-gradient(135deg, rgba(139,92,246,0.24), rgba(30,41,59,0.85));border-color:rgba(167,139,250,0.38);';
+        ? 'background:linear-gradient(135deg, rgba(56,189,248,0.22), rgba(245,158,11,0.18));border-color:#fbbf24;'
+        : 'background:linear-gradient(135deg, rgba(139,92,246,0.26), rgba(30,41,59,0.88));border-color:#a78bfa;';
 
+  const bossIconUrl = resolveBossPortraitUrl(item, faction);
   const emblemColor = isWorld ? '#e9d5ff' : (isEndgame ? '#fed7aa' : (faction === 'Elyos' ? '#fef08a' : '#ddd6fe'));
-  const svgEmblem = isWorld
+  const fallbackSvg = isWorld
     ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${emblemColor}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6 6-2-3 8 2 7-8-3-8 3 2-7-3-8 6 2 3-6z"/></svg>`
-    : isEndgame
-      ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${emblemColor}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v5c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V7l7-4z"/><path d="M9 11l3 3 3-3"/></svg>`
-      : `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="${emblemColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="11" r="6"/><path d="M9 17l-2 4h10l-2-4"/><path d="M9.5 10.5h.01M14.5 10.5h.01"/></svg>`;
+    : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${emblemColor}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v5c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V7l7-4z"/></svg>`;
 
   const facTitle = faction === 'Asmodian' ? 'Asmodian' : (faction === 'Elyos' ? 'Elyos' : 'Reshanta / Abyss');
   return `
-    <div class="a2t-boss-avatar" style="${bgStyle}" title="${esc(item.name)} · ${esc(facTitle)}">
-      ${svgEmblem}
+    <div class="a2t-boss-avatar" style="${frameStyle}" title="${esc(item.name)} · ${esc(facTitle)}">
+      <div class="a2t-boss-avatar-inner">
+        <img
+          class="a2t-boss-portrait-img"
+          src="${esc(bossIconUrl)}"
+          alt="${esc(item.name)}"
+          loading="lazy"
+          referrerpolicy="no-referrer"
+          onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';"
+        />
+        <span class="a2t-boss-portrait-fb" style="display:none;">${fallbackSvg}</span>
+      </div>
       <span class="a2t-fac-dot" style="background:${facColor};" title="${esc(facTitle)}"></span>
     </div>
   `;
@@ -921,19 +904,27 @@ function renderBossPortraitHtml(item, regionKey, faction) {
 
 function getEventIconMeta(item) {
   const id = String(item?.id || '').toLowerCase();
-  if (id === 'tmr-shugo') return { glyph: '🦊', bg: 'rgba(250,204,21,0.16)', border: 'rgba(250,204,21,0.45)' };
-  if (id === 'tmr-siege') return { glyph: '⚔️', bg: 'rgba(239,68,68,0.16)', border: 'rgba(248,113,113,0.45)' };
-  if (id === 'tmr-spacetime') return { glyph: '🌀', bg: 'rgba(56,189,248,0.16)', border: 'rgba(56,189,248,0.45)' };
-  if (id === 'tmr-dim-inv') return { glyph: '🔮', bg: 'rgba(168,85,247,0.18)', border: 'rgba(192,132,252,0.45)' };
-  if (id === 'tmr-arena') return { glyph: '🛡️', bg: 'rgba(244,63,94,0.16)', border: 'rgba(251,113,133,0.45)' };
-  if (id === 'tmr-daily-reset') return { glyph: '🌅', bg: 'rgba(20,184,166,0.16)', border: 'rgba(45,212,191,0.45)' };
-  if (id === 'tmr-weekly-reset') return { glyph: '📅', bg: 'rgba(34,197,94,0.16)', border: 'rgba(74,222,128,0.45)' };
-  if (id === 'tmr-kaira' || id === 'tmr-wb-executor-kaira') return { glyph: '👁️', bg: 'rgba(192,132,252,0.18)', border: 'rgba(192,132,252,0.48)' };
-  if (id === 'tmr-wb-argo' || id === 'tmr-wb-executor-argo') return { glyph: '🌬️', bg: 'rgba(56,189,248,0.16)', border: 'rgba(56,189,248,0.48)' };
-  if (id.includes('nahma')) return { glyph: '👑', bg: 'rgba(249,115,22,0.18)', border: 'rgba(251,146,60,0.5)' };
-  if (id.includes('siege') || id.includes('executor')) return { glyph: '🏰', bg: 'rgba(244,63,94,0.18)', border: 'rgba(251,113,133,0.5)' };
-  if (id === 'tmr-abyss-supply') return { glyph: '📦', bg: 'rgba(45,212,191,0.16)', border: 'rgba(45,212,191,0.45)' };
-  return { glyph: '⏳', bg: 'rgba(129,140,248,0.16)', border: 'rgba(129,140,248,0.45)' };
+  const serverIcon = String(item?.bossIconUrl || item?.portraitIconUrl || '').trim();
+  const cdn = (name) => serverIcon || `${PLAYNC_CDN_BASE}${name}`;
+
+  if (id === 'tmr-shugo') return { cdn: cdn('Icon_Item_Currency_Get_Title_Event_A_r_001.png'), glyph: '🦊', bg: 'rgba(250,204,21,0.16)', border: 'rgba(250,204,21,0.52)' };
+  if (id === 'tmr-siege') return { cdn: cdn('Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_003.png'), glyph: '⚔️', bg: 'rgba(239,68,68,0.16)', border: 'rgba(248,113,113,0.52)' };
+  if (id === 'tmr-spacetime') return { cdn: cdn('Icon_Item_Craft_Conversion_Crystal_L_lv5_01.png'), glyph: '🌀', bg: 'rgba(56,189,248,0.16)', border: 'rgba(56,189,248,0.52)' };
+  if (id === 'tmr-dim-inv') return { cdn: cdn('Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a.png'), glyph: '🔮', bg: 'rgba(168,85,247,0.18)', border: 'rgba(192,132,252,0.52)' };
+  if (id === 'tmr-arena') return { cdn: cdn('ICON_GL_SKILL_006.png'), glyph: '🛡️', bg: 'rgba(244,63,94,0.16)', border: 'rgba(251,113,133,0.52)' };
+  if (id === 'tmr-daily-reset') return { cdn: cdn('Icon_Arcana_Card_Hourglass_u_PveSet1.png'), glyph: '🌅', bg: 'rgba(20,184,166,0.16)', border: 'rgba(45,212,191,0.52)' };
+  if (id === 'tmr-weekly-reset') return { cdn: cdn('Icon_Arcana_Card_Compass_u_PveSet1.png'), glyph: '📅', bg: 'rgba(34,197,94,0.16)', border: 'rgba(74,222,128,0.52)' };
+  if (id === 'tmr-kaira') return { cdn: cdn('icon_AD_pic_A_MOB_AbBoss_01.png'), glyph: '👁️', bg: 'rgba(192,132,252,0.18)', border: 'rgba(192,132,252,0.55)' };
+  if (id === 'tmr-wb-executor-kaira') return { cdn: cdn('icon_AD_pic_D_l_AbGuardian_02.png'), glyph: '👁️', bg: 'rgba(192,132,252,0.18)', border: 'rgba(192,132,252,0.55)' };
+  if (id === 'tmr-wb-argo') return { cdn: cdn('icon_AD_pic_A_u_MOB_EvSpirit_02.png'), glyph: '🌬️', bg: 'rgba(56,189,248,0.16)', border: 'rgba(56,189,248,0.55)' };
+  if (id === 'tmr-wb-executor-argo') return { cdn: cdn('icon_AD_pic_A_u_MOB_EvSpirit_02.png'), glyph: '🌬️', bg: 'rgba(56,189,248,0.16)', border: 'rgba(56,189,248,0.55)' };
+  if (id === 'tmr-wb-executor-tamasa') return { cdn: cdn('icon_AD_pic_L_l_AbGuardian_01.png'), glyph: '🏰', bg: 'rgba(244,63,94,0.18)', border: 'rgba(251,113,133,0.55)' };
+  if (id === 'tmr-wb-enraged-nahma') return { cdn: cdn('icon_AD_pic_A_u_Fire_Temple.png'), glyph: '👑', bg: 'rgba(239,68,68,0.2)', border: 'rgba(248,113,113,0.6)' };
+  if (id.includes('nahma')) return { cdn: cdn('icon_AD_pic_A_MOB_AbBoss_01.png'), glyph: '👑', bg: 'rgba(249,115,22,0.18)', border: 'rgba(251,146,60,0.55)' };
+  if (id === 'tmr-wb-prasada') return { cdn: cdn('icon_AD_pic_A_MOB_AbBoss_01.png'), glyph: '👑', bg: 'rgba(245,158,11,0.18)', border: 'rgba(251,191,36,0.55)' };
+  if (id.includes('siege') || id.includes('executor')) return { cdn: cdn('icon_AD_pic_A_MOB_AbBoss_01.png'), glyph: '🏰', bg: 'rgba(244,63,94,0.18)', border: 'rgba(251,113,133,0.55)' };
+  if (id === 'tmr-abyss-supply') return { cdn: cdn('Icon_Currency_Box_Normal_Epic_02.png'), glyph: '📦', bg: 'rgba(45,212,191,0.16)', border: 'rgba(45,212,191,0.52)' };
+  return { cdn: cdn('Icon_Arcana_Card_Bell_u_PveSet1.png'), glyph: '⏳', bg: 'rgba(129,140,248,0.16)', border: 'rgba(129,140,248,0.48)' };
 }
 
 function renderDropIconsHtml(item, t) {
@@ -1125,7 +1116,6 @@ function renderAlertSettingsDrawer(ctx) {
           <span class="badge badge-accent" style="font-size:0.69rem;">🎙 ${voiceBadge}</span>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="btn btn-primary btn-xs" data-open-new-timer>+ ${t('Neuer Timer', 'New Timer')}</button>
           <button type="button" class="btn btn-ghost btn-xs" data-toggle-alert-settings>✕</button>
         </div>
       </div>
@@ -1202,110 +1192,6 @@ function renderAlertSettingsDrawer(ctx) {
   `;
 }
 
-function renderTimerModalHtml(ctx) {
-  const t = getT(ctx);
-  if (!ui.timerModalOpen || !ui.timerDraft) return '';
-  const d = ui.timerDraft;
-  const st = d.scheduleType || 'hourly';
-  const normCat = normalizeCategory(d.category);
-  const isEn = isEnLang(ctx);
-  const dayNames = isEn ? WEEKDAYS_EN : WEEKDAYS_DE;
-  const selectedDays = new Set(Array.isArray(d.daysOfWeek) ? d.daysOfWeek.map(Number) : []);
-
-  return `
-    <div class="card" style="border-color:rgba(var(--accent-rgb),0.55);padding:14px 16px;">
-      <div class="flex-between" style="margin-bottom:10px;">
-        <h3 class="card-title">${ui.editingTimerId ? t('Timer bearbeiten', 'Edit Timer') : t('Neuen Timer erstellen', 'Create New Timer')}</h3>
-        <button type="button" class="btn btn-ghost btn-xs" data-close-timer-form>✕</button>
-      </div>
-      <form data-timer-form class="stack">
-        <div class="grid-3">
-          <div class="form-group">
-            <label class="form-label">${t('Name', 'Name')} *</label>
-            <input class="input" name="name" required value="${esc(d.name)}" placeholder="${t('z.B. Immortal Gartua', 'e.g. Immortal Gartua')}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">${t('Kategorie', 'Category')}</label>
-            <select class="select" name="category">
-              ${TIMER_CATEGORIES.map((cat) => `<option value="${cat}" ${normCat === cat ? 'selected' : ''}>${esc(categoryLabel(cat, t))}</option>`).join('')}
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">${t('Zone / Gebiet', 'Zone / Area')}</label>
-            <input class="input" name="zone" value="${esc(d.zone)}" placeholder="${t('z.B. Morheim / Lower Reshanta', 'e.g. Morheim / Lower Reshanta')}" />
-          </div>
-        </div>
-        <div class="grid-3">
-          <div class="form-group">
-            <label class="form-label">${t('Zeitplan-Typ', 'Schedule Type')}</label>
-            <select class="select" name="scheduleType" data-timer-schedule-type>
-              <option value="hourly" ${st === 'hourly' ? 'selected' : ''}>${t('Stündlich (Minute :MM)', 'Hourly (Minute :MM)')}</option>
-              <option value="interval_hours" ${st === 'interval_hours' ? 'selected' : ''}>${t('Alle X Stunden / Respawn (UTC)', 'Every X Hours / Respawn (UTC)')}</option>
-              <option value="daily_utc" ${st === 'daily_utc' ? 'selected' : ''}>${t('Täglich (UTC Uhrzeit)', 'Daily (UTC Time)')}</option>
-              <option value="weekly_utc" ${st === 'weekly_utc' ? 'selected' : ''}>${t('Wöchentlich (Wochentage + UTC)', 'Weekly (Days + UTC)')}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">${t('Minute (0-59)', 'Minute (0-59)')}</label>
-            <input class="input mono" name="minuteOfHour" type="number" min="0" max="59" value="${Number(d.minuteOfHour || 0)}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">${t('Dauer (Minuten)', 'Duration (Minutes)')}</label>
-            <input class="input mono" name="durationMinutes" type="number" min="1" max="360" value="${Number(d.durationMinutes || 20)}" />
-          </div>
-        </div>
-        <div class="grid-3">
-          ${st === 'interval_hours' ? `
-            <div class="form-group">
-              <label class="form-label">${t('Intervall / Respawn (Stunden)', 'Interval / Respawn (Hours)')}</label>
-              <input class="input mono" name="intervalHours" type="number" min="1" max="48" value="${Number(d.intervalHours || 4)}" />
-            </div>` : ''}
-          ${st !== 'hourly' ? `
-            <div class="form-group">
-              <label class="form-label">${t('Start-Stunde (UTC 0-23)', 'Anchor Hour (UTC 0-23)')}</label>
-              <input class="input mono" name="anchorHourUtc" type="number" min="0" max="23" value="${Number(d.anchorHourUtc || 0)}" />
-            </div>` : ''}
-          <div class="form-group">
-            <label class="form-label">${t('Akzentfarbe', 'Accent Color')}</label>
-            <input type="color" name="color" value="${esc(d.color || '#818cf8')}" style="width:100%;height:36px;" />
-          </div>
-        </div>
-        ${st === 'weekly_utc' ? `
-          <div class="form-group">
-            <label class="form-label">${t('Wochentage (UTC)', 'Days of Week (UTC)')}</label>
-            <div class="flex-wrap">
-              ${dayNames.map((label, idx) => `
-                <label class="pill" style="cursor:pointer;">
-                  <input type="checkbox" name="daysOfWeek" value="${idx}" ${selectedDays.has(idx) ? 'checked' : ''} />
-                  <span>${label}</span>
-                </label>`).join('')}
-            </div>
-          </div>` : ''}
-        <div class="form-group">
-          <label class="form-label">${t('Notizen / Belohnungen', 'Notes / Rewards')}</label>
-          <input class="input" name="notes" value="${esc(d.notes)}" placeholder="${t('z.B. Heroic-Gear, Amplify Stones & Soulstones', 'e.g. Heroic Gear, Amplify Stones & Soulstones')}" />
-        </div>
-        <div class="flex-between flex-wrap">
-          <div class="flex gap-md flex-wrap">
-            <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
-              <span class="a2-switch is-sm"><input type="checkbox" name="alertEnabled" ${d.alertEnabled !== false ? 'checked' : ''} /><span class="a2-switch-track"></span></span>
-              <span>🔔 ${t('Alarm aktiv', 'Alert enabled')}</span>
-            </label>
-            <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
-              <span class="a2-switch is-sm"><input type="checkbox" name="favorite" ${d.favorite ? 'checked' : ''} /><span class="a2-switch-track"></span></span>
-              <span>★ ${t('Im Fieldboss-Overlay anpinnen', 'Pin to Boss Overlay')}</span>
-            </label>
-          </div>
-          <div class="flex gap-sm">
-            <button type="button" class="btn btn-ghost" data-close-timer-form>${t('Abbrechen', 'Cancel')}</button>
-            <button type="submit" class="btn btn-primary btn-cta">💾 ${t('Timer speichern', 'Save Timer')}</button>
-          </div>
-        </div>
-      </form>
-    </div>
-  `;
-}
-
 function renderBossLocationPopover(ctx) {
   if (!ui.pinnedPopoverBossId) return '';
   const t = getT(ctx);
@@ -1315,7 +1201,6 @@ function renderBossLocationPopover(ctx) {
 
   const rk = detectBossRegionKey(item);
   const rm = REGION_META[rk] || REGION_META.global;
-  const occ = computeOcc(ctx, item, new Date());
   const drops = Array.isArray(item.drops) ? item.drops : [];
 
   return `
@@ -1337,13 +1222,9 @@ function renderBossLocationPopover(ctx) {
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          ${isKillSyncSupported(item) ? `
-            <button type="button" class="btn btn-xs" data-timer-mark-killed="${esc(item.id)}" style="border-color:rgba(249,115,22,0.5);color:#fed7aa;">
-              ☠ ${t('Jetzt besiegt', 'Mark Killed Now')}
-            </button>
-            ${occ.isKillSynced ? `<button type="button" class="btn btn-ghost btn-xs" data-timer-reset-kill="${esc(item.id)}">↺ ${t('Reset', 'Reset')}</button>` : ''}
-          ` : ''}
-          <button type="button" class="btn btn-ghost btn-xs" data-timer-edit="${esc(item.id)}">✎ ${t('Bearbeiten', 'Edit')}</button>
+          <span class="badge badge-live" style="font-size:0.68rem;" title="${t('Timer laufen vollautomatisch über Live-Server & Npcap', 'Timers are strictly automatic via Live Server & Npcap')}">
+            📡 ${t('Auto-Sync (Server & Npcap)', 'Auto-Synced (Server & Npcap)')}
+          </span>
           <button type="button" class="btn btn-ghost btn-xs" data-close-map-popover>✕</button>
         </div>
       </div>
@@ -1355,7 +1236,7 @@ function renderBossLocationPopover(ctx) {
             return `
               <div style="display:inline-flex;align-items:center;gap:7px;padding:4px 9px 4px 5px;border-radius:8px;background:rgba(7,11,20,0.75);border:1px solid ${gs.border}55;">
                 <span class="a2t-drop-sq" style="width:24px;height:24px;border-color:${gs.border};background:${gs.bg};">
-                  ${d.iconUrl ? `<img src="${esc(d.iconUrl)}" alt="${esc(d.name)}" loading="lazy" onerror="this.style.display='none'" />` : ''}
+                  ${d.iconUrl ? `<img src="${esc(d.iconUrl)}" alt="${esc(d.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />` : ''}
                 </span>
                 <span style="font-size:0.75rem;font-weight:650;color:${gs.text};">${esc(d.name)}</span>
               </div>
@@ -1384,9 +1265,7 @@ function renderBossTableRows(rows, ctx) {
     if (occ.spawnSource === 'live-server') {
       syncHtml = `<span class="a2t-sync-lbl is-live" title="${t('Live per Server-Respawn synchronisiert', 'Synced live from per-server respawn data')}">🟢 ${t('Live', 'Live')}${ageStr ? ` · ${esc(ageStr)}` : ''}</span>`;
     } else if (occ.spawnSource === 'npcap-kill') {
-      syncHtml = `<span class="a2t-sync-lbl is-npcap" title="${t('Live per Npcap 0x8D04 Boss-Kill erkannt', 'Detected live via Npcap 0x8D04 boss kill')}">☠ ${t('Npcap', 'Npcap')}${ageStr ? ` · ${esc(ageStr)}` : ''}</span>`;
-    } else if (occ.spawnSource === 'manual') {
-      syncHtml = `<span class="a2t-sync-lbl is-live">☠ ${t('Manuell', 'Manual')}${ageStr ? ` · ${esc(ageStr)}` : ''}</span>`;
+      syncHtml = `<span class="a2t-sync-lbl is-npcap" title="${t('Automatisch per Npcap 0x8D04 Boss-Kill erkannt', 'Automatically detected via Npcap 0x8D04 boss kill')}">📡 ${t('Npcap', 'Npcap')}${ageStr ? ` · ${esc(ageStr)}` : ''}</span>`;
     }
 
     const pinOpen = ui.pinnedPopoverBossId === item.id;
@@ -1420,9 +1299,6 @@ function renderBossTableRows(rows, ctx) {
         <td>
           <div class="a2t-sync-cell">
             ${syncHtml}
-            ${isKillSyncSupported(item) ? `
-              <button type="button" class="a2t-icon-btn" style="width:24px;height:24px;font-size:0.7rem;" data-timer-mark-killed="${esc(item.id)}" title="${t('Boss gerade besiegt — Respawn ab jetzt starten', 'Mark boss killed now — start respawn timer from now')}">☠</button>
-            ` : ''}
           </div>
         </td>
         <td>
@@ -1587,7 +1463,17 @@ function renderEventTableRows(rows, ctx) {
       <tr class="${occ.isActive ? 'is-spawned' : ''}" data-timer-id="${esc(item.id)}" data-row-kind="event">
         <td>
           <div style="display:flex;align-items:center;gap:10px;min-width:210px;">
-            <span class="a2t-event-icon" style="background:${iconMeta.bg};border-color:${iconMeta.border};">${iconMeta.glyph}</span>
+            <span class="a2t-event-icon" style="background:${iconMeta.bg};border-color:${iconMeta.border};">
+              <img
+                class="a2t-event-icon-img"
+                src="${esc(iconMeta.cdn)}"
+                alt="${esc(item.name)}"
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';"
+              />
+              <span class="a2t-event-icon-fb" style="display:none;">${iconMeta.glyph}</span>
+            </span>
             <div style="min-width:0;">
               <div style="font-weight:750;font-size:0.85rem;color:#f8fafc;">${esc(item.name)}</div>
               <div style="font-size:0.72rem;color:#94a3b8;margin-top:2px;">${esc(openLabel)}</div>
@@ -1798,26 +1684,6 @@ function renderEventAlertsTab(ctx, now) {
 
 // ==================== MAIN DRAW ====================
 
-function defaultTimerDraft() {
-  const defaultCat = ui.tab === 'bosses' ? 'FieldBoss' : 'Events';
-  return {
-    id: '',
-    name: '',
-    category: defaultCat,
-    zone: '',
-    scheduleType: defaultCat === 'FieldBoss' ? 'interval_hours' : 'hourly',
-    minuteOfHour: 0,
-    intervalHours: defaultCat === 'FieldBoss' ? 4 : 3,
-    anchorHourUtc: 0,
-    daysOfWeek: [4, 6],
-    durationMinutes: defaultCat === 'FieldBoss' ? 20 : 15,
-    alertEnabled: true,
-    favorite: ui.tab === 'bosses',
-    color: defaultCategoryColor(defaultCat),
-    notes: ''
-  };
-}
-
 function draw(container, ctx) {
   injectTimersStyles();
   const t = getT(ctx);
@@ -1857,7 +1723,6 @@ function draw(container, ctx) {
       </div>
 
       ${renderAlertSettingsDrawer(ctx)}
-      ${renderTimerModalHtml(ctx)}
 
       <div data-timers-tab-body>
         ${ui.tab === 'bosses' ? renderFieldBossesTab(ctx, now) : renderEventAlertsTab(ctx, now)}
@@ -1987,81 +1852,6 @@ function wireRowActions(container, ctx) {
   container.querySelector('[data-close-map-popover]')?.addEventListener('click', () => {
     ui.pinnedPopoverBossId = null;
     draw(container, ctx);
-  });
-
-  // 1-Click Mark Killed Now
-  container.querySelectorAll('[data-timer-mark-killed]').forEach((btn) => {
-    btn.onclick = async () => {
-      const id = btn.getAttribute('data-timer-mark-killed');
-      const item = (ctx.state?.timers || []).find((x) => x.id === id);
-      if (!item) return;
-
-      const nowMs = Date.now();
-      const intervalH = Math.max(1, Number(item.intervalHours) || 4);
-      const entry = setKillSyncEntry(item.id, nowMs, intervalH, 'manual');
-      const durationMin = Math.max(1, Number(item.durationMinutes) || 20);
-      const anchorDate = new Date(nowMs - (durationMin + 1) * 60_000);
-      const payload = {
-        ...item,
-        scheduleType: 'interval_hours',
-        intervalHours: intervalH,
-        anchorHourUtc: anchorDate.getUTCHours(),
-        minuteOfHour: anchorDate.getUTCMinutes(),
-        lastKilledUtc: new Date(nowMs).toISOString()
-      };
-
-      try {
-        await ctx.api.updateTimer(id, payload);
-        await syncTimersState(ctx);
-      } catch {
-        // Local kill-sync remains active
-      }
-
-      const respawnStr = formatLocalTime(new Date(entry.respawnAtMs), lang);
-      ctx.notify?.(
-        t(
-          `☠ ${item.name} als besiegt markiert! Nächster Respawn: ${respawnStr} (${intervalH} Std.).`,
-          `☠ ${item.name} marked killed! Next respawn synced for ${respawnStr} (${intervalH}h).`
-        ),
-        'success',
-        3400
-      );
-      if (container.querySelector('[data-timers-root]')) draw(container, ctx);
-    };
-  });
-
-  container.querySelectorAll('[data-timer-reset-kill]').forEach((btn) => {
-    btn.onclick = async () => {
-      const id = btn.getAttribute('data-timer-reset-kill');
-      const item = (ctx.state?.timers || []).find((x) => x.id === id);
-      clearKillSyncEntry(id);
-      if (item && item.lastKilledUtc) {
-        try {
-          await ctx.api.updateTimer(id, { ...item, lastKilledUtc: '' });
-          await syncTimersState(ctx);
-        } catch {
-          item.lastKilledUtc = '';
-        }
-      }
-      ctx.notify?.(
-        t(`↺ Respawn-Sync für ${item?.name || 'Boss'} zurückgesetzt.`, `↺ Cleared respawn sync for ${item?.name || 'boss'}.`),
-        'info',
-        2200
-      );
-      if (container.querySelector('[data-timers-root]')) draw(container, ctx);
-    };
-  });
-
-  container.querySelectorAll('[data-timer-edit]').forEach((btn) => {
-    btn.onclick = () => {
-      const id = btn.getAttribute('data-timer-edit');
-      const item = (ctx.state?.timers || []).find((x) => x.id === id);
-      if (!item) return;
-      ui.editingTimerId = item.id;
-      ui.timerDraft = { ...defaultTimerDraft(), ...item, category: normalizeCategory(item.category) };
-      ui.timerModalOpen = true;
-      draw(container, ctx);
-    };
   });
 
   // Event Alerts per-row controls
@@ -2461,91 +2251,6 @@ function wireEvents(container, ctx) {
     }
   });
 
-  // New / Edit Timer Modal
-  container.querySelector('[data-open-new-timer]')?.addEventListener('click', () => {
-    ui.editingTimerId = null;
-    ui.timerDraft = defaultTimerDraft();
-    ui.timerModalOpen = true;
-    draw(container, ctx);
-  });
-
-  container.querySelectorAll('[data-close-timer-form]').forEach((btn) => {
-    btn.onclick = () => {
-      ui.timerModalOpen = false;
-      ui.editingTimerId = null;
-      ui.timerDraft = null;
-      draw(container, ctx);
-    };
-  });
-
-  const schedSel = container.querySelector('[data-timer-schedule-type]');
-  if (schedSel) {
-    schedSel.onchange = (e) => {
-      const form = container.querySelector('[data-timer-form]');
-      if (form && ui.timerDraft) {
-        const fd = new FormData(form);
-        ui.timerDraft = {
-          ...ui.timerDraft,
-          name: String(fd.get('name') || ''),
-          category: normalizeCategory(fd.get('category') || 'Events'),
-          zone: String(fd.get('zone') || ''),
-          scheduleType: e.target.value,
-          minuteOfHour: parseInt(String(fd.get('minuteOfHour') || '0'), 10) || 0,
-          intervalHours: parseInt(String(fd.get('intervalHours') || ui.timerDraft.intervalHours || '4'), 10) || 4,
-          anchorHourUtc: parseInt(String(fd.get('anchorHourUtc') || ui.timerDraft.anchorHourUtc || '0'), 10) || 0,
-          durationMinutes: parseInt(String(fd.get('durationMinutes') || '20'), 10) || 20,
-          color: String(fd.get('color') || '#818cf8'),
-          notes: String(fd.get('notes') || ''),
-          alertEnabled: fd.get('alertEnabled') === 'on',
-          favorite: fd.get('favorite') === 'on'
-        };
-      }
-      draw(container, ctx);
-    };
-  }
-
-  const timerForm = container.querySelector('[data-timer-form]');
-  if (timerForm) {
-    timerForm.onsubmit = async (e) => {
-      e.preventDefault();
-      const fd = new FormData(timerForm);
-      const days = fd.getAll('daysOfWeek').map((v) => parseInt(String(v), 10)).filter((n) => !Number.isNaN(n));
-      const payload = {
-        ...(ui.editingTimerId ? { id: ui.editingTimerId } : {}),
-        name: String(fd.get('name') || '').trim(),
-        category: normalizeCategory(fd.get('category') || 'Events'),
-        zone: String(fd.get('zone') || '').trim(),
-        scheduleType: String(fd.get('scheduleType') || 'hourly'),
-        minuteOfHour: Math.max(0, Math.min(59, parseInt(String(fd.get('minuteOfHour') || '0'), 10) || 0)),
-        intervalHours: Math.max(1, Math.min(48, parseInt(String(fd.get('intervalHours') || '4'), 10) || 4)),
-        anchorHourUtc: Math.max(0, Math.min(23, parseInt(String(fd.get('anchorHourUtc') || '0'), 10) || 0)),
-        daysOfWeek: days.length ? days : [4, 6],
-        durationMinutes: Math.max(1, parseInt(String(fd.get('durationMinutes') || '20'), 10) || 20),
-        alertEnabled: fd.get('alertEnabled') === 'on',
-        favorite: fd.get('favorite') === 'on',
-        color: String(fd.get('color') || '#818cf8'),
-        notes: String(fd.get('notes') || '').trim()
-      };
-      if (!payload.name) return;
-      try {
-        if (ui.editingTimerId) {
-          await ctx.api.updateTimer(ui.editingTimerId, payload);
-          ctx.notify?.(t('Timer aktualisiert!', 'Timer updated!'), 'success');
-        } else {
-          await ctx.api.createTimer(payload);
-          ctx.notify?.(t('Neuer Timer erstellt!', 'New timer created!'), 'success');
-        }
-        await syncTimersState(ctx);
-        ui.timerModalOpen = false;
-        ui.editingTimerId = null;
-        ui.timerDraft = null;
-        draw(container, ctx);
-      } catch (err) {
-        ctx.notify?.(err?.message || t('Timer konnte nicht gespeichert werden.', 'Timer save failed.'), 'error');
-      }
-    };
-  }
-
   wireRowActions(container, ctx);
   wireDropAlertsCard(container, ctx);
 }
@@ -2707,6 +2412,8 @@ function evaluateTimerAlertsDeduplicated(ctx, timers, now) {
 // ==================== PUBLIC EXPORTS ====================
 
 export function renderTimers(container, ctx) {
+  purgeLegacyManualKillOverrides();
+
   // Expose live drop evaluator hook for Npcap SSE loot integrations
   if (typeof window !== 'undefined') {
     window.__aetherEvaluateDropAlert = (lootItem) => evaluateDropAlertCandidate(ctx, lootItem);

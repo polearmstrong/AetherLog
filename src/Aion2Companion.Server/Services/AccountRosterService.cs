@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using Aion2Companion.Server.Models;
 
 namespace Aion2Companion.Server.Models
@@ -5,7 +7,8 @@ namespace Aion2Companion.Server.Models
     /// <summary>
     /// Enriched account-character DTO persisted in data/account-roster.json and exposed to
     /// the Multi-Character Account Checklist Matrix with currencies, location, Odyle Energy,
-    /// and last-seen metadata while remaining 100% backward-compatible with AccountCharacterEntry.
+    /// checklist counters, and last-seen metadata while remaining 100% backward-compatible
+    /// with AccountCharacterEntry.
     /// </summary>
     public sealed class AccountCharacterDto : AccountCharacterEntry
     {
@@ -16,7 +19,12 @@ namespace Aion2Companion.Server.Models
         public long AbyssPoints { get; set; }
         public int OdyleEnergy { get; set; }
         public int OdyleBonus { get; set; }
+        public int OdyleCap { get; set; } = 840;
         public string OdyleUpdatedUtc { get; set; } = "";
+        public string KinaSource { get; set; } = "";
+        public string AbyssPointsSource { get; set; } = "";
+        public string LocationSource { get; set; } = "";
+        public Dictionary<string, int> ChecklistCounters { get; set; } = new();
     }
 
     public sealed class UpdateRosterCharacterResourcesRequest
@@ -44,8 +52,17 @@ namespace Aion2Companion.Server.Services
     public sealed class AccountRosterService
     {
         private const string FileName = "account-roster.json";
+        private const string LegacyRosterFileName = "roster.json";
+        private const string PvpFileName = "pvp.json";
         private const string PvpStateFileName = "pvp-state.json";
         private const string MyCharacterFileName = "my-character.json";
+        private const string CharacterHistoryFileName = "character-history.json";
+        private const string PinnedFileName = "pinned.json";
+
+        private const int DefaultOdyleQuaiCap = 840;
+        private const int OdyleRegenPerTick = 15;
+        private const long OdyleTickMs = 3L * 3600L * 1000L; // +15 every 3h
+        private const long OdyleAnchorOffsetMs = 3600L * 1000L; // 01:00 UTC aligns directly with 07:00 UTC daily reset
 
         private static readonly HashSet<string> BlockedDemoNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -53,9 +70,24 @@ namespace Aion2Companion.Server.Services
             "Unknown", "Unknown Opponent", "Enemy", "Main", "You", "Self", "Player", "Target", "Boss", "Dummy"
         };
 
+        private static readonly (string MatrixKey, string TaskId)[] MatrixChecklistLinks =
+        {
+            ("nightmare", "tsk-daily-nightmare"),
+            ("fissure", "tsk-weekly-unknown-fissure"),
+            ("ascension", "tsk-weekly-ascension"),
+            ("shugoKey", "tsk-daily-shugo"),
+            ("dimKey", "tsk-daily-dim-key"),
+            ("corridorRoot", "tsk-weekly-corridor-root"),
+            ("corridorSulfur", "tsk-weekly-corridor-sulfur"),
+            ("corridorSiel", "tsk-weekly-corridor-siel"),
+            ("corridorHeart", "tsk-weekly-corridor-heart")
+        };
+
         private readonly ConfigStore _store;
         private readonly PlayNcArmoryService _armory;
         private readonly TimerChecklistService _checklists;
+        private readonly object _removedLock = new();
+        private readonly HashSet<string> _removedKeys = new(StringComparer.OrdinalIgnoreCase);
 
         public AccountRosterService(
             ConfigStore store,
@@ -158,8 +190,10 @@ namespace Aion2Companion.Server.Services
 
         /// <summary>
         /// Returns all account characters as enriched AccountCharacterDto objects with
-        /// LastSeenUtc, LastZone, Location, Kina, BoundKina, AbyssPoints, and OdyleEnergy
-        /// ready for JSON serialization to /api/me/roster and the Checklist Matrix.
+        /// LastSeenUtc, LastZone, Location, Kina, BoundKina, AbyssPoints, OdyleEnergy (+15/3h),
+        /// and synced ChecklistCounters ready for JSON serialization to /api/me/roster and the Checklist Matrix.
+        /// Auto-hydrates characters from my-character.json, roster.json, checklists.json,
+        /// pvp.json / pvp-state.json, and character-history.json so alts are never lost.
         /// </summary>
         public List<AccountCharacterDto> GetRosterDtos()
         {
@@ -170,7 +204,9 @@ namespace Aion2Companion.Server.Services
                 list = _store.Read(FileName, () => new List<AccountCharacterDto>());
             }
 
-            var filtered = list
+            var hydrated = AutoHydrateDiscoveredCharacters(list);
+
+            var filtered = hydrated
                 .Where(c => c is not null && !IsDemoOrInvalidCharacter(c.Id, c.Name))
                 .OrderByDescending(c => c.IsActive)
                 .ThenByDescending(c => c.CombatPower)
@@ -415,16 +451,33 @@ namespace Aion2Companion.Server.Services
                     string.Equals(c.Id, needle, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(c.Name, needle, StringComparison.OrdinalIgnoreCase));
 
+                AccountCharacterDto item;
                 if (idx < 0)
-                    return list;
+                {
+                    // Auto-materialize a lightweight entry if character exists in Checklists or hydrated sources
+                    var known = FindKnownCharacterFromSources(needle);
+                    if (known is null || IsDemoOrInvalidCharacter(known.Id, known.Name))
+                        return list;
+                    list.Add(known);
+                    item = known;
+                }
+                else
+                {
+                    item = list[idx];
+                }
 
-                var item = list[idx];
                 if (kina.HasValue)
+                {
                     item.Kina = Math.Max(0, kina.Value);
+                    item.KinaSource = "saved";
+                }
                 if (boundKina.HasValue)
                     item.BoundKina = Math.Max(0, boundKina.Value);
                 if (abyssPoints.HasValue)
+                {
                     item.AbyssPoints = Math.Max(0, abyssPoints.Value);
+                    item.AbyssPointsSource = "saved";
+                }
                 if (odyleEnergy.HasValue)
                 {
                     item.OdyleEnergy = Math.Clamp(odyleEnergy.Value, 0, 2000);
@@ -439,6 +492,7 @@ namespace Aion2Companion.Server.Services
                     var cleanZone = resolvedZone.Trim();
                     item.LastZone = cleanZone;
                     item.Location = cleanZone;
+                    item.LocationSource = string.IsNullOrWhiteSpace(cleanZone) ? "" : "saved";
                 }
 
                 if (!string.IsNullOrWhiteSpace(odyleUpdatedUtc) && !odyleEnergy.HasValue)
@@ -448,6 +502,29 @@ namespace Aion2Companion.Server.Services
                 updated = item;
                 return list;
             });
+
+            // Sync Odyle Energy spend/check back into checklists.json so Dashboard & Matrix stay in lockstep
+            if (updated is not null && odyleEnergy.HasValue)
+            {
+                try
+                {
+                    var cl = _checklists.GetChecklists();
+                    var clChar = cl.Characters.FirstOrDefault(c =>
+                        string.Equals(c.Id, updated.Id, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(c.Name, updated.Name, StringComparison.OrdinalIgnoreCase));
+                    if (clChar is not null)
+                    {
+                        var spentBelowCap = odyleEnergy.Value < DefaultOdyleQuaiCap ? 1 : 0;
+                        _checklists.ToggleProgress(new ToggleChecklistRequest
+                        {
+                            CharacterId = clChar.Id,
+                            TaskId = "tsk-daily-odyle",
+                            SetCount = spentBelowCap
+                        });
+                    }
+                }
+                catch { }
+            }
 
             return updated;
         }
@@ -546,6 +623,7 @@ namespace Aion2Companion.Server.Services
             var needle = idOrName.Trim();
             var removed = false;
             string? removedId = null;
+            string? removedName = null;
             AccountCharacterDto? promotedActive = null;
 
             _store.Update(FileName, () => new List<AccountCharacterDto>(), list =>
@@ -558,6 +636,7 @@ namespace Aion2Companion.Server.Services
                 {
                     var wasActive = list[idx].IsActive;
                     removedId = list[idx].Id;
+                    removedName = list[idx].Name;
                     list.RemoveAt(idx);
                     removed = true;
 
@@ -573,6 +652,16 @@ namespace Aion2Companion.Server.Services
 
                 return list;
             });
+
+            if (removed)
+            {
+                lock (_removedLock)
+                {
+                    _removedKeys.Add(needle);
+                    if (!string.IsNullOrWhiteSpace(removedId)) _removedKeys.Add(removedId);
+                    if (!string.IsNullOrWhiteSpace(removedName)) _removedKeys.Add(removedName);
+                }
+            }
 
             if (removed && !string.IsNullOrWhiteSpace(removedId))
             {
@@ -618,78 +707,648 @@ namespace Aion2Companion.Server.Services
             return activated;
         }
 
+        private bool IsExplicitlyRemoved(string? id, string? name)
+        {
+            lock (_removedLock)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && _removedKeys.Contains(id.Trim())) return true;
+                if (!string.IsNullOrWhiteSpace(name) && _removedKeys.Contains(name.Trim())) return true;
+                return false;
+            }
+        }
+
+        private AccountCharacterDto? FindKnownCharacterFromSources(string needle)
+        {
+            var all = GetRosterDtos();
+            var hit = all.FirstOrDefault(c =>
+                string.Equals(c.Id, needle, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c.Name, needle, StringComparison.OrdinalIgnoreCase));
+            if (hit is not null)
+                return hit;
+
+            try
+            {
+                var cl = _checklists.GetChecklists();
+                var clCh = cl.Characters.FirstOrDefault(c =>
+                    string.Equals(c.Id, needle, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(c.Name, needle, StringComparison.OrdinalIgnoreCase));
+                if (clCh is not null && !IsDemoOrInvalidCharacter(clCh.Id, clCh.Name))
+                {
+                    return new AccountCharacterDto
+                    {
+                        Id = !string.IsNullOrWhiteSpace(clCh.Id) ? clCh.Id : BuildSyntheticId(clCh.Name, 0),
+                        Name = clCh.Name.Trim(),
+                        ClassName = string.IsNullOrWhiteSpace(clCh.ClassName) ? "Gladiator" : clCh.ClassName.Trim(),
+                        ServerName = clCh.Server ?? "",
+                        Region = _store.GetSettings().DefaultRegion ?? "eu",
+                        Source = "checklist",
+                        LastSeenUtc = DateTime.UtcNow.ToString("O")
+                    };
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        private List<AccountCharacterDto> AutoHydrateDiscoveredCharacters(List<AccountCharacterDto> baseRoster)
+        {
+            var result = baseRoster
+                .Where(c => c is not null && !IsDemoOrInvalidCharacter(c.Id, c.Name))
+                .ToList();
+            bool addedAny = false;
+            var newlyAddedForChecklists = new List<AccountCharacterDto>();
+
+            AccountCharacterDto? MergeOrAdd(AccountCharacterDto candidate, bool allowAdd)
+            {
+                if (candidate is null || IsDemoOrInvalidCharacter(candidate.Id, candidate.Name))
+                    return null;
+                if (IsExplicitlyRemoved(candidate.Id, candidate.Name))
+                    return null;
+
+                var idx = FindIndex(result, candidate.Id, candidate.Name, candidate.ServerId);
+                if (idx >= 0)
+                {
+                    var cur = result[idx];
+                    if (string.IsNullOrWhiteSpace(cur.ClassName) && !string.IsNullOrWhiteSpace(candidate.ClassName))
+                        cur.ClassName = candidate.ClassName;
+                    if (cur.Level <= 0 && candidate.Level > 0)
+                        cur.Level = candidate.Level;
+                    if (string.IsNullOrWhiteSpace(cur.Faction) && !string.IsNullOrWhiteSpace(candidate.Faction))
+                        cur.Faction = candidate.Faction;
+                    if (cur.ServerId <= 0 && candidate.ServerId > 0)
+                        cur.ServerId = candidate.ServerId;
+                    if (string.IsNullOrWhiteSpace(cur.ServerName) && !string.IsNullOrWhiteSpace(candidate.ServerName))
+                        cur.ServerName = candidate.ServerName;
+                    if (string.IsNullOrWhiteSpace(cur.Region) && !string.IsNullOrWhiteSpace(candidate.Region))
+                        cur.Region = candidate.Region;
+                    if (candidate.CombatPower > cur.CombatPower)
+                        cur.CombatPower = candidate.CombatPower;
+                    if (candidate.ItemLevel > cur.ItemLevel)
+                        cur.ItemLevel = candidate.ItemLevel;
+                    if (string.IsNullOrWhiteSpace(cur.ProfileImageUrl) && !string.IsNullOrWhiteSpace(candidate.ProfileImageUrl))
+                        cur.ProfileImageUrl = candidate.ProfileImageUrl;
+                    if (string.IsNullOrWhiteSpace(cur.LastSeenUtc) && !string.IsNullOrWhiteSpace(candidate.LastSeenUtc))
+                        cur.LastSeenUtc = candidate.LastSeenUtc;
+                    if (cur.Kina <= 0 && candidate.Kina > 0)
+                        cur.Kina = candidate.Kina;
+                    if (cur.BoundKina <= 0 && candidate.BoundKina > 0)
+                        cur.BoundKina = candidate.BoundKina;
+                    if (cur.AbyssPoints <= 0 && candidate.AbyssPoints > 0)
+                        cur.AbyssPoints = candidate.AbyssPoints;
+                    if (cur.OdyleEnergy <= 0 && candidate.OdyleEnergy > 0)
+                    {
+                        cur.OdyleEnergy = candidate.OdyleEnergy;
+                        if (string.IsNullOrWhiteSpace(cur.OdyleUpdatedUtc))
+                            cur.OdyleUpdatedUtc = candidate.OdyleUpdatedUtc;
+                    }
+                    if (string.IsNullOrWhiteSpace(cur.Location) && !string.IsNullOrWhiteSpace(candidate.Location))
+                    {
+                        cur.Location = candidate.Location;
+                        cur.LastZone = candidate.Location;
+                    }
+                    return cur;
+                }
+
+                if (!allowAdd)
+                    return null;
+
+                if (string.IsNullOrWhiteSpace(candidate.Id))
+                    candidate.Id = BuildSyntheticId(candidate.Name, candidate.ServerId);
+                if (result.Count == 0)
+                    candidate.IsActive = true;
+                result.Add(candidate);
+                addedAny = true;
+                newlyAddedForChecklists.Add(candidate);
+                return candidate;
+            }
+
+            // 1. Legacy roster.json (if present alongside account-roster.json)
+            try
+            {
+                var legacyPath = Path.Combine(_store.DataDirectory, LegacyRosterFileName);
+                if (File.Exists(legacyPath))
+                {
+                    var legacyList = _store.Read(LegacyRosterFileName, () => new List<AccountCharacterDto>());
+                    foreach (var lc in legacyList)
+                    {
+                        if (lc is not null)
+                            MergeOrAdd(lc, allowAdd: true);
+                    }
+                }
+            }
+            catch { }
+
+            // 2. Active detected character from my-character.json
+            DetectedCharacterDto? myChar = null;
+            try
+            {
+                myChar = _store.Read(MyCharacterFileName, () => new DetectedCharacterDto());
+                if (myChar is not null && !string.IsNullOrWhiteSpace(myChar.Name))
+                {
+                    var p = myChar.Profile;
+                    MergeOrAdd(new AccountCharacterDto
+                    {
+                        Id = !string.IsNullOrWhiteSpace(p?.Id) ? p.Id : BuildSyntheticId(myChar.Name, myChar.ServerId),
+                        Name = myChar.Name.Trim(),
+                        ClassName = FirstNonEmpty(p?.ClassName, myChar.ClassName),
+                        Level = p?.Level ?? 0,
+                        Faction = FirstNonEmpty(p?.Faction, "Asmodian"),
+                        ServerId = myChar.ServerId > 0 ? myChar.ServerId : (p?.ServerId ?? 0),
+                        ServerName = FirstNonEmpty(myChar.ServerName, p?.Server),
+                        Region = FirstNonEmpty(myChar.Region, p?.Region),
+                        CombatPower = Math.Max(myChar.CombatPower, p?.CombatPower ?? 0),
+                        ItemLevel = p?.ItemLevel ?? 0,
+                        ProfileImageUrl = p?.ProfileImageUrl ?? "",
+                        Source = FirstNonEmpty(myChar.Source, "auto-npcap"),
+                        IsActive = result.Count == 0,
+                        LastSeenUtc = FirstNonEmpty(myChar.LastSyncedUtc, myChar.LastDetectedUtc),
+                        AbyssPoints = p?.AbyssRankPoints ?? 0
+                    }, allowAdd: true);
+                }
+            }
+            catch { }
+
+            // 3. Characters present in checklists.json
+            try
+            {
+                var cl = _checklists.GetChecklists();
+                var defaultRegion = _store.GetSettings().DefaultRegion ?? "eu";
+                foreach (var clCh in cl.Characters)
+                {
+                    if (clCh is null || IsDemoOrInvalidCharacter(clCh.Id, clCh.Name))
+                        continue;
+                    MergeOrAdd(new AccountCharacterDto
+                    {
+                        Id = !string.IsNullOrWhiteSpace(clCh.Id) ? clCh.Id : BuildSyntheticId(clCh.Name, 0),
+                        Name = clCh.Name.Trim(),
+                        ClassName = string.IsNullOrWhiteSpace(clCh.ClassName) ? "Gladiator" : clCh.ClassName.Trim(),
+                        ServerName = clCh.Server ?? "",
+                        Region = defaultRegion,
+                        Source = "checklist",
+                        LastSeenUtc = DateTime.UtcNow.ToString("O")
+                    }, allowAdd: true);
+                }
+            }
+            catch { }
+
+            // 4. Characters played in pvp.json and pvp-state.json (Abyss sessions & Arena matches)
+            foreach (var pvpFile in new[] { PvpFileName, PvpStateFileName })
+            {
+                try
+                {
+                    var pvpPath = Path.Combine(_store.DataDirectory, pvpFile);
+                    if (!File.Exists(pvpPath)) continue;
+                    var pvp = _store.Read(pvpFile, () => new PvpExtendedStateDto());
+                    if (pvp is null) continue;
+
+                    var seenPvpNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (pvp.ActiveAbyssSession is not null && !string.IsNullOrWhiteSpace(pvp.ActiveAbyssSession.CharacterName))
+                    {
+                        seenPvpNames.Add(pvp.ActiveAbyssSession.CharacterName.Trim());
+                    }
+                    foreach (var s in pvp.AbyssSessions ?? Enumerable.Empty<AbyssSessionDetailDto>())
+                    {
+                        if (!string.IsNullOrWhiteSpace(s?.CharacterName))
+                            seenPvpNames.Add(s.CharacterName.Trim());
+                    }
+                    foreach (var m in pvp.ArenaMatches ?? Enumerable.Empty<ArenaSolitudeMatchDto>())
+                    {
+                        if (!string.IsNullOrWhiteSpace(m?.CharacterName))
+                            seenPvpNames.Add(m.CharacterName.Trim());
+                    }
+
+                    foreach (var pname in seenPvpNames)
+                    {
+                        if (IsDemoOrInvalidCharacter(null, pname)) continue;
+                        MergeOrAdd(new AccountCharacterDto
+                        {
+                            Id = BuildSyntheticId(pname, 0),
+                            Name = pname,
+                            Region = _store.GetSettings().DefaultRegion ?? "eu",
+                            Source = "pvp-session",
+                            LastSeenUtc = DateTime.UtcNow.ToString("O")
+                        }, allowAdd: true);
+                    }
+                }
+                catch { }
+            }
+
+            // 5. character-history.json (enrich known roster chars + hydrate pinned own-account alts so alts are never lost)
+            try
+            {
+                var histPath = Path.Combine(_store.DataDirectory, CharacterHistoryFileName);
+                if (File.Exists(histPath))
+                {
+                    var pinnedByName = new Dictionary<string, CharacterSummaryDto>(StringComparer.OrdinalIgnoreCase);
+                    try
+                    {
+                        var pinnedPath = Path.Combine(_store.DataDirectory, PinnedFileName);
+                        if (File.Exists(pinnedPath))
+                        {
+                            var pinnedList = _store.Read(PinnedFileName, () => new List<CharacterSummaryDto>());
+                            foreach (var pin in pinnedList)
+                            {
+                                if (pin is not null && !string.IsNullOrWhiteSpace(pin.Name) && !IsDemoOrInvalidCharacter(pin.Id, pin.Name))
+                                    pinnedByName[pin.Name.Trim()] = pin;
+                            }
+                        }
+                    }
+                    catch { }
+
+                    using var doc = JsonDocument.Parse(File.ReadAllText(histPath));
+                    if (doc.RootElement.TryGetProperty("characters", out var charsEl) && charsEl.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var prop in charsEl.EnumerateObject())
+                        {
+                            if (prop.Value.ValueKind != JsonValueKind.Array || prop.Value.GetArrayLength() == 0)
+                                continue;
+
+                            int snapshotCount = prop.Value.GetArrayLength();
+                            var latest = prop.Value[snapshotCount - 1];
+                            var hName = TryGetJsonString(latest, "name");
+                            if (string.IsNullOrWhiteSpace(hName) || IsDemoOrInvalidCharacter(null, hName))
+                                continue;
+
+                            var hServer = TryGetJsonString(latest, "server");
+                            var hServerId = TryGetJsonInt(latest, "serverId");
+                            var hRegion = TryGetJsonString(latest, "region");
+                            var hClass = TryGetJsonString(latest, "className");
+                            var hLevel = TryGetJsonInt(latest, "level");
+                            var hCp = TryGetJsonInt(latest, "combatPower");
+                            var hIlvl = TryGetJsonInt(latest, "itemLevel");
+                            var hImg = TryGetJsonString(latest, "profileImageUrl");
+                            var hTs = TryGetJsonString(latest, "timestampUtc");
+
+                            pinnedByName.TryGetValue(hName.Trim(), out var pinMatch);
+                            var hFaction = !string.IsNullOrWhiteSpace(pinMatch?.Faction)
+                                ? pinMatch.Faction
+                                : (hServerId >= 1000 && hServerId < 2000 ? "Elyos" : "Asmodian");
+
+                            // Hydrate into roster if already known, pinned as an alt, or tracked across multiple snapshots
+                            bool isAccountAlt = pinMatch is not null || snapshotCount >= 2;
+                            MergeOrAdd(new AccountCharacterDto
+                            {
+                                Id = !string.IsNullOrWhiteSpace(pinMatch?.Id) ? pinMatch.Id : BuildSyntheticId(hName, hServerId),
+                                Name = hName.Trim(),
+                                ClassName = FirstNonEmpty(hClass, pinMatch?.ClassName),
+                                Level = hLevel > 0 ? hLevel : (pinMatch?.Level ?? 0),
+                                Faction = hFaction,
+                                ServerId = hServerId > 0 ? hServerId : (pinMatch?.ServerId ?? 0),
+                                ServerName = FirstNonEmpty(hServer, pinMatch?.Server),
+                                Region = FirstNonEmpty(hRegion, pinMatch?.Region),
+                                CombatPower = Math.Max(hCp, pinMatch?.CombatPower ?? 0),
+                                ItemLevel = hIlvl,
+                                ProfileImageUrl = FirstNonEmpty(hImg, pinMatch?.ProfileImageUrl),
+                                Source = pinMatch is not null ? "armory-alt" : "character-history",
+                                LastSeenUtc = FirstNonEmpty(hTs, DateTime.UtcNow.ToString("O"))
+                            }, allowAdd: isAccountAlt);
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (result.Count > 0 && !result.Any(c => c.IsActive))
+            {
+                result[0].IsActive = true;
+            }
+
+            if (addedAny)
+            {
+                try
+                {
+                    _store.Update(FileName, () => new List<AccountCharacterDto>(), existing =>
+                    {
+                        foreach (var c in result)
+                        {
+                            var idx = FindIndex(existing, c.Id, c.Name, c.ServerId);
+                            if (idx < 0)
+                                existing.Add(c);
+                        }
+                        return existing;
+                    });
+                }
+                catch { }
+
+                foreach (var added in newlyAddedForChecklists)
+                {
+                    SyncToChecklists(added.Id, added.Name, added.ClassName, added.ServerName, setActive: false);
+                }
+            }
+
+            return result;
+        }
+
         private void EnrichReadOnlyTelemetry(List<AccountCharacterDto> roster)
         {
             if (roster.Count == 0)
                 return;
 
-            // 1. Keep LastZone & Location mirrored cleanly
+            var nowUtc = DateTime.UtcNow;
+            var nowMs = new DateTimeOffset(nowUtc).ToUnixTimeMilliseconds();
+
+            // 1. Keep LastZone & Location mirrored cleanly and tag saved sources
             foreach (var c in roster)
             {
                 var zone = FirstNonEmpty(c.Location, c.LastZone);
                 c.LastZone = zone;
                 c.Location = zone;
+                if (!string.IsNullOrWhiteSpace(zone) && string.IsNullOrWhiteSpace(c.LocationSource))
+                    c.LocationSource = "saved";
+                if (c.Kina > 0 && string.IsNullOrWhiteSpace(c.KinaSource))
+                    c.KinaSource = "saved";
+                if (c.AbyssPoints > 0 && string.IsNullOrWhiteSpace(c.AbyssPointsSource))
+                    c.AbyssPointsSource = "saved";
+                if (c.OdyleCap <= 0)
+                    c.OdyleCap = DefaultOdyleQuaiCap;
+                c.ChecklistCounters ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             }
 
-            // 2. Non-destructive AP fallback from active PlayNC profile in my-character.json
+            // 2. Non-destructive Abyss Points & profile enrichment from my-character.json
+            DetectedCharacterDto? myChar = null;
             try
             {
-                var myChar = _store.Read(MyCharacterFileName, () => new DetectedCharacterDto());
-                if (myChar?.Profile is not null && myChar.Profile.AbyssRankPoints > 0)
+                myChar = _store.Read(MyCharacterFileName, () => new DetectedCharacterDto());
+                if (myChar?.Profile is not null)
                 {
                     var match = roster.FirstOrDefault(c =>
                         (!string.IsNullOrWhiteSpace(myChar.Profile.Id) &&
                          string.Equals(c.Id, myChar.Profile.Id, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrWhiteSpace(myChar.Name) &&
                          string.Equals(c.Name, myChar.Name, StringComparison.OrdinalIgnoreCase)));
-                    if (match is not null && match.AbyssPoints <= 0)
+                    if (match is not null)
                     {
-                        match.AbyssPoints = myChar.Profile.AbyssRankPoints;
+                        long profileAp = myChar.Profile.AbyssRankPoints;
+                        if (profileAp <= 0 && myChar.Profile.Stats is { Count: > 0 })
+                        {
+                            var apStat = myChar.Profile.Stats.FirstOrDefault(s =>
+                                s is not null &&
+                                ((s.Type?.Contains("Abyss", StringComparison.OrdinalIgnoreCase) ?? false) ||
+                                 (s.Name?.Contains("Abyss Point", StringComparison.OrdinalIgnoreCase) ?? false)));
+                            if (apStat is not null && apStat.Value > 0)
+                                profileAp = Convert.ToInt64(apStat.Value);
+                        }
+
+                        if (profileAp > 0 && match.AbyssPoints <= 0)
+                        {
+                            match.AbyssPoints = profileAp;
+                            match.AbyssPointsSource = "armory";
+                        }
+
+                        if (string.IsNullOrWhiteSpace(match.ServerName) && !string.IsNullOrWhiteSpace(myChar.ServerName))
+                            match.ServerName = myChar.ServerName.Trim();
+                        if (string.IsNullOrWhiteSpace(match.Faction) && !string.IsNullOrWhiteSpace(myChar.Profile.Faction))
+                            match.Faction = myChar.Profile.Faction.Trim();
                     }
                 }
             }
             catch { }
 
-            // 3. Non-destructive LastZone / Location fallback from active/recent PvP Abyss session
+            // 3. Non-destructive Zone / AbyssPoints / Session Loot Kinah enrichment from pvp.json & pvp-state.json
+            var pvpSnapshots = LoadPvpTelemetrySnapshots();
+            foreach (var c in roster)
+            {
+                string? detectedZone = null;
+                long sessionApSum = 0;
+                long sessionLootKinah = 0;
+
+                foreach (var snap in pvpSnapshots)
+                {
+                    if (c.IsActive && string.IsNullOrWhiteSpace(detectedZone))
+                    {
+                        detectedZone = FirstNonEmpty(snap.RawCurrentZone, snap.RawLastZone);
+                    }
+
+                    var allSessions = new List<AbyssSessionDetailDto>();
+                    if (snap.State?.ActiveAbyssSession is not null)
+                        allSessions.Add(snap.State.ActiveAbyssSession);
+                    if (snap.State?.AbyssSessions is { Count: > 0 })
+                        allSessions.AddRange(snap.State.AbyssSessions);
+
+                    var matchingSessions = allSessions
+                        .Where(s => s is not null &&
+                                    (string.Equals(s.CharacterName, c.Name, StringComparison.OrdinalIgnoreCase) ||
+                                     (string.IsNullOrWhiteSpace(s.CharacterName) && c.IsActive)))
+                        .OrderByDescending(s => s.Active)
+                        .ThenByDescending(s => s.StartedUtc, StringComparer.Ordinal)
+                        .ToList();
+
+                    if (string.IsNullOrWhiteSpace(detectedZone))
+                    {
+                        detectedZone = matchingSessions
+                            .Select(s => s.Zone)
+                            .FirstOrDefault(z => !string.IsNullOrWhiteSpace(z));
+                    }
+
+                    foreach (var s in matchingSessions)
+                    {
+                        if (s.AbyssPointsGained > 0)
+                            sessionApSum += s.AbyssPointsGained;
+                        if (s.TotalLootKinah > 0)
+                            sessionLootKinah += s.TotalLootKinah;
+                        else if (s.LootItems is { Count: > 0 })
+                            sessionLootKinah += s.LootItems.Sum(li => Math.Max(0, li.EstimatedKinah) * Math.Max(1, li.Quantity));
+                    }
+
+                    if (c.IsActive && sessionLootKinah <= 0 && snap.State?.LootLog is { Count: > 0 })
+                    {
+                        sessionLootKinah = snap.State.LootLog.Sum(li => Math.Max(0, li.EstimatedKinah) * Math.Max(1, li.Quantity));
+                    }
+
+                    if (string.IsNullOrWhiteSpace(detectedZone) && snap.State?.ArenaMatches is { Count: > 0 })
+                    {
+                        var recentArena = snap.State.ArenaMatches
+                            .Where(m => m is not null && string.Equals(m.CharacterName, c.Name, StringComparison.OrdinalIgnoreCase))
+                            .OrderByDescending(m => m.TimestampUtc, StringComparer.Ordinal)
+                            .FirstOrDefault();
+                        if (recentArena is not null)
+                            detectedZone = "Arena of Solitude";
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(c.Location) && !string.IsNullOrWhiteSpace(detectedZone))
+                {
+                    c.LastZone = detectedZone.Trim();
+                    c.Location = detectedZone.Trim();
+                    c.LocationSource = "pvp-session";
+                }
+                else if (string.IsNullOrWhiteSpace(c.Location))
+                {
+                    // Clean server/faction context from my-character.json / roster when no zone packet observed yet
+                    var srv = FirstNonEmpty(c.ServerName, c.IsActive ? myChar?.ServerName : null);
+                    var fac = FirstNonEmpty(c.Faction, c.IsActive ? myChar?.Profile?.Faction : null);
+                    if (!string.IsNullOrWhiteSpace(srv))
+                    {
+                        var fallbackLoc = !string.IsNullOrWhiteSpace(fac) ? $"{srv} · {fac}" : srv;
+                        c.LastZone = fallbackLoc;
+                        c.Location = fallbackLoc;
+                        c.LocationSource = "server";
+                    }
+                }
+
+                if (c.AbyssPoints <= 0 && sessionApSum > 0)
+                {
+                    c.AbyssPoints = sessionApSum;
+                    c.AbyssPointsSource = "pvp-session";
+                }
+
+                if (c.Kina <= 0 && sessionLootKinah > 0)
+                {
+                    c.Kina = sessionLootKinah;
+                    c.KinaSource = "session-loot";
+                }
+                else if (c.Kina <= 0)
+                {
+                    c.KinaSource = "awaiting-packet";
+                }
+            }
+
+            // 4. Sync Odyle Energy (+15 every 3h) AND Entries / Keys / Abyss Corridors directly with TimerChecklistService
             try
             {
-                if (roster.Any(c => string.IsNullOrWhiteSpace(c.Location)))
+                var cl = _checklists.GetChecklists();
+                var progress = cl?.Progress ?? new Dictionary<string, int>();
+                var clChars = cl?.Characters ?? new List<ChecklistCharacter>();
+
+                foreach (var c in roster)
                 {
-                    var pvp = _store.Read(PvpStateFileName, () => new PvpStateDto());
-                    if (pvp is not null)
+                    var cap = c.OdyleCap > 0 ? c.OdyleCap : DefaultOdyleQuaiCap;
+
+                    // Resolve all possible progress prefixes for this character (ID match or ChecklistCharacter name match)
+                    var prefixes = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(c.Id))
+                        prefixes.Add(c.Id);
+                    var matchingClChar = clChars.FirstOrDefault(ch =>
+                        string.Equals(ch.Id, c.Id, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ch.Name, c.Name, StringComparison.OrdinalIgnoreCase));
+                    if (matchingClChar is not null && !string.IsNullOrWhiteSpace(matchingClChar.Id) &&
+                        !prefixes.Contains(matchingClChar.Id, StringComparer.OrdinalIgnoreCase))
                     {
-                        foreach (var c in roster)
+                        prefixes.Add(matchingClChar.Id);
+                    }
+
+                    int ReadTaskCount(string taskId)
+                    {
+                        int best = 0;
+                        foreach (var pref in prefixes)
                         {
-                            if (!string.IsNullOrWhiteSpace(c.Location))
-                                continue;
-
-                            string? zone = null;
-                            if (pvp.ActiveAbyssSession is not null &&
-                                !string.IsNullOrWhiteSpace(pvp.ActiveAbyssSession.Zone) &&
-                                string.Equals(pvp.ActiveAbyssSession.CharacterName, c.Name, StringComparison.OrdinalIgnoreCase))
-                            {
-                                zone = pvp.ActiveAbyssSession.Zone;
-                            }
-                            else if (pvp.AbyssSessions is not null)
-                            {
-                                zone = pvp.AbyssSessions
-                                    .Where(s => !string.IsNullOrWhiteSpace(s.Zone) &&
-                                                string.Equals(s.CharacterName, c.Name, StringComparison.OrdinalIgnoreCase))
-                                    .OrderByDescending(s => s.StartedUtc, StringComparer.Ordinal)
-                                    .Select(s => s.Zone)
-                                    .FirstOrDefault();
-                            }
-
-                            if (!string.IsNullOrWhiteSpace(zone))
-                            {
-                                c.LastZone = zone.Trim();
-                                c.Location = zone.Trim();
-                            }
+                            if (progress.TryGetValue($"{pref}:{taskId}", out var val) && val > best)
+                                best = val;
                         }
+                        return best;
+                    }
+
+                    // Sync Entries, Keys & Abyss Corridors counts
+                    foreach (var (matrixKey, taskId) in MatrixChecklistLinks)
+                    {
+                        c.ChecklistCounters[matrixKey] = ReadTaskCount(taskId);
+                    }
+
+                    // Sync Odyle Energy (+15 every 3h aligned to 01:00/04:00/07:00 UTC) ONLY from real observed/saved values.
+                    // Never fabricate an Odyle number when no observation/user value has been recorded yet!
+                    var savedUpdatedMs = ParseUtcMs(c.OdyleUpdatedUtc);
+                    if (savedUpdatedMs.HasValue && (c.OdyleEnergy > 0 || c.OdyleBonus > 0))
+                    {
+                        var ticks = ComputeElapsedOdyleTicks(savedUpdatedMs.Value, nowMs);
+                        c.OdyleEnergy = Math.Clamp(c.OdyleEnergy + ticks * OdyleRegenPerTick, 0, cap);
+                    }
+                    else if (c.OdyleEnergy > 0)
+                    {
+                        c.OdyleEnergy = Math.Clamp(c.OdyleEnergy, 0, cap);
+                    }
+                    else
+                    {
+                        // Leave OdyleEnergy = 0 and OdyleUpdatedUtc = "" so UI renders honest "— / 840" until observed or set
+                        c.OdyleEnergy = 0;
+                        c.OdyleUpdatedUtc = "";
                     }
                 }
             }
             catch { }
+        }
+
+        private sealed record PvpTelemetrySnapshot(
+            PvpExtendedStateDto? State,
+            string RawCurrentZone,
+            string RawLastZone);
+
+        private List<PvpTelemetrySnapshot> LoadPvpTelemetrySnapshots()
+        {
+            var snapshots = new List<PvpTelemetrySnapshot>(2);
+            foreach (var file in new[] { PvpFileName, PvpStateFileName })
+            {
+                try
+                {
+                    var path = Path.Combine(_store.DataDirectory, file);
+                    if (!File.Exists(path)) continue;
+
+                    var state = _store.Read(file, () => new PvpExtendedStateDto());
+                    string rawCurrent = "";
+                    string rawLast = "";
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                        if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                        {
+                            rawCurrent = TryGetJsonString(doc.RootElement, "currentZone");
+                            rawLast = TryGetJsonString(doc.RootElement, "lastZone");
+                        }
+                    }
+                    catch { }
+
+                    snapshots.Add(new PvpTelemetrySnapshot(state, rawCurrent, rawLast));
+                }
+                catch { }
+            }
+            return snapshots;
+        }
+
+        private static int ComputeElapsedOdyleTicks(long fromMs, long toMs)
+        {
+            if (toMs <= fromMs) return 0;
+            long fromTick = (long)Math.Floor((double)(fromMs - OdyleAnchorOffsetMs) / OdyleTickMs);
+            long toTick = (long)Math.Floor((double)(toMs - OdyleAnchorOffsetMs) / OdyleTickMs);
+            return (int)Math.Max(0, toTick - fromTick);
+        }
+
+        private static long? ParseUtcMs(string? iso)
+        {
+            if (string.IsNullOrWhiteSpace(iso)) return null;
+            const DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
+            if (DateTime.TryParse(iso, CultureInfo.InvariantCulture, styles, out var dt))
+                return new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+            return null;
+        }
+
+        private static string TryGetJsonString(JsonElement el, string propName)
+        {
+            if (el.ValueKind != JsonValueKind.Object) return "";
+            foreach (var p in el.EnumerateObject())
+            {
+                if (string.Equals(p.Name, propName, StringComparison.OrdinalIgnoreCase) &&
+                    p.Value.ValueKind == JsonValueKind.String)
+                {
+                    return p.Value.GetString()?.Trim() ?? "";
+                }
+            }
+            return "";
+        }
+
+        private static int TryGetJsonInt(JsonElement el, string propName)
+        {
+            if (el.ValueKind != JsonValueKind.Object) return 0;
+            foreach (var p in el.EnumerateObject())
+            {
+                if (string.Equals(p.Name, propName, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var n))
+                        return n;
+                    if (p.Value.ValueKind == JsonValueKind.String && int.TryParse(p.Value.GetString(), out var s))
+                        return s;
+                }
+            }
+            return 0;
         }
 
         private void SyncToChecklists(string? id, string name, string className, string serverName, bool setActive)

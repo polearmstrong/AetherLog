@@ -22,6 +22,8 @@ namespace Aion2Companion.Server.Models
         public string Coords { get; set; } = "";
         public int OpenDurationMinutes { get; set; }
         public string? LastObservedUtc { get; set; }
+        public string BossIconUrl { get; set; } = "";
+        public string PortraitIconUrl { get; set; } = "";
         public List<string> DropIcons { get; set; } = new();
         public List<string> DropNames { get; set; } = new();
         public List<TimerDropItemDto> Drops { get; set; } = new();
@@ -280,7 +282,7 @@ namespace Aion2Companion.Server.Services
         private static readonly BossDropTemplate DropArcanaDef =
             Drop(535113002, "Arcana of the Aegis", "Arkana der Ägis", "Icon_Arcana_Grail_u_DefenceSet2", "Unique");
         private static readonly BossDropTemplate DropTheostone =
-            Drop(300000011, "Heroic Theostone", "Heroischer Theostein", "Item/ETC/Icon_Item_Usable_Godstone_WP_r_011", "Heroic");
+            Drop(300000011, "Heroic Theostone", "Heroischer Theostein", "Icon_Item_Usable_Godstone_WP_r_006", "Heroic");
         private static readonly BossDropTemplate DropAbyssClaymore =
             Drop(110130060, "Abyssal Claymore", "Zweihandschwert des Abgrunds", "Icon_Equip_WP_L_GS_0086_T06", "Heroic");
         private static readonly BossDropTemplate DropAbyssSword =
@@ -640,6 +642,47 @@ namespace Aion2Companion.Server.Services
                 DropSoulstone, DropDraconicSoul)
         };
 
+        // Verified HTTP-200 PlayNC CDN authentic portrait icons for World Bosses, Field Bosses without helmet drops & Events
+        private static readonly Dictionary<int, string> BossPortraitIconByMobCode = new()
+        {
+            // World & Abyss Bosses
+            [2600089] = "Icon_Equip_AR_L_0012_T04_Helmet",         // Watcher Kaira
+            [2600084] = "Icon_GM_0045_T05_Helmet",                 // Guardian Lord Nahma
+            [2600093] = "Icon_GM_0045_T05_Helmet",                 // Guardian Lord Nahma (variant)
+            [2600094] = "Icon_GM_0045_T05_Helmet",                 // Guardian Lord Nahma (variant)
+            [2600150] = "icon_AD_pic_A_u_Fire_Temple",             // Enraged Guardian Lord Nahma
+            [2600387] = "Icon_GM_0060_T06_Helmet",                 // Guardian Lord Prasada
+            [2600068] = "Icon_GM_0050_T05_Helmet",                 // Argo, the Spirit King
+            [2600096] = "Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_001", // Executor Tamasa
+            [2600097] = "Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_002", // Executor Argo
+            [2600098] = "Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_003", // Executor Kaira
+            // Field Bosses whose drop list has no dedicated helmet item
+            [2100877] = "Icon_GM_0044_T06_Helmet",                 // Sentinel K'nash
+            [2100988] = "Icon_GM_0164_T03_Helmet",                 // Scholar Aulla
+            [2100989] = "Icon_Equip_AR_L_0014_T03_Helmet"          // Forest Warrior Aullamu
+        };
+
+        private static readonly Dictionary<string, string> EventPortraitIconById = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["tmr-shugo"] = "Icon_Item_Currency_Get_Title_Event_A_r_001",
+            ["tmr-siege"] = "Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_003",
+            ["tmr-spacetime"] = "Icon_Item_Craft_Conversion_Crystal_L_lv5_01",
+            ["tmr-dim-inv"] = "Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a",
+            ["tmr-arena"] = "ICON_GL_SKILL_006",
+            ["tmr-daily-reset"] = "Icon_Arcana_Card_Hourglass_u_PveSet1",
+            ["tmr-weekly-reset"] = "Icon_Arcana_Card_Compass_u_PveSet1",
+            ["tmr-abyss-supply"] = "Icon_Currency_Box_Normal_Epic_02",
+            ["tmr-wb-mid-siege-bosses"] = "icon_AD_pic_A_MOB_AbBoss_01",
+            ["tmr-kaira"] = "icon_AD_pic_A_MOB_AbBoss_01",
+            ["tmr-nahma"] = "icon_AD_pic_A_MOB_AbBoss_01",
+            ["tmr-wb-enraged-nahma"] = "icon_AD_pic_A_u_Fire_Temple",
+            ["tmr-wb-prasada"] = "icon_AD_pic_A_MOB_AbBoss_01",
+            ["tmr-wb-argo"] = "icon_AD_pic_A_u_MOB_EvSpirit_02",
+            ["tmr-wb-executor-tamasa"] = "icon_AD_pic_L_l_AbGuardian_01",
+            ["tmr-wb-executor-argo"] = "icon_AD_pic_A_u_MOB_EvSpirit_02",
+            ["tmr-wb-executor-kaira"] = "icon_AD_pic_D_l_AbGuardian_02"
+        };
+
         private sealed record EndgameTaskTemplate(
             string Id,
             string Cadence,
@@ -684,41 +727,41 @@ namespace Aion2Companion.Server.Services
             new("ent-nightmare", "tsk-daily-nightmare", "Entries", "daily", 14,
                 "Nightmare Attempt Count", "Albtraum-Versuche",
                 "+2 daily", "+2 täglich",
-                "Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a",
+                "Icon_Equip_EB_EmblemD_MI_nightmare_L_l_001",
                 "Phantasmal Fragments · Soul Codex", "Phantomfragmente · Seelenkodex"),
             new("ent-unknown-fissure", "tsk-weekly-unknown-fissure", "Entries", "weekly", 14,
                 "Unknown Fissure Entry Count", "Unbekannter Riss (Eintritte)",
                 "+14 weekly", "+14 wöchentlich",
-                "Icon_Item_Craft_Conversion_Crystal_L_lv5_01",
+                "Icon_Item_Equip_ConversionTicket_Rudra_A_001",
                 "Soul Codex · Manastones · Heroic Gear", "Seelenkodex · Manasteine · Heroic-Gear"),
             new("ent-ascension-trial", "tsk-weekly-ascension", "Entries", "weekly", 3,
                 "Ascension Trial Entry Count", "Aufstiegsprüfung (Eintritte)",
                 "+3 weekly", "+3 wöchentlich",
-                "Icon_Acc_Bracelet_R_027",
+                "Icon_Add_Ticket_Dungeon_002",
                 "Enhance Stones · Amplify Fragments", "Verstärkungssteine · Amplify-Fragmente"),
 
             // Keys
             new("key-shugo-festival", "tsk-daily-shugo", "Keys", "daily", 21,
                 "Shugo Festival Reward Key", "Shugo-Festival Belohnungsschlüssel",
                 "+2 daily", "+2 täglich",
-                "Icon_Item_Currency_Get_Title_Event_A_r_001",
+                "Icon_Arcana_Card_Key_u_PveSet1",
                 "Centuryroot Tokens · Daevanion Crystals", "Ginsengmarken · Daevanion-Kristalle"),
             new("key-dim-invasion", "tsk-daily-dim-key", "Keys", "daily", 7,
                 "Dimensional Invasion Reward Key", "Dimensions-Invasion Belohnungsschlüssel",
                 "+1 daily", "+1 täglich",
-                "Icon_Item_Usable_Enchant_SoulStone_A_c_002",
+                "Icon_Arcana_Card_Key_u_PvpSet1",
                 "Abyss Points · Empyrean Traces", "Abyss-Punkte · Empyrean Traces"),
 
             // Abyss Corridors
             new("cor-reshanta-root", "tsk-weekly-corridor-root", "Abyss Corridors", "weekly", 1,
                 "Reshanta's Root", "Reshantas Wurzel",
                 "Weekly reset", "Wöchentlicher Reset",
-                "Icon_Equip_WP_L_GS_0086_T06",
+                "Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_001",
                 "Abyss Points · Artifact Buff · Loot Chest", "Abyss-Punkte · Artefakt-Buff · Beutetruhe"),
             new("cor-sulfur-tree", "tsk-weekly-corridor-sulfur", "Abyss Corridors", "weekly", 1,
                 "Sulfur Tree Island", "Schwefelbauminsel",
                 "Weekly reset", "Wöchentlicher Reset",
-                "Icon_GM_0045_T05_Torso",
+                "Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_002",
                 "Abyss Points · Sulfur Chest · Amplify Stones", "Abyss-Punkte · Schwefeltruhe · Amplify Stones"),
             new("cor-siels-wings", "tsk-weekly-corridor-siel", "Abyss Corridors", "weekly", 1,
                 "Archipelago of Siel's Wings", "Archipel von Siels Flügeln",
@@ -728,7 +771,7 @@ namespace Aion2Companion.Server.Services
             new("cor-corroded-heart", "tsk-weekly-corridor-heart", "Abyss Corridors", "weekly", 1,
                 "Corroded Heart", "Korrumpiertes Herz",
                 "Weekly reset", "Wöchentlicher Reset",
-                "Icon_Item_Usable_Enchant_MagicStone_A_c_002",
+                "Icon_Item_Craft_Conversion_Crystal_L_lv4_01",
                 "Abyss Points · Corroded Relics · Soulstones", "Abyss-Punkte · Korrumpierte Relikte · Seelensteine")
         };
 
@@ -1207,6 +1250,47 @@ namespace Aion2Companion.Server.Services
             return Aion2CatalogService.CdnResourcesBase + trimmed;
         }
 
+        private string ResolveBossOrEventPortraitUrl(EnrichedTimerEventItem item, BossMetadataEntry? meta)
+        {
+            var cat = NormalizeTimerCategory(item.Category);
+            bool isBoss = item.MobCode > 0 ||
+                string.Equals(cat, "FieldBoss", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(cat, "WorldBoss", StringComparison.OrdinalIgnoreCase);
+
+            // Priority 1: Authentic real in-game PlayNC Boss Portrait artwork (icon_AD_pic_A_MOB_*.png) via Aion2CatalogService
+            if (isBoss && _catalog is not null)
+            {
+                var catalogBossIcon = _catalog.ResolveBossOrNpcIconUrl(item.MobCode, item.Name, meta?.RegionKey ?? item.RegionKey);
+                if (!string.IsNullOrWhiteSpace(catalogBossIcon))
+                    return FormatCdnIconUrl(catalogBossIcon);
+            }
+
+            if (item.MobCode > 0 && BossPortraitIconByMobCode.TryGetValue(item.MobCode, out var explicitMobIcon))
+                return FormatCdnIconUrl(explicitMobIcon);
+
+            if (!string.IsNullOrWhiteSpace(item.Id) && EventPortraitIconById.TryGetValue(item.Id, out var explicitEventIcon))
+                return FormatCdnIconUrl(explicitEventIcon);
+
+            if (meta is not null && meta.Drops is { Length: > 0 })
+            {
+                var headDrop = meta.Drops.FirstOrDefault(d =>
+                    d.IconName.Contains("Helmet", StringComparison.OrdinalIgnoreCase) ||
+                    d.NameEn.Contains("Helm", StringComparison.OrdinalIgnoreCase) ||
+                    d.NameEn.Contains("Crown", StringComparison.OrdinalIgnoreCase) ||
+                    d.NameEn.Contains("Mask", StringComparison.OrdinalIgnoreCase));
+                if (headDrop is not null && !string.IsNullOrWhiteSpace(headDrop.IconName))
+                    return FormatCdnIconUrl(headDrop.IconName);
+            }
+
+            if (string.Equals(cat, "WorldBoss", StringComparison.OrdinalIgnoreCase))
+                return FormatCdnIconUrl("icon_AD_pic_A_MOB_AbBoss_01");
+            if (string.Equals(cat, "FieldBoss", StringComparison.OrdinalIgnoreCase))
+                return FormatCdnIconUrl(string.Equals(item.Faction, "Elyos", StringComparison.OrdinalIgnoreCase)
+                    ? "icon_AD_pic_L_l_AbGuardian_01"
+                    : "icon_AD_pic_D_l_AbGuardian_02");
+            return FormatCdnIconUrl("Icon_Arcana_Card_Bell_u_PveSet1");
+        }
+
         private void ApplyEnrichedBossAndEventMetadata(
             EnrichedTimerEventItem copy,
             bool isDe,
@@ -1227,6 +1311,9 @@ namespace Aion2Companion.Server.Services
                 copy.MapSpot = isDe ? meta.MapSpotDe : meta.MapSpotEn;
                 copy.Coords = meta.Coords;
                 copy.Zone = copy.MapSpot;
+                var portraitUrl = ResolveBossOrEventPortraitUrl(copy, meta);
+                copy.BossIconUrl = portraitUrl;
+                copy.PortraitIconUrl = portraitUrl;
 
                 var langTag = isDe ? "de" : "en";
                 foreach (var drop in meta.Drops.Take(5))
@@ -1243,7 +1330,8 @@ namespace Aion2Companion.Server.Services
                         {
                             if (isDe) nameDe = catName; else nameEn = catName;
                         }
-                        if (!string.IsNullOrWhiteSpace(catIcon))
+                        if (!string.IsNullOrWhiteSpace(catIcon) &&
+                            !catIcon.Contains("Icon_Item_Usable_Godstone_WP_r_011", StringComparison.OrdinalIgnoreCase))
                             iconUrl = catIcon;
                         if (!string.IsNullOrWhiteSpace(catRarity))
                             grade = catRarity;
@@ -1264,6 +1352,10 @@ namespace Aion2Companion.Server.Services
                 }
                 return;
             }
+
+            var fallbackPortraitUrl = ResolveBossOrEventPortraitUrl(copy, null);
+            copy.BossIconUrl = fallbackPortraitUrl;
+            copy.PortraitIconUrl = fallbackPortraitUrl;
 
             // Safe fallback defaults for custom timers or scheduled Events
             var hay = $"{copy.Zone} {copy.Name} {copy.Notes}".ToLowerInvariant();
@@ -2781,6 +2873,12 @@ namespace Aion2Companion.Server.Services
             if (DefaultEndgameTemplates.Any(def => !existingTaskIds.Contains(def.Id)))
                 return true;
 
+            // Upgrade legacy capped matrix task counts (e.g. old nightmare=2 -> 14, shugo=3 -> 21)
+            if (state.Tasks.Any(t =>
+                (string.Equals(t.Id, "tsk-daily-nightmare", StringComparison.OrdinalIgnoreCase) && t.MaxCount < 14) ||
+                (string.Equals(t.Id, "tsk-daily-shugo", StringComparison.OrdinalIgnoreCase) && t.MaxCount < 21)))
+                return true;
+
             // Check if daily or weekly auto-reset boundary has elapsed
             var lastDailyBoundary = ComputeLastDailyBoundaryUtc(nowUtc, region);
             var lastWeeklyBoundary = ComputeLastWeeklyBoundaryUtc(nowUtc, region);
@@ -2850,8 +2948,11 @@ namespace Aion2Companion.Server.Services
             bool hasLegacyTasks = state.Tasks.Any(t => LegacyTaskMigrationMap.ContainsKey(t.Id));
             var existingIds = state.Tasks.Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
             bool missingDefaults = DefaultEndgameTemplates.Any(def => !existingIds.Contains(def.Id));
+            bool needsCapUpgrade = state.Tasks.Any(t =>
+                (string.Equals(t.Id, "tsk-daily-nightmare", StringComparison.OrdinalIgnoreCase) && t.MaxCount < 14) ||
+                (string.Equals(t.Id, "tsk-daily-shugo", StringComparison.OrdinalIgnoreCase) && t.MaxCount < 21));
 
-            if (hasLegacyTasks || missingDefaults)
+            if (hasLegacyTasks || missingDefaults || needsCapUpgrade)
             {
                 // Carry over any existing progress from legacy task IDs to their mapped new task IDs
                 if (hasLegacyTasks)
@@ -2893,7 +2994,9 @@ namespace Aion2Companion.Server.Services
                         Title = tmpl.TitleEn,
                         Cadence = tmpl.Cadence,
                         Category = tmpl.CategoryId,
-                        MaxCount = existing is not null && existing.MaxCount > 0 ? existing.MaxCount : tmpl.MaxCount,
+                        MaxCount = existing is not null && existing.MaxCount > 0
+                            ? Math.Max(existing.MaxCount, tmpl.MaxCount)
+                            : tmpl.MaxCount,
                         Notes = tmpl.NotesEn,
                         RewardHint = tmpl.RewardEn
                     });

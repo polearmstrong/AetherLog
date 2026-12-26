@@ -1,7 +1,10 @@
-// AetherLog v7.17 — Dedicated Aion 2 Shop Rotation Showcase & Limits/Odyle Hub
-// Authentic Winter Atelier (Skin Sets, Weapons/Wings/Pets, Single Skins, Emotes),
-// Season 2 Event Shop, PlayNC auto-owned detection, persistent Owned / Sold Out / Wishlist
-// flags, live rotation countdowns, and integrated Limits & Odyle 1-click checkoff — 100% DE/EN.
+// AetherLog v7.18 — Dedicated Aion 2 Shop Rotation Showcase & Limits/Odyle Hub
+// Authentic Winter Atelier (Skin Sets with Clickable Set Piece Inspector, Weapons/Wings/Pets,
+// Single Skins, Emotes), Season 2 Event Shop, PlayNC auto-owned detection, persistent Owned /
+// Sold Out / Wishlist flags, live rotation countdowns, and integrated Limits & Odyle 1-click
+// checkoff with 100% verified PlayNC CDN in-game icons — 100% DE/EN.
+
+const PLAYNC_CDN_BASE = 'https://assets.playnccdn.com/static-aion2-gamedata/resources/';
 
 const ui = {
   activeTab: 'atelier',      // atelier | event | limits
@@ -9,6 +12,7 @@ const ui = {
   statusFilter: 'all',       // all | not-owned | owned | wishlist | event
   searchQuery: '',
   limitsFilter: 'all',       // all | open | energy | nightmare | abyss | shugo | supply | custom
+  inspectItemId: null,       // currently opened Skin Set Inspector modal itemId
   rotationData: null,
   loading: false,
   error: '',
@@ -19,15 +23,72 @@ const ui = {
 };
 
 let countdownIntervalId = null;
+let modalKeyHandler = null;
 
 const LIMIT_CATEGORIES = [
-  { id: 'energy', icon: '⚡', color: '#38bdf8', de: 'Odyle / Odella-Energie & Crafting', en: 'Odyle / Odella Energy & Crafting', shortDe: 'Energie', shortEn: 'Energy' },
-  { id: 'nightmare', icon: '🌙', color: '#a78bfa', de: 'Nightmare Shop', en: 'Nightmare Shop', shortDe: 'Nightmare', shortEn: 'Nightmare' },
-  { id: 'abyss', icon: '🔥', color: '#f43f5e', de: 'Abyss Trade Shop', en: 'Abyss Trade Shop', shortDe: 'Abyss', shortEn: 'Abyss' },
-  { id: 'shugo', icon: '🗝', color: '#f59e0b', de: 'Shugo Festival & Schlüssel', en: 'Shugo Festival & Keys', shortDe: 'Shugo', shortEn: 'Shugo' },
-  { id: 'supply', icon: '📜', color: '#2dd4bf', de: 'Befehle, Versorgung & Legion', en: 'Commands, Supply & Legion', shortDe: 'Versorgung', shortEn: 'Supply' },
-  { id: 'custom', icon: '✦', color: '#94a3b8', de: 'Eigene Limits', en: 'Custom Limits', shortDe: 'Eigene', shortEn: 'Custom' }
+  { id: 'energy', iconFile: 'Icon_Item_Odenergy_A_001.png', color: '#38bdf8', de: 'Odyle / Odella-Energie & Crafting', en: 'Odyle / Odella Energy & Crafting', shortDe: 'Energie', shortEn: 'Energy' },
+  { id: 'nightmare', iconFile: 'Icon_Item_Dungeon_Reward_Tickt_A_02.png', color: '#a78bfa', de: 'Nightmare Shop', en: 'Nightmare Shop', shortDe: 'Nightmare', shortEn: 'Nightmare' },
+  { id: 'abyss', iconFile: 'Icon_Equip_EB_EmblemD_MI_abyssshop_L_u_003.png', color: '#f43f5e', de: 'Abyss Trade Shop', en: 'Abyss Trade Shop', shortDe: 'Abyss', shortEn: 'Abyss' },
+  { id: 'shugo', iconFile: 'Icon_Item_Usable_Candy_ShugoPD_02.png', color: '#f59e0b', de: 'Shugo Festival & Schlüssel', en: 'Shugo Festival & Keys', shortDe: 'Shugo', shortEn: 'Shugo' },
+  { id: 'supply', iconFile: 'Icon_Item_QuestScroll_A_001.png', color: '#2dd4bf', de: 'Befehle, Versorgung & Legion', en: 'Commands, Supply & Legion', shortDe: 'Versorgung', shortEn: 'Supply' },
+  { id: 'custom', iconFile: 'Icon_Currency_Box_Normal_Legend_01.png', color: '#94a3b8', de: 'Eigene Limits', en: 'Custom Limits', shortDe: 'Eigene', shortEn: 'Custom' }
 ];
+
+const LIMIT_ITEM_ICON_FALLBACKS = {
+  'shop-energy-morph-char': 'Icon_Recipe_Conversion_001.png',
+  'shop-energy-morph-server': 'Icon_Item_Gather_Od_A_u_001.png',
+  'shop-energy-wind-breeze': 'Icon_Item_Odenergy_A_001.png',
+  'shop-energy-daily-cap': 'Icon_Item_Odenergy_A_001.png',
+  'shop-nightmare-stigma': 'Icon_StigmaShard.png',
+  'shop-nightmare-daevanion': 'Icon_Item_Usable_Potion_Skillpoint_007.png',
+  'shop-nightmare-soul-codex': 'Icon_Arcana_Parchment_u_PveSet2.png',
+  'shop-nightmare-attempts': 'Icon_Item_Dungeon_Reward_Tickt_A_02.png',
+  'shop-abyss-stigma': 'Icon_StigmaShard.png',
+  'shop-abyss-potential': 'Icon_Item_Usable_Enchant_Surpass_A_004.png',
+  'shop-abyss-manastones': 'Icon_Item_Usable_Enchant_MagicStone_Abyss_A_r_001.png',
+  'shop-abyss-soulstones': 'Icon_Item_Usable_Enchant_SoulStone_Abyss_A_r_001.png',
+  'shop-shugo-stigma': 'Icon_StigmaShard.png',
+  'shop-shugo-soul-crystals': 'Icon_Item_Soulcrystal_All.png',
+  'shop-shugo-keys': 'Icon_Item_Currency_Drop_Junk_A_r_076.png',
+  'shop-shugo-dim-keys': 'Icon_Item_Dungeon_Reward_Tickt_A_01.png',
+  'shop-supply-command-scrolls': 'Icon_Item_QuestScroll_A_001.png',
+  'shop-supply-duty-missions': 'Icon_Item_QuestScroll_Christmas_Event_A_c_001.png',
+  'shop-supply-requests': 'Icon_Currency_Box_AchievementGroup_step_4.png'
+};
+
+const TAB_ICON_FILES = {
+  atelier: 'Icon_GF_Xmas_04_Torso.png',
+  event: 'Icon_Season2.png',
+  limits: 'Icon_Item_Odenergy_A_001.png'
+};
+
+function sanitizePlayNcIconUrl(url) {
+  if (!url) return '';
+  let s = String(url).trim();
+  if (!s) return '';
+  if (/fizz-download\.playnccdn\.com/i.test(s)) return '';
+  s = s.replace(/\/resources\/Item\/ETC\//i, '/resources/');
+  if (!s.toLowerCase().startsWith(PLAYNC_CDN_BASE.toLowerCase())) return '';
+  return s;
+}
+
+function resolveLimitCategoryIconUrl(catId, data) {
+  const fromApi = data?.limitsIcons?.categories?.[catId];
+  const safeApi = sanitizePlayNcIconUrl(fromApi);
+  if (safeApi) return safeApi;
+  const found = LIMIT_CATEGORIES.find((c) => c.id === catId);
+  return PLAYNC_CDN_BASE + (found?.iconFile || 'Icon_Currency_Box_Normal_Legend_01.png');
+}
+
+function resolveLimitItemIconUrl(item, catId, data) {
+  const fromItem = sanitizePlayNcIconUrl(item?.iconUrl);
+  if (fromItem) return fromItem;
+  const fromApi = sanitizePlayNcIconUrl(data?.limitsIcons?.items?.[item?.id]);
+  if (fromApi) return fromApi;
+  const fallbackFile = LIMIT_ITEM_ICON_FALLBACKS[item?.id];
+  if (fallbackFile) return PLAYNC_CDN_BASE + fallbackFile;
+  return resolveLimitCategoryIconUrl(catId, data);
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -439,6 +500,254 @@ function ensureScopedStyles() {
     .sr-ribbon-stack .a2-shop-ribbon {
       position: static;
     }
+    .sr-tab-icon {
+      width: 18px;
+      height: 18px;
+      object-fit: contain;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .sr-pill-icon {
+      width: 16px;
+      height: 16px;
+      object-fit: contain;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .sr-cat-icon-frame {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      background: rgba(9, 13, 24, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    .sr-cat-icon-frame img {
+      width: 24px;
+      height: 24px;
+      object-fit: contain;
+    }
+    .sr-limit-row-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.58rem;
+    }
+    .sr-limit-icon-frame {
+      width: 38px;
+      height: 38px;
+      border-radius: 9px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at 50% 30%, rgba(56, 189, 248, 0.16), rgba(9, 13, 24, 0.96));
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 10px rgba(0, 0, 0, 0.35);
+      overflow: hidden;
+    }
+    .sr-limit-icon-frame img {
+      width: 32px;
+      height: 32px;
+      object-fit: contain;
+      border-radius: 6px;
+    }
+    .sr-card-inspectable {
+      cursor: pointer;
+    }
+    .sr-card-inspectable:hover {
+      border-color: rgba(251, 191, 36, 0.62);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 14px 34px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(251, 191, 36, 0.2);
+    }
+    .sr-inspect-badge {
+      position: absolute;
+      left: 9px;
+      bottom: 8px;
+      z-index: 3;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.28rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.64rem;
+      font-weight: 750;
+      color: #fde68a;
+      background: rgba(15, 23, 42, 0.86);
+      border: 1px solid rgba(251, 191, 36, 0.46);
+      backdrop-filter: blur(6px);
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .sr-card-inspectable:hover .sr-inspect-badge {
+      background: rgba(245, 158, 11, 0.26);
+      transform: translateY(-1px);
+    }
+    .sr-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.1rem;
+      background: rgba(4, 7, 15, 0.78);
+      backdrop-filter: blur(8px);
+      animation: srModalFadeIn 0.16s ease-out;
+    }
+    @keyframes srModalFadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    .sr-modal-dialog {
+      width: min(860px, 100%);
+      max-height: 88vh;
+      overflow-y: auto;
+      border-radius: 16px;
+      border: 1px solid rgba(251, 191, 36, 0.36);
+      background:
+        radial-gradient(ellipse at 12% 0%, rgba(239, 68, 68, 0.14), transparent 52%),
+        radial-gradient(ellipse at 92% 0%, rgba(56, 189, 248, 0.14), transparent 52%),
+        linear-gradient(180deg, rgba(16, 22, 38, 0.99) 0%, rgba(9, 13, 24, 0.99) 100%);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      color: var(--text-primary);
+    }
+    .sr-modal-banner {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      padding: 1.1rem 1.25rem;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+      background: rgba(10, 14, 26, 0.55);
+    }
+    .sr-modal-hero {
+      display: flex;
+      align-items: center;
+      gap: 0.9rem;
+      flex: 1;
+      min-width: 240px;
+    }
+    .sr-modal-hero-icon {
+      width: 72px;
+      height: 72px;
+      border-radius: 14px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at 50% 30%, rgba(239, 68, 68, 0.24), rgba(10, 14, 24, 0.95));
+      border: 1px solid rgba(251, 191, 36, 0.5);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+    .sr-modal-hero-icon.r-unique {
+      background: radial-gradient(circle at 50% 30%, rgba(245, 158, 11, 0.24), rgba(10, 14, 24, 0.95));
+      border-color: rgba(245, 158, 11, 0.55);
+    }
+    .sr-modal-hero-icon img {
+      width: 60px;
+      height: 60px;
+      object-fit: contain;
+      border-radius: 10px;
+    }
+    .sr-modal-close {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      background: rgba(15, 23, 42, 0.8);
+      color: var(--text-secondary);
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: all 0.14s ease;
+    }
+    .sr-modal-close:hover {
+      color: #fff;
+      border-color: rgba(248, 113, 113, 0.55);
+      background: rgba(239, 68, 68, 0.22);
+    }
+    .sr-modal-body {
+      padding: 1.05rem 1.25rem 1.25rem;
+    }
+    .sr-modal-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.78rem;
+    }
+    .sr-modal-pieces-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+      gap: 0.68rem;
+    }
+    .sr-modal-pieces-grid.is-single {
+      grid-template-columns: 1fr;
+    }
+    .sr-piece-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.72rem;
+      padding: 0.72rem 0.8rem;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .sr-piece-card:hover {
+      transform: translateY(-1px);
+    }
+    .sr-piece-card.r-heroic {
+      border-color: rgba(239, 68, 68, 0.45);
+      background: linear-gradient(135deg, rgba(239, 68, 68, 0.1), rgba(15, 23, 42, 0.84));
+    }
+    .sr-piece-card.r-unique {
+      border-color: rgba(245, 158, 11, 0.45);
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.1), rgba(15, 23, 42, 0.84));
+    }
+    .sr-piece-card.r-special {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.1), rgba(15, 23, 42, 0.84));
+    }
+    .sr-piece-card.is-owned {
+      box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.42);
+    }
+    .sr-piece-icon {
+      width: 54px;
+      height: 54px;
+      border-radius: 11px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      background: rgba(7, 10, 18, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      overflow: hidden;
+    }
+    .sr-piece-card.r-heroic .sr-piece-icon { border-color: rgba(239, 68, 68, 0.58); }
+    .sr-piece-card.r-unique .sr-piece-icon { border-color: rgba(245, 158, 11, 0.58); }
+    .sr-piece-card.r-special .sr-piece-icon { border-color: rgba(56, 189, 248, 0.58); }
+    .sr-piece-icon img {
+      width: 46px;
+      height: 46px;
+      object-fit: contain;
+      border-radius: 8px;
+    }
+    .sr-piece-slot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.66rem;
+      font-weight: 700;
+      background: rgba(148, 163, 184, 0.14);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      color: #e2e8f0;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -549,9 +858,10 @@ function startCountdownLoop(container) {
 function renderItemVisual(item) {
   const rSlug = String(item.rarity || 'special').toLowerCase();
   const svg = getSlotSvg(item.slotKey, item.rarity);
-  if (item.iconUrl) {
+  const safeUrl = sanitizePlayNcIconUrl(item.iconUrl);
+  if (safeUrl) {
     return `
-      <img src="${esc(item.iconUrl)}" alt="${esc(item.name)}"
+      <img src="${esc(safeUrl)}" alt="${esc(item.name)}"
            onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='grid';" />
       <div class="sr-art-emblem r-${esc(rSlug)}" style="display:none;">${svg}</div>
     `;
@@ -572,18 +882,19 @@ function renderFeaturedBanner(data, ctx) {
   const isEvent = ui.activeTab === 'event';
   const endsIso = isEvent ? data?.timers?.eventRotationEndsUtc : data?.timers?.atelierRotationEndsUtc;
   const busy = ui.pendingItemIds.has(featuredItem.id);
+  const safeHeroIcon = sanitizePlayNcIconUrl(featuredItem.iconUrl);
+  const inspectable = Array.isArray(featuredItem.pieces) && featuredItem.pieces.length > 0;
 
   return `
     <div class="sr-hero-banner ${isEvent ? 'is-event' : ''}">
-      <div class="sr-hero-left">
+      <div class="sr-hero-left" ${inspectable ? `data-inspect-set="${esc(featuredItem.id)}" style="cursor:pointer;"` : ''}>
         <div class="sr-hero-icon-frame">
-          ${featuredItem.iconUrl
-            ? `<img src="${esc(featuredItem.iconUrl)}" alt="${esc(featuredItem.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" /><span style="display:none;place-items:center;">${getSlotSvg(featuredItem.slotKey, featuredItem.rarity)}</span>`
+          ${safeHeroIcon
+            ? `<img src="${esc(safeHeroIcon)}" alt="${esc(featuredItem.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" /><span style="display:none;place-items:center;">${getSlotSvg(featuredItem.slotKey, featuredItem.rarity)}</span>`
             : getSlotSvg(featuredItem.slotKey, featuredItem.rarity)}
         </div>
         <div>
           <div class="sr-hero-kicker">
-            <span>${isEvent ? '🎁' : '✦'}</span>
             <span>${isEvent ? t('SAISON 2 EVENT-HIGHLIGHT', 'SEASON 2 EVENT FEATURED') : t('AKTUELLES ATELIER-HIGHLIGHT', 'CURRENT ATELIER FEATURED')}</span>
             ${featuredItem.owned ? `<span class="a2-shop-ribbon a2-shop-ribbon--owned" style="position:static; padding:1px 7px;">✓ ${t('Im Besitz', 'Owned')}</span>` : ''}
             ${featuredItem.soldOut ? `<span class="a2-shop-ribbon a2-shop-ribbon--soldout" style="position:static; padding:1px 7px;">${t('Ausverkauft', 'Sold Out')}</span>` : ''}
@@ -607,6 +918,12 @@ function renderFeaturedBanner(data, ctx) {
           </span>
         </div>
         <div class="flex gap-sm flex-wrap">
+          ${inspectable ? `
+            <button type="button" class="sr-act-btn" style="border-color:rgba(251,191,36,0.55); color:#fde68a;"
+                    data-inspect-set="${esc(featuredItem.id)}">
+              🔍 ${t('Set-Inhalt anzeigen', 'Inspect Set Pieces')}
+            </button>
+          ` : ''}
           <button type="button" class="sr-act-btn ${featuredItem.owned ? 'is-owned-active' : ''}"
                   data-rot-toggle="owned" data-item-id="${esc(featuredItem.id)}" ${busy ? 'disabled' : ''}>
             ✓ ${featuredItem.owned ? t('Im Besitz', 'Owned') : t('Als im Besitz markieren', 'Mark Owned')}
@@ -629,6 +946,9 @@ function renderShowcaseCard(item, ctx) {
   const t = getT(ctx);
   const rSlug = String(item.rarity || 'special').toLowerCase();
   const busy = ui.pendingItemIds.has(item.id);
+  const pieces = Array.isArray(item.pieces) ? item.pieces : [];
+  const inspectable = pieces.length > 0;
+  const isBundleOnly = inspectable && pieces.length === 1 && pieces[0]?.isBundleRecord;
   const priceClass = item.isComplimentary
     ? 'sr-price-free'
     : (item.priceQuna > 0 ? 'sr-price-quna' : '');
@@ -636,7 +956,8 @@ function renderShowcaseCard(item, ctx) {
   const cardClasses = [
     'a2-shop-card',
     item.owned ? 'is-owned' : '',
-    item.soldOut ? 'is-soldout' : ''
+    item.soldOut ? 'is-soldout' : '',
+    inspectable ? 'sr-card-inspectable' : ''
   ].filter(Boolean).join(' ');
 
   const ribbons = [];
@@ -653,12 +974,17 @@ function renderShowcaseCard(item, ctx) {
     ribbons.push(`<span class="a2-shop-ribbon a2-shop-ribbon--event">${t('GRATIS', 'FREE')}</span>`);
   }
 
+  const inspectLabel = isBundleOnly
+    ? t('Set-Details anzeigen', 'Inspect Set Details')
+    : t(`Set-Inhalt anzeigen (${pieces.length})`, `Inspect Set Pieces (${pieces.length})`);
+
   return `
-    <article class="${cardClasses}" data-shop-card="${esc(item.id)}">
+    <article class="${cardClasses}" data-shop-card="${esc(item.id)}" ${inspectable ? `data-inspect-set="${esc(item.id)}" title="${esc(inspectLabel)}"` : ''}>
       <div class="a2-shop-card-art">
         <span class="sr-card-rarity-dot r-${esc(rSlug)}">${esc(item.itemType || item.rarity)}</span>
         ${ribbons.length > 0 ? `<div class="sr-ribbon-stack">${ribbons.join('')}</div>` : ''}
         ${renderItemVisual(item)}
+        ${inspectable ? `<span class="sr-inspect-badge">🔍 ${esc(inspectLabel)}</span>` : ''}
       </div>
       <div class="a2-shop-card-body">
         <div class="sr-item-name" title="${esc(item.name)}">${esc(item.name)}</div>
@@ -691,6 +1017,119 @@ function renderShowcaseCard(item, ctx) {
         </div>
       </div>
     </article>
+  `;
+}
+
+function renderSetInspectorModal(data, ctx) {
+  if (!ui.inspectItemId) return '';
+  const allItems = Array.isArray(data?.items) ? data.items : [];
+  const item = allItems.find((x) => x.id === ui.inspectItemId);
+  if (!item || !Array.isArray(item.pieces) || item.pieces.length === 0) return '';
+
+  const t = getT(ctx);
+  const isEn = getLang(ctx) === 'en';
+  const rSlug = String(item.rarity || 'heroic').toLowerCase();
+  const busy = ui.pendingItemIds.has(item.id);
+  const endsIso = item.tab === 'event' ? data?.timers?.eventRotationEndsUtc : data?.timers?.atelierRotationEndsUtc;
+  const safeSetIcon = sanitizePlayNcIconUrl(item.iconUrl);
+  const pieces = item.pieces;
+  const isBundleOnly = pieces.length === 1 && pieces[0]?.isBundleRecord;
+  const altName = isEn ? item.nameDe : item.nameEn;
+
+  return `
+    <div class="sr-modal-backdrop" data-modal-backdrop>
+      <div class="sr-modal-dialog" role="dialog" aria-modal="true" aria-label="${esc(item.name)}">
+        <div class="sr-modal-banner">
+          <div class="sr-modal-hero">
+            <div class="sr-modal-hero-icon r-${esc(rSlug)}">
+              ${safeSetIcon
+                ? `<img src="${esc(safeSetIcon)}" alt="${esc(item.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" /><span style="display:none;place-items:center;">${getSlotSvg(item.slotKey, item.rarity)}</span>`
+                : getSlotSvg(item.slotKey, item.rarity)}
+            </div>
+            <div style="min-width:0; flex:1;">
+              <div class="flex gap-sm flex-wrap" style="align-items:center; margin-bottom:0.25rem;">
+                <span class="sr-card-rarity-dot r-${esc(rSlug)}" style="position:static;">${esc(item.itemType || item.rarity)}</span>
+                <span class="sr-limit-chip mono">#${esc(item.catalogItemId)}</span>
+                ${item.owned ? `<span class="a2-shop-ribbon a2-shop-ribbon--owned" style="position:static; padding:1px 8px;">✓ ${t('Im Besitz', 'Owned')}</span>` : ''}
+                ${item.soldOut ? `<span class="a2-shop-ribbon a2-shop-ribbon--soldout" style="position:static; padding:1px 8px;">${t('Ausverkauft', 'Sold Out')}</span>` : ''}
+              </div>
+              <h2 style="margin:0; font-size:1.12rem; font-weight:800; line-height:1.25;">${esc(item.name)}</h2>
+              ${altName && altName !== item.name ? `<div class="muted" style="font-size:0.76rem; margin-top:2px;">${esc(altName)}</div>` : ''}
+              <div class="flex gap-sm flex-wrap" style="align-items:center; margin-top:0.45rem;">
+                <span class="a2-shop-price ${item.isComplimentary ? 'sr-price-free' : item.priceQuna > 0 ? 'sr-price-quna' : ''}" style="font-size:0.98rem;">
+                  ${esc(item.priceDisplay)}
+                </span>
+                ${item.earnedDisplay ? `<span class="pill mono" style="font-size:0.69rem; padding:1px 7px;">${esc(item.earnedDisplay)}</span>` : ''}
+                <span class="pill mono" style="font-size:0.7rem; padding:2px 8px; border-color:rgba(245,158,11,0.4);">
+                  ⏳ <strong data-rot-countdown="${esc(endsIso || '')}" style="color:#fde68a; margin-left:3px;">${formatCountdown(endsIso)}</strong>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; align-items:flex-end; gap:0.5rem;">
+            <button type="button" class="sr-modal-close" data-modal-close title="${t('Schließen (Esc)', 'Close (Esc)')}" aria-label="${t('Schließen', 'Close')}">✕</button>
+            <div class="flex gap-sm flex-wrap" style="justify-content:flex-end;">
+              <button type="button" class="sr-act-btn ${item.owned ? 'is-owned-active' : ''}"
+                      data-rot-toggle="owned" data-item-id="${esc(item.id)}" ${busy ? 'disabled' : ''}>
+                ✓ ${item.owned ? t('Im Besitz', 'Owned') : t('Besitz', 'Owned')}
+              </button>
+              <button type="button" class="sr-act-btn ${item.soldOut ? 'is-soldout-active' : ''}"
+                      data-rot-toggle="sold_out" data-item-id="${esc(item.id)}" ${busy ? 'disabled' : ''}>
+                ✕ ${t('Ausverkauft', 'Sold Out')}
+              </button>
+              <button type="button" class="sr-act-btn ${item.wishlist ? 'is-wish-active' : ''}"
+                      data-rot-toggle="wishlist" data-item-id="${esc(item.id)}" ${busy ? 'disabled' : ''}>
+                ${item.wishlist ? '★' : '☆'} ${t('Wunsch', 'Wish')}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sr-modal-body">
+          <div class="sr-modal-section-head">
+            <div style="font-size:0.86rem; font-weight:800; color:var(--text-primary);">
+              ${isBundleOnly
+                ? t('Verifizierter Aion 2 Client-Katalogeintrag', 'Verified Aion 2 Client Catalog Entry')
+                : t(`Enthaltene Set-Teile (${pieces.length} verifizierte Katalog-Items)`, `Included Set Pieces (${pieces.length} verified catalog items)`)}
+            </div>
+            <span class="muted" style="font-size:0.73rem;">
+              ${t('100% echte Aion 2 Client-IDs & PlayNC-Icons', '100% genuine Aion 2 client IDs & PlayNC icons')}
+            </span>
+          </div>
+
+          <div class="sr-modal-pieces-grid ${isBundleOnly ? 'is-single' : ''}">
+            ${pieces.map((p) => {
+              const pName = isEn ? (p.name || p.nameDe) : (p.nameDe || p.name);
+              const pSlot = isEn ? (p.slot || p.slotDe) : (p.slotDe || p.slot);
+              const pDesc = isEn ? (p.description || p.descriptionDe) : (p.descriptionDe || p.description);
+              const pRarity = String(p.rarity || item.rarity || 'heroic').toLowerCase();
+              const pIcon = sanitizePlayNcIconUrl(p.iconUrl);
+              return `
+                <div class="sr-piece-card r-${esc(pRarity)} ${p.owned ? 'is-owned' : ''}">
+                  <div class="sr-piece-icon">
+                    ${pIcon
+                      ? `<img src="${esc(pIcon)}" alt="${esc(pName)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';" /><span style="display:none;place-items:center;">${getSlotSvg(item.slotKey, p.rarity)}</span>`
+                      : getSlotSvg(item.slotKey, p.rarity)}
+                  </div>
+                  <div style="min-width:0; flex:1;">
+                    <div class="flex gap-sm flex-wrap" style="align-items:center; margin-bottom:0.22rem;">
+                      <span class="sr-piece-slot-badge">${esc(pSlot)}</span>
+                      ${p.catalogItemId ? `<span class="mono muted" style="font-size:0.67rem;">#${esc(p.catalogItemId)}</span>` : ''}
+                      ${p.owned ? `<span style="color:#5eead4; font-size:0.67rem; font-weight:800;">✓ ${t('Im Besitz', 'Owned')}</span>` : ''}
+                    </div>
+                    <div style="font-size:0.82rem; font-weight:750; color:var(--text-primary); line-height:1.25;">
+                      ${esc(pName)}
+                    </div>
+                    ${pDesc ? `<div style="font-size:0.72rem; color:var(--text-secondary); line-height:1.38; margin-top:0.25rem;">${esc(pDesc)}</div>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
   `;
 }
 
@@ -846,9 +1285,12 @@ function renderLimitsSection(data, ctx) {
         </button>
         ${LIMIT_CATEGORIES.filter((c) => items.some((x) => String(x.category).toLowerCase() === c.id)).map((c) => {
           const catOpen = items.filter((x) => String(x.category).toLowerCase() === c.id && !x.completed).length;
+          const catIconUrl = resolveLimitCategoryIconUrl(c.id, data);
           return `
             <button type="button" class="sr-pill ${ui.limitsFilter === c.id ? 'active' : ''}" data-limit-filter="${c.id}">
-              ${c.icon} ${t(c.shortDe, c.shortEn)} <span class="mono">(${catOpen})</span>
+              <img class="sr-pill-icon" src="${esc(catIconUrl)}" alt="" />
+              <span>${t(c.shortDe, c.shortEn)}</span>
+              <span class="mono">(${catOpen})</span>
             </button>
           `;
         }).join('')}
@@ -861,17 +1303,20 @@ function renderLimitsSection(data, ctx) {
 
     ${groups.length === 0 ? `
       <div class="empty-state" style="padding:1.4rem;">
-        🎉 ${t('Alle gefilterten Shop- & Odyle-Limits sind bereits erledigt!', 'All filtered Shop & Odyle limits are completed!')}
+        ${t('Alle gefilterten Shop- & Odyle-Limits sind bereits erledigt!', 'All filtered Shop & Odyle limits are completed!')}
       </div>
     ` : groups.map(({ cat, items: catItems }) => {
       const doneCount = catItems.filter((x) => x.completed).length;
       const allDone = doneCount === catItems.length && catItems.length > 0;
       const catBusy = ui.pendingLimitCats.has(cat.id);
+      const catIconUrl = resolveLimitCategoryIconUrl(cat.id, data);
       return `
         <section class="sr-limits-cat">
           <div class="sr-limits-cat-head">
             <div class="flex gap-sm" style="align-items:center;">
-              <span style="font-size:1rem;">${cat.icon}</span>
+              <span class="sr-cat-icon-frame" style="border-color:${cat.color}55;">
+                <img src="${esc(catIconUrl)}" alt="${esc(t(cat.de, cat.en))}" />
+              </span>
               <strong style="color:${cat.color}; font-size:0.88rem;">${t(cat.de, cat.en)}</strong>
               <span class="mono muted" style="font-size:0.72rem;">${doneCount}/${catItems.length} ${t('erledigt', 'done')}</span>
             </div>
@@ -893,22 +1338,30 @@ function renderLimitsSection(data, ctx) {
               const pct = Math.min(100, Math.round((cur / max) * 100));
               const done = Boolean(it.completed);
               const busy = ui.pendingLimitIds.has(it.id);
+              const itemIconUrl = resolveLimitItemIconUrl(it, cat.id, data);
               return `
                 <div class="sr-limit-card ${done ? 'is-done' : ''}">
-                  <div class="flex-between" style="gap:0.4rem; align-items:flex-start;">
-                    <div style="font-weight:700; font-size:0.81rem; color:var(--text-primary); line-height:1.25;">
-                      ${esc(it.name)}
-                    </div>
-                    <span class="mono" style="font-size:0.75rem; font-weight:800; color:${done ? '#4ade80' : '#fde68a'}; white-space:nowrap;">
-                      ${cur}/${max}
+                  <div class="sr-limit-row-head">
+                    <span class="sr-limit-icon-frame" style="border-color:${done ? 'rgba(34,197,94,0.5)' : `${cat.color}55`};">
+                      <img src="${esc(itemIconUrl)}" alt="${esc(it.name)}" />
                     </span>
-                  </div>
-                  <div class="flex gap-sm flex-wrap" style="font-size:0.68rem; color:var(--text-secondary);">
-                    <span>${esc(it.shopName || '')}</span>
-                    ${it.currency ? `<span>· ${esc(it.currency)}</span>` : ''}
-                    <span class="sr-limit-chip">${it.cadence === 'daily' ? t('Täglich', 'Daily') : t('Wöchentlich', 'Weekly')}</span>
-                    <span class="sr-limit-chip">${it.scope === 'server' ? t('Server', 'Server') : t('Char', 'Char')}</span>
-                    ${it.autoTracked ? `<span class="sr-limit-chip" style="color:#5eead4; border-color:rgba(45,212,191,0.4);">● Npcap</span>` : ''}
+                    <div style="min-width:0; flex:1;">
+                      <div class="flex-between" style="gap:0.4rem; align-items:flex-start;">
+                        <div style="font-weight:700; font-size:0.81rem; color:var(--text-primary); line-height:1.25;">
+                          ${esc(it.name)}
+                        </div>
+                        <span class="mono" style="font-size:0.75rem; font-weight:800; color:${done ? '#4ade80' : '#fde68a'}; white-space:nowrap;">
+                          ${cur}/${max}
+                        </span>
+                      </div>
+                      <div class="flex gap-sm flex-wrap" style="font-size:0.68rem; color:var(--text-secondary); margin-top:0.2rem;">
+                        <span>${esc(it.shopName || '')}</span>
+                        ${it.currency ? `<span>· ${esc(it.currency)}</span>` : ''}
+                        <span class="sr-limit-chip">${it.cadence === 'daily' ? t('Täglich', 'Daily') : t('Wöchentlich', 'Weekly')}</span>
+                        <span class="sr-limit-chip">${it.scope === 'server' ? t('Server', 'Server') : t('Char', 'Char')}</span>
+                        ${it.autoTracked ? `<span class="sr-limit-chip" style="color:#5eead4; border-color:rgba(45,212,191,0.4);">● Npcap</span>` : ''}
+                      </div>
+                    </div>
                   </div>
                   <div class="sr-limit-bar">
                     <div class="sr-limit-bar-fill" style="width:${pct}%; background:${done ? '#22c55e' : cat.color};"></div>
@@ -1006,11 +1459,13 @@ function renderBody(container, ctx) {
     <div class="sr-tabs-bar">
       <div class="sr-tab-group">
         <button type="button" class="sr-tab-btn ${ui.activeTab === 'atelier' ? 'active' : ''}" data-rot-tab="atelier">
-          <span>✨ ${t('Atelier', 'Atelier')}</span>
+          <img class="sr-tab-icon" src="${esc(PLAYNC_CDN_BASE + TAB_ICON_FILES.atelier)}" alt="" />
+          <span>${t('Atelier', 'Atelier')}</span>
           <span class="sr-tab-count">${summary.atelierCount ?? 26}</span>
         </button>
         <button type="button" class="sr-tab-btn ${ui.activeTab === 'event' ? 'active' : ''}" data-rot-tab="event">
-          <span>🎁 ${t('Event', 'Event')}</span>
+          <img class="sr-tab-icon" src="${esc(PLAYNC_CDN_BASE + TAB_ICON_FILES.event)}" alt="" />
+          <span>${t('Event', 'Event')}</span>
           <span class="sr-tab-count ${(summary.unclaimedFreeEventCount ?? 0) > 0 ? 'is-free' : ''}">
             ${(summary.unclaimedFreeEventCount ?? 0) > 0
               ? `${summary.unclaimedFreeEventCount} ${t('Gratis', 'Free')}`
@@ -1018,7 +1473,8 @@ function renderBody(container, ctx) {
           </span>
         </button>
         <button type="button" class="sr-tab-btn ${ui.activeTab === 'limits' ? 'active' : ''}" data-rot-tab="limits">
-          <span>⚡ ${t('Limits & Odyle', 'Limits & Odyle')}</span>
+          <img class="sr-tab-icon" src="${esc(PLAYNC_CDN_BASE + TAB_ICON_FILES.limits)}" alt="" />
+          <span>${t('Limits & Odyle', 'Limits & Odyle')}</span>
           <span class="sr-tab-count">${openLimits} ${t('offen', 'open')}</span>
         </button>
       </div>
@@ -1039,6 +1495,8 @@ function renderBody(container, ctx) {
     ${ui.activeTab === 'limits'
       ? renderLimitsSection(data, ctx)
       : renderCatalogSection(data, ctx)}
+
+    ${renderSetInspectorModal(data, ctx)}
   `;
 
   bindEvents(container, ctx);
@@ -1109,7 +1567,8 @@ function bindEvents(container, ctx) {
 
   // Toggle Owned / Sold Out / Wishlist on any Shop Rotation item
   container.querySelectorAll('[data-rot-toggle]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       const itemId = btn.dataset.itemId;
       const status = btn.dataset.rotToggle;
       if (!itemId || !status || ui.pendingItemIds.has(itemId)) return;
@@ -1133,6 +1592,52 @@ function bindEvents(container, ctx) {
       }
     });
   });
+
+  // Open Skin Set Inspector Modal when clicking any inspectable Skin Set card or button
+  container.querySelectorAll('[data-inspect-set]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('[data-rot-toggle]')) return;
+      const setId = el.getAttribute('data-inspect-set');
+      if (!setId) return;
+      ui.inspectItemId = setId;
+      renderBody(container, ctx);
+    });
+  });
+
+  // Close Skin Set Inspector Modal via close button, backdrop click, or Escape key
+  const closeModal = () => {
+    if (!ui.inspectItemId) return;
+    ui.inspectItemId = null;
+    renderBody(container, ctx);
+  };
+
+  container.querySelector('[data-modal-close]')?.addEventListener('click', closeModal);
+  const backdrop = container.querySelector('[data-modal-backdrop]');
+  if (backdrop) {
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+  }
+
+  if (typeof document !== 'undefined') {
+    if (modalKeyHandler) {
+      document.removeEventListener('keydown', modalKeyHandler);
+      modalKeyHandler = null;
+    }
+    if (ui.inspectItemId) {
+      modalKeyHandler = (e) => {
+        if (!container.isConnected) {
+          document.removeEventListener('keydown', modalKeyHandler);
+          modalKeyHandler = null;
+          return;
+        }
+        if (e.key === 'Escape') {
+          closeModal();
+        }
+      };
+      document.addEventListener('keydown', modalKeyHandler);
+    }
+  }
 
   // Limits & Odyle tab interactions
   container.querySelectorAll('[data-limit-filter]').forEach((btn) => {

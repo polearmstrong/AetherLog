@@ -1,4 +1,4 @@
-// AetherLog v7.16 — Aion 2 Wiki & Database View
+// AetherLog v7.18 — Aion 2 Wiki & Database View
 // Landing Hub (Hero Search + Category Grid) & Category Browser (Collapsible Tree, Grade Filters,
 // List/Grid Toggle, Pagination, Real PlayNC CDN Icons, Strict Aion 2 Rarity Colors & Detail Modal)
 // 100% Real Client-Extracted & PlayNC-Verified Aion 2 Data (Zero Fabrication) · Full DE & EN
@@ -123,6 +123,7 @@ function fmtInt(ctx, num) {
 function getCategoryEmoji(catId) {
   const map = {
     items: '⚔️',
+    currency: '🪙',
     'item-sets': '🛡️',
     skills: '✨',
     npcs: '👹',
@@ -685,39 +686,62 @@ function ensureDatabaseStyles() {
     /* Item Icon Frame */
     .db-icon-box {
       position: relative;
-      width: 38px;
-      height: 38px;
-      border-radius: 8px;
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      background: linear-gradient(155deg, rgba(22, 29, 46, 0.96), rgba(9, 12, 22, 0.98));
+      background:
+        radial-gradient(circle at 50% 35%, var(--g-bg, rgba(148, 163, 184, 0.14)), transparent 74%),
+        linear-gradient(155deg, rgba(20, 27, 44, 0.96), rgba(8, 11, 20, 0.99));
       border: 1.5px solid var(--g-border, rgba(148, 163, 184, 0.35));
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 10px var(--g-glow, transparent);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 12px var(--g-glow, transparent);
       overflow: hidden;
+      padding: 2px;
     }
     .db-icon-box.lg {
-      width: 46px;
-      height: 46px;
+      width: 48px;
+      height: 48px;
       border-radius: 10px;
+      padding: 2px;
     }
     .db-icon-box.xl {
-      width: 58px;
-      height: 58px;
+      width: 62px;
+      height: 62px;
       border-radius: 12px;
       border-width: 2px;
+      padding: 3px;
     }
     .db-icon-box img {
       width: 100%;
       height: 100%;
-      object-fit: cover;
+      object-fit: contain;
       display: block;
+      border-radius: 6px;
+      image-rendering: -webkit-optimize-contrast;
+      filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.55));
     }
     .db-icon-fallback {
       font-size: 1.05rem;
       line-height: 1;
       opacity: 0.9;
+    }
+    .db-variant-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+      padding: 0.1rem 0.42rem;
+      border-radius: 999px;
+      font-family: var(--font-mono, monospace);
+      font-size: 0.65rem;
+      font-weight: 800;
+      color: #cbd5e1;
+      background: rgba(148, 163, 184, 0.14);
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     /* List Rows */
@@ -743,6 +767,7 @@ function ensureDatabaseStyles() {
     .db-list-row:hover {
       background: rgba(22, 30, 48, 0.96);
       border-color: var(--g-border, rgba(var(--accent-rgb, 129, 140, 248), 0.48));
+      box-shadow: 0 4px 16px var(--g-glow, rgba(0, 0, 0, 0.25));
       transform: translateX(2px);
     }
     .db-item-name {
@@ -797,7 +822,7 @@ function ensureDatabaseStyles() {
     .db-grid-card:hover {
       transform: translateY(-2px);
       border-color: var(--g-border, rgba(var(--accent-rgb, 129, 140, 248), 0.55));
-      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38), 0 0 16px var(--g-glow, transparent);
     }
 
     /* Pagination */
@@ -945,21 +970,38 @@ function ensureDatabaseStyles() {
   document.head.appendChild(style);
 }
 
+function getVariantCount(item) {
+  if (!item || typeof item !== 'object') return 1;
+  const direct = Number(item.variantCount ?? item.variantsCount ?? item.duplicateCount ?? 0);
+  if (Number.isFinite(direct) && direct > 1) return Math.round(direct);
+  if (Array.isArray(item.variantIds) && item.variantIds.length > 1) return item.variantIds.length;
+  const metaVariants = Number(item.meta?.Variants ?? item.meta?.Varianten ?? 0);
+  if (Number.isFinite(metaVariants) && metaVariants > 1) return Math.round(metaVariants);
+  return 1;
+}
+
+function renderVariantBadge(item, isEn, verbose = false) {
+  const count = getVariantCount(item);
+  if (count <= 1) return '';
+  const title = isEn ? `${count} deduplicated variants` : `${count} zusammengefasste Varianten`;
+  const text = verbose ? (isEn ? `${count} variants` : `${count} Varianten`) : `×${count}`;
+  return `<span class="db-variant-pill" title="${escapeHtml(title)}">${escapeHtml(text)}</span>`;
+}
+
 function renderIconBox(item, sizeClass = '') {
   const gs = dbGradeStyle(item?.grade, false);
-  const emoji = getCategoryEmoji(item?.category);
+  const emoji = getCategoryEmoji(item?.subCategory === 'currency' ? 'currency' : item?.category);
   const url = String(item?.iconUrl || item?.classIconUrl || '').trim();
-  const styleVars = `--g-border:${gs.border};--g-glow:${gs.glow};`;
+  const styleVars = `--g-border:${gs.border};--g-glow:${gs.glow};--g-bg:${gs.bg};`;
   if (!url) {
     return `<div class="db-icon-box ${sizeClass}" style="${styleVars}"><span class="db-icon-fallback">${emoji}</span></div>`;
   }
   return `
-    <div class="db-icon-box ${sizeClass}" style="${styleVars}">
-      <img src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer"
-        onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" />
-      <span class="db-icon-fallback" style="display:none;">${emoji}</span>
+    <div class="db-icon-box ${sizeClass}" style="${styleVars}" data-has-cdn-icon="true">
+      <img src="${escapeHtml(url)}" alt="${escapeHtml(item?.name || '')}" loading="lazy" decoding="async" referrerpolicy="no-referrer"
+        onerror="const p=this.parentElement;this.remove();if(p&&!p.querySelector('.db-icon-fallback')){const s=document.createElement('span');s.className='db-icon-fallback';s.textContent=p.dataset.fallbackEmoji||'📚';p.appendChild(s);}" />
     </div>
-  `;
+  `.replace('data-has-cdn-icon="true"', `data-has-cdn-icon="true" data-fallback-emoji="${escapeHtml(emoji)}"`);
 }
 
 function buildPaginationPages(current, total) {
@@ -1160,7 +1202,10 @@ function renderHubInstantHtml(ctx) {
           <button type="button" class="db-instant-row" data-db-instant-idx="${idx}" style="--g-text:${gs.text};--g-border:${gs.border};--g-bg:${gs.bg};--g-glow:${gs.glow};">
             ${renderIconBox(item)}
             <div style="min-width:0;flex:1;">
-              <div class="db-item-name">${escapeHtml(item.name)}</div>
+              <div class="flex gap-sm" style="align-items:center;">
+                <div class="db-item-name">${escapeHtml(item.name)}</div>
+                ${renderVariantBadge(item, isEn, false)}
+              </div>
               <div class="db-item-alt">
                 ${escapeHtml(catLabel)}${item.subCategoryLabel ? ` · ${escapeHtml(item.subCategoryLabel)}` : ''}${altName ? ` · ${escapeHtml(altName)}` : ''}
               </div>
@@ -1455,7 +1500,10 @@ function renderBrowserHtml(ctx) {
                   style="--g-text:${gs.text};--g-border:${gs.border};--g-bg:${gs.bg};--g-glow:${gs.glow};">
                   ${renderIconBox(item)}
                   <div style="min-width:0;">
-                    <div class="db-item-name">${escapeHtml(item.name)}</div>
+                    <div class="flex gap-sm" style="align-items:center;">
+                      <div class="db-item-name">${escapeHtml(item.name)}</div>
+                      ${renderVariantBadge(item, isEn, false)}
+                    </div>
                     <div class="db-item-alt">
                       ${escapeHtml(altName || item.sourceLocation || item.summary || '')}
                     </div>
@@ -1486,7 +1534,10 @@ function renderBrowserHtml(ctx) {
                     </div>
                   </div>
                   <div class="flex" style="align-items:center;justify-content:space-between;gap:0.4rem;margin-top:auto;padding-top:0.2rem;">
-                    <span class="db-grade-badge">${escapeHtml(gs.label)}</span>
+                    <div class="flex gap-sm" style="align-items:center;">
+                      <span class="db-grade-badge">${escapeHtml(gs.label)}</span>
+                      ${renderVariantBadge(item, isEn, false)}
+                    </div>
                     <span class="mono muted" style="font-size:0.68rem;">#${escapeHtml(item.id)}</span>
                   </div>
                 </button>
@@ -1528,6 +1579,7 @@ function renderDetailModalHtml(ctx) {
             <div class="flex gap-sm" style="align-items:center;flex-wrap:wrap;margin-bottom:0.25rem;">
               <span class="db-grade-badge">${escapeHtml(gs.label)}</span>
               <span class="badge" style="font-size:0.68rem;">${escapeHtml(getCategoryLabel(item.category, isEn))}</span>
+              ${renderVariantBadge(item, isEn, true)}
               ${item.tradable === true ? `<span class="badge" style="font-size:0.68rem;color:#4ade80;border-color:rgba(74,222,128,0.4);">${tr(ctx, 'Handelbar', 'Tradable')}</span>` : ''}
               ${item.tradable === false ? `<span class="badge" style="font-size:0.68rem;color:#fbbf24;border-color:rgba(251,191,36,0.35);">${tr(ctx, 'Gebunden', 'Bound')}</span>` : ''}
             </div>

@@ -676,13 +676,13 @@ function ensureArmoryStyles() {
     document.head.appendChild(shared);
   }
 
-  for (const oldLayoutId of ['armory-layout-styles', 'armory-layout-styles-v716']) {
+  for (const oldLayoutId of ['armory-layout-styles', 'armory-layout-styles-v716', 'armory-layout-styles-v717']) {
     const oldLayout = document.getElementById(oldLayoutId);
     if (oldLayout) oldLayout.remove();
   }
-  if (document.getElementById('armory-layout-styles-v717')) return;
+  if (document.getElementById('armory-layout-styles-v718')) return;
   const style = document.createElement('style');
-  style.id = 'armory-layout-styles-v717';
+  style.id = 'armory-layout-styles-v718';
   style.textContent = `
     [data-armory-root] {
       width: 100%;
@@ -715,14 +715,93 @@ function ensureArmoryStyles() {
       100% { transform: translateX(260%); }
     }
 
-    /* Authentic Aion 2 In-Game Notched-Corner Title Plaque (Divine Skill / Prestige / Rarity) */
+    /* Authentic Aion 2 In-Game Title Styles (v7.18): 3 Ornate Banners, 2 Notched Plaques & Frameless Text */
+    .a2-title-banner {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px 4px 9px;
+      border-radius: 5px;
+      border: 1.5px solid var(--tb-border, #d9aa52);
+      background: var(--tb-bg, linear-gradient(180deg, #3e2b16 0%, #24180c 56%, #160e06 100%));
+      box-shadow:
+        inset 0 0 0 1px var(--tb-inner, rgba(253, 224, 130, 0.42)),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        0 3px 10px rgba(0, 0, 0, 0.58),
+        0 0 14px var(--tb-glow, rgba(245, 158, 11, 0.28));
+      vertical-align: middle;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .a2-title-banner.is-size-compact {
+      padding: 2px 9px 2px 7px;
+      gap: 6px;
+    }
+    .a2-title-banner.is-size-card {
+      padding: 4px 10px 4px 8px;
+      gap: 6px;
+      width: 100%;
+      justify-content: space-between;
+    }
+    .a2-title-banner-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      line-height: 1;
+      filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.72));
+    }
+    .a2-title-banner-text {
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+      font-size: 0.9rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      line-height: 1.18;
+      color: var(--tb-text, #ff9f43);
+      text-shadow:
+        -1px -1px 0 rgba(10, 6, 4, 0.96),
+         1px -1px 0 rgba(10, 6, 4, 0.96),
+        -1px  1px 0 rgba(10, 6, 4, 0.96),
+         1px  1px 0 rgba(10, 6, 4, 0.96),
+         0px  2px 5px rgba(0, 0, 0, 0.9);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .a2-title-banner.is-size-compact .a2-title-banner-text { font-size: 0.78rem; }
+    .a2-title-banner.is-size-card .a2-title-banner-text { font-size: 0.82rem; flex: 1; text-align: center; }
+    .a2-title-banner--transcendence {
+      --tb-border: #d9aa52;
+      --tb-inner: rgba(253, 224, 130, 0.44);
+      --tb-bg: linear-gradient(180deg, #3f2c17 0%, #25190d 55%, #160e06 100%);
+      --tb-text: #ff9f43;
+      --tb-glow: rgba(245, 158, 11, 0.3);
+    }
+    .a2-title-banner--abyss-marshal {
+      --tb-border: #b8a3e8;
+      --tb-inner: rgba(233, 213, 255, 0.42);
+      --tb-bg: linear-gradient(180deg, #322147 0%, #1d132c 55%, #120b1d 100%);
+      --tb-text: #e8ecf8;
+      --tb-glow: rgba(192, 132, 252, 0.36);
+    }
+    .a2-title-banner--winter-event {
+      --tb-border: #e5b865;
+      --tb-inner: rgba(254, 240, 138, 0.38);
+      --tb-bg: linear-gradient(90deg, #3f1420 0%, #1b3024 50%, #3d141f 100%);
+      --tb-text: #c7f9cc;
+      --tb-glow: rgba(239, 68, 68, 0.28);
+    }
+
+    /* Authentic Aion 2 In-Game Notched-Corner Title Plaques (Divine Skill / Guiding Light) */
     .a2-title-plaque {
-      --plaque-bg: #3e2226;
-      --plaque-bg-end: #291418;
+      --plaque-bg: #3b1c22;
+      --plaque-bg-end: #241015;
       --plaque-border: #e88b8b;
-      --plaque-inner-border: rgba(232, 139, 139, 0.52);
-      --plaque-text: #98e05b;
-      --plaque-glow: rgba(232, 139, 139, 0.28);
+      --plaque-inner-border: rgba(245, 165, 165, 0.58);
+      --plaque-text: #67e8f9;
+      --plaque-glow: rgba(232, 139, 139, 0.32);
       position: relative;
       display: inline-flex;
       align-items: center;
@@ -764,27 +843,24 @@ function ensureArmoryStyles() {
       justify-content: space-between;
     }
     .a2-title-plaque-text {
-      font-size: 0.88rem;
-      font-weight: 900;
-      letter-spacing: 0.015em;
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+      font-size: 0.9rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
       line-height: 1.15;
       color: var(--plaque-text);
       text-shadow:
-        -1px -1px 0 rgba(12, 6, 8, 0.95),
-         1px -1px 0 rgba(12, 6, 8, 0.95),
-        -1px  1px 0 rgba(12, 6, 8, 0.95),
-         1px  1px 0 rgba(12, 6, 8, 0.95),
+        -1px -1px 0 rgba(12, 6, 8, 0.96),
+         1px -1px 0 rgba(12, 6, 8, 0.96),
+        -1px  1px 0 rgba(12, 6, 8, 0.96),
+         1px  1px 0 rgba(12, 6, 8, 0.96),
          0px  2px 4px rgba(0, 0, 0, 0.88);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .a2-title-plaque.is-size-compact .a2-title-plaque-text {
-      font-size: 0.74rem;
-    }
-    .a2-title-plaque.is-size-card .a2-title-plaque-text {
-      font-size: 0.8rem;
-    }
+    .a2-title-plaque.is-size-compact .a2-title-plaque-text { font-size: 0.76rem; }
+    .a2-title-plaque.is-size-card .a2-title-plaque-text { font-size: 0.82rem; }
     .a2-title-plaque-tag {
       font-size: 0.58rem;
       font-weight: 800;
@@ -792,76 +868,224 @@ function ensureArmoryStyles() {
       text-transform: uppercase;
       padding: 1px 5px;
       border-radius: 3px;
-      background: rgba(0, 0, 0, 0.42);
-      border: 1px solid var(--plaque-inner-border);
-      color: #fde8e8;
+      background: rgba(0, 0, 0, 0.44);
+      border: 1px solid var(--plaque-inner-border, rgba(255, 255, 255, 0.28));
+      color: #f8fafc;
       flex-shrink: 0;
     }
-    /* Plaque Rarity & Prestige Variants — Authentic Aion 2 Notched-Corner Double-Outline Plaques for ALL Grades */
+    /* Plaque Divine (Rosy/Salmon Notched Outline, Dark Maroon Fill, Cyan Serif Text) */
     .a2-title-plaque--divine {
-      --plaque-bg: #3e2226;
-      --plaque-bg-end: #281317;
+      --plaque-bg: #3b1c22;
+      --plaque-bg-end: #241015;
       --plaque-border: #e88b8b;
       --plaque-inner-border: rgba(245, 165, 165, 0.62);
-      --plaque-text: #98e05b;
+      --plaque-text: #67e8f9;
       --plaque-glow: rgba(232, 139, 139, 0.34);
     }
+    /* Plaque Gold (Gold Notched Outline, Dark Olive-Bronze Fill, Pale Gold Serif Text) */
+    .a2-title-plaque--gold,
+    .a2-title-plaque--unique,
     .a2-title-plaque--heroic,
-    .a2-title-plaque--mythic {
-      --plaque-bg: #461921;
-      --plaque-bg-end: #290d12;
-      --plaque-border: #f87171;
-      --plaque-inner-border: rgba(252, 165, 165, 0.6);
-      --plaque-text: #fecaca;
-      --plaque-glow: rgba(239, 68, 68, 0.34);
-    }
     .a2-title-plaque--ludra {
-      --plaque-bg: #471c22;
-      --plaque-bg-end: #260d11;
-      --plaque-border: #f59e0b;
-      --plaque-inner-border: rgba(253, 224, 71, 0.66);
-      --plaque-text: #fde047;
-      --plaque-glow: rgba(245, 158, 11, 0.38);
+      --plaque-bg: #352c16;
+      --plaque-bg-end: #1e190c;
+      --plaque-border: #e5bc5f;
+      --plaque-inner-border: rgba(253, 224, 130, 0.6);
+      --plaque-text: #f8e6a8;
+      --plaque-glow: rgba(245, 180, 45, 0.34);
     }
-    .a2-title-plaque--unique {
-      --plaque-bg: #3b2a14;
-      --plaque-bg-end: #23180b;
-      --plaque-border: #fbbf24;
-      --plaque-inner-border: rgba(253, 224, 71, 0.58);
-      --plaque-text: #fef08a;
-      --plaque-glow: rgba(245, 158, 11, 0.32);
+
+    /* Frameless Pure Colored In-Game Text Title (No Box Border) */
+    .a2-title-frameless {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 1px 2px;
+      background: none;
+      border: none;
+      font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+      font-size: 0.94rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      line-height: 1.2;
+      color: var(--tf-color, #5eead4);
+      text-shadow:
+        -1px -1px 0 rgba(4, 10, 16, 0.95),
+         1px -1px 0 rgba(4, 10, 16, 0.95),
+        -1px  1px 0 rgba(4, 10, 16, 0.95),
+         1px  1px 0 rgba(4, 10, 16, 0.95),
+         0px  0px 12px var(--tf-glow, rgba(45, 212, 191, 0.48));
+      vertical-align: middle;
+      max-width: 100%;
     }
-    .a2-title-plaque--abyss {
-      --plaque-bg: #361932;
-      --plaque-bg-end: #200d21;
-      --plaque-border: #e879f9;
-      --plaque-inner-border: rgba(240, 171, 252, 0.56);
-      --plaque-text: #f5d0fe;
-      --plaque-glow: rgba(192, 132, 252, 0.32);
+    .a2-title-frameless.is-size-compact { font-size: 0.8rem; }
+    .a2-title-frameless.is-size-card { font-size: 0.86rem; width: 100%; justify-content: space-between; }
+    .a2-title-frameless--rare { --tf-color: #6ee7b7; --tf-glow: rgba(52, 211, 153, 0.44); }
+    .a2-title-frameless--special { --tf-color: #5eead4; --tf-glow: rgba(45, 212, 191, 0.5); }
+    .a2-title-frameless--common { --tf-color: #67e8f9; --tf-glow: rgba(56, 189, 248, 0.44); }
+
+    /* Authentic Abyss Rank Emblem Badge Card */
+    .a2-abyss-rank-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 13px 8px 10px;
+      border-radius: 12px;
+      background: linear-gradient(150deg, var(--abyss-bg-a, rgba(30, 20, 48, 0.94)) 0%, var(--abyss-bg-b, rgba(11, 15, 28, 0.97)) 100%);
+      border: 1px solid var(--abyss-border, rgba(168, 85, 247, 0.45));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 22px rgba(0, 0, 0, 0.36), 0 0 14px var(--abyss-glow, rgba(168, 85, 247, 0.16));
+      min-width: 0;
     }
-    .a2-title-plaque--special {
-      --plaque-bg: #152b3d;
-      --plaque-bg-end: #0c1a27;
-      --plaque-border: #38bdf8;
-      --plaque-inner-border: rgba(125, 211, 252, 0.56);
-      --plaque-text: #bae6fd;
-      --plaque-glow: rgba(56, 189, 248, 0.3);
+    .a2-abyss-rank-badge.is-standing {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 9px 11px;
+      border-radius: 10px;
+      justify-content: space-between;
     }
-    .a2-title-plaque--rare {
-      --plaque-bg: #173226;
-      --plaque-bg-end: #0d1f17;
-      --plaque-border: #4ade80;
-      --plaque-inner-border: rgba(134, 239, 172, 0.52);
-      --plaque-text: #98e05b;
-      --plaque-glow: rgba(52, 211, 153, 0.28);
+    .a2-abyss-rank-emblem {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      filter: drop-shadow(0 2px 7px var(--abyss-glow, rgba(168, 85, 247, 0.42)));
     }
-    .a2-title-plaque--common {
-      --plaque-bg: #262d3a;
-      --plaque-bg-end: #161b24;
-      --plaque-border: #94a3b8;
-      --plaque-inner-border: rgba(203, 213, 225, 0.44);
-      --plaque-text: #e2e8f0;
-      --plaque-glow: rgba(148, 163, 184, 0.22);
+    .a2-abyss-rank-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .a2-abyss-rank-kicker {
+      font-size: 0.6rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--abyss-accent, #c4b5fd);
+    }
+    .a2-abyss-rank-title {
+      font-size: 0.88rem;
+      font-weight: 800;
+      color: #f8fafc;
+      line-height: 1.15;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .a2-abyss-rank-sub {
+      font-size: 0.7rem;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Favorite Legions Quick-Access Bar */
+    .a2-fav-legions-bar {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      padding: 7px 12px;
+      margin-bottom: 12px;
+      border-radius: 11px;
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.08) 0%, rgba(15, 23, 42, 0.86) 45%, rgba(12, 17, 30, 0.92) 100%);
+      border: 1px solid rgba(251, 191, 36, 0.24);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+    .a2-fav-legions-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.7rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #fbbf24;
+      flex-shrink: 0;
+      margin-right: 2px;
+    }
+    .a2-fav-legion-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(251, 191, 36, 0.34);
+      overflow: hidden;
+      transition: border-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+      max-width: 100%;
+    }
+    .a2-fav-legion-chip:hover {
+      border-color: rgba(251, 191, 36, 0.72);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+    }
+    .a2-fav-legion-open-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px 4px 10px;
+      background: transparent;
+      border: none;
+      color: #f8fafc;
+      font-size: 0.77rem;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .a2-fav-legion-open-btn:hover { color: #fde68a; }
+    .a2-fav-legion-unpin-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 8px 4px 5px;
+      background: transparent;
+      border: none;
+      border-left: 1px solid rgba(148, 163, 184, 0.16);
+      color: #94a3b8;
+      font-size: 0.78rem;
+      cursor: pointer;
+      line-height: 1;
+    }
+    .a2-fav-legion-unpin-btn:hover { color: #fca5a5; background: rgba(239, 68, 68, 0.14); }
+    .a2-fav-legion-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.72);
+      color: #cbd5e1;
+      transition: all 0.14s ease;
+    }
+    .a2-fav-legion-toggle:hover {
+      border-color: rgba(251, 191, 36, 0.65);
+      color: #fde68a;
+    }
+    .a2-fav-legion-toggle.is-fav {
+      border-color: rgba(251, 191, 36, 0.75);
+      background: rgba(245, 158, 11, 0.2);
+      color: #fde047;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.22);
+    }
+
+    /* Direct Navigation Loading Card */
+    .a2-direct-loading-card {
+      padding: 36px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      text-align: center;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.12), transparent 65%), rgba(12, 18, 30, 0.94);
     }
 
     /* Armory History Tab (KPIs + SVG Combat Power Chart + Daily Activity Strip + What Changed) */
@@ -1195,14 +1419,27 @@ function ensureArmoryStyles() {
 }
 
 const REGIONS = [
-  { id: 'eu', label: 'EU' },
-  { id: 'nae', label: 'NAE' },
-  { id: 'naw', label: 'NAW' },
-  { id: 'la', label: 'SA' },
-  { id: 'as', label: 'Asia' },
-  { id: 'kr', label: 'KR' },
-  { id: 'tw', label: 'TW' }
+  { id: 'eu', label: 'EU', labelDe: 'Europa (EU)', labelEn: 'Europe (EU)' },
+  { id: 'nae', label: 'NAE', labelDe: 'NA Ost (NAE)', labelEn: 'NA East (NAE)' },
+  { id: 'naw', label: 'NAW', labelDe: 'NA West (NAW)', labelEn: 'NA West (NAW)' },
+  { id: 'la', label: 'LA', labelDe: 'Lateinamerika (LA)', labelEn: 'Latin America (LA)' },
+  { id: 'as', label: 'AS', labelDe: 'Asien (AS)', labelEn: 'Asia (AS)' },
+  { id: 'kr', label: 'KR', labelDe: 'Korea (KR)', labelEn: 'Korea (KR)' },
+  { id: 'tw', label: 'TW', labelDe: 'Taiwan (TW)', labelEn: 'Taiwan (TW)' }
 ];
+
+const ARMORY_CLASS_META = {
+  templar: { key: 'Templar', de: 'Templer', en: 'Templar', color: '#38bdf8' },
+  gladiator: { key: 'Gladiator', de: 'Gladiator', en: 'Gladiator', color: '#60a5fa' },
+  assassin: { key: 'Assassin', de: 'Assassine', en: 'Assassin', color: '#f43f5e' },
+  ranger: { key: 'Ranger', de: 'Jäger', en: 'Ranger', color: '#4ade80' },
+  sorcerer: { key: 'Sorcerer', de: 'Zauberer', en: 'Sorcerer', color: '#c084fc' },
+  spiritmaster: { key: 'Spiritmaster', de: 'Beschwörer', en: 'Spiritmaster', color: '#2dd4bf' },
+  elementalist: { key: 'Elementalist', de: 'Elementalist', en: 'Elementalist', color: '#2dd4bf' },
+  cleric: { key: 'Cleric', de: 'Kleriker', en: 'Cleric', color: '#facc15' },
+  chanter: { key: 'Chanter', de: 'Kantor', en: 'Chanter', color: '#f472b6' },
+  brawler: { key: 'Brawler', de: 'Raufbold', en: 'Brawler', color: '#fb923c' }
+};
 
 const ARCANA_SLOT_ORDER = [
   { pos: 41, key: 'Chalice', labelDe: 'Kelch', labelEn: 'Chalice', icon: '🏆' },
@@ -1478,10 +1715,29 @@ function evaluateArcanaTarotMeta(item, subSkills, metaSkillSet, t) {
 
 function normalizeRegion(reg) {
   const r = String(reg || 'eu').toLowerCase().trim();
-  if (r === 'naev') return 'nae';
-  if (r === 'sa') return 'la';
-  if (r === 'asia') return 'as';
+  if (r === 'europe' || r === 'eu') return 'eu';
+  if (r === 'naev' || r === 'na-east' || r === 'na_east' || r === 'na' || r === 'nae') return 'nae';
+  if (r === 'na-west' || r === 'na_west' || r === 'naw') return 'naw';
+  if (r === 'sa' || r === 'latam' || r === 'latin-america' || r === 'south-america' || r === 'la') return 'la';
+  if (r === 'asia' || r === 'as') return 'as';
+  if (r === 'korea' || r === 'kr') return 'kr';
+  if (r === 'taiwan' || r === 'tw') return 'tw';
   return REGIONS.some((x) => x.id === r) ? r : 'eu';
+}
+
+function getRegionDisplayLabel(reg, ctx) {
+  const code = normalizeRegion(reg);
+  const hit = REGIONS.find((x) => x.id === code);
+  if (!hit) return code.toUpperCase();
+  return resolveEffectiveLang(ctx) === 'en' ? hit.labelEn : hit.labelDe;
+}
+
+function armoryClassLabel(className, ctx) {
+  const clean = String(className || '').trim();
+  if (!clean) return '—';
+  const meta = ARMORY_CLASS_META[clean.toLowerCase()];
+  if (!meta) return clean;
+  return resolveEffectiveLang(ctx) === 'en' ? meta.en : meta.de;
 }
 
 function esc(val) {
@@ -1500,8 +1756,13 @@ function fmtNum(ctx, n) {
 }
 
 function getClassColor(ctx, className) {
-  if (ctx?.classColor) return ctx.classColor(className);
-  return ctx?.state?.settings?.classColors?.[className] || '#60a5fa';
+  const clean = String(className || '').trim();
+  const meta = ARMORY_CLASS_META[clean.toLowerCase()];
+  if (ctx?.classColor) {
+    const resolved = ctx.classColor(meta?.key || clean);
+    if (resolved && resolved !== '#94a3b8' && resolved !== '#64748b') return resolved;
+  }
+  return ctx?.state?.settings?.classColors?.[meta?.key || clean] || meta?.color || '#60a5fa';
 }
 
 function isAccessorySlot(slot) {
@@ -2122,9 +2383,13 @@ const ui = {
   searchSource: null,
   searchWarning: null,
   results: [],
-  // Roster & Pinned
+  // Roster, Pinned & Favorite Legions
   roster: [],
   pinned: [],
+  favoriteLegions: [],
+  favoriteLegionsLoaded: false,
+  // Direct Rankings->Armory loading target
+  directLoadingTarget: null,
   // Inspected character (Stale-While-Revalidate + Language-Keyed Cache + Deep Background Hydration)
   charCache: {},
   swrRefreshing: false,
@@ -2212,8 +2477,257 @@ let _bgLegionPollTimer = null;
 
 let _escListenerBound = false;
 let _daevResizeBound = false;
+let _directEventBound = false;
 let _inspectSeq = 0;
 let _lastMount = { container: null, ctx: null };
+
+const FAV_LEGIONS_LS_KEY = 'aetherlog.favoriteLegions.v1';
+
+function makeFavoriteLegionKey(legionName, region, serverId, serverName) {
+  const reg = normalizeRegion(region || ui.region || 'eu');
+  const srv = Number(serverId || 0) > 0
+    ? String(Number(serverId))
+    : String(serverName || '').trim().toLowerCase();
+  const nm = String(legionName || '').trim().toLowerCase();
+  return `${reg}:${srv}:${nm}`;
+}
+
+function normalizeFavoriteLegionEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const legionName = String(raw.legionName ?? raw.LegionName ?? raw.name ?? '').trim();
+  if (!legionName) return null;
+  const region = normalizeRegion(raw.region ?? raw.Region ?? ui.region ?? 'eu');
+  const serverId = Number(raw.serverId ?? raw.ServerId ?? 0) || 0;
+  const serverName = String(raw.serverName ?? raw.ServerName ?? raw.server ?? '').trim();
+  const faction = String(raw.faction ?? raw.Faction ?? '').trim();
+  const memberCount = Number(raw.memberCount ?? raw.MemberCount ?? 0) || 0;
+  const avgCombatPower = Number(raw.avgCombatPower ?? raw.AvgCombatPower ?? raw.averageCombatPower ?? 0) || 0;
+  const addedUtc = String(raw.addedUtc ?? raw.AddedUtc ?? new Date().toISOString());
+  const key = String(raw.key ?? raw.Key ?? '').trim() || makeFavoriteLegionKey(legionName, region, serverId, serverName);
+  return { key, legionName, region, serverId, serverName, faction, memberCount, avgCombatPower, addedUtc };
+}
+
+function loadFavoriteLegionsLocal() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(FAV_LEGIONS_LS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(normalizeFavoriteLegionEntry).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function saveFavoriteLegionsLocal(list) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(FAV_LEGIONS_LS_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+  } catch {}
+}
+
+function extractFavLegionsList(payload) {
+  if (Array.isArray(payload)) return payload.map(normalizeFavoriteLegionEntry).filter(Boolean);
+  const arr = payload?.favorites ?? payload?.Favorites ?? payload?.items ?? null;
+  if (Array.isArray(arr)) return arr.map(normalizeFavoriteLegionEntry).filter(Boolean);
+  return null;
+}
+
+function findFavoriteLegionMatch(legionName, region, serverId, serverName) {
+  const cleanName = String(legionName || '').trim().toLowerCase();
+  if (!cleanName) return null;
+  const reg = normalizeRegion(region || ui.region || 'eu');
+  const sid = Number(serverId || 0) || 0;
+  const sName = String(serverName || '').trim().toLowerCase();
+  const canonical = makeFavoriteLegionKey(legionName, reg, sid, sName);
+  return ui.favoriteLegions.find((f) => {
+    if (f.key && f.key.toLowerCase() === canonical.toLowerCase()) return true;
+    if (f.legionName.toLowerCase() !== cleanName) return false;
+    if (normalizeRegion(f.region) !== reg) return false;
+    if (sid > 0 && Number(f.serverId || 0) > 0) return Number(f.serverId) === sid;
+    if (sName && f.serverName) return f.serverName.toLowerCase() === sName;
+    return true;
+  }) || null;
+}
+
+function isFavoriteLegion(legionName, region, serverId, serverName) {
+  return Boolean(findFavoriteLegionMatch(legionName, region, serverId, serverName));
+}
+
+async function fetchFavoriteLegions(ctx) {
+  if (!ui.favoriteLegionsLoaded) {
+    const localList = loadFavoriteLegionsLocal();
+    if (localList.length > 0 && ui.favoriteLegions.length === 0) {
+      ui.favoriteLegions = localList;
+    }
+  }
+  try {
+    const res = ctx?.api?.getFavoriteLegions
+      ? await ctx.api.getFavoriteLegions()
+      : await fetchJson('/api/legion/favorites');
+    const list = extractFavLegionsList(res);
+    if (list !== null) {
+      ui.favoriteLegions = list;
+      saveFavoriteLegionsLocal(list);
+    }
+    ui.favoriteLegionsLoaded = true;
+  } catch {
+    if (!ui.favoriteLegionsLoaded) {
+      ui.favoriteLegions = loadFavoriteLegionsLocal();
+      ui.favoriteLegionsLoaded = true;
+    }
+  }
+}
+
+async function toggleFavoriteLegion(entry, container, ctx) {
+  const t = ctx?.t || ((de, en) => en);
+  const norm = normalizeFavoriteLegionEntry(entry);
+  if (!norm) return;
+  const existing = findFavoriteLegionMatch(norm.legionName, norm.region, norm.serverId, norm.serverName);
+  const wasFav = Boolean(existing);
+
+  // Optimistic instant local update
+  if (wasFav) {
+    ui.favoriteLegions = ui.favoriteLegions.filter((f) => f !== existing && f.key !== existing.key);
+  } else {
+    ui.favoriteLegions = [norm, ...ui.favoriteLegions.filter((f) => f.key !== norm.key)];
+  }
+  saveFavoriteLegionsLocal(ui.favoriteLegions);
+  if (container?.querySelector?.('[data-armory-root]')) {
+    drawPreservingArmoryState(container, ctx);
+    // If Legion modal is open, also patch the toggle button inside modal header and background fav bar in-place
+    const nowFav = !wasFav;
+    container.querySelectorAll(`[data-toggle-fav-legion]`).forEach((btn) => {
+      if (String(btn.getAttribute('data-toggle-fav-legion') || '').trim().toLowerCase() === norm.legionName.toLowerCase()) {
+        btn.classList.toggle('is-fav', nowFav);
+        btn.setAttribute('aria-pressed', nowFav ? 'true' : 'false');
+        btn.innerHTML = nowFav ? `★ ${t('Favorit', 'Favorited')}` : `☆ ${t('Favorit', 'Favorite')}`;
+      }
+    });
+    const favBar = container.querySelector('[data-fav-legions-bar]');
+    if (favBar && ui.legionModal.open) {
+      favBar.outerHTML = renderFavoriteLegionsBar(ctx);
+    }
+  }
+
+  const payload = {
+    key: existing?.key || norm.key,
+    legionName: norm.legionName,
+    region: norm.region,
+    serverId: norm.serverId,
+    serverName: norm.serverName,
+    faction: norm.faction,
+    memberCount: norm.memberCount,
+    avgCombatPower: norm.avgCombatPower
+  };
+
+  try {
+    const res = ctx?.api?.toggleFavoriteLegion
+      ? await ctx.api.toggleFavoriteLegion(payload)
+      : await fetchJson('/api/legion/favorites/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+    const serverList = extractFavLegionsList(res);
+    if (serverList !== null) {
+      ui.favoriteLegions = serverList;
+      saveFavoriteLegionsLocal(serverList);
+      if (container?.querySelector?.('[data-armory-root]')) {
+        drawPreservingArmoryState(container, ctx);
+      }
+    }
+    ctx?.notify?.(
+      wasFav
+        ? t(`Legion „${norm.legionName}“ aus Favoriten entfernt.`, `Removed Legion "${norm.legionName}" from favorites.`)
+        : t(`★ Legion „${norm.legionName}“ als Favorit gespeichert!`, `★ Pinned Legion "${norm.legionName}" to favorites!`),
+      wasFav ? 'info' : 'success',
+      2200
+    );
+  } catch {
+    // Graceful localStorage fallback already applied!
+    ctx?.notify?.(
+      wasFav
+        ? t(`Legion „${norm.legionName}“ lokal entfernt.`, `Removed Legion "${norm.legionName}" locally.`)
+        : t(`★ Legion „${norm.legionName}“ lokal angepinnt!`, `★ Pinned Legion "${norm.legionName}" locally!`),
+      wasFav ? 'info' : 'success',
+      2200
+    );
+  }
+}
+
+async function removeFavoriteLegion(key, legionName, container, ctx) {
+  const t = ctx?.t || ((de, en) => en);
+  if (!key) return;
+  ui.favoriteLegions = ui.favoriteLegions.filter((f) => f.key !== key);
+  saveFavoriteLegionsLocal(ui.favoriteLegions);
+  if (container?.querySelector?.('[data-armory-root]')) {
+    drawPreservingArmoryState(container, ctx);
+  }
+  try {
+    const res = ctx?.api?.removeFavoriteLegion
+      ? await ctx.api.removeFavoriteLegion(key)
+      : await fetchJson(`/api/legion/favorites/${encodeURIComponent(key)}`, { method: 'DELETE' });
+    const serverList = extractFavLegionsList(res);
+    if (serverList !== null) {
+      ui.favoriteLegions = serverList;
+      saveFavoriteLegionsLocal(serverList);
+      if (container?.querySelector?.('[data-armory-root]')) {
+        drawPreservingArmoryState(container, ctx);
+      }
+    }
+  } catch {
+    // Graceful localStorage fallback already applied
+  }
+  if (legionName) {
+    ctx?.notify?.(t(`Legion „${legionName}“ entpinnt.`, `Unpinned Legion "${legionName}".`), 'info', 1800);
+  }
+}
+
+function renderFavoriteLegionsBar(ctx) {
+  const t = ctx?.t || ((de, en) => en);
+  const favs = Array.isArray(ui.favoriteLegions) ? ui.favoriteLegions : [];
+  return `
+    <div class="a2-fav-legions-bar" data-fav-legions-bar>
+      <span class="a2-fav-legions-label">
+        <span>★</span>
+        <span>${t('Favoriten-Legionen', 'Favorite Legions')}</span>
+      </span>
+      ${favs.length === 0
+        ? `<span style="font-size:0.75rem;color:var(--text-muted);">${t('Klicke ★ bei einer Legion oder im Legions-Fenster für 1-Klick-Zugriff.', 'Click ★ on any Legion chip or in the Legion modal for 1-click access.')}</span>`
+        : favs.map((f) => {
+            const facLower = String(f.faction || '').toLowerCase();
+            const facDot = facLower === 'elyos'
+              ? `<span style="width:6px;height:6px;border-radius:50%;background:#60a5fa;display:inline-block;flex-shrink:0;" title="Elyos"></span>`
+              : facLower === 'asmodian'
+                ? `<span style="width:6px;height:6px;border-radius:50%;background:#f43f5e;display:inline-block;flex-shrink:0;" title="${t('Asmodier', 'Asmodian')}"></span>`
+                : '';
+            const srvPart = f.serverName ? ` · <span style="color:var(--text-secondary);font-weight:500;">${esc(f.serverName)}</span>` : '';
+            const regPart = f.region ? ` <span class="mono" style="font-size:0.68rem;color:#7dd3fc;opacity:0.9;">${esc(String(f.region).toUpperCase())}</span>` : '';
+            const cntPart = f.memberCount > 0 ? ` · <span class="mono" style="color:#fde68a;font-size:0.71rem;">${f.memberCount}</span>` : '';
+            return `
+              <span class="a2-fav-legion-chip">
+                <button type="button" class="a2-fav-legion-open-btn"
+                  data-open-fav-legion="${esc(f.legionName)}"
+                  data-fav-legion-region="${esc(f.region || 'eu')}"
+                  data-fav-legion-server-id="${esc(f.serverId || '')}"
+                  data-fav-legion-server-name="${esc(f.serverName || '')}"
+                  data-fav-legion-faction="${esc(f.faction || '')}"
+                  title="${esc(`${f.legionName}${f.serverName ? ` · ${f.serverName}` : ''} (${String(f.region || 'eu').toUpperCase()})`)}">
+                  ${facDot}
+                  <span>⚔ ${esc(f.legionName)}</span>${srvPart}${cntPart}${regPart}
+                </button>
+                <button type="button" class="a2-fav-legion-unpin-btn"
+                  data-unpin-fav-legion="${esc(f.key)}"
+                  data-unpin-fav-name="${esc(f.legionName)}"
+                  title="${t('Aus Favoriten entfernen', 'Remove from favorites')}"
+                  aria-label="${t('Entfernen', 'Remove')}">×</button>
+              </span>`;
+          }).join('')
+      }
+    </div>`;
+}
 
 function isPinned(id) {
   return ui.pinned.some((p) => p.id === id);
@@ -2991,6 +3505,7 @@ async function inspectCharacter(id, region, serverId, container, ctx, { silentLo
 
   // Phase 2: Asynchronous Background Deep Hydration + External Intel + Zero-PlayNC Legion Cache Check
   if (fastLoaded && seq === _inspectSeq) {
+    ui.directLoadingTarget = null;
     const c = ui.inspectedChar;
     const targetId = c?.id || effectiveId;
     const targetReg = normalizeRegion(c?.region || reg);
@@ -3001,6 +3516,197 @@ async function inspectCharacter(id, region, serverId, container, ctx, { silentLo
     if (c?.legion && isLegionAutoScanEnabled(ctx)) {
       triggerSilentBackgroundLegionScan(c, container, ctx);
     }
+  }
+}
+
+function matchDirectSearchCandidate(results, target) {
+  const list = Array.isArray(results) ? results.filter((ch) => ch && !isDemoCharacter(ch)) : [];
+  if (list.length === 0) return null;
+  const wantName = String(target?.name || '').trim().toLowerCase();
+  const wantSid = String(target?.serverId || '').trim();
+  const wantSrvName = String(target?.serverName || target?.serverSlug || '').trim().toLowerCase();
+
+  const exactNameAndServer = list.find((ch) => {
+    const nmOk = wantName && String(ch.name || '').trim().toLowerCase() === wantName;
+    if (!nmOk) return false;
+    if (wantSid && ch.serverId && String(ch.serverId) === wantSid) return true;
+    const chSrv = String(ch.server || ch.serverName || '').trim().toLowerCase();
+    if (wantSrvName && chSrv && (chSrv === wantSrvName || chSrv.replace(/\s+/g, '-') === wantSrvName)) return true;
+    return false;
+  });
+  if (exactNameAndServer) return exactNameAndServer;
+
+  const exactName = list.find((ch) => wantName && String(ch.name || '').trim().toLowerCase() === wantName);
+  return exactName || list[0];
+}
+
+async function openDirectCharacterProfile(target, container, ctx, { langRev, currentLang } = {}) {
+  const cleanName = String(target?.name || '').trim();
+  const charId = String(target?.characterId || '').trim();
+  if (!cleanName && !charId) return;
+
+  const reg = normalizeRegion(target?.region || ui.region || 'eu');
+  const sid = String(target?.serverId || '').trim();
+  const serverHint = sid || String(target?.serverSlug || target?.serverName || '').trim();
+  const prevRegion = ui.region;
+
+  ui.region = reg;
+  ui.serverId = sid || '';
+  ui.keyword = '';
+  ui.searchOpen = false;
+  ui.searchWarning = null;
+  ui.inspectError = null;
+  ui.deepWarning = null;
+  ui.profileTab = 'overview';
+  ui.directLoadingTarget = {
+    name: cleanName || charId,
+    region: reg,
+    serverId: sid,
+    serverName: String(target?.serverName || target?.serverSlug || '').trim(),
+    className: String(target?.className || target?.classKey || '').trim(),
+    faction: String(target?.faction || '').trim(),
+    profileImageUrl: String(target?.profileImage || '').trim()
+  };
+
+  if (!ui.initialized) {
+    ui.initialized = true;
+    if (langRev !== undefined) ui.lastLangRev = langRev;
+    if (currentLang) ui.lastLang = currentLang;
+    // Non-blocking background metadata loads so direct inspect starts immediately
+    Promise.allSettled([fetchServers(ctx), fetchRosterAndPinned(ctx), fetchFavoriteLegions(ctx)]).then(() => {
+      if (container?.querySelector?.('[data-armory-root]')) {
+        drawPreservingArmoryState(container, ctx);
+      }
+    });
+  } else if (prevRegion !== reg) {
+    fetchServers(ctx).then(() => {
+      if (container?.querySelector?.('[data-armory-root]')) {
+        drawPreservingArmoryState(container, ctx);
+      }
+    }).catch(() => {});
+  }
+
+  // Immediately clear stale inspected char if switching to a different player so sleek loading card renders cleanly
+  const sameAsCurrent = ui.inspectedChar && (
+    (charId && ui.inspectedChar.id && String(ui.inspectedChar.id).toLowerCase() === charId.toLowerCase()) ||
+    (cleanName && ui.inspectedChar.name && ui.inspectedChar.name.toLowerCase() === cleanName.toLowerCase() && normalizeRegion(ui.inspectedChar.region || ui.region) === reg)
+  );
+  if (!sameAsCurrent) {
+    ui.inspectedChar = null;
+  }
+
+  const seq = ++_inspectSeq;
+  const lang = resolvePlayNcLang(ctx);
+  ui.lastInspectTarget = { id: charId || cleanName, region: reg, serverId: serverHint, name: cleanName };
+  ui.inspectLoading = true;
+  ui.swrRefreshing = true;
+  draw(container, ctx);
+
+  let resolvedChar = null;
+  let resolvedSource = 'plaync';
+  let lastWarning = null;
+
+  // Step 1: Try direct character detail endpoint (supports PlayNC direct + aion2index.com fallback in real region!)
+  try {
+    const fastRes = await fetchCharacterDetail(charId || cleanName, reg, serverHint, true, ctx, {
+      deep: false,
+      fallbackName: cleanName
+    });
+    if (seq !== _inspectSeq) return;
+    if (fastRes?.character && !isDemoCharacter(fastRes.character)) {
+      resolvedChar = fastRes.character;
+      resolvedSource = fastRes.source || 'plaync';
+      lastWarning = fastRes.warning || null;
+    } else if (fastRes?.warning || fastRes?.error) {
+      lastWarning = fastRes.warning || fastRes.error;
+    }
+  } catch (err) {
+    if (seq !== _inspectSeq) return;
+    lastWarning = err?.message || null;
+  }
+
+  // Step 2: If direct detail missed, silently search in target.region -> auto-pick exact name + server match -> open full detail!
+  if (!resolvedChar && cleanName) {
+    try {
+      const searchRes = ctx?.api?.searchArmory
+        ? await ctx.api.searchArmory({ keyword: cleanName, region: reg, serverId: sid, live: true, lang })
+        : await fetchJson(`/api/armory/search?${new URLSearchParams({
+            keyword: cleanName,
+            region: reg,
+            serverId: sid,
+            live: 'true',
+            lang
+          }).toString()}`);
+      if (seq !== _inspectSeq) return;
+      const picked = matchDirectSearchCandidate(searchRes?.results, target);
+      if (picked && (picked.id || picked.name)) {
+        const detailRes = await fetchCharacterDetail(
+          picked.id || picked.name,
+          normalizeRegion(picked.region || reg),
+          picked.serverId ? String(picked.serverId) : serverHint,
+          true,
+          ctx,
+          { deep: false, fallbackName: picked.name || cleanName }
+        );
+        if (seq !== _inspectSeq) return;
+        if (detailRes?.character && !isDemoCharacter(detailRes.character)) {
+          resolvedChar = detailRes.character;
+          resolvedSource = detailRes.source || searchRes?.source || 'plaync';
+          lastWarning = detailRes.warning || null;
+        }
+      } else if (searchRes?.warning) {
+        lastWarning = searchRes.warning;
+      }
+    } catch (err) {
+      if (seq !== _inspectSeq) return;
+      if (!lastWarning) lastWarning = err?.message || null;
+    }
+  }
+
+  if (seq !== _inspectSeq) return;
+  ui.inspectLoading = false;
+  ui.swrRefreshing = false;
+  ui.directLoadingTarget = null;
+
+  if (resolvedChar) {
+    ui.inspectedChar = resolvedChar;
+    ui.inspectedSource = resolvedSource;
+    ui.inspectedWarning = lastWarning;
+    ui.inspectError = null;
+    ui.selectedBoardId = null;
+    ui.selectedNodeId = null;
+    ui.boardAutoFitKey = '';
+    ui.boardUserAdjusted = false;
+    ui.expandedSkillKey = null;
+    ui.expandedPieces = new Set();
+    ui.selectedUpgradeSlotKey = null;
+    ui.modalItem = null;
+    putCachedChar(resolvedChar, reg, resolvedChar.serverId || sid, lang);
+    ui.compareDetails[resolvedChar.id] = resolvedChar;
+    if (container.querySelector('[data-armory-root]')) draw(container, ctx);
+
+    const targetId = resolvedChar.id || charId || cleanName;
+    const targetReg = normalizeRegion(resolvedChar.region || reg);
+    const targetSid = resolvedChar.serverId ? String(resolvedChar.serverId) : serverHint;
+    const targetName = resolvedChar.name || cleanName;
+    hydrateCharacterDeep(seq, targetId, targetReg, targetSid, container, ctx, { fallbackName: targetName });
+    enrichCharacterExternalIntel(seq, resolvedChar, container, ctx);
+    if (resolvedChar.legion && isLegionAutoScanEnabled(ctx)) {
+      triggerSilentBackgroundLegionScan(resolvedChar, container, ctx);
+    }
+  } else {
+    const t = ctx?.t || ((de, en) => en);
+    const regName = getRegionDisplayLabel(reg, ctx);
+    const srvLabel = target?.serverName ? ` (${target.serverName})` : '';
+    ui.inspectError = {
+      message: lastWarning || t(
+        `Charakter „${cleanName || charId}“${srvLabel} konnte in Region ${regName} nicht direkt geladen werden.`,
+        `Could not load character "${cleanName || charId}"${srvLabel} in region ${regName}.`
+      ),
+      isRateLimit: isRateLimitMessage(lastWarning, 0),
+      target: ui.lastInspectTarget
+    };
+    if (container.querySelector('[data-armory-root]')) draw(container, ctx);
   }
 }
 
@@ -4490,6 +5196,27 @@ function renderLegionModal(ctx) {
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex-shrink:0;">
+            ${(() => {
+              const lName = roster.legionName || lm.legionName;
+              const lReg = normalizeRegion(roster.region || lm.region || ui.region || 'eu');
+              const lSid = Number(roster.serverId || lm.serverId || 0) || 0;
+              const isFav = isFavoriteLegion(lName, lReg, lSid, serverName);
+              return `
+                <button type="button"
+                  class="a2-fav-legion-toggle${isFav ? ' is-fav' : ''}"
+                  data-toggle-fav-legion="${esc(lName)}"
+                  data-fav-region="${esc(lReg)}"
+                  data-fav-server-id="${esc(lSid)}"
+                  data-fav-server-name="${esc(serverName)}"
+                  data-fav-faction="${esc(faction)}"
+                  data-fav-member-count="${esc(memberCount)}"
+                  data-fav-avg-cp="${esc(avgCp)}"
+                  aria-pressed="${isFav ? 'true' : 'false'}"
+                  style="padding:5px 10px;border-radius:8px;"
+                  title="${isFav ? t('Legion aus Favoriten entfernen', 'Remove Legion from Favorites') : t('Legion als Favorit speichern', 'Pin Legion to Favorites')}">
+                  ${isFav ? `★ ${t('Favorit', 'Favorited')}` : `☆ ${t('Favorit', 'Favorite')}`}
+                </button>`;
+            })()}
             <button type="button"
               class="btn btn-sm ${autoScanOn ? 'btn-success' : 'btn-ghost'}"
               data-legion-toggle-autoscan
@@ -4759,11 +5486,14 @@ function renderRosterStrip(ctx) {
   `;
 }
 
-// ==================== AUTHENTIC IN-GAME TITLE CRESTS ====================
+// ==================== AUTHENTIC IN-GAME TITLE STYLES (5 VARIANTS) ====================
 
-const TITLE_RX_LUDRA = /ludra|erste[rn]?\s*versiegler|first\s*sealer|versiegler|sealer\s*of|rahu|ketu|sanctuary|zuflucht|sanktuarium|tiamat|beritra|ereshkigal|first\s*clear|erstbezwinger|welterst|world\s*first|bakarma|kromede|tahabata|stormwing|sturmflügel|padmarashka|hyperion|katalam|dragon\s*lord|drachenlord/i;
-const TITLE_RX_DIVINE = /divine|himmlische\s*kunst|göttlich|empyrean|äther|aether|lord|gebieter|immortal|unsterblich|conqueror|eroberer|heroic|heldenhaft|legend|legende|sovereign|herrscher|seraph|archon|guardian\s*general|wächtergeneral|transcend|transzendenz|supreme|erhaben|ascended|aufgestiegen|celestial|himmlisch|shining|strahlend|eternal|ewig|mythic|mythisch|radiant/i;
-const TITLE_RX_ABYSS = /abyss|commander|kommandant|governor|gouverneur|general|oberbefehlshaber|officer|offizier|star\s*officer|sternenoffizier|brigade|centurion|zenturio|warlord|kriegsherr|slayer|schlächter|executioner|henker|champion|duelist|duellant|rank\s*1|rang\s*1|blood|blut|crimson|purpur|shadow|schatten|rift|riss|pvp|arena/i;
+const TITLE_RX_WINTER_EVENT = /winter|holiday|christmas|solorius|festival|festtag|weihnacht|snowfall|schnee|neujahr|new\s*year|feiertag|202\d\s+winter/i;
+const TITLE_RX_ABYSS_MARSHAL = /abyss\s*\[?season|marshal|marschall|commander|kommandant|oberbefehlshaber|governor|gouverneur|statthalter|supreme|erhaben|great\s*general|großgeneral|\bgeneral\b|star\s*officer|sternenoffizier|guardian\s*general|wächtergeneral|warlord|kriegsherr/i;
+const TITLE_RX_TRANSCENDENCE = /transcendence|transzendenz|\[season\s*\d+\]|\[saison\s*\d+\]|season\s*\d+\s*(conqueror|champion|master|clear|hero|legend|sanctuary|transcend)/i;
+const TITLE_RX_PLAQUE_DIVINE = /divine\s*skill|himmlische\s*kunst|g[öo]ttliche|divine|ludra|first\s*sealer|erste[rn]?\s*versiegler|world\s*first|welterst|first\s*clear|erstbezwinger/i;
+const TITLE_RX_PLAQUE_GOLD = /guiding\s*light|leitlicht|empyrean|sovereign|herrscher|immortal|unsterblich|conqueror|eroberer|sanctuary|sanktuarium|dragon\s*lord|drachenlord/i;
+const TITLE_RX_FRAMELESS_EXPLICIT = /vanguard\s+of\s+atreia|dweller\s+of\s+the\s+abyssal\s+forge/i;
 
 function classifyInGameTitle(titleName, titleGrade, titlesArray) {
   const cleanName = String(titleName || '').trim();
@@ -4774,69 +5504,118 @@ function classifyInGameTitle(titleName, titleGrade, titlesArray) {
   const resolvedGrade = matched?.grade || titleGrade || 'Common';
   const r = strictRarity(resolvedGrade);
 
-  if (TITLE_RX_LUDRA.test(cleanName)) {
-    return { tier: 'ludra', tag: 'SANCTUARY', rarity: r, matched };
+  // 1. Holiday / Festive Event Banner (e.g. "2026 Winter Welcome")
+  if (TITLE_RX_WINTER_EVENT.test(cleanName)) {
+    return { style: 'banner', variant: 'winter-event', tier: 'winter-event', tag: 'EVENT', rarity: r, matched };
   }
-  if (TITLE_RX_DIVINE.test(cleanName)) {
-    return { tier: 'divine', tag: r.key === 'heroic' ? 'HEROIC' : 'DIVINE', rarity: r, matched };
+  // 2. Season Abyss / Marshal Banner (e.g. "Abyss [Season 1] Marshal", Commander, Governor, Supreme)
+  if (TITLE_RX_ABYSS_MARSHAL.test(cleanName)) {
+    return { style: 'banner', variant: 'abyss-marshal', tier: 'abyss-marshal', tag: 'ABYSS', rarity: r, matched };
   }
-  if (r.key === 'heroic' || /legend|mythic/i.test(String(resolvedGrade))) {
-    return { tier: 'heroic', tag: /mythic/i.test(String(resolvedGrade)) ? 'MYTHIC' : 'HEROIC', rarity: r, matched };
+  // 3. Season / Transcendence Banner (e.g. "Transcendence [Season 1]...")
+  if (TITLE_RX_TRANSCENDENCE.test(cleanName)) {
+    return { style: 'banner', variant: 'transcendence', tier: 'transcendence', tag: 'SEASON', rarity: r, matched };
   }
-  if (TITLE_RX_ABYSS.test(cleanName)) {
-    return { tier: 'abyss', tag: 'ABYSS', rarity: r, matched };
+  // 4a. Divine Notched Plaque (e.g. "Divine Skill")
+  if (TITLE_RX_PLAQUE_DIVINE.test(cleanName) || /mythic/i.test(String(resolvedGrade))) {
+    return { style: 'plaque', variant: 'divine', tier: 'divine', tag: 'DIVINE', rarity: r, matched };
   }
-  if (r.key === 'unique') return { tier: 'unique', tag: r.label, rarity: r, matched };
-  if (r.key === 'special') return { tier: 'special', tag: r.label, rarity: r, matched };
-  if (r.key === 'rare') return { tier: 'rare', tag: r.label, rarity: r, matched };
-  return { tier: 'common', tag: r.label, rarity: r, matched };
+  // Explicit frameless titles (never boxed)
+  if (TITLE_RX_FRAMELESS_EXPLICIT.test(cleanName)) {
+    return { style: 'frameless', variant: r.key, tier: r.key, tag: r.label, rarity: r, matched };
+  }
+  // 4b. Gold Notched Plaque (e.g. "Guiding Light" & Heroic/Unique notched plaques)
+  if (TITLE_RX_PLAQUE_GOLD.test(cleanName) || r.key === 'heroic' || r.key === 'unique') {
+    return { style: 'plaque', variant: 'gold', tier: 'gold', tag: r.label, rarity: r, matched };
+  }
+  // 5. Pure Frameless Colored In-Game Text Title (Common / Rare / Special)
+  return { style: 'frameless', variant: r.key, tier: r.key, tag: r.label, rarity: r, matched };
 }
 
-function renderTitleCrestEmblem(tier, size = 16) {
-  if (tier === 'ludra') {
-    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" aria-hidden="true">
-      <path d="M12 2.2L15.4 8.2L22 9.4L16.8 14L18.2 20.6L12 17.2L5.8 20.6L7.2 14L2 9.4L8.6 8.2L12 2.2Z" stroke="#fbbf24" stroke-width="1.35" fill="rgba(249,115,22,0.38)"/>
-      <polygon points="12,6.2 15.2,12 12,17.8 8.8,12" stroke="#fde047" stroke-width="1.2" fill="rgba(239,68,68,0.62)"/>
-      <circle cx="12" cy="12" r="1.8" fill="#fffbeb"/>
+function renderTitleBannerSvg(variant, side, size = 18) {
+  const wWing = Math.round(size * 1.28);
+  if (variant === 'transcendence') {
+    if (side === 'left') {
+      // Glowing blue teardrop jewel emblem in gold bezel
+      return `<svg viewBox="0 0 20 22" width="${size}" height="${Math.round(size * 1.08)}" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="a2TransJewel" x1="10" y1="1.5" x2="10" y2="20.5" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#e0f2fe"/>
+            <stop offset="42%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#1d4ed8"/>
+          </linearGradient>
+        </defs>
+        <path d="M10 1.3C10 1.3 17.3 9.4 17.3 14.3C17.3 18.3 14 20.8 10 20.8C6 20.8 2.7 18.3 2.7 14.3C2.7 9.4 10 1.3 10 1.3Z" fill="url(#a2TransJewel)" stroke="#f6c76b" stroke-width="1.5"/>
+        <path d="M8.4 8.2C7 10.5 6.3 12.6 6.8 14.5" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round" opacity="0.92"/>
+        <circle cx="11.6" cy="15.2" r="1.4" fill="#bae6fd" opacity="0.72"/>
+      </svg>`;
+    }
+    // Stylized blue-and-gold feathered wing
+    return `<svg viewBox="0 0 28 20" width="${wWing}" height="${size}" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="a2TransWing" x1="2" y1="16" x2="26" y2="3" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#0ea5e9"/>
+          <stop offset="55%" stop-color="#38bdf8"/>
+          <stop offset="100%" stop-color="#bae6fd"/>
+        </linearGradient>
+      </defs>
+      <path d="M2 15.6C7 14.5 12.4 10.7 18.8 2.9C21.3 2.2 24.4 1.9 26.2 2.3C24 5.8 20.4 8.9 16.5 10.7C19.8 9.9 23 8.8 25.1 7.8C22.2 11.5 17.4 14.1 12 15.3C15.1 15.1 18.1 14.5 20.6 13.6C16.6 16.9 10.6 18.1 3.7 17.4L2 15.6Z" fill="url(#a2TransWing)" stroke="#f5c451" stroke-width="1.25" stroke-linejoin="round"/>
+      <path d="M5.6 14.6C10.9 12.7 16.2 9.1 21.6 4.4" stroke="#fde68a" stroke-width="1.05" stroke-linecap="round"/>
     </svg>`;
   }
-  if (tier === 'divine') {
-    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" aria-hidden="true">
-      <path d="M12 1.8L14.4 9.6L22.2 12L14.4 14.4L12 22.2L9.6 14.4L1.8 12L9.6 9.6L12 1.8Z" stroke="#e88b8b" stroke-width="1.4" fill="rgba(152,224,91,0.28)"/>
-      <circle cx="12" cy="12" r="2.6" fill="#98e05b"/>
+
+  if (variant === 'abyss-marshal') {
+    if (side === 'left') {
+      // Glowing purple diamond crest in silver filigree
+      return `<svg viewBox="0 0 22 22" width="${size}" height="${size}" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="a2AbyssGem" x1="11" y1="1.8" x2="11" y2="20.2" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#fae8ff"/>
+            <stop offset="48%" stop-color="#a855f7"/>
+            <stop offset="100%" stop-color="#581c87"/>
+          </linearGradient>
+        </defs>
+        <polygon points="11,1.6 19.6,11 11,20.4 2.4,11" fill="url(#a2AbyssGem)" stroke="#e2e8f0" stroke-width="1.4"/>
+        <polygon points="11,5 15.8,11 11,17 6.2,11" fill="rgba(250,232,255,0.36)" stroke="#f5d0fe" stroke-width="0.95"/>
+        <circle cx="11" cy="11" r="1.6" fill="#ffffff"/>
+      </svg>`;
+    }
+    // Magenta-white feathered wing
+    return `<svg viewBox="0 0 28 20" width="${wWing}" height="${size}" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="a2AbyssWing" x1="2" y1="16" x2="26" y2="3" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff"/>
+          <stop offset="52%" stop-color="#f0abfc"/>
+          <stop offset="100%" stop-color="#c026d3"/>
+        </linearGradient>
+      </defs>
+      <path d="M2 15.6C7 14.4 12.5 10.6 18.8 2.9C21.4 2.2 24.4 1.9 26.2 2.4C24 5.9 20.4 9 16.5 10.7C19.8 9.9 22.9 8.9 25 7.9C22.1 11.5 17.4 14.1 12 15.3C15.1 15.1 18 14.5 20.5 13.6C16.5 16.9 10.6 18.1 3.7 17.4L2 15.6Z" fill="url(#a2AbyssWing)" stroke="#e2e8f0" stroke-width="1.1" stroke-linejoin="round"/>
+      <path d="M5.6 14.6C10.9 12.6 16.2 9.1 21.6 4.4" stroke="#ffffff" stroke-width="1" stroke-linecap="round" opacity="0.82"/>
     </svg>`;
   }
-  if (tier === 'abyss') {
-    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" aria-hidden="true">
-      <path d="M4.5 19.5L18.5 5.5M19.5 19.5L5.5 5.5" stroke="#e9d5ff" stroke-width="1.8" stroke-linecap="round"/>
-      <path d="M15.5 4.5H19.5V8.5M8.5 4.5H4.5V8.5" stroke="#fb7185" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-      <polygon points="12,8.5 15.2,12 12,15.5 8.8,12" fill="rgba(192,132,252,0.72)" stroke="#f5d0fe" stroke-width="1"/>
+
+  // Winter / Festive Event Banner
+  if (side === 'left') {
+    // Golden bells + red bow
+    return `<svg viewBox="0 0 24 22" width="${Math.round(size * 1.1)}" height="${size}" fill="none" aria-hidden="true">
+      <path d="M9.4 7.6C6.5 8.4 4.7 11 4.1 14.5L11 16.3C11.7 13 11.4 9.8 9.4 7.6Z" fill="#f5b942" stroke="#fef08a" stroke-width="1.1"/>
+      <path d="M14.6 7.6C17.5 8.4 19.3 11 19.9 14.5L13 16.3C12.3 13 12.6 9.8 14.6 7.6Z" fill="#eab308" stroke="#fef08a" stroke-width="1.1"/>
+      <circle cx="7.4" cy="16.5" r="1.4" fill="#fde047"/>
+      <circle cx="16.6" cy="16.5" r="1.4" fill="#fde047"/>
+      <path d="M12 6.8C9.6 4.3 6.6 4.6 7.3 7.2C7.9 9 10.4 8.2 12 6.8ZM12 6.8C14.4 4.3 17.4 4.6 16.7 7.2C16.1 9 13.6 8.2 12 6.8Z" fill="#ef4444" stroke="#fecaca" stroke-width="0.9"/>
+      <circle cx="12" cy="6.8" r="1.5" fill="#dc2626"/>
     </svg>`;
   }
-  if (tier === 'unique') {
-    return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" aria-hidden="true">
-      <polygon points="10,2 17,10 10,18 3,10" stroke="#e88b8b" stroke-width="1.5" fill="rgba(152,224,91,0.26)"/>
-      <circle cx="10" cy="10" r="2.2" fill="#98e05b"/>
-    </svg>`;
-  }
-  if (tier === 'special') {
-    return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" aria-hidden="true">
-      <polygon points="10,2.5 16.5,10 10,17.5 3.5,10" stroke="#38bdf8" stroke-width="1.5" fill="rgba(56,189,248,0.28)"/>
-      <circle cx="10" cy="10" r="2" fill="#bae6fd"/>
-    </svg>`;
-  }
-  if (tier === 'rare') {
-    return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" aria-hidden="true">
-      <polygon points="10,3 16,10 10,17 4,10" stroke="#34d399" stroke-width="1.5" fill="rgba(16,185,129,0.26)"/>
-      <circle cx="10" cy="10" r="1.9" fill="#a7f3d0"/>
-    </svg>`;
-  }
-  return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" aria-hidden="true">
-    <polygon points="10,4 15,10 10,16 5,10" stroke="#94a3b8" stroke-width="1.4" fill="rgba(148,163,184,0.2)"/>
+  // Festive winter ornament
+  return `<svg viewBox="0 0 22 22" width="${size}" height="${size}" fill="none" aria-hidden="true">
+    <rect x="9" y="1.8" width="4" height="3" rx="0.8" fill="#fbbf24"/>
+    <circle cx="11" cy="13" r="6.9" fill="#dc2626" stroke="#fde047" stroke-width="1.35"/>
+    <path d="M11 8.4V17.6M6.7 13H15.3M8 10L14 16M14 10L8 16" stroke="#fef08a" stroke-width="1.15" stroke-linecap="round"/>
+    <circle cx="11" cy="13" r="1.6" fill="#ffffff"/>
   </svg>`;
 }
 
-// Authentic Aion 2 Notched-Corner In-Game Title Plaque (matching Divine Skill in-game plaque)
+// Authentic Aion 2 In-Game Title Renderer (All 5 real styles: 3 Banners, 2 Notched Plaques & Frameless Text)
 function renderInGameTitleCrest(titleName, titleGrade, titlesArray, opts = {}) {
   const cleanName = String(titleName || '').trim();
   if (!cleanName) return '';
@@ -4846,14 +5625,378 @@ function renderInGameTitleCrest(titleName, titleGrade, titlesArray, opts = {}) {
   const tooltipStats = Array.isArray(info.matched?.equipStats) && info.matched.equipStats.length > 0
     ? ` — ${info.matched.equipStats.join(' · ')}`
     : '';
+  const tip = esc(`${cleanName} (${info.tag})${tooltipStats}`);
+
+  if (info.style === 'banner') {
+    const iconPx = size === 'compact' ? 15 : size === 'card' ? 16 : 19;
+    return `
+      <span class="a2-title-banner a2-title-banner--${info.variant} is-size-${size}" title="${tip}">
+        <span class="a2-title-banner-icon">${renderTitleBannerSvg(info.variant, 'left', iconPx)}</span>
+        <span class="a2-title-banner-text">${esc(cleanName)}</span>
+        <span class="a2-title-banner-icon">${renderTitleBannerSvg(info.variant, 'right', iconPx)}</span>
+      </span>`;
+  }
+
+  if (info.style === 'plaque') {
+    return `
+      <span class="a2-title-plaque a2-title-plaque--${info.variant} is-size-${size}" title="${tip}">
+        <span class="a2-title-plaque-inner">
+          <span class="a2-title-plaque-text">${esc(cleanName)}</span>
+          ${showGradeTag ? `<span class="a2-title-plaque-tag">${esc(info.tag)}</span>` : ''}
+        </span>
+      </span>`;
+  }
 
   return `
-    <span class="a2-title-plaque a2-title-plaque--${info.tier} is-size-${size}" title="${esc(`${cleanName} (${info.tag})${tooltipStats}`)}">
-      <span class="a2-title-plaque-inner">
-        <span class="a2-title-plaque-text">${esc(cleanName)}</span>
-        ${showGradeTag ? `<span class="a2-title-plaque-tag">${esc(info.tag)}</span>` : ''}
-      </span>
+    <span class="a2-title-frameless a2-title-frameless--${info.variant} is-size-${size}" title="${tip}">
+      <span>${esc(cleanName)}</span>
+      ${showGradeTag ? `<span class="a2-title-plaque-tag" style="opacity:0.78;">${esc(info.tag)}</span>` : ''}
     </span>`;
+}
+
+// ==================== AUTHENTIC AION 2 ABYSS RANK EMBLEM ====================
+
+const ABYSS_GRADE_LADDER = {
+  1: { tier: 'soldier-low', rankNum: 9, en: 'Soldier, Rank 9', de: 'Soldat, Rang 9' },
+  2: { tier: 'soldier-low', rankNum: 8, en: 'Soldier, Rank 8', de: 'Soldat, Rang 8' },
+  3: { tier: 'soldier-low', rankNum: 7, en: 'Soldier, Rank 7', de: 'Soldat, Rang 7' },
+  4: { tier: 'soldier-low', rankNum: 6, en: 'Soldier, Rank 6', de: 'Soldat, Rang 6' },
+  5: { tier: 'soldier-low', rankNum: 5, en: 'Soldier, Rank 5', de: 'Soldat, Rang 5' },
+  6: { tier: 'soldier-high', rankNum: 4, en: 'Soldier, Rank 4', de: 'Soldat, Rang 4' },
+  7: { tier: 'soldier-high', rankNum: 3, en: 'Soldier, Rank 3', de: 'Soldat, Rang 3' },
+  8: { tier: 'soldier-high', rankNum: 2, en: 'Soldier, Rank 2', de: 'Soldat, Rang 2' },
+  9: { tier: 'soldier-high', rankNum: 1, en: 'Soldier, Rank 1', de: 'Soldat, Rang 1' },
+  10: { tier: 'officer', stars: 1, en: '1-Star Officer', de: '1-Sterne-Offizier' },
+  11: { tier: 'officer', stars: 2, en: '2-Star Officer', de: '2-Sterne-Offizier' },
+  12: { tier: 'officer', stars: 3, en: '3-Star Officer', de: '3-Sterne-Offizier' },
+  13: { tier: 'officer', stars: 4, en: '4-Star Officer', de: '4-Sterne-Offizier' },
+  14: { tier: 'officer', stars: 5, en: '5-Star Officer', de: '5-Sterne-Offizier' },
+  15: { tier: 'general', en: 'General', de: 'General' },
+  16: { tier: 'great-general', en: 'Great General', de: 'Großgeneral' },
+  17: { tier: 'commander', en: 'Commander', de: 'Kommandant' },
+  18: { tier: 'governor', en: 'Governor', de: 'Gouverneur' }
+};
+
+const ABYSS_TIER_THEME = {
+  'soldier-low': { accent: '#94a3b8', border: 'rgba(148, 163, 184, 0.42)', glow: 'rgba(148, 163, 184, 0.22)', bgA: 'rgba(30, 41, 59, 0.92)', bgB: 'rgba(11, 16, 28, 0.97)' },
+  'soldier-high': { accent: '#60a5fa', border: 'rgba(96, 165, 250, 0.48)', glow: 'rgba(56, 189, 248, 0.28)', bgA: 'rgba(20, 38, 66, 0.92)', bgB: 'rgba(9, 15, 28, 0.97)' },
+  officer: { accent: '#fbbf24', border: 'rgba(251, 191, 36, 0.52)', glow: 'rgba(245, 158, 11, 0.34)', bgA: 'rgba(56, 38, 14, 0.92)', bgB: 'rgba(17, 13, 10, 0.97)' },
+  general: { accent: '#f59e0b', border: 'rgba(245, 158, 11, 0.62)', glow: 'rgba(245, 158, 11, 0.44)', bgA: 'rgba(66, 40, 12, 0.94)', bgB: 'rgba(19, 13, 8, 0.98)' },
+  'great-general': { accent: '#fb923c', border: 'rgba(251, 146, 60, 0.66)', glow: 'rgba(249, 115, 22, 0.46)', bgA: 'rgba(72, 32, 16, 0.94)', bgB: 'rgba(22, 11, 9, 0.98)' },
+  commander: { accent: '#f43f5e', border: 'rgba(244, 63, 94, 0.68)', glow: 'rgba(244, 63, 94, 0.48)', bgA: 'rgba(72, 18, 32, 0.94)', bgB: 'rgba(22, 9, 14, 0.98)' },
+  governor: { accent: '#e879f9', border: 'rgba(232, 121, 249, 0.72)', glow: 'rgba(192, 132, 252, 0.56)', bgA: 'rgba(58, 22, 74, 0.95)', bgB: 'rgba(17, 9, 26, 0.98)' }
+};
+
+function classifyAbyssRankLadder(rawTitle, rawGrade) {
+  const s = String(rawTitle || '').trim();
+  const gNum = Number(rawGrade || 0);
+
+  // Match explicit rank text first
+  if (s) {
+    if (/governor|gouverneur|statthalter|supreme\s*commander|marshal|marschall|총사령관|총독/i.test(s)) {
+      return { tier: 'governor', en: 'Governor', de: 'Gouverneur', raw: s };
+    }
+    if (/commander|kommandant|oberbefehlshaber|사령관/i.test(s)) {
+      return { tier: 'commander', en: 'Commander', de: 'Kommandant', raw: s };
+    }
+    if (/great\s*general|großgeneral|grossgeneral|대장군/i.test(s)) {
+      return { tier: 'great-general', en: 'Great General', de: 'Großgeneral', raw: s };
+    }
+    if (/\bgeneral\b|brigade|장군/i.test(s)) {
+      return { tier: 'general', en: 'General', de: 'General', raw: s };
+    }
+    const starMatch = s.match(/([1-5])\s*[-–]?\s*(star|stern|sterne|★|성)/i) || s.match(/([1-5])성\s*장교/);
+    if (starMatch) {
+      const stars = Math.min(5, Math.max(1, Number(starMatch[1])));
+      return { tier: 'officer', stars, en: `${stars}-Star Officer`, de: `${stars}-Sterne-Offizier`, raw: s };
+    }
+    if (/officer|offizier|장교/i.test(s)) {
+      return { tier: 'officer', stars: 1, en: '1-Star Officer', de: '1-Sterne-Offizier', raw: s };
+    }
+    const soldierMatch = s.match(/(?:soldier|soldat|병사)[^0-9]*([1-9])/i) || s.match(/(?:rank|rang|급)\s*([1-9])\b/i);
+    if (soldierMatch) {
+      const rn = Math.min(9, Math.max(1, Number(soldierMatch[1])));
+      return {
+        tier: rn <= 4 ? 'soldier-high' : 'soldier-low',
+        rankNum: rn,
+        en: `Soldier, Rank ${rn}`,
+        de: `Soldat, Rang ${rn}`,
+        raw: s
+      };
+    }
+  }
+
+  if (gNum >= 1 && gNum <= 18 && ABYSS_GRADE_LADDER[gNum]) {
+    return { ...ABYSS_GRADE_LADDER[gNum], raw: s || ABYSS_GRADE_LADDER[gNum].en };
+  }
+  return null;
+}
+
+function resolveAbyssRankInfo(c, intel, ctx) {
+  if (!c && !intel) return null;
+  const isEn = resolveEffectiveLang(ctx) === 'en';
+  const rankings = Array.isArray(c?.rankings) ? c.rankings : [];
+  const abyssRankingRow = rankings.find((r) =>
+    /abyss|ap|어비스/i.test(String(r?.rankingType || r?.type || r?.category || r?.name || ''))
+  ) || null;
+  const abyssObj = (c?.abyssRank && typeof c.abyssRank === 'object') ? c.abyssRank : null;
+  const abyssStr = typeof c?.abyssRank === 'string' ? c.abyssRank : '';
+
+  const statsArr = Array.isArray(c?.stats) ? c.stats : [];
+  const abyssStat = statsArr.find((st) => /abyss\s*point|abyss\s*rank|어비스/i.test(String(st?.name || st?.type || '')));
+
+  const rawTitle = String(
+    c?.abyssRankTitle ||
+    abyssObj?.title || abyssObj?.rankTitle || abyssObj?.gradeName || abyssObj?.rankName ||
+    abyssStr ||
+    abyssRankingRow?.gradeName || abyssRankingRow?.rankTitle || abyssRankingRow?.title ||
+    intel?.abyssRankTitle || intel?.abyssRank || ''
+  ).trim();
+
+  // Check verified equipped/unlocked Season Abyss Rank title (e.g. "Abyss [Season 1] Marshal", "Commander", "Governor")
+  let seasonAbyssTitle = '';
+  if (!rawTitle) {
+    const candidateTitles = [];
+    if (c?.title) candidateTitles.push(String(c.title));
+    if (Array.isArray(c?.titles)) {
+      for (const tt of c.titles) {
+        const n = String(tt?.name || tt?.title || '').trim();
+        if (n && (tt?.equipped || /abyss\s*\[season|governor|commander|marshal|great\s*general/i.test(n))) {
+          candidateTitles.push(n);
+        }
+      }
+    }
+    const foundSeasonTitle = candidateTitles.find((n) =>
+      /abyss\s*\[season\s*\d+\]\s*(marshal|governor|commander|general|officer|soldier)|^(abyss\s+)?(governor|commander|great\s*general|general|[1-5]-star\s*officer)/i.test(n)
+    );
+    if (foundSeasonTitle) seasonAbyssTitle = foundSeasonTitle;
+  }
+
+  const effectiveRawTitle = rawTitle || seasonAbyssTitle;
+
+  const rawGrade = Number(
+    c?.abyssRankGrade || c?.abyssRankTier ||
+    abyssObj?.grade || abyssObj?.tier ||
+    abyssRankingRow?.grade || abyssRankingRow?.tier || 0
+  );
+
+  const isMe = ctx?.state?.myCharacter?.name && c?.name &&
+    String(ctx.state.myCharacter.name).toLowerCase() === String(c.name).toLowerCase();
+  const liveSessionAp = isMe ? Number(ctx?.state?.pvpState?.abyssPointsGained || 0) : 0;
+
+  const points = Number(
+    c?.abyssRankPoints ||
+    abyssObj?.points || abyssObj?.abyssPoints ||
+    abyssRankingRow?.point || abyssRankingRow?.points || abyssRankingRow?.abyssPoints ||
+    intel?.abyssPoints || intel?.ap ||
+    (abyssStat && /point|ap/i.test(String(abyssStat.name || '')) ? Number(String(abyssStat.value || '0').replace(/[^\d]/g, '')) : 0) ||
+    liveSessionAp ||
+    0
+  );
+
+  const position = Number(
+    c?.abyssRankPosition ||
+    abyssObj?.rank || abyssObj?.position ||
+    abyssRankingRow?.rank || abyssRankingRow?.position ||
+    0
+  );
+
+  // Strictly return null if zero real Abyss Rank / AP data exists (no fabrication!)
+  if (!effectiveRawTitle && !(rawGrade > 0) && !(points > 0)) return null;
+
+  const classified = classifyAbyssRankLadder(effectiveRawTitle, rawGrade) || {
+    tier: points >= 500000 ? 'officer' : 'soldier-high',
+    stars: points >= 500000 ? 1 : 0,
+    rankNum: 1,
+    en: effectiveRawTitle || 'Abyss Rank',
+    de: effectiveRawTitle || 'Abyss-Rang',
+    raw: effectiveRawTitle
+  };
+
+  const theme = ABYSS_TIER_THEME[classified.tier] || ABYSS_TIER_THEME['soldier-high'];
+  const displayTitle = effectiveRawTitle && !/^(soldier|soldat|officer|offizier|general|great general|commander|governor|[1-5]-star)/i.test(effectiveRawTitle)
+    ? effectiveRawTitle
+    : (isEn ? classified.en : classified.de);
+
+  return {
+    tier: classified.tier,
+    stars: classified.stars || 0,
+    rankNum: classified.rankNum || 0,
+    title: displayTitle,
+    points,
+    position,
+    isSeasonTitle: !rawTitle && Boolean(seasonAbyssTitle),
+    isSessionApOnly: !effectiveRawTitle && !(rawGrade > 0) && liveSessionAp > 0 && points === liveSessionAp,
+    theme
+  };
+}
+
+function renderAbyssRankEmblemSvg(info, size = 44) {
+  const tier = info?.tier || 'soldier-high';
+  const uid = `abyss_${tier.replace(/[^a-z0-9]/g, '')}_${size}`;
+
+  if (tier === 'governor') {
+    // Crowned Phoenix Imperial Emblem
+    return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}_g" x1="24" y1="3" x2="24" y2="45" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#fef08a"/><stop offset="48%" stop-color="#e879f9"/><stop offset="100%" stop-color="#7e22ce"/>
+        </linearGradient>
+        <linearGradient id="${uid}_w" x1="4" y1="10" x2="44" y2="38" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#fde047"/><stop offset="50%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#f0abfc"/>
+        </linearGradient>
+      </defs>
+      <path d="M24 4L28.5 11L35 7.5L32.5 14.5H15.5L13 7.5L19.5 11L24 4Z" fill="#fde047" stroke="#fffbeb" stroke-width="1"/>
+      <path d="M3 16C9.5 15 15 18 19.5 23C14 23.5 9.5 22.8 5.5 20.8C9 25.5 13.5 28.5 19.5 30C15 31.2 11.2 31 8 30C12 34.8 17.5 37.5 24 38.5C30.5 37.5 36 34.8 40 30C36.8 31 33 31.2 28.5 30C34.5 28.5 39 25.5 42.5 20.8C38.5 22.8 34 23.5 28.5 23C33 18 38.5 15 45 16C40.5 24 34.5 33 24 44C13.5 33 7.5 24 3 16Z" fill="url(#${uid}_w)" stroke="#fef08a" stroke-width="1.15" stroke-linejoin="round"/>
+      <polygon points="24,15 32.5,24.5 24,36 15.5,24.5" fill="url(#${uid}_g)" stroke="#ffffff" stroke-width="1.3"/>
+      <polygon points="24,19.5 28,24.5 24,30 20,24.5" fill="#fffbeb" opacity="0.9"/>
+    </svg>`;
+  }
+
+  if (tier === 'commander') {
+    // Imperial Crimson-Gold Shield & Outstretched Wings
+    return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}_s" x1="24" y1="6" x2="24" y2="43" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#fda4af"/><stop offset="45%" stop-color="#e11d48"/><stop offset="100%" stop-color="#4c0519"/>
+        </linearGradient>
+      </defs>
+      <path d="M4 17C10.5 15.8 16 18.8 19.5 24L9 25.5C13 29.8 18 32.5 24 34C30 32.5 35 29.8 39 25.5L28.5 24C32 18.8 37.5 15.8 44 17C40.5 25.5 33.5 33.5 24 41C14.5 33.5 7.5 25.5 4 17Z" fill="#f59e0b" stroke="#fde68a" stroke-width="1.1" stroke-linejoin="round"/>
+      <path d="M24 7L35.5 12V24.5C35.5 32.5 30.2 38.4 24 42C17.8 38.4 12.5 32.5 12.5 24.5V12L24 7Z" fill="url(#${uid}_s)" stroke="#fde047" stroke-width="1.6"/>
+      <path d="M24 13V34M18 22H30" stroke="#fef08a" stroke-width="2" stroke-linecap="round"/>
+      <polygon points="24,17.5 27.5,22 24,26.5 20.5,22" fill="#fffbeb"/>
+    </svg>`;
+  }
+
+  if (tier === 'great-general') {
+    // Twin-Plumed Ornate Golden Winged Crest with Ruby Core
+    return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}_g" x1="6" y1="10" x2="42" y2="38" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#b45309"/>
+        </linearGradient>
+      </defs>
+      <path d="M4 14.5C10.8 14.2 16 17.6 19.8 22.8C14.8 23.2 10.6 22.4 7 20.6C10.5 26 15.5 29.8 24 34.5C32.5 29.8 37.5 26 41 20.6C37.4 22.4 33.2 23.2 28.2 22.8C32 17.6 37.2 14.2 44 14.5C40.5 24 34 32.5 24 41.5C14 32.5 7.5 24 4 14.5Z" fill="url(#${uid}_g)" stroke="#fef9c3" stroke-width="1.15" stroke-linejoin="round"/>
+      <polygon points="24,10 31.5,22.5 24,35 16.5,22.5" fill="#ea580c" stroke="#fde047" stroke-width="1.5"/>
+      <polygon points="24,15.5 28,22.5 24,29.5 20,22.5" fill="#fde047"/>
+      <circle cx="24" cy="22.5" r="2.4" fill="#fff7ed"/>
+    </svg>`;
+  }
+
+  if (tier === 'general') {
+    // Golden Winged Crest
+    return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}_g" x1="24" y1="8" x2="24" y2="40" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#fef08a"/><stop offset="55%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#92400e"/>
+        </linearGradient>
+      </defs>
+      <path d="M5 18C11.5 16.5 17 19.5 20.5 24.5L11 26.8C15 31 19.2 33.8 24 36C28.8 33.8 33 31 37 26.8L27.5 24.5C31 19.5 36.5 16.5 43 18C39.2 26 32.8 33.5 24 39.5C15.2 33.5 8.8 26 5 18Z" fill="url(#${uid}_g)" stroke="#fef08a" stroke-width="1.15" stroke-linejoin="round"/>
+      <polygon points="24,11 31,23.5 24,34 17,23.5" fill="#1e293b" stroke="#fbbf24" stroke-width="1.6"/>
+      <polygon points="24,15.5 27.6,23.5 24,29.5 20.4,23.5" fill="#fbbf24"/>
+    </svg>`;
+  }
+
+  if (tier === 'officer') {
+    // 1-Star to 5-Star Officer Crest with exact star count
+    const stars = Math.min(5, Math.max(1, Number(info?.stars || 1)));
+    const starCoords = {
+      1: [[24, 24]],
+      2: [[19, 24], [29, 24]],
+      3: [[24, 19.5], [18.5, 27], [29.5, 27]],
+      4: [[19, 20], [29, 20], [19, 28], [29, 28]],
+      5: [[24, 17], [17, 22.2], [31, 22.2], [19.5, 29.8], [28.5, 29.8]]
+    }[stars] || [[24, 24]];
+    const starR = stars >= 4 ? 3.1 : stars === 3 ? 3.5 : 4.2;
+    const renderStar = (cx, cy, r) => {
+      const pts = [];
+      for (let i = 0; i < 10; i++) {
+        const ang = (Math.PI / 5) * i - Math.PI / 2;
+        const rad = i % 2 === 0 ? r : r * 0.44;
+        pts.push(`${(cx + Math.cos(ang) * rad).toFixed(1)},${(cy + Math.sin(ang) * rad).toFixed(1)}`);
+      }
+      return `<polygon points="${pts.join(' ')}" fill="#fde047" stroke="#fffbeb" stroke-width="0.6"/>`;
+    };
+    return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}_o" x1="24" y1="6" x2="24" y2="43" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#3b2c12"/><stop offset="100%" stop-color="#17120a"/>
+        </linearGradient>
+      </defs>
+      <path d="M24 5L38 11.5V25.5C38 33.8 31.8 39.8 24 43.2C16.2 39.8 10 33.8 10 25.5V11.5L24 5Z" fill="url(#${uid}_o)" stroke="#fbbf24" stroke-width="1.8"/>
+      <path d="M24 8.5L34.8 13.5V25C34.8 31.6 30 36.4 24 39.2C18 36.4 13.2 31.6 13.2 25V13.5L24 8.5Z" fill="none" stroke="rgba(253,224,71,0.42)" stroke-width="1"/>
+      ${starCoords.map(([x, y]) => renderStar(x, y, starR)).join('')}
+    </svg>`;
+  }
+
+  // Soldier Tier (Rank 1..4 Azure/Silver, Rank 5..9 Steel/Bronze)
+  const isHigh = tier === 'soldier-high';
+  const strokeCol = isHigh ? '#60a5fa' : '#94a3b8';
+  const chevCol = isHigh ? '#bae6fd' : '#cbd5e1';
+  const chevCount = isHigh ? Math.min(3, Math.max(1, 5 - (info?.rankNum || 1))) : Math.min(2, Math.max(1, 10 - (info?.rankNum || 9)));
+  return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
+    <path d="M24 6L37 12V25C37 32.8 31.2 38.6 24 42C16.8 38.6 11 32.8 11 25V12L24 6Z" fill="${isHigh ? '#13243f' : '#1e2430'}" stroke="${strokeCol}" stroke-width="1.7"/>
+    ${Array.from({ length: chevCount }, (_, i) => {
+      const y = 18 + i * 6.5;
+      return `<path d="M16.5 ${y}L24 ${y + 5}L31.5 ${y}" stroke="${chevCol}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }).join('')}
+    ${isHigh ? `<polygon points="24,11.5 26.8,14.8 24,18 21.2,14.8" fill="#38bdf8"/>` : ''}
+  </svg>`;
+}
+
+function renderAbyssRankBadge(c, intel, ctx, { mode = 'hero' } = {}) {
+  const t = ctx?.t || ((de, en) => en);
+  const info = resolveAbyssRankInfo(c, intel, ctx);
+  if (!info) {
+    if (mode !== 'standing') return '';
+    // Honest Standing slot when PlayNC Global returns rankingList: null (zero fabrication)
+    const neutralInfo = { tier: 'soldier-low', rankNum: 9, stars: 0 };
+    return `
+      <div class="a2-abyss-rank-badge is-standing" style="--abyss-accent:#94a3b8;--abyss-border:rgba(148,163,184,0.28);--abyss-glow:rgba(148,163,184,0.12);--abyss-bg-a:rgba(17,24,39,0.88);--abyss-bg-b:rgba(10,14,24,0.95);"
+           title="${esc(t('PlayNC Global liefert derzeit noch keinen aktiven Abyss-Saison-Rang über die öffentliche API (rankingList: null). Sobald PlayNC die Saison freischaltet, erscheint hier automatisch dein Rang-Emblem.', 'PlayNC Global currently returns no active Abyss season rank via its public API (rankingList: null). Once PlayNC publishes the season ladder, your rank emblem appears here automatically.'))}">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <span class="a2-abyss-rank-emblem" style="opacity:0.72;">${renderAbyssRankEmblemSvg(neutralInfo, 38)}</span>
+          <div class="a2-abyss-rank-meta">
+            <span class="a2-abyss-rank-kicker">${t('ABYSS-RANG', 'ABYSS RANK')}</span>
+            <span class="a2-abyss-rank-title" style="color:#cbd5e1;font-size:0.82rem;">${t('Saison-API ausstehend', 'Season API pending')}</span>
+          </div>
+        </div>
+        <span style="font-size:0.68rem;color:#64748b;white-space:nowrap;">PlayNC Live</span>
+      </div>`;
+  }
+  const th = info.theme;
+  const svgSize = mode === 'standing' ? 40 : 44;
+  const styleVars = `--abyss-accent:${th.accent};--abyss-border:${th.border};--abyss-glow:${th.glow};--abyss-bg-a:${th.bgA};--abyss-bg-b:${th.bgB};`;
+
+  if (mode === 'standing') {
+    return `
+      <div class="a2-abyss-rank-badge is-standing" style="${styleVars}">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <span class="a2-abyss-rank-emblem">${renderAbyssRankEmblemSvg(info, svgSize)}</span>
+          <div class="a2-abyss-rank-meta">
+            <span class="a2-abyss-rank-kicker">${t('ABYSS-RANG', 'ABYSS RANK')}${info.isSessionApOnly ? ` · ${t('LIVE-SESSION', 'LIVE SESSION')}` : ''}</span>
+            <span class="a2-abyss-rank-title">${esc(info.title)}</span>
+          </div>
+        </div>
+        <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-shrink:0;">
+          ${info.position > 0 ? `<span class="mono" style="font-size:0.86rem;font-weight:800;color:#f8fafc;">#${fmtNum(ctx, info.position)}</span>` : ''}
+          ${info.points > 0 ? `<span class="mono" style="font-size:0.71rem;font-weight:700;color:${th.accent};">${fmtNum(ctx, info.points)} AP</span>` : ''}
+        </div>
+      </div>`;
+  }
+
+  return `
+    <div class="a2-abyss-rank-badge" style="${styleVars}" title="${esc(`${info.title}${info.points > 0 ? ` · ${fmtNum(ctx, info.points)} AP` : ''}${info.position > 0 ? ` · #${info.position}` : ''}`)}">
+      <span class="a2-abyss-rank-emblem">${renderAbyssRankEmblemSvg(info, svgSize)}</span>
+      <div class="a2-abyss-rank-meta">
+        <span class="a2-abyss-rank-kicker">${t('ABYSS-RANG', 'ABYSS RANK')}</span>
+        <span class="a2-abyss-rank-title">${esc(info.title)}</span>
+        <div class="a2-abyss-rank-sub">
+          ${info.points > 0 ? `<span class="mono" style="color:${th.accent};font-weight:700;">${fmtNum(ctx, info.points)} AP</span>` : ''}
+          ${info.position > 0 ? `<span class="mono" style="color:#f8fafc;font-weight:700;">#${fmtNum(ctx, info.position)}</span>` : ''}
+        </div>
+      </div>
+    </div>`;
 }
 
 function renderHeroHeader(c, ctx) {
@@ -4866,6 +6009,10 @@ function renderHeroHeader(c, ctx) {
   const autoScanOn = isLegionAutoScanEnabled(ctx);
   const cpPct = Math.min(100, Math.max(12, Math.round((Number(c.combatPower || 0) / 400000) * 100)));
   const ilvlPct = Math.min(100, Math.max(12, Math.round((Number(ilvl || 0) / 4200) * 100)));
+  const intel = ui.kiskCharCache[makeKiskCharKey(c)];
+  const abyssBadgeHtml = renderAbyssRankBadge(c, intel, ctx, { mode: 'hero' });
+  const cRegion = normalizeRegion(c.region || ui.region || 'eu');
+  const legionIsFav = c.legion ? isFavoriteLegion(c.legion, cRegion, c.serverId, c.server) : false;
 
   return `
     <div class="card hero-profile-banner" style="padding:14px 18px;margin-bottom:12px;border-top:2px solid ${col};background:linear-gradient(135deg, rgba(var(--surface-rgb), 0.94), rgba(var(--surface-2-rgb), 0.86));">
@@ -4877,7 +6024,7 @@ function renderHeroHeader(c, ctx) {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
               <h2 style="margin:0;font-size:1.42rem;font-weight:900;letter-spacing:-0.02em;color:#f8fafc;">${esc(c.name)}</h2>
               <span class="badge" style="background:${col}1f;color:${col};border:1px solid ${col}55;font-weight:700;gap:5px;">
-                ${renderClassIcon(c.className, 16)} ${esc(c.className)}
+                ${renderClassIcon(c.className, 16)} ${esc(armoryClassLabel(c.className, ctx))}
               </span>
               <span class="pill mono" style="font-weight:700;">Lv. ${Number(c.level || 45)}</span>
               ${factionBadge(c.faction)}
@@ -4885,9 +6032,21 @@ function renderHeroHeader(c, ctx) {
               ${ui.deepHydrating ? `<span class="badge" style="font-size:0.68em;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.42);display:inline-flex;align-items:center;gap:5px;"><span class="legion-spinner" style="width:10px;height:10px;border-width:1.8px;"></span> ${t('Synchronisiere Details…', 'Syncing details…')}</span>` : ''}
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.81em;color:var(--text-secondary);">
-              <span>🌐 <strong style="color:var(--text-primary);">${esc(c.server || 'Lumiel')}</strong> · ${esc(String(c.region || ui.region || 'EU').toUpperCase())}</span>
+              <span>🌐 <strong style="color:var(--text-primary);">${esc(c.server || 'Lumiel')}</strong> · ${esc(cRegion.toUpperCase())}</span>
               ${c.legion ? `
-                ${renderLegionBadge(c.legion, { serverId: c.serverId, serverName: c.server, region: c.region || ui.region, faction: c.faction })}
+                ${renderLegionBadge(c.legion, { serverId: c.serverId, serverName: c.server, region: cRegion, faction: c.faction })}
+                <button type="button"
+                  class="a2-fav-legion-toggle${legionIsFav ? ' is-fav' : ''}"
+                  data-toggle-fav-legion="${esc(c.legion)}"
+                  data-fav-region="${esc(cRegion)}"
+                  data-fav-server-id="${esc(c.serverId || '')}"
+                  data-fav-server-name="${esc(c.server || '')}"
+                  data-fav-faction="${esc(c.faction || '')}"
+                  data-fav-member-count="${esc(_bgLegionScanState.get(makeLegionKey(c.legion, c.serverId, cRegion))?.memberCount || 0)}"
+                  aria-pressed="${legionIsFav ? 'true' : 'false'}"
+                  title="${legionIsFav ? t('Legion aus Favoriten entfernen', 'Remove Legion from Favorites') : t('Legion als Favorit speichern', 'Pin Legion to Favorites')}">
+                  ${legionIsFav ? `★ ${t('Favorit', 'Favorited')}` : `☆ ${t('Favorit', 'Favorite')}`}
+                </button>
                 <button type="button"
                   class="legion-autoscan-pill${autoScanOn ? ' is-on' : ''}"
                   data-legion-toggle-autoscan
@@ -4895,14 +6054,14 @@ function renderHeroHeader(c, ctx) {
                   title="${t('Automatischen Hintergrund-Sync der Legion beim Aufrufen der Armory ein-/ausschalten', 'Toggle automatic background Legion sync when viewing Armory profiles')}">
                   ${autoScanOn ? `⚡ ${t('Auto-Scan: AN', 'Auto-Scan: ON')}` : `⏸ ${t('Auto-Scan: AUS', 'Auto-Scan: OFF')}`}
                 </button>` : ''}
-              ${c.abyssRankTitle ? `<span>⚔ ${esc(c.abyssRankTitle)}${c.abyssRankPoints ? ` (${fmtNum(ctx, c.abyssRankPoints)} AP)` : ''}</span>` : ''}
-              ${c.serverRank ? `<span>🏆 #${c.serverRank}</span>` : ''}
+              ${!abyssBadgeHtml && c.serverRank ? `<span>🏆 #${c.serverRank}</span>` : ''}
             </div>
           </div>
         </div>
 
-        <!-- Upgraded Combat Power & Item Level Showcase Cards -->
+        <!-- Upgraded Combat Power, Item Level & Abyss Rank Emblem Showcase Cards -->
         <div style="display:flex;align-items:stretch;gap:10px;flex-wrap:wrap;">
+          ${abyssBadgeHtml}
           <div class="armory-hero-kpi-card" style="border-color:${col}55;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <span style="font-size:0.65rem;font-weight:800;letter-spacing:0.1em;text-transform:uppercase;color:#94a3b8;">${t('COMBAT POWER', 'COMBAT POWER')}</span>
@@ -5275,9 +6434,11 @@ function renderStandingCard(c, intel, ctx) {
     return `<span class="badge mono" style="font-size:0.66rem;padding:1px 6px;color:${color};border:1px solid ${color}66;background:${color}18;">${txt}</span>`;
   };
 
+  const abyssStandingHtml = renderAbyssRankBadge(c, intel, ctx, { mode: 'standing' });
+
   const rows = [
     { icon: '🌍', title: stReg.label || regLabel, sub: t('Region-Rang', 'Region Rank'), rank: regionRank, total: regionTotal, topPct: regionTopPct, accent: '#38bdf8' },
-    { icon: '⚔', title: stCls.label || c.className || 'Class', sub: t('Klassen-Rang', 'Class Rank'), rank: classRank, total: classTotal, topPct: classTopPct, accent: getClassColor(ctx, c.className) },
+    { icon: '⚔', title: stCls.label || armoryClassLabel(c.className, ctx) || 'Class', sub: t('Klassen-Rang', 'Class Rank'), rank: classRank, total: classTotal, topPct: classTopPct, accent: getClassColor(ctx, c.className) },
     { icon: '🏛', title: stSrv.label || c.server || 'Lumiel', sub: t('Server-Rang', 'Server Rank'), rank: serverRank, total: serverTotal, topPct: serverTopPct, accent: '#fbbf24' }
   ];
 
@@ -5290,6 +6451,8 @@ function renderStandingCard(c, intel, ctx) {
           kisk.app ↗
         </a>
       </div>
+
+      ${abyssStandingHtml}
 
       ${isLoading
         ? `<div style="display:flex;align-items:center;gap:8px;padding:12px 0;font-size:0.76rem;color:var(--text-secondary);">
@@ -7746,7 +8909,7 @@ function renderTitlesTab(c, ctx) {
                     const ownedStats = Array.isArray(ti.ownedStats) ? ti.ownedStats.filter(Boolean) : (Array.isArray(ti.bonusStats) ? ti.bonusStats.filter(Boolean) : []);
                     return `
                       <div class="a2-title-card${isEquippedDisplay ? ' is-equipped' : ''}">
-                        ${renderInGameTitleCrest(ti.name, ti.grade || 'Unique', titles, { size: 'card', showGradeTag: true })}
+                        ${renderInGameTitleCrest(ti.name, ti.grade || 'Common', titles, { size: 'card', showGradeTag: true })}
                         ${equipStats.length > 0
                           ? `<div class="a2-title-card-stats">
                               ${equipStats.map((st) => `<div class="a2-title-card-stat-row"><span style="color:#fbbf24;">✦</span><span>${esc(st)}</span></div>`).join('')}
@@ -8406,7 +9569,7 @@ function draw(container, ctx) {
         <form data-armory-search-form class="armory-search-grid">
           <input class="input" name="keyword" value="${esc(ui.keyword)}" placeholder="${t('Charaktername suchen…', 'Search character name…')}" />
           <select class="select" name="region">
-            ${REGIONS.map((r) => `<option value="${r.id}" ${ui.region === r.id ? 'selected' : ''}>${r.label}</option>`).join('')}
+            ${REGIONS.map((r) => `<option value="${r.id}" ${ui.region === r.id ? 'selected' : ''}>${esc(resolveEffectiveLang(ctx) === 'en' ? r.labelEn : r.labelDe)}</option>`).join('')}
           </select>
           <select class="select" name="serverId">
             <option value="">${t('Alle Server', 'All Servers')}</option>
@@ -8464,8 +9627,27 @@ function draw(container, ctx) {
           </div>` : ''}
       </div>
 
+      ${renderFavoriteLegionsBar(ctx)}
+
       ${ui.inspectLoading && !c
-        ? `<div class="card" style="padding:44px;text-align:center;color:var(--text-secondary);">✦ ${t('Lade Live Charakter-Profil von PlayNC…', 'Loading live character profile from PlayNC…')}</div>`
+        ? (ui.directLoadingTarget
+            ? `<div class="card a2-direct-loading-card">
+                <div style="display:flex;align-items:center;gap:12px;">
+                  ${renderAvatar(ui.directLoadingTarget, getClassColor(ctx, ui.directLoadingTarget.className), 52)}
+                  <div style="text-align:left;">
+                    <div style="font-size:1.12rem;font-weight:800;color:#f8fafc;">${esc(ui.directLoadingTarget.name)}</div>
+                    <div style="font-size:0.8rem;color:var(--text-secondary);display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
+                      ${ui.directLoadingTarget.className ? `${renderClassIcon(ui.directLoadingTarget.className, 15)} <span>${esc(armoryClassLabel(ui.directLoadingTarget.className, ctx))}</span> ·` : ''}
+                      <span>🌐 ${esc(ui.directLoadingTarget.serverName || 'Server')} · ${esc(getRegionDisplayLabel(ui.directLoadingTarget.region, ctx))}</span>
+                    </div>
+                  </div>
+                </div>
+                <div style="display:inline-flex;align-items:center;gap:8px;font-size:0.84rem;color:#7dd3fc;">
+                  <span class="legion-spinner" style="width:16px;height:16px;border-width:2.2px;"></span>
+                  <span>${t('Öffne direktes Armory-Profil…', 'Opening direct Armory profile…')}</span>
+                </div>
+              </div>`
+            : `<div class="card" style="padding:44px;text-align:center;color:var(--text-secondary);">✦ ${t('Lade Live Charakter-Profil von PlayNC…', 'Loading live character profile from PlayNC…')}</div>`)
         : !c
           ? (ui.inspectError
               ? `<div class="card" style="padding:28px 24px;text-align:center;border-color:rgba(245,158,11,0.5);background:linear-gradient(145deg, rgba(245,158,11,0.08), rgba(15,23,42,0.92));">
@@ -8857,6 +10039,48 @@ function bindEvents(container, ctx) {
       const region = btn.getAttribute('data-legion-region') || ui.region;
       const faction = btn.getAttribute('data-legion-faction') || '';
       openLegionModal({ legionName, serverId, serverName, region, faction }, container, ctx);
+    });
+  });
+
+  // Favorite Legions Quick-Access Bar & Toggle Buttons (Hero Header + Legion Modal Header)
+  container.querySelectorAll('[data-open-fav-legion]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const legionName = btn.getAttribute('data-open-fav-legion') || '';
+      const region = btn.getAttribute('data-fav-legion-region') || ui.region;
+      const serverId = Number(btn.getAttribute('data-fav-legion-server-id') || 0);
+      const serverName = btn.getAttribute('data-fav-legion-server-name') || '';
+      const faction = btn.getAttribute('data-fav-legion-faction') || '';
+      if (legionName) {
+        openLegionModal({ legionName, serverId, serverName, region, faction }, container, ctx);
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-unpin-fav-legion]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const key = btn.getAttribute('data-unpin-fav-legion') || '';
+      const name = btn.getAttribute('data-unpin-fav-name') || '';
+      if (key) removeFavoriteLegion(key, name, container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-toggle-fav-legion]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const legionName = btn.getAttribute('data-toggle-fav-legion') || '';
+      if (!legionName) return;
+      const entry = {
+        legionName,
+        region: btn.getAttribute('data-fav-region') || ui.region,
+        serverId: Number(btn.getAttribute('data-fav-server-id') || 0) || 0,
+        serverName: btn.getAttribute('data-fav-server-name') || '',
+        faction: btn.getAttribute('data-fav-faction') || '',
+        memberCount: Number(btn.getAttribute('data-fav-member-count') || 0) || 0,
+        avgCombatPower: Number(btn.getAttribute('data-fav-avg-cp') || 0) || 0
+      };
+      toggleFavoriteLegion(entry, container, ctx);
     });
   });
 
@@ -9261,8 +10485,37 @@ function bindEvents(container, ctx) {
 export async function renderArmory(container, ctx) {
   if (!container) return;
 
+  if (!_directEventBound && typeof window !== 'undefined') {
+    _directEventBound = true;
+    window.addEventListener('aetherlog:armory-direct', (ev) => {
+      const detail = ev?.detail;
+      if (!detail || (!detail.name && !detail.characterId)) return;
+      if (_lastMount.container && _lastMount.ctx && _lastMount.container.querySelector('[data-armory-root]')) {
+        window.__aetherPendingArmoryDirect = null;
+        openDirectCharacterProfile(detail, _lastMount.container, _lastMount.ctx);
+      }
+    });
+  }
+
   const langRev = ctx.state?.languageRevision || 0;
   const currentLang = String(resolvePlayNcLang(ctx) || 'de-de').toLowerCase();
+
+  // Direct Global Rankings -> Armory Inspection (NEVER stops at search bar, preserves real region!)
+  const pendingDirect = (typeof window !== 'undefined' && window.__aetherPendingArmoryDirect)
+    ? window.__aetherPendingArmoryDirect
+    : null;
+  if (pendingDirect && (pendingDirect.name || pendingDirect.characterId)) {
+    window.__aetherPendingArmoryDirect = null;
+    if (ctx.state) {
+      ctx.state.armoryQuickSearch = null;
+      ctx.state.selectedArmoryCharacterId = null;
+      ctx.state.selectedArmoryServerId = null;
+      ctx.state.selectedArmoryRegion = null;
+    }
+    await openDirectCharacterProfile(pendingDirect, container, ctx, { langRev, currentLang });
+    return;
+  }
+
   if (ui.initialized && (ui.lastLangRev !== langRev || (ui.lastLang && ui.lastLang !== currentLang))) {
     // Language changed (DE <-> EN) -> clear ALL stale wrong-language caches and reload active character + Daevanion board!
     ui.lastLangRev = langRev;
@@ -9287,20 +10540,6 @@ export async function renderArmory(container, ctx) {
     }
   }
 
-  // Handle Ctrl+K Armory Quick Search
-  if (ctx.state?.armoryQuickSearch) {
-    ui.keyword = ctx.state.armoryQuickSearch;
-    ctx.state.armoryQuickSearch = null;
-    if (!ui.initialized) {
-      ui.initialized = true;
-      ui.lastLangRev = langRev;
-      ui.lastLang = currentLang;
-      await Promise.all([fetchServers(ctx), fetchRosterAndPinned(ctx)]);
-    }
-    await runSearch(container, ctx);
-    return;
-  }
-
   const requestedId = ctx.state?.selectedArmoryCharacterId;
   const requestedServerId = ctx.state?.selectedArmoryServerId;
   const requestedRegion = ctx.state?.selectedArmoryRegion;
@@ -9309,6 +10548,21 @@ export async function renderArmory(container, ctx) {
     ui.region = normalizeRegion(requestedRegion);
     ctx.state.selectedArmoryRegion = null;
   }
+
+  // Handle Ctrl+K Armory Quick Search (preserving requestedRegion if supplied)
+  if (ctx.state?.armoryQuickSearch) {
+    ui.keyword = ctx.state.armoryQuickSearch;
+    ctx.state.armoryQuickSearch = null;
+    if (!ui.initialized) {
+      ui.initialized = true;
+      ui.lastLangRev = langRev;
+      ui.lastLang = currentLang;
+      await Promise.all([fetchServers(ctx), fetchRosterAndPinned(ctx), fetchFavoriteLegions(ctx)]);
+    }
+    await runSearch(container, ctx);
+    return;
+  }
+
   if (requestedServerId && !requestedId) {
     ui.serverId = String(requestedServerId);
     ctx.state.selectedArmoryServerId = null;
@@ -9318,7 +10572,13 @@ export async function renderArmory(container, ctx) {
     ui.initialized = true;
     ui.lastLangRev = langRev;
     ui.lastLang = currentLang;
-    ui.region = normalizeRegion(ctx.state?.myCharacter?.region || ctx.state?.settings?.defaultRegion || 'eu');
+    if (!requestedRegion) {
+      ui.region = normalizeRegion(ctx.state?.myCharacter?.region || ctx.state?.settings?.defaultRegion || 'eu');
+    }
+    // Load localStorage favorite legions synchronously before first paint for 0ms flicker
+    if (!ui.favoriteLegionsLoaded && ui.favoriteLegions.length === 0) {
+      ui.favoriteLegions = loadFavoriteLegionsLocal();
+    }
 
     const prewarmed = ctx.state?.prewarmedArmory?.character || ctx.state?.prewarmedArmory;
     const myProfile = (prewarmed && typeof prewarmed === 'object' && !isDemoCharacter(prewarmed))
@@ -9334,7 +10594,7 @@ export async function renderArmory(container, ctx) {
 
     // Instant <30ms paint from cached profile before any network round-trip!
     draw(container, ctx);
-    await Promise.all([fetchServers(ctx), fetchRosterAndPinned(ctx)]);
+    await Promise.all([fetchServers(ctx), fetchRosterAndPinned(ctx), fetchFavoriteLegions(ctx)]);
 
     if (requestedId) {
       ctx.state.selectedArmoryCharacterId = null;

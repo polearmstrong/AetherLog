@@ -1,9 +1,9 @@
-// AetherLog v7.17 — Multi-Character Account Checklist Matrix
-// Side-by-side account character columns with sticky left label column, real PlayNC CDN icons,
-// Σ account currency totals (Kina, Bound Kina, Abyss Points), live ticking Odyle Energy (+15/3h,
-// blue bonus overflow +350, crimson overcap warning), Entries, Keys, Abyss Corridors,
-// Completed filter (Show | Hide | Group), Add Character & Settings modals, collapsible
-// Custom & Endgame Tasks drawer, live Npcap SSE updates with zero scroll jump, 100% DE/EN.
+// AetherLog v7.18 — Multi-Character Account Checklist Matrix
+// Side-by-side account character columns with sticky left label column, verified HTTP-200 PlayNC CDN icons,
+// Σ account currency totals (Kina, Bound Kina, Abyss Points), live ticking Odyle Energy (+15/3h synced
+// directly with Dashboard & checklists.json, blue bonus overflow +350, crimson overcap warning), Entries,
+// Keys, Abyss Corridors (lockstep synced with checklists.json), Completed filter (Show | Hide | Group),
+// Add Character & Settings modals, collapsible Custom & Endgame Tasks drawer, live Npcap SSE updates, 100% DE/EN.
 
 const CDN_BASE = 'https://assets.playnccdn.com/static-aion2-gamedata/resources/';
 const MATRIX_STORAGE_KEY = 'aetherlog.checklistMatrix.v1';
@@ -49,12 +49,12 @@ const ODYLE_REGEN_INTERVAL_MS = 3 * 3600 * 1000; // 3h
 // Verified HTTP 200 PlayNC CDN resource icons + crisp SVG fallbacks
 const ROW_ICONS = {
   kina: {
-    cdn: `${CDN_BASE}Icon_Item_Currency_Get_Title_Event_A_r_001.png`,
+    cdn: `${CDN_BASE}Icon_Currency_Box_AchievementGroup_step_1.png`,
     tint: '#f59e0b',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="9" fill="#f59e0b" fill-opacity="0.22" stroke="#fbbf24" stroke-width="1.8"/><text x="12" y="16" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="800">K</text></svg>'
   },
   boundKina: {
-    cdn: `${CDN_BASE}Icon_Item_Currency_Get_Title_Event_A_r_001.png`,
+    cdn: `${CDN_BASE}Icon_Currency_Box_AchievementGroup_step_1.png`,
     tint: '#d97706',
     bound: true,
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="9" fill="#d97706" fill-opacity="0.24" stroke="#f59e0b" stroke-width="1.8"/><text x="12" y="16" text-anchor="middle" fill="#fcd34d" font-size="10.5" font-weight="800">K</text></svg>'
@@ -70,12 +70,12 @@ const ROW_ICONS = {
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" fill="#38bdf8" fill-opacity="0.85"/></svg>'
   },
   odyle: {
-    cdn: `${CDN_BASE}Icon_Item_Craft_Conversion_Crystal_L_lv5_01.png`,
+    cdn: `${CDN_BASE}Icon_Item_Gather_Od_A_u_001.png`,
     tint: '#22d3ee',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><polygon points="12,2 19,9 15,22 9,22 5,9" fill="#22d3ee" fill-opacity="0.26" stroke="#67e8f9" stroke-width="1.7"/></svg>'
   },
   nightmare: {
-    cdn: `${CDN_BASE}Icon_Item_Craft_Drop_Draconic_Soul_All_A_u_001a.png`,
+    cdn: `${CDN_BASE}Icon_Equip_EB_EmblemD_MI_nightmare_L_l_001.png`,
     tint: '#a855f7',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="8.5" fill="#a855f7" fill-opacity="0.24" stroke="#c084fc" stroke-width="1.8"/><path d="M9 10.5c1-1.5 5-1.5 6 0M9.5 15c1.5 1.2 3.5 1.2 5 0" stroke="#e9d5ff" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>'
   },
@@ -85,7 +85,7 @@ const ROW_ICONS = {
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M13 2L5 14h6l-1 8 9-12h-6l0-8z" fill="#818cf8" fill-opacity="0.3" stroke="#a5b4fc" stroke-width="1.6" stroke-linejoin="round"/></svg>'
   },
   ascension: {
-    cdn: `${CDN_BASE}Icon_Acc_Rune_R_002.png`,
+    cdn: `${CDN_BASE}Icon_Add_Ticket_Dungeon_002.png`,
     tint: '#38bdf8',
     svg: '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 3l8 16H4L12 3z" fill="#38bdf8" fill-opacity="0.22" stroke="#7dd3fc" stroke-width="1.7" stroke-linejoin="round"/></svg>'
   },
@@ -162,8 +162,8 @@ const MATRIX_GROUPS = [
         en: 'Nightmare Attempt Count',
         subDe: '+2 täglich',
         subEn: '+2 daily',
-        taskIds: ['tsk-entry-nightmare', 'tsk-matrix-nightmare'],
-        titleMatch: /nightmare\s*(attempt|entry|count)|albtraum.*versuch/i
+        taskIds: ['tsk-daily-nightmare', 'tsk-entry-nightmare', 'tsk-matrix-nightmare'],
+        titleMatch: /nightmare\s*(attempt|entry|count|solo)|albtraum/i
       },
       {
         id: 'fissure',
@@ -177,7 +177,7 @@ const MATRIX_GROUPS = [
         en: 'Unknown Fissure Entry Count',
         subDe: '+14 wöchentlich',
         subEn: '+14 weekly',
-        taskIds: ['tsk-entry-fissure', 'tsk-weekly-fissure', 'tsk-matrix-fissure'],
+        taskIds: ['tsk-weekly-unknown-fissure', 'tsk-entry-fissure', 'tsk-weekly-fissure', 'tsk-matrix-fissure'],
         titleMatch: /unknown\s*fissure|unbekannter\s*riss/i
       },
       {
@@ -192,8 +192,8 @@ const MATRIX_GROUPS = [
         en: 'Ascension Trial Entry Count',
         subDe: '+3 wöchentlich',
         subEn: '+3 weekly',
-        taskIds: ['tsk-entry-ascension', 'tsk-weekly-ascension', 'tsk-matrix-ascension'],
-        titleMatch: /ascension\s*trial|aszensusritus/i
+        taskIds: ['tsk-weekly-ascension', 'tsk-entry-ascension', 'tsk-matrix-ascension'],
+        titleMatch: /ascension\s*trial|aszensusritus|aufstiegspr[üu]fung/i
       }
     ]
   },
@@ -215,7 +215,7 @@ const MATRIX_GROUPS = [
         en: 'Shugo Festival Reward Key',
         subDe: '+2 täglich',
         subEn: '+2 daily',
-        taskIds: ['tsk-key-shugo', 'tsk-matrix-shugo-key'],
+        taskIds: ['tsk-daily-shugo', 'tsk-key-shugo', 'tsk-matrix-shugo-key'],
         titleMatch: /shugo.*reward\s*key|shugo.*schl[üu]ssel/i
       },
       {
@@ -230,8 +230,8 @@ const MATRIX_GROUPS = [
         en: 'Dimensional Invasion Reward Key',
         subDe: '+1 täglich',
         subEn: '+1 daily',
-        taskIds: ['tsk-key-dimensional', 'tsk-daily-dim-key', 'tsk-matrix-dim-key'],
-        titleMatch: /dimensional\s*invasion.*key|dimensionale\s*invasion.*schl[üu]ssel/i
+        taskIds: ['tsk-daily-dim-key', 'tsk-key-dimensional', 'tsk-matrix-dim-key'],
+        titleMatch: /dimensional\s*invasion.*key|dimensions?-?invasion.*schl[üu]ssel|dimensionale\s*invasion.*schl[üu]ssel/i
       }
     ]
   },
@@ -251,8 +251,8 @@ const MATRIX_GROUPS = [
         en: "Reshanta's Root",
         subDe: 'Wöchentlicher Korridor',
         subEn: 'Weekly corridor',
-        taskIds: ['tsk-corridor-reshanta-root', 'tsk-abyss-reshanta-root', 'tsk-corridor-root'],
-        titleMatch: /reshanta'?s\s*root|wurzel\s*von\s*reshanta/i
+        taskIds: ['tsk-weekly-corridor-root', 'tsk-corridor-reshanta-root', 'tsk-abyss-reshanta-root', 'tsk-corridor-root'],
+        titleMatch: /reshanta'?s\s*root|wurzel\s*von\s*reshanta|reshantas\s*wurzel/i
       },
       {
         id: 'corridorSulfur',
@@ -264,7 +264,7 @@ const MATRIX_GROUPS = [
         en: 'Sulfur Tree Island',
         subDe: 'Wöchentlicher Korridor',
         subEn: 'Weekly corridor',
-        taskIds: ['tsk-corridor-sulfur-tree', 'tsk-abyss-sulfur-tree', 'tsk-corridor-sulfur'],
+        taskIds: ['tsk-weekly-corridor-sulfur', 'tsk-corridor-sulfur-tree', 'tsk-abyss-sulfur-tree', 'tsk-corridor-sulfur'],
         titleMatch: /sulfur\s*tree|schwefelbaum/i
       },
       {
@@ -277,8 +277,8 @@ const MATRIX_GROUPS = [
         en: "Archipelago of Siel's Wings",
         subDe: 'Wöchentlicher Korridor',
         subEn: 'Weekly corridor',
-        taskIds: ['tsk-corridor-siel-wings', 'tsk-abyss-siel-wings', 'tsk-corridor-siel'],
-        titleMatch: /siel'?s\s*wings|siels\s*schwingen/i
+        taskIds: ['tsk-weekly-corridor-siel', 'tsk-corridor-siel-wings', 'tsk-abyss-siel-wings', 'tsk-corridor-siel'],
+        titleMatch: /siel'?s\s*wings|siels\s*(schwingen|fl[üu]gel)/i
       },
       {
         id: 'corridorHeart',
@@ -290,8 +290,8 @@ const MATRIX_GROUPS = [
         en: 'Corroded Heart',
         subDe: 'Wöchentlicher Korridor',
         subEn: 'Weekly corridor',
-        taskIds: ['tsk-corridor-corroded-heart', 'tsk-abyss-corroded-heart', 'tsk-corridor-heart'],
-        titleMatch: /corroded\s*heart|korrodiertes\s*herz/i
+        taskIds: ['tsk-weekly-corridor-heart', 'tsk-corridor-corroded-heart', 'tsk-abyss-corroded-heart', 'tsk-corridor-heart'],
+        titleMatch: /corroded\s*heart|korr(od|ump)iertes\s*herz/i
       }
     ]
   }
@@ -642,12 +642,13 @@ function computeLiveOdyle(ch, rec, cap, nowMs = Date.now()) {
   const hasLocal = typeof rec?.odyleBase === 'number' && Number.isFinite(rec.odyleBase);
   const localUpdatedMs = Number(rec?.odyleUpdatedMs || 0);
 
-  // Prefer the fresher source between local override and backend AccountCharacterDto
-  const useServer = !hasLocal || (serverUpdatedMs > localUpdatedMs && serverBase > 0);
+  // Prefer the fresher source between local override and backend AccountCharacterDto (never fabricate an unobserved value!)
+  const hasServerObs = serverBase > 0 || serverBonus > 0 || serverUpdatedMs > 0;
+  const useServer = !hasLocal || (serverUpdatedMs > localUpdatedMs && hasServerObs);
   const rawBase = useServer ? serverBase : Number(rec.odyleBase || 0);
   const bonus = Math.max(0, Math.round(useServer ? serverBonus : Number(rec?.odyleBonus || 0)));
   const updatedMs = useServer ? (serverUpdatedMs || nowMs) : (localUpdatedMs || nowMs);
-  const hasObservation = hasLocal || serverBase > 0 || serverBonus > 0;
+  const hasObservation = hasLocal || hasServerObs;
 
   // Align regen ticks to 3-hour UTC intervals (01:00, 04:00, 07:00, 10:00, 13:00, 16:00, 19:00, 22:00 UTC)
   const anchorOffset = 3600 * 1000; // 01:00 UTC aligns directly with 07:00 UTC daily reset
@@ -717,8 +718,10 @@ function resolveAccountCharacters(ctx) {
     const rMatch = roster.find((r) => (r.name || '').trim().toLowerCase() === meKey);
     const region = String(me.region || rMatch?.region || ctx.state?.settings?.defaultRegion || 'eu').toUpperCase();
     const srv = me.serverName || me.profile?.server || clMatch?.server || rMatch?.serverName || '';
+    const fallbackSrvLoc = srv ? `${srv}${me.profile?.faction ? ` · ${me.profile.faction}` : ''}` : '';
     pushChar({
       id: clMatch?.id || rMatch?.id || me.profile?.id || me.name,
+      checklistId: clMatch?.id || rMatch?.id || me.profile?.id || me.name,
       rosterId: rMatch?.id || me.profile?.id || me.name,
       name: me.name,
       className: me.profile?.className || me.className || clMatch?.className || rMatch?.className || 'Gladiator',
@@ -728,13 +731,18 @@ function resolveAccountCharacters(ctx) {
       profileImageUrl: me.profile?.profileImageUrl || rMatch?.profileImageUrl || '',
       combatPower: me.profile?.combatPower || rMatch?.combatPower || 0,
       lastSeenUtc: rMatch?.lastSeenUtc || me.lastDetectedUtc || me.lastSyncedUtc || '',
-      location: rMatch?.location || rMatch?.lastZone || findPvpZone(me.name) || '',
+      location: rMatch?.location || rMatch?.lastZone || findPvpZone(me.name) || fallbackSrvLoc,
+      locationSource: rMatch?.locationSource || (findPvpZone(me.name) ? 'pvp-session' : (fallbackSrvLoc ? 'server' : '')),
       kina: Number(rMatch?.kina || 0),
+      kinaSource: rMatch?.kinaSource || '',
       boundKina: Number(rMatch?.boundKina || 0),
       abyssPoints: Number(rMatch?.abyssPoints || me.profile?.abyssRankPoints || 0),
+      abyssPointsSource: rMatch?.abyssPointsSource || '',
       odyleEnergy: Number(rMatch?.odyleEnergy || 0),
       odyleBonus: Number(rMatch?.odyleBonus || 0),
+      odyleCap: Number(rMatch?.odyleCap || 840),
       odyleUpdatedUtc: rMatch?.odyleUpdatedUtc || '',
+      checklistCounters: rMatch?.checklistCounters || {},
       source: rMatch?.source || me.source || 'auto-npcap',
       isActive: true
     });
@@ -743,24 +751,32 @@ function resolveAccountCharacters(ctx) {
   for (const r of roster) {
     const key = (r.name || '').trim().toLowerCase();
     const clMatch = clChars.find((c) => (c.name || '').trim().toLowerCase() === key);
+    const srv = r.serverName || clMatch?.server || '';
+    const fallbackSrvLoc = srv ? `${srv}${r.faction ? ` · ${r.faction}` : ''}` : '';
     pushChar({
       id: clMatch?.id || r.id || r.name,
+      checklistId: clMatch?.id || r.id || r.name,
       rosterId: r.id || r.name,
       name: r.name,
       className: r.className || clMatch?.className || 'Gladiator',
-      server: r.serverName || clMatch?.server || '',
+      server: srv,
       region: String(r.region || ctx.state?.settings?.defaultRegion || 'eu').toUpperCase(),
       level: r.level || 0,
       profileImageUrl: r.profileImageUrl || '',
       combatPower: r.combatPower || 0,
       lastSeenUtc: r.lastSeenUtc || '',
-      location: r.location || r.lastZone || findPvpZone(r.name) || '',
+      location: r.location || r.lastZone || findPvpZone(r.name) || fallbackSrvLoc,
+      locationSource: r.locationSource || (findPvpZone(r.name) ? 'pvp-session' : (fallbackSrvLoc ? 'server' : '')),
       kina: Number(r.kina || 0),
+      kinaSource: r.kinaSource || '',
       boundKina: Number(r.boundKina || 0),
       abyssPoints: Number(r.abyssPoints || 0),
+      abyssPointsSource: r.abyssPointsSource || '',
       odyleEnergy: Number(r.odyleEnergy || 0),
       odyleBonus: Number(r.odyleBonus || 0),
+      odyleCap: Number(r.odyleCap || 840),
       odyleUpdatedUtc: r.odyleUpdatedUtc || '',
+      checklistCounters: r.checklistCounters || {},
       source: r.source || 'roster',
       isActive: activeName ? key === activeName : Boolean(r.isActive)
     });
@@ -768,24 +784,31 @@ function resolveAccountCharacters(ctx) {
 
   for (const ch of clChars) {
     const key = (ch.name || '').trim().toLowerCase();
+    const srv = ch.server || '';
     pushChar({
       id: ch.id,
+      checklistId: ch.id,
       rosterId: ch.id,
       name: ch.name,
       className: ch.className || 'Gladiator',
-      server: ch.server || '',
+      server: srv,
       region: String(ctx.state?.settings?.defaultRegion || 'eu').toUpperCase(),
       level: 0,
       profileImageUrl: '',
       combatPower: 0,
       lastSeenUtc: '',
-      location: findPvpZone(ch.name) || '',
+      location: findPvpZone(ch.name) || srv || '',
+      locationSource: findPvpZone(ch.name) ? 'pvp-session' : (srv ? 'server' : ''),
       kina: 0,
+      kinaSource: 'awaiting-packet',
       boundKina: 0,
       abyssPoints: 0,
+      abyssPointsSource: '',
       odyleEnergy: 0,
       odyleBonus: 0,
+      odyleCap: 840,
       odyleUpdatedUtc: '',
+      checklistCounters: {},
       source: 'checklist',
       isActive: activeName ? key === activeName : false
     });
@@ -832,30 +855,39 @@ function getRowCellData(row, ch, store, allTasks, progress, nowMs) {
     return { ...od, value: od.current, max: cap, complete: false, overcap: od.isCapped };
   }
 
-  // Counter or Corridor row
+  // Counter or Corridor row (lockstep synced with checklists.json & AccountRosterService.ChecklistCounters)
   const linkedTask = matchBackendTaskForRow(row, allTasks);
   const max = Math.max(1, Number(rec.maxOverrides?.[row.id] || linkedTask?.maxCount || row.defaultMax || 1));
+
+  const readBackendCounter = () => {
+    let best = 0;
+    if (linkedTask) {
+      const ids = new Set([ch.checklistId, ch.id, ch.rosterId].filter(Boolean));
+      for (const cid of ids) {
+        const v = Number(progress[`${cid}:${linkedTask.id}`] || 0);
+        if (v > best) best = v;
+      }
+    }
+    const rosterVal = Number(ch.checklistCounters?.[row.id] || 0);
+    if (rosterVal > best) best = rosterVal;
+    return best;
+  };
+
+  const backendVal = readBackendCounter();
   let cur;
   if (typeof rec.counters?.[row.id] === 'number' && Number.isFinite(rec.counters[row.id])) {
     cur = rec.counters[row.id];
-    // If backend Npcap incremented higher than local, adopt backend count
-    if (linkedTask) {
-      const backendVal = Number(progress[`${ch.id}:${linkedTask.id}`] || 0);
-      if (backendVal > cur && backendVal <= max) cur = backendVal;
-    }
-  } else if (linkedTask) {
-    cur = Number(progress[`${ch.id}:${linkedTask.id}`] || 0);
+    // If live Npcap / Dashboard checklist incremented higher than local, adopt backend count
+    if (backendVal > cur && backendVal <= max) cur = backendVal;
   } else {
-    cur = 0;
+    cur = backendVal;
   }
 
   cur = Math.max(0, Math.min(max, Math.round(cur)));
   const isFull = cur >= max;
-  // For Abyss Corridors: completed when checked (1/1).
-  // For Entries & Keys: completed when all available entries/keys are spent (0 remaining) OR tracked max?
-  // Wait: in Aion 2 checklists, Entries/Keys represent accumulated entries/keys (e.g. 14/14 = FULL / OVERCAP danger, 0/14 = spent/done!).
-  // Corridors are 1/1 = cleared/completed!
-  const complete = row.kind === 'corridor' ? isFull : (cur === 0 && (typeof rec.counters?.[row.id] === 'number' || Boolean(linkedTask)));
+  // Corridors: 1/1 = Cleared (✓).
+  // Entries & Keys: 0/max = untouched or spent (clean neutral), 1..max-1 = active progress, max/max = Cap! warning.
+  const complete = row.kind === 'corridor' ? isFull : false;
   const overcap = Boolean(row.overcapDanger && isFull);
 
   return {
@@ -920,7 +952,8 @@ async function setMatrixCounter(ch, row, nextVal, ctx, store, allTasks, progress
 
   if (linkedTask && ctx.api?.toggleChecklist) {
     try {
-      const updated = await ctx.api.toggleChecklist(ch.id, linkedTask.id, clamped);
+      const targetCharId = ch.checklistId || ch.id;
+      const updated = await ctx.api.toggleChecklist(targetCharId, linkedTask.id, clamped);
       if (updated && updated.characters && ctx.state) {
         ctx.state.checklists = updated;
       }
@@ -1590,17 +1623,20 @@ export function tickChecklistTimers(container, ctx) {
     const od = computeLiveOdyle(ch, rec, cap, now);
 
     const valEl = cell.querySelector('[data-odyle-val]');
-    if (valEl) valEl.textContent = String(od.current);
+    if (valEl) valEl.textContent = od.hasObservation ? String(od.current) : '—';
 
     const baseBar = cell.querySelector('[data-odyle-base-bar]');
     if (baseBar) {
-      baseBar.style.width = `${od.basePct}%`;
-      baseBar.classList.toggle('is-capped', od.isCapped);
+      baseBar.style.width = `${od.hasObservation ? od.basePct : 0}%`;
+      baseBar.classList.toggle('is-capped', od.hasObservation && od.isCapped);
     }
 
     const timerEl = cell.querySelector('[data-odyle-timer]');
     if (timerEl) {
-      if (od.isCapped) {
+      if (!od.hasObservation) {
+        timerEl.className = '';
+        timerEl.textContent = `+15 ${t('in', 'in')} ${formatShortDuration(od.msToNext, ctx)} · ${t('Stand eintragen', 'Click to set')}`;
+      } else if (od.isCapped) {
         timerEl.className = 'a2-odyle-warn';
         timerEl.textContent = `⚠ ${t('-15 alle 3 Std.', '-15 every 3h')}`;
       } else {
@@ -1608,7 +1644,7 @@ export function tickChecklistTimers(container, ctx) {
         timerEl.textContent = `+15 ${t('in', 'in')} ${formatShortDuration(od.msToNext, ctx)} · ${t('Voll in', 'Full in')} ${formatShortDuration(od.msToFull, ctx)}`;
       }
     }
-    cell.classList.toggle('is-overcap', od.isCapped);
+    cell.classList.toggle('is-overcap', od.hasObservation && od.isCapped);
   });
 }
 
@@ -1652,9 +1688,21 @@ function renderMatrixCell(row, ch, store, allTasks, progress, nowMs, ctx) {
     const num = Number(cell.value || 0);
     const exact = formatExactNumber(num, ctx);
     const display = num > 0 ? exact : '—';
+    const isSessionLoot = row.id === 'kina' && ch.kinaSource === 'session-loot' && num > 0;
+    const isSessionAp = row.id === 'abyssPoints' && ch.abyssPointsSource === 'pvp-session' && num > 0;
+    const sourceBadge = isSessionLoot
+      ? `<span class="pill" style="margin-left:5px;font-size:0.6rem;padding:1px 4px;border-color:rgba(245,158,11,0.45);color:#fde68a;">${esc(t('Session', 'Session'))}</span>`
+      : isSessionAp
+        ? `<span class="pill" style="margin-left:5px;font-size:0.6rem;padding:1px 4px;border-color:rgba(244,63,94,0.45);color:#fda4af;">${esc(t('Session', 'Session'))}</span>`
+        : '';
+    const tooltip = num > 0
+      ? (isSessionLoot
+          ? `${ch.name} · ${t(row.de, row.en)}: ${exact} (${t('Session-Loot-Kinah — noch kein Wallet-Paket in dieser Sitzung, klicken für exakten Stand', 'Session loot Kinah — no exact wallet packet yet, click to enter wallet balance')})`
+          : `${ch.name} · ${t(row.de, row.en)}: ${exact} (${t('Klicken zum Bearbeiten', 'Click to edit')})`)
+      : `${ch.name} · ${t(row.de, row.en)}: ${t('Noch kein Wallet-Paket in dieser Sitzung erkannt — klicken zum Eintragen', 'No wallet packet observed in this session yet — click to enter balance')}`;
     return `
-      <td class="a2-mtx-cell" data-mtx-cell data-row-id="${esc(row.id)}" data-char-key="${esc(ckey)}" title="${esc(`${ch.name} · ${t(row.de, row.en)}: ${exact} (${t('Klicken zum Bearbeiten', 'Click to edit')})`)}">
-        <span class="a2-mtx-num-val ${num === 0 ? 'is-muted' : ''}">${esc(display)}</span>
+      <td class="a2-mtx-cell" data-mtx-cell data-row-id="${esc(row.id)}" data-char-key="${esc(ckey)}" title="${esc(tooltip)}">
+        <span class="a2-mtx-num-val ${num === 0 ? 'is-muted' : ''}">${esc(display)}</span>${sourceBadge}
         <button type="button" class="a2-mtx-edit-btn" data-mtx-edit data-row-id="${esc(row.id)}" data-char-key="${esc(ckey)}" title="${esc(t('Bearbeiten', 'Edit'))}">✎</button>
       </td>
     `;
@@ -1662,9 +1710,14 @@ function renderMatrixCell(row, ch, store, allTasks, progress, nowMs, ctx) {
 
   if (row.kind === 'location') {
     const loc = cell.value || '';
+    const isServerFallback = ch.locationSource === 'server' && Boolean(loc);
+    const locIcon = isServerFallback ? '🌐' : '📍';
+    const locTitle = isServerFallback
+      ? `${loc} (${t('Server-Kontext — aktualisiert sich automatisch bei Zonenwechsel im Spiel', 'Server context — auto-updates when entering a live zone in-game')})`
+      : (loc || t('Standort setzen', 'Set location'));
     return `
-      <td class="a2-mtx-cell" data-mtx-cell data-row-id="${esc(row.id)}" data-char-key="${esc(ckey)}" title="${esc(loc || t('Standort setzen', 'Set location'))}">
-        <div class="a2-mtx-loc-val ${!loc ? 'muted' : ''}">${loc ? `📍 ${esc(loc)}` : `— ${esc(t('Unbekannt', 'Not set'))}`}</div>
+      <td class="a2-mtx-cell" data-mtx-cell data-row-id="${esc(row.id)}" data-char-key="${esc(ckey)}" title="${esc(locTitle)}">
+        <div class="a2-mtx-loc-val ${!loc ? 'muted' : ''}">${loc ? `${locIcon} ${esc(loc)}` : `— ${esc(t('Unbekannt', 'Not set'))}`}</div>
         <button type="button" class="a2-mtx-edit-btn" data-mtx-edit data-row-id="${esc(row.id)}" data-char-key="${esc(ckey)}" title="${esc(t('Standort ändern', 'Edit location'))}">✎</button>
       </td>
     `;
@@ -1672,23 +1725,29 @@ function renderMatrixCell(row, ch, store, allTasks, progress, nowMs, ctx) {
 
   if (row.kind === 'odyle') {
     const cap = cell.cap;
-    const timerHtml = cell.isCapped
-      ? `<span data-odyle-timer class="a2-odyle-warn">⚠ ${esc(t('-15 alle 3 Std.', '-15 every 3h'))}</span>`
-      : `<span data-odyle-timer>+15 ${esc(t('in', 'in'))} ${esc(formatShortDuration(cell.msToNext, ctx))} · ${esc(t('Voll in', 'Full in'))} ${esc(formatShortDuration(cell.msToFull, ctx))}</span>`;
-    const bonusPill = cell.bonus > 0 ? `<span class="a2-odyle-bonus" title="${esc(t('Bonus-Überlauf (Tränke/Items)', 'Bonus overflow (potions/items)'))}">+${cell.bonus}</span>` : '';
-    const bonusBar = cell.bonus > 0 ? `<div class="a2-odyle-bar-bonus" style="width:${cell.bonusPct}%;"></div>` : '';
+    const observed = Boolean(cell.hasObservation);
+    const timerHtml = !observed
+      ? `<span data-odyle-timer>+15 ${esc(t('in', 'in'))} ${esc(formatShortDuration(cell.msToNext, ctx))} · ${esc(t('Stand eintragen', 'Click to set'))}</span>`
+      : cell.isCapped
+        ? `<span data-odyle-timer class="a2-odyle-warn">⚠ ${esc(t('-15 alle 3 Std.', '-15 every 3h'))}</span>`
+        : `<span data-odyle-timer>+15 ${esc(t('in', 'in'))} ${esc(formatShortDuration(cell.msToNext, ctx))} · ${esc(t('Voll in', 'Full in'))} ${esc(formatShortDuration(cell.msToFull, ctx))}</span>`;
+    const bonusPill = observed && cell.bonus > 0 ? `<span class="a2-odyle-bonus" title="${esc(t('Bonus-Überlauf (Tränke/Items)', 'Bonus overflow (potions/items)'))}">+${cell.bonus}</span>` : '';
+    const bonusBar = observed && cell.bonus > 0 ? `<div class="a2-odyle-bar-bonus" style="width:${cell.bonusPct}%;"></div>` : '';
+    const odTitle = observed
+      ? t('Klicken: Odyle bearbeiten · Rechtsklick: −40 verbrauchen', 'Click: Edit Odyle · Right-click: Spend −40')
+      : t('Noch kein Odyle-Stand erfasst — klicken um deinen aktuellen Stand einzutragen (Cap 560 Free / 840 Quai, danach automatischer +15/3h Tick)', 'No Odyle value observed yet — click to enter your current Odyle (Cap 560 Free / 840 Quai, then auto-ticks +15 every 3h)');
 
     return `
-      <td class="a2-mtx-cell ${cell.isCapped ? 'is-overcap' : ''}" data-mtx-cell data-odyle-cell="${esc(ckey)}" data-row-id="odyle" data-char-key="${esc(ckey)}" title="${esc(t('Klicken: Odyle bearbeiten · Rechtsklick: −40 verbrauchen', 'Click: Edit Odyle · Right-click: Spend −40'))}">
+      <td class="a2-mtx-cell ${observed && cell.isCapped ? 'is-overcap' : ''}" data-mtx-cell data-odyle-cell="${esc(ckey)}" data-row-id="odyle" data-char-key="${esc(ckey)}" title="${esc(odTitle)}">
         <div class="a2-odyle-top">
           <span class="a2-odyle-nums">
-            <span data-odyle-val>${cell.current}</span>
+            <span data-odyle-val class="${observed ? '' : 'is-muted'}">${observed ? cell.current : '—'}</span>
             <span class="cap">/ ${cap}</span>
           </span>
           ${bonusPill}
         </div>
         <div class="a2-odyle-bar-track">
-          <div class="a2-odyle-bar-base ${cell.isCapped ? 'is-capped' : ''}" data-odyle-base-bar style="width:${cell.basePct}%;"></div>
+          <div class="a2-odyle-bar-base ${observed && cell.isCapped ? 'is-capped' : ''}" data-odyle-base-bar style="width:${observed ? cell.basePct : 0}%;"></div>
           ${bonusBar}
         </div>
         <div class="a2-odyle-meta">
