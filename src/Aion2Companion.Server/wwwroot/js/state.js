@@ -888,6 +888,7 @@ export function createDefaultSettings() {
     alertLeadMinutes: 5,
     autoStartNpcap: true,
     legionAutoScan: false,
+    autoScanLegionOnArmory: true,
     combatIdleResetSeconds: 12,
     overlayEditHotkey: 'Ctrl+Shift+L',
     overlayToggleHotkey: 'Ctrl+Shift+O'
@@ -906,7 +907,7 @@ export const state = {
   },
   health: {
     status: 'connecting',
-    version: '7.14.0',
+    version: '7.15.0',
     edition: 'user',
     isAdminClient: false,
     npcapAvailable: false,

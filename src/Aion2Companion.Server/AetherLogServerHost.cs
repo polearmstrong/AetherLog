@@ -40,7 +40,7 @@ public sealed class SwitchMyCharacterRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.14.0";
+    public const string AppVersion = "7.15.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -870,46 +870,125 @@ public static class AetherLogServerHost
             return Results.Ok(res);
         });
 
-        app.MapGet("/api/armory/character", async (
-            string id,
+        async Task<IResult> HandleGetArmoryCharacterAsync(
+            string? id,
+            string? name,
             string? region,
             int? serverId,
             bool? live,
             bool? deep,
             string? lang,
+            HttpContext httpCtx,
             PlayNcArmoryService armory,
-            CancellationToken ct) =>
+            LegionService legion,
+            ConfigStore store,
+            CancellationToken ct)
         {
-            var res = await armory.GetCharacterAsync(id, region, serverId, live, ct, deep ?? true, lang);
-            return Results.Ok(res);
-        });
+            var fallbackName = !string.IsNullOrWhiteSpace(name)
+                ? name.Trim()
+                : httpCtx.Request.Query["name"].FirstOrDefault()?.Trim();
+            var effectiveId = !string.IsNullOrWhiteSpace(id) ? id.Trim() : (fallbackName ?? "");
+            if (string.IsNullOrWhiteSpace(effectiveId))
+                return Results.BadRequest(new { error = "Character id or name is required." });
 
-        app.MapGet("/api/armory/character/deep", async (
-            string id,
-            string? region,
-            int? serverId,
-            bool? live,
-            string? lang,
-            PlayNcArmoryService armory,
-            CancellationToken ct) =>
-        {
-            var res = await armory.GetCharacterAsync(id, region, serverId, live, ct, deep: true, lang);
-            return Results.Ok(res);
-        });
+            var res = await armory.GetCharacterDetailAsync(
+                effectiveId,
+                region,
+                serverId,
+                live,
+                ct,
+                deep ?? true,
+                lang,
+                fallbackName: fallbackName);
 
-        app.MapGet("/api/armory/character/{*id}", async (
-            string id,
+            var detail = res?.Character;
+            if (detail is not null)
+            {
+                var effServerId = detail.ServerId > 0 ? detail.ServerId : (serverId ?? 0);
+                var effRegion = !string.IsNullOrWhiteSpace(detail.Region)
+                    ? detail.Region
+                    : (!string.IsNullOrWhiteSpace(region) ? region : store.GetSettings().DefaultRegion);
+
+                if (!string.IsNullOrWhiteSpace(detail.Id) && !string.IsNullOrWhiteSpace(detail.Name))
+                {
+                    try
+                    {
+                        legion.CacheResolvedCharacterId(
+                            detail.Name,
+                            detail.Id,
+                            effServerId,
+                            effRegion,
+                            detail.Legion);
+                    }
+                    catch
+                    {
+                        // Non-fatal PlayNC ID caching
+                    }
+                }
+
+                if (store.GetSettings().AutoScanLegionOnArmory && !string.IsNullOrWhiteSpace(detail.Legion))
+                {
+                    try
+                    {
+                        legion.EnsureBackgroundScanForCharacter(
+                            detail.Legion,
+                            effServerId,
+                            effRegion,
+                            detail.Faction);
+                    }
+                    catch
+                    {
+                        // Non-fatal silent background legion scan
+                    }
+                }
+            }
+
+            return Results.Ok(res);
+        }
+
+        app.MapGet("/api/armory/character", (
+            string? id,
+            string? name,
             string? region,
             int? serverId,
             bool? live,
             bool? deep,
             string? lang,
+            HttpContext httpCtx,
             PlayNcArmoryService armory,
+            LegionService legion,
+            ConfigStore store,
             CancellationToken ct) =>
-        {
-            var res = await armory.GetCharacterAsync(id, region, serverId, live, ct, deep ?? true, lang);
-            return Results.Ok(res);
-        });
+            HandleGetArmoryCharacterAsync(id, name, region, serverId, live, deep, lang, httpCtx, armory, legion, store, ct));
+
+        app.MapGet("/api/armory/character/deep", (
+            string? id,
+            string? name,
+            string? region,
+            int? serverId,
+            bool? live,
+            string? lang,
+            HttpContext httpCtx,
+            PlayNcArmoryService armory,
+            LegionService legion,
+            ConfigStore store,
+            CancellationToken ct) =>
+            HandleGetArmoryCharacterAsync(id, name, region, serverId, live, true, lang, httpCtx, armory, legion, store, ct));
+
+        app.MapGet("/api/armory/character/{*id}", (
+            string id,
+            string? name,
+            string? region,
+            int? serverId,
+            bool? live,
+            bool? deep,
+            string? lang,
+            HttpContext httpCtx,
+            PlayNcArmoryService armory,
+            LegionService legion,
+            ConfigStore store,
+            CancellationToken ct) =>
+            HandleGetArmoryCharacterAsync(id, name, region, serverId, live, deep, lang, httpCtx, armory, legion, store, ct));
 
         app.MapGet("/api/armory/specialties", (
             string? id,

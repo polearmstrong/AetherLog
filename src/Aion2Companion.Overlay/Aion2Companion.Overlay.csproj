@@ -8,7 +8,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Aion2Companion.Overlay</RootNamespace>
     <AssemblyName>Aion2Companion.Overlay</AssemblyName>
-    <Version>7.14.0</Version>
+    <Version>7.15.0</Version>
     <ApplicationIcon>..\Aion2Companion.Desktop\Assets\AetherLog.ico</ApplicationIcon>
   </PropertyGroup>
 

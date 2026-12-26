@@ -26,7 +26,9 @@ public sealed class OverlayClient : IDisposable
     private volatile string _pingRegion = "eu";
     private volatile int _updateRateMs = 100;
     private long _lastSseTelemetryTickMs;
+    private long _lastSseActivityTickMs;
     private long _lastLocalSaveTickMs;
+    private const int SseStaleTimeoutSeconds = 15;
 
     private string? _lastSettingsJson;
     private string? _lastWidgetLayoutJson;
@@ -491,10 +493,12 @@ public sealed class OverlayClient : IDisposable
 
     private async Task RunSseLoopAsync(CancellationToken ct)
     {
-        int backoffMs = 1500;
+        int[] backoffStepsMs = [500, 1000, 2000, 3000, 5000];
+        int reconnectAttempt = 0;
 
         while (!ct.IsCancellationRequested)
         {
+            CancellationTokenSource? streamWatchdogCts = null;
             try
             {
                 await FetchInitialCombatStateAsync(ct).ConfigureAwait(false);
@@ -506,7 +510,7 @@ public sealed class OverlayClient : IDisposable
                 request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
 
                 using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                connectCts.CancelAfter(TimeSpan.FromSeconds(10));
+                connectCts.CancelAfter(TimeSpan.FromSeconds(8));
 
                 using var response = await _sseClient
                     .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, connectCts.Token)
@@ -514,58 +518,97 @@ public sealed class OverlayClient : IDisposable
 
                 response.EnsureSuccessStatusCode();
 
-                backoffMs = 1500;
+                reconnectAttempt = 0;
+                Interlocked.Exchange(ref _lastSseActivityTickMs, Environment.TickCount64);
                 ConnectionStatusChanged?.Invoke(true, "Connected");
 
                 await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var reader = new StreamReader(stream, Encoding.UTF8);
 
+                // Dedicated 15-second stale-SSE watchdog: if no bytes/heartbeats arrive within 15s,
+                // forcibly abort the stream so ReadLineAsync NEVER hangs silently on a half-open socket.
+                streamWatchdogCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var watchdogToken = streamWatchdogCts.Token;
+                var watchdogTask = Task.Run(async () =>
+                {
+                    while (!watchdogToken.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(3), watchdogToken).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            break;
+                        }
+
+                        long lastAct = Interlocked.Read(ref _lastSseActivityTickMs);
+                        if (lastAct > 0 && (Environment.TickCount64 - lastAct) > SseStaleTimeoutSeconds * 1000L)
+                        {
+                            try { streamWatchdogCts.Cancel(); } catch { }
+                            try { stream.Dispose(); } catch { }
+                            break;
+                        }
+                    }
+                }, CancellationToken.None);
+
                 var dataBuilder = new StringBuilder();
                 string currentEvent = "snapshot";
 
-                while (!ct.IsCancellationRequested)
+                try
                 {
-                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    readCts.CancelAfter(TimeSpan.FromSeconds(45));
-                    var line = await reader.ReadLineAsync(readCts.Token).ConfigureAwait(false);
-                    if (line is null)
+                    while (!watchdogToken.IsCancellationRequested)
                     {
-                        break;
-                    }
-
-                    if (line.Length == 0)
-                    {
-                        FlushSseEvent(ref currentEvent, dataBuilder, ct);
-                        continue;
-                    }
-
-                    if (line.StartsWith(':'))
-                    {
-                        continue;
-                    }
-
-                    if (line.StartsWith("event:", StringComparison.Ordinal))
-                    {
-                        currentEvent = line[6..].Trim().ToLowerInvariant();
-                        continue;
-                    }
-
-                    if (line.StartsWith("data:", StringComparison.Ordinal))
-                    {
-                        var payload = line.Length > 5 && line[5] == ' '
-                            ? line[6..]
-                            : line[5..];
-
-                        if (dataBuilder.Length > 0)
+                        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(watchdogToken);
+                        readCts.CancelAfter(TimeSpan.FromSeconds(SseStaleTimeoutSeconds));
+                        var line = await reader.ReadLineAsync(readCts.Token).ConfigureAwait(false);
+                        if (line is null)
                         {
-                            dataBuilder.Append('\n');
+                            break;
                         }
 
-                        dataBuilder.Append(payload);
-                    }
-                }
+                        Interlocked.Exchange(ref _lastSseActivityTickMs, Environment.TickCount64);
 
-                FlushSseEvent(ref currentEvent, dataBuilder, ct);
+                        if (line.Length == 0)
+                        {
+                            FlushSseEvent(ref currentEvent, dataBuilder, ct);
+                            continue;
+                        }
+
+                        if (line.StartsWith(':'))
+                        {
+                            // Heartbeat comment keeps the stream alive and resets the 15s watchdog
+                            continue;
+                        }
+
+                        if (line.StartsWith("event:", StringComparison.Ordinal))
+                        {
+                            currentEvent = line[6..].Trim().ToLowerInvariant();
+                            continue;
+                        }
+
+                        if (line.StartsWith("data:", StringComparison.Ordinal))
+                        {
+                            var payload = line.Length > 5 && line[5] == ' '
+                                ? line[6..]
+                                : line[5..];
+
+                            if (dataBuilder.Length > 0)
+                            {
+                                dataBuilder.Append('\n');
+                            }
+
+                            dataBuilder.Append(payload);
+                        }
+                    }
+
+                    FlushSseEvent(ref currentEvent, dataBuilder, ct);
+                }
+                finally
+                {
+                    try { streamWatchdogCts.Cancel(); } catch { }
+                    try { await watchdogTask.ConfigureAwait(false); } catch { }
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -575,6 +618,10 @@ public sealed class OverlayClient : IDisposable
             {
                 // Fall through to reconnect
             }
+            finally
+            {
+                streamWatchdogCts?.Dispose();
+            }
 
             if (ct.IsCancellationRequested)
             {
@@ -583,16 +630,17 @@ public sealed class OverlayClient : IDisposable
 
             ConnectionStatusChanged?.Invoke(false, "Reconnecting...");
 
+            int delayMs = backoffStepsMs[Math.Min(reconnectAttempt, backoffStepsMs.Length - 1)];
+            reconnectAttempt++;
+
             try
             {
-                await Task.Delay(backoffMs, ct).ConfigureAwait(false);
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 break;
             }
-
-            backoffMs = Math.Min(backoffMs + 500, 5000);
         }
     }
 
@@ -748,14 +796,19 @@ public sealed class OverlayClient : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
-            int intervalMs = Math.Clamp(_updateRateMs, 100, 1000);
+            int intervalMs = Math.Clamp(_updateRateMs, 150, 1000);
             try
             {
-                // If SSE already pushed telemetry within the last 1.5s, avoid redundant REST polling
+                // If SSE already pushed telemetry within the last 2s, avoid redundant REST polling.
+                // When SSE is stale or reconnecting, fall back to polling BOTH telemetry and combat state!
                 long sinceSse = Environment.TickCount64 - Interlocked.Read(ref _lastSseTelemetryTickMs);
-                if (sinceSse > Math.Max(1200, intervalMs * 3))
+                if (sinceSse > Math.Max(2000, intervalMs * 4))
                 {
                     await PollTelemetryAsync(ct).ConfigureAwait(false);
+                    if (sinceSse > 4000)
+                    {
+                        await FetchInitialCombatStateAsync(ct).ConfigureAwait(false);
+                    }
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -769,7 +822,7 @@ public sealed class OverlayClient : IDisposable
 
             try
             {
-                await Task.Delay(Math.Max(250, intervalMs), ct).ConfigureAwait(false);
+                await Task.Delay(Math.Max(500, intervalMs), ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

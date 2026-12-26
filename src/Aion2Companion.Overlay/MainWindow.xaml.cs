@@ -23,6 +23,9 @@ public partial class MainWindow : Window
     private const int HotkeyIdControlsAltE = 0xA250;
     private const int HotkeyIdControlsCustom = 0xA251;
     private const int GridSnapSize = 16;
+    private const long MinWidgetRedrawIntervalMs = 180;
+    private const int BoundsChangeTolerancePx = 6;
+    private const double LootPopupFreshWindowSeconds = 10.0;
 
     private sealed class WidgetHost
     {
@@ -81,6 +84,13 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, ToggleButton> _widgetToggleButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _stylePresetButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WidgetHost> _widgetHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _lastWidgetSignatures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _lastWidgetRenderTickMs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _widgetsAwaitingIcons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _transparentStandbyWidgets = new(StringComparer.OrdinalIgnoreCase);
+    private string? _activeRenderWidgetId;
+    private DateTime _lastTelemetryReceivedUtc = DateTime.MinValue;
+    private bool _lastDetectedMinimized;
     private readonly List<ActiveTimerPopupEntry> _activeTimerPopups = [];
     private readonly HashSet<string> _dismissedTimerPopupCycles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<string> _dismissedTimerPopupOrder = new();
@@ -156,7 +166,6 @@ public partial class MainWindow : Window
     private OverlayWidgetStateDto? _pendingDebouncedWidgetSave;
     private PhysicalRect _lastAppliedPhysicalRect;
     private DateTime _localEditGraceUntilUtc = DateTime.MinValue;
-    private DateTime _lastCombatRenderUtc = DateTime.MinValue;
     private int _nextZIndex = 10;
 
     private Color _accentColor = Color.FromRgb(0x63, 0x66, 0xF1);
@@ -228,7 +237,7 @@ public partial class MainWindow : Window
 
         _timerPopupAnimTimer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromMilliseconds(65)
+            Interval = TimeSpan.FromMilliseconds(100)
         };
         _timerPopupAnimTimer.Tick += (_, _) => AnimateActiveTimerPopups();
 
@@ -264,12 +273,20 @@ public partial class MainWindow : Window
         _iconRefreshDebounceTimer.Tick += (_, _) =>
         {
             _iconRefreshDebounceTimer.Stop();
-            if (_isClosed || IsCanvasHiddenForRender)
+            if (_isClosed || IsCanvasHiddenForRender || _widgetsAwaitingIcons.Count == 0)
             {
                 return;
             }
 
-            RenderAllEnabledWidgets();
+            var pendingWidgets = _widgetsAwaitingIcons.ToArray();
+            _widgetsAwaitingIcons.Clear();
+            foreach (var wid in pendingWidgets)
+            {
+                if (IsWidgetEnabled(wid))
+                {
+                    RenderWidget(wid, force: true);
+                }
+            }
         };
 
         if (!_enableStandaloneTray)
@@ -611,9 +628,11 @@ public partial class MainWindow : Window
 
             if (hwnd != IntPtr.Zero && bounds.PhysicalBounds.IsValid)
             {
-                bool physChanged = !Win32Interop.TryGetWindowRectPhysical(hwnd, out var currentPhys)
-                    || currentPhys != bounds.PhysicalBounds
-                    || _lastAppliedPhysicalRect != bounds.PhysicalBounds;
+                bool hasCurrentPhys = Win32Interop.TryGetWindowRectPhysical(hwnd, out var currentPhys);
+                bool physChanged = !_lastAppliedPhysicalRect.IsValid
+                    || !hasCurrentPhys
+                    || HasSignificantPhysicalBoundsDelta(currentPhys, bounds.PhysicalBounds, BoundsChangeTolerancePx)
+                    || HasSignificantPhysicalBoundsDelta(_lastAppliedPhysicalRect, bounds.PhysicalBounds, BoundsChangeTolerancePx);
 
                 if (physChanged)
                 {
@@ -636,10 +655,11 @@ public partial class MainWindow : Window
                 }
             }
 
-            bool changed = Math.Abs(Left - bounds.Left) > 1.0
-                || Math.Abs(Top - bounds.Top) > 1.0
-                || Math.Abs(Width - bounds.Width) > 1.0
-                || Math.Abs(Height - bounds.Height) > 1.0;
+            bool changed = !IsLoaded
+                || Math.Abs(Left - bounds.Left) >= BoundsChangeTolerancePx
+                || Math.Abs(Top - bounds.Top) >= BoundsChangeTolerancePx
+                || Math.Abs(Width - bounds.Width) >= BoundsChangeTolerancePx
+                || Math.Abs(Height - bounds.Height) >= BoundsChangeTolerancePx;
 
             if (changed)
             {
@@ -1143,7 +1163,7 @@ public partial class MainWindow : Window
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayBadgeIcon,
-            Text = "AetherLog v7.14 HUD (Alt+E für Controls)",
+            Text = "AetherLog v7.15 HUD (Alt+E für Controls)",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -1237,11 +1257,43 @@ public partial class MainWindow : Window
 
     // ==================== GAME UI AUTO-HIDE / AUTO-FADE ====================
 
+    private static bool HasSignificantPhysicalBoundsDelta(PhysicalRect a, PhysicalRect b, int thresholdPx)
+    {
+        if (!a.IsValid || !b.IsValid)
+        {
+            return a != b;
+        }
+
+        return Math.Abs(a.Left - b.Left) >= thresholdPx
+            || Math.Abs(a.Top - b.Top) >= thresholdPx
+            || Math.Abs(a.Width - b.Width) >= thresholdPx
+            || Math.Abs(a.Height - b.Height) >= thresholdPx;
+    }
+
     private void OnGameUiStateChanged(GameUiState state)
     {
         _currentGameUiState = state;
-        UpdateGameStatePill(state);
-        UpdateAutoHideVisualState(animate: true);
+        bool minimizedNow = _gameStateDetector.IsAion2Minimized;
+        bool minimizedChanged = minimizedNow != _lastDetectedMinimized;
+        _lastDetectedMinimized = minimizedNow;
+
+        if (_isSettingsDrawerOpen)
+        {
+            UpdateGameStatePill(state);
+        }
+
+        string autoHideMode = OverlayWidgetCatalog.NormalizeAutoHideMode(_settings.Overlay?.AutoHideMode);
+        if (autoHideMode == "off")
+        {
+            return;
+        }
+
+        if (autoHideMode == "minimized" && !minimizedChanged)
+        {
+            return;
+        }
+
+        UpdateAutoHideVisualState(animate: autoHideMode == "fade");
     }
 
     private void UpdateGameStatePill(GameUiState state)
@@ -1295,7 +1347,7 @@ public partial class MainWindow : Window
         }
 
         double configuredOpacity = Math.Clamp(ov.Opacity, 0.25, 1.0);
-        string autoHideMode = (ov.AutoHideMode ?? "minimized").Trim().ToLowerInvariant();
+        string autoHideMode = OverlayWidgetCatalog.NormalizeAutoHideMode(ov.AutoHideMode);
 
         bool isEditMode = !_isClickThrough;
         bool isSimulator = string.Equals(_latestSnapshot.Mode, "simulator", StringComparison.OrdinalIgnoreCase);
@@ -1391,7 +1443,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            if (!shouldSuppress)
+            if (!shouldSuppress && (_gamePillWindow is null || !_gamePillWindow.IsVisible))
             {
                 UpdateGamePillVisibility();
             }
@@ -1410,7 +1462,7 @@ public partial class MainWindow : Window
 
         if (wasHidden && targetVis == Visibility.Visible)
         {
-            RenderAllEnabledWidgets();
+            RenderAllEnabledWidgets(force: true);
         }
     }
 
@@ -1862,7 +1914,8 @@ public partial class MainWindow : Window
                 host.OuterContainer.Opacity = targetOpacity;
             }
 
-            if (state.ShowBackground)
+            bool isTransparentStandby = _isClickThrough && _transparentStandbyWidgets.Contains(def.Id);
+            if (state.ShowBackground && !isTransparentStandby)
             {
                 if (!ReferenceEquals(host.CardSurface.Background, cardBgBrush))
                 {
@@ -2232,7 +2285,7 @@ public partial class MainWindow : Window
         {
             _lastResizeRenderedW = nextW;
             _lastResizeRenderedH = nextH;
-            RenderWidget(host.Id);
+            RenderWidget(host.Id, force: true);
         }
 
         int fontPct = (int)Math.Round(Math.Clamp(widget.FontScale <= 0 ? 1.0 : widget.FontScale, 0.65, 1.80) * 100);
@@ -2287,7 +2340,7 @@ public partial class MainWindow : Window
             _settings.Overlay.Width = finalW;
         }
 
-        RenderWidget(host.Id);
+        RenderWidget(host.Id, force: true);
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
         SyncSelectedWidgetInspector();
         PersistSingleWidgetImmediately(widget);
@@ -2387,7 +2440,7 @@ public partial class MainWindow : Window
             widget.Opacity = 1.0;
             _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
             SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
-            RenderWidget(widgetId);
+            RenderWidget(widgetId, force: true);
             SyncSelectedWidgetInspector();
             PersistSingleWidgetImmediately(widget);
             OpenInlineWidgetPopover(widgetId);
@@ -2410,7 +2463,7 @@ public partial class MainWindow : Window
         {
             _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
             SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
-            RenderWidget(widgetId);
+            RenderWidget(widgetId, force: true);
             SyncSelectedWidgetInspector();
             PersistSingleWidgetImmediately(widget);
         }
@@ -2550,6 +2603,7 @@ public partial class MainWindow : Window
                 break;
             case "damage-meter":
                 EnsureDivider();
+                AddBoolOpt("showPartyCheck", "Show Party Check", true);
                 AddBoolOpt("showBossHp", "Show Boss HP Bar", true);
                 AddBoolOpt("showClassIcons", "Show Class Icons", true);
                 AddBoolOpt("showMultiHit", "Show Multi-Hit %", true);
@@ -2858,14 +2912,7 @@ public partial class MainWindow : Window
             bool modeChanged = !string.Equals(_latestSnapshot.Mode, snapshot.Mode, StringComparison.OrdinalIgnoreCase);
             _latestSnapshot = snapshot;
 
-            int updateRateMs = Math.Max(150, Math.Clamp(_settings.Overlay?.UpdateRateMs ?? 150, 50, 1000));
-            var now = DateTime.UtcNow;
-            if (!modeChanged && (now - _lastCombatRenderUtc).TotalMilliseconds < updateRateMs)
-            {
-                return;
-            }
-
-            _lastCombatRenderUtc = now;
+            // Per-widget signature + 180ms throttle inside RenderWidget prevents flicker without dropping events
             RenderCombatAndHealthWidgets();
             if (modeChanged)
             {
@@ -2881,14 +2928,8 @@ public partial class MainWindow : Window
         {
             if (_isClosed) return;
             _latestTelemetry = telemetry;
-            int updateRateMs = Math.Max(150, Math.Clamp(_settings.Overlay?.UpdateRateMs ?? 150, 50, 1000));
-            var now = DateTime.UtcNow;
-            if ((now - _lastCombatRenderUtc).TotalMilliseconds < updateRateMs)
-            {
-                return;
-            }
+            _lastTelemetryReceivedUtc = DateTime.UtcNow;
 
-            _lastCombatRenderUtc = now;
             RenderCombatAndHealthWidgets();
             RenderWorldTelemetryWidgets();
             if (telemetry.LiveGamePingMs is > 0 && !IsCanvasHiddenForRender)
@@ -2930,13 +2971,17 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             if (_isClosed) return;
+            if (string.IsNullOrWhiteSpace(loot.TimestampUtc))
+            {
+                loot.TimestampUtc = DateTime.UtcNow.ToString("O");
+            }
             _recentLoot.Insert(0, loot);
             if (_recentLoot.Count > 200)
             {
                 _recentLoot.RemoveAt(_recentLoot.Count - 1);
             }
 
-            RenderWidgetIfEnabled("loot-popup");
+            RenderWidgetIfEnabled("loot-popup", force: true);
             RenderWidgetIfEnabled("loot-tracker");
             RenderWidgetIfEnabled("currencies");
         });
@@ -3177,7 +3222,7 @@ public partial class MainWindow : Window
         if (_isClosed) return;
         Dispatcher.BeginInvoke(() =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _widgetsAwaitingIcons.Count == 0) return;
             if (!_iconRefreshDebounceTimer.IsEnabled)
             {
                 _iconRefreshDebounceTimer.Start();
@@ -3340,6 +3385,7 @@ public partial class MainWindow : Window
 
         if (_isSettingsDrawerOpen)
         {
+            UpdateGameStatePill(_currentGameUiState);
             PositionControlsCardInsideViewport();
             ApplyControlsCollapsedState();
             SyncDrawerControlsFromSettings();
@@ -3351,7 +3397,7 @@ public partial class MainWindow : Window
         }
 
         UpdateGamePillVisibility();
-        RenderAllEnabledWidgets();
+        RenderAllEnabledWidgets(force: true);
     }
 
     private void SetClickThroughAndPersist(bool enabled, bool openDrawerOnUnlock)
@@ -3419,7 +3465,7 @@ public partial class MainWindow : Window
         UpdateAutoHideVisualState(animate: false);
         if (renderWidgets)
         {
-            RenderAllEnabledWidgets();
+            RenderAllEnabledWidgets(force: true);
         }
 
         if (raiseEvent || changed)
@@ -3657,6 +3703,57 @@ public partial class MainWindow : Window
         ToggleWidgetEnabled(widgetId, toggle.IsChecked == true);
     }
 
+    private void ApplyWidgetCardSurfaceChrome(WidgetHost host, OverlayWidgetStateDto state, bool forceTransparentStandby)
+    {
+        bool showBg = state.ShowBackground && !forceTransparentStandby;
+        if (showBg)
+        {
+            var ov = _settings.Overlay ?? new OverlaySettingsDto();
+            var bgColor = ParseHexColor(
+                string.IsNullOrWhiteSpace(ov.BackgroundHex) ? _activeTheme.PanelBgHex : ov.BackgroundHex,
+                ParseHexColor(_activeTheme.PanelBgHex, Color.FromRgb(0x0B, 0x0F, 0x1A)));
+            var borderColor = ParseHexColor(_activeTheme.BorderHex, _accentColor);
+            var radius = new CornerRadius(_activeTheme.CornerRadius);
+            var cardBgBrush = GetFrozenBrush(Color.FromArgb(_activeTheme.PanelBgAlpha, bgColor.R, bgColor.G, bgColor.B));
+            byte borderAlpha = _activeTheme.NeonGlow ? (byte)0xCC : (byte)0x88;
+            var cardBorderBrush = GetFrozenBrush(Color.FromArgb(borderAlpha, borderColor.R, borderColor.G, borderColor.B));
+            var cardBorderThickness = new Thickness(1);
+
+            if (!ReferenceEquals(host.CardSurface.Background, cardBgBrush))
+            {
+                host.CardSurface.Background = cardBgBrush;
+            }
+            if (!ReferenceEquals(host.CardSurface.BorderBrush, cardBorderBrush))
+            {
+                host.CardSurface.BorderBrush = cardBorderBrush;
+            }
+            if (host.CardSurface.BorderThickness != cardBorderThickness)
+            {
+                host.CardSurface.BorderThickness = cardBorderThickness;
+            }
+            if (host.CardSurface.CornerRadius != radius)
+            {
+                host.CardSurface.CornerRadius = radius;
+            }
+        }
+        else
+        {
+            var zeroBorder = new Thickness(0);
+            if (!ReferenceEquals(host.CardSurface.Background, Brushes.Transparent))
+            {
+                host.CardSurface.Background = Brushes.Transparent;
+            }
+            if (!ReferenceEquals(host.CardSurface.BorderBrush, Brushes.Transparent))
+            {
+                host.CardSurface.BorderBrush = Brushes.Transparent;
+            }
+            if (host.CardSurface.BorderThickness != zeroBorder)
+            {
+                host.CardSurface.BorderThickness = zeroBorder;
+            }
+        }
+    }
+
     private void ToggleWidgetEnabled(string widgetId, bool isOn)
     {
         var widget = GetOrCreateWidget(widgetId);
@@ -3674,7 +3771,7 @@ public partial class MainWindow : Window
 
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
         SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
-        RenderWidgetIfEnabled(widgetId);
+        RenderWidgetIfEnabled(widgetId, force: true);
 
         if (isOn && !_isClickThrough)
         {
@@ -3717,7 +3814,7 @@ public partial class MainWindow : Window
         SelectedWidgetMetaText.Text = $"{widget.W}×{widget.H} · Font {pct}%";
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
 
-        RenderWidgetIfEnabled(widget.Id);
+        RenderWidgetIfEnabled(widget.Id, force: true);
         ScheduleDebouncedSingleWidgetSave(widget);
     }
 
@@ -3752,7 +3849,7 @@ public partial class MainWindow : Window
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
 
         SyncAllWidgetHostContainers(applyPositionsAndSizes: false);
-        RenderWidgetIfEnabled(widget.Id);
+        RenderWidgetIfEnabled(widget.Id, force: true);
         PersistSingleWidgetImmediately(widget);
     }
 
@@ -3775,7 +3872,7 @@ public partial class MainWindow : Window
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
 
         SyncAllWidgetHostContainers(applyPositionsAndSizes: true);
-        RenderWidgetIfEnabled(widget.Id);
+        RenderWidgetIfEnabled(widget.Id, force: true);
         SyncSelectedWidgetInspector();
         PersistSingleWidgetImmediately(widget);
     }
@@ -3806,9 +3903,9 @@ public partial class MainWindow : Window
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
         SyncDrawerControlsFromSettings();
         UpdateTimerPopupsTick();
-        RenderWidgetIfEnabled("damage-meter");
-        RenderWidgetIfEnabled("timers");
-        RenderWidgetIfEnabled("event-alerts");
+        RenderWidgetIfEnabled("damage-meter", force: true);
+        RenderWidgetIfEnabled("timers", force: true);
+        RenderWidgetIfEnabled("event-alerts", force: true);
         PersistSettingsAndWidgetsIfSynced();
     }
 
@@ -3884,8 +3981,8 @@ public partial class MainWindow : Window
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
         SyncDrawerControlsFromSettings();
         UpdateTimerPopupsTick();
-        RenderWidgetIfEnabled("timers");
-        RenderWidgetIfEnabled("event-alerts");
+        RenderWidgetIfEnabled("timers", force: true);
+        RenderWidgetIfEnabled("event-alerts", force: true);
         PersistSettingsAndWidgetsIfSynced();
     }
 
@@ -3982,7 +4079,7 @@ public partial class MainWindow : Window
 
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
         ApplySettings(_settings, applyPositionAndSize: false);
-        RenderAllEnabledWidgets();
+        RenderAllEnabledWidgets(force: true);
         PersistSettingsAndWidgetsIfSynced();
     }
 
@@ -4029,7 +4126,7 @@ public partial class MainWindow : Window
         ScaleValueText.Text = $"{(int)Math.Round(value * 100)}%";
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
 
-        RenderAllEnabledWidgets();
+        RenderAllEnabledWidgets(force: true);
         ScheduleDebouncedSettingsSave();
     }
 
@@ -4234,7 +4331,7 @@ public partial class MainWindow : Window
 
     private void UpdateAutoHideSegmentButtons(string? mode)
     {
-        string normalized = (mode ?? "fade").Trim().ToLowerInvariant();
+        string normalized = OverlayWidgetCatalog.NormalizeAutoHideMode(mode);
         StyleSegmentButton(AutoHideMinimizedBtn, normalized == "minimized");
         StyleSegmentButton(AutoHideFadeBtn, normalized == "fade");
         StyleSegmentButton(AutoHideHideBtn, normalized == "hide");
@@ -4402,13 +4499,13 @@ public partial class MainWindow : Window
         return Math.Clamp(byHeight, 1, Math.Max(1, maxConfigured));
     }
 
-    private void RenderAllEnabledWidgets()
+    private void RenderAllEnabledWidgets(bool force = false)
     {
         foreach (var def in OverlayWidgetCatalog.All)
         {
             if (IsWidgetEnabled(def.Id))
             {
-                RenderWidget(def.Id);
+                RenderWidget(def.Id, force: force);
             }
         }
     }
@@ -4426,6 +4523,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Core time-driven widgets + live expiring/countdown telemetry widgets
+        // (signature cache inside RenderWidget guarantees idle widgets NEVER touch the visual tree!)
         RenderWidgetIfEnabled("timers");
         RenderWidgetIfEnabled("event-alerts");
         RenderWidgetIfEnabled("clock");
@@ -4434,6 +4533,16 @@ public partial class MainWindow : Window
         RenderWidgetIfEnabled("ping");
         RenderWidgetIfEnabled("character-card");
         RenderWidgetIfEnabled("tracker-map");
+        RenderWidgetIfEnabled("loot-popup");
+        RenderWidgetIfEnabled("loss-of-control");
+        RenderWidgetIfEnabled("buffs");
+        RenderWidgetIfEnabled("debuffs");
+        RenderWidgetIfEnabled("target-buffs");
+        RenderWidgetIfEnabled("target-debuffs");
+        RenderWidgetIfEnabled("party-debuffs");
+        RenderWidgetIfEnabled("action-bars");
+        RenderWidgetIfEnabled("class-stacks");
+        RenderWidgetIfEnabled("skill-popups");
     }
 
     private void RenderCombatAndHealthWidgets()
@@ -4465,22 +4574,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        string[] ids = ["flight-time", "hidden-cubes", "loot-popup", "loot-tracker", "tracker", "tracker-map"];
+        string[] ids = ["flight-time", "hidden-cubes", "loot-popup", "loot-tracker", "tracker", "tracker-map", "currencies"];
         foreach (var id in ids)
         {
             RenderWidgetIfEnabled(id);
         }
     }
 
-    private void RenderWidgetIfEnabled(string id)
+    private void RenderWidgetIfEnabled(string id, bool force = false)
     {
         if (IsWidgetEnabled(id))
         {
-            RenderWidget(id);
+            RenderWidget(id, force: force);
         }
     }
 
-    private void RenderWidget(string id)
+    private void RenderWidget(string id, bool force = false)
     {
         var def = OverlayWidgetCatalog.GetDefinition(id);
         if (def is null)
@@ -4493,55 +4602,835 @@ public partial class MainWindow : Window
         bool isEn = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase);
         bool editPreview = !_isClickThrough;
 
-        host.BodyHost.Children.Clear();
-        UIElement content = id switch
+        // 1. Per-widget deterministic signature cache — skip visual tree teardown when displayed data is unchanged!
+        string sig = ComputeWidgetSignature(id, state, isEn, editPreview);
+        if (!force
+            && _lastWidgetSignatures.TryGetValue(id, out var prevSig)
+            && string.Equals(prevSig, sig, StringComparison.Ordinal))
         {
-            // Combat (10)
-            "action-bars" => BuildActionBarsWidget(state, isEn, editPreview),
-            "class-stacks" => BuildClassStacksWidget(state, isEn, editPreview),
-            "damage-meter" => BuildDamageMeterWidget(state, isEn, editPreview),
-            "damage-numbers" => BuildDamageNumbersWidget(state, isEn, editPreview),
-            "damage-taken" => BuildDamageTakenWidget(state, isEn, editPreview),
-            "death-recap" => BuildDeathRecapWidget(state, isEn, editPreview),
-            "loss-of-control" => BuildLossOfControlWidget(state, isEn, editPreview),
-            "pvp-hud" => BuildPvpHudWidget(state, isEn, editPreview),
-            "skill-popups" => BuildSkillPopupsWidget(state, isEn, editPreview),
-            "training-dummy" => BuildTrainingDummyWidget(state, isEn, editPreview),
+            return;
+        }
 
-            // Health and party (11)
-            "boss-health" => BuildBossHealthWidget(state, isEn, editPreview),
-            "buffs" => BuildAuraStripWidget(state, isEn, "BUFFS", _latestTelemetry.Buffs, isDebuff: false, editPreview),
-            "debuffs" => BuildAuraStripWidget(state, isEn, "DEBUFFS", _latestTelemetry.Debuffs, isDebuff: true, editPreview),
-            "party-debuffs" => BuildPartyDebuffsWidget(state, isEn, editPreview),
-            "party-frames" => BuildPartyFramesWidget(state, isEn, editPreview),
-            "player-health" => BuildPlayerHealthWidget(state, isEn, editPreview),
-            "player-stamina" => BuildPlayerStaminaWidget(state, isEn, editPreview),
-            "target-buffs" => BuildAuraStripWidget(state, isEn, isEn ? "TARGET BUFFS" : "ZIEL-BUFFS", _latestTelemetry.TargetBuffs, isDebuff: false, editPreview),
-            "target-debuffs" => BuildAuraStripWidget(state, isEn, isEn ? "TARGET DEBUFFS" : "ZIEL-DEBUFFS", _latestTelemetry.TargetDebuffs, isDebuff: true, editPreview),
-            "target-health" => BuildTargetHealthWidget(state, isEn, editPreview),
-            "target-player" => BuildTargetPlayerWidget(state, isEn, editPreview),
+        // 2. Minimum 180ms redraw throttle per widget in live Play Mode to eliminate DWM layered-HWND flicker bursts
+        long nowTick = Environment.TickCount64;
+        if (!force
+            && !editPreview
+            && _lastWidgetRenderTickMs.TryGetValue(id, out long lastTick)
+            && (nowTick - lastTick) < MinWidgetRedrawIntervalMs)
+        {
+            return;
+        }
 
-            // World and travel (8)
-            "event-alerts" => BuildEventAlertsWidget(state, isEn, editPreview),
-            "flight-time" => BuildFlightTimeWidget(state, isEn, editPreview),
-            "hidden-cubes" => BuildHiddenCubesWidget(state, isEn, editPreview),
-            "loot-popup" => BuildLootPopupWidget(state, isEn, editPreview),
-            "loot-tracker" => BuildLootTrackerWidget(state, isEn, editPreview),
-            "timers" => BuildTimersWidget(state, isEn),
-            "tracker" => BuildTrackerWidget(state, isEn, editPreview),
-            "tracker-map" => BuildTrackerMapWidget(state, isEn),
+        _lastWidgetSignatures[id] = sig;
+        _lastWidgetRenderTickMs[id] = nowTick;
 
-            // Status (6)
-            "checklist" => BuildChecklistWidget(state, isEn),
-            "clock" => BuildClockWidget(state),
-            "currencies" => BuildCurrenciesWidget(state, isEn),
-            "party-check" => BuildPartyCheckWidget(state, isEn, editPreview),
-            "ping" => BuildPingWidget(state),
-            "character-card" => BuildCharacterCardWidget(state, isEn, editPreview),
-            _ => new TextBlock { Text = def.Label, Foreground = Brushes.White }
+        bool standbyTransparent = false;
+        UIElement? content;
+        string? prevRenderWidget = _activeRenderWidgetId;
+        _activeRenderWidgetId = id;
+        try
+        {
+            content = id switch
+            {
+                // Combat (10)
+                "action-bars" => BuildActionBarsWidget(state, isEn, editPreview),
+                "class-stacks" => BuildClassStacksWidget(state, isEn, editPreview),
+                "damage-meter" => BuildDamageMeterWidget(state, isEn, editPreview),
+                "damage-numbers" => BuildDamageNumbersWidget(state, isEn, editPreview),
+                "damage-taken" => BuildDamageTakenWidget(state, isEn, editPreview),
+                "death-recap" => BuildDeathRecapWidget(state, isEn, editPreview),
+                "loss-of-control" => BuildLossOfControlWidget(state, isEn, editPreview, out standbyTransparent),
+                "pvp-hud" => BuildPvpHudWidget(state, isEn, editPreview),
+                "skill-popups" => BuildSkillPopupsWidget(state, isEn, editPreview),
+                "training-dummy" => BuildTrainingDummyWidget(state, isEn, editPreview),
+
+                // Health and party (11)
+                "boss-health" => BuildBossHealthWidget(state, isEn, editPreview),
+                "buffs" => BuildAuraStripWidget(state, isEn, "BUFFS", GetLiveAuraItems("buffs"), isDebuff: false, editPreview),
+                "debuffs" => BuildAuraStripWidget(state, isEn, "DEBUFFS", GetLiveAuraItems("debuffs"), isDebuff: true, editPreview),
+                "party-debuffs" => BuildPartyDebuffsWidget(state, isEn, editPreview),
+                "party-frames" => BuildPartyFramesWidget(state, isEn, editPreview),
+                "player-health" => BuildPlayerHealthWidget(state, isEn, editPreview),
+                "player-stamina" => BuildPlayerStaminaWidget(state, isEn, editPreview),
+                "target-buffs" => BuildAuraStripWidget(state, isEn, isEn ? "TARGET BUFFS" : "ZIEL-BUFFS", GetLiveAuraItems("target-buffs"), isDebuff: false, editPreview),
+                "target-debuffs" => BuildAuraStripWidget(state, isEn, isEn ? "TARGET DEBUFFS" : "ZIEL-DEBUFFS", GetLiveAuraItems("target-debuffs"), isDebuff: true, editPreview),
+                "target-health" => BuildTargetHealthWidget(state, isEn, editPreview),
+                "target-player" => BuildTargetPlayerWidget(state, isEn, editPreview),
+
+                // World and travel (8)
+                "event-alerts" => BuildEventAlertsWidget(state, isEn, editPreview),
+                "flight-time" => BuildFlightTimeWidget(state, isEn, editPreview),
+                "hidden-cubes" => BuildHiddenCubesWidget(state, isEn, editPreview),
+                "loot-popup" => BuildLootPopupWidget(state, isEn, editPreview, out standbyTransparent),
+                "loot-tracker" => BuildLootTrackerWidget(state, isEn, editPreview),
+                "timers" => BuildTimersWidget(state, isEn),
+                "tracker" => BuildTrackerWidget(state, isEn, editPreview),
+                "tracker-map" => BuildTrackerMapWidget(state, isEn),
+
+                // Status (6)
+                "checklist" => BuildChecklistWidget(state, isEn),
+                "clock" => BuildClockWidget(state),
+                "currencies" => BuildCurrenciesWidget(state, isEn),
+                "party-check" => BuildPartyCheckWidget(state, isEn, editPreview),
+                "ping" => BuildPingWidget(state),
+                "character-card" => BuildCharacterCardWidget(state, isEn, editPreview),
+                _ => new TextBlock { Text = def.Label, Foreground = Brushes.White }
+            };
+        }
+        finally
+        {
+            _activeRenderWidgetId = prevRenderWidget;
+        }
+
+        bool effectiveStandby = standbyTransparent && !editPreview;
+        if (effectiveStandby)
+        {
+            _transparentStandbyWidgets.Add(id);
+        }
+        else
+        {
+            _transparentStandbyWidgets.Remove(id);
+        }
+
+        ApplyWidgetCardSurfaceChrome(host, state, forceTransparentStandby: effectiveStandby);
+        host.BodyHost.Children.Clear();
+        if (content is not null)
+        {
+            host.BodyHost.Children.Add(content);
+        }
+    }
+
+    // ==================== UNIFIED LIVE TELEMETRY & SIGNATURE ENGINE ====================
+
+    private double GetTelemetryAgeSeconds()
+    {
+        if (_lastTelemetryReceivedUtc == DateTime.MinValue)
+        {
+            return 0.0;
+        }
+
+        return Math.Clamp((DateTime.UtcNow - _lastTelemetryReceivedUtc).TotalSeconds, 0.0, 30.0);
+    }
+
+    private double GetLiveRemainingSeconds(TelemetryBuffItemDto item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.ExpiresUtc)
+            && DateTime.TryParse(
+                item.ExpiresUtc,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                out var expiresUtc))
+        {
+            return Math.Max(0.0, (expiresUtc - DateTime.UtcNow).TotalSeconds);
+        }
+
+        if (item.RemainingSeconds > 0)
+        {
+            return Math.Max(0.0, item.RemainingSeconds - GetTelemetryAgeSeconds());
+        }
+
+        return 0.0;
+    }
+
+    private double GetLiveCooldownRemainingSeconds(TelemetryActionCooldownDto cd)
+    {
+        if (cd.RemainingSeconds <= 0.05)
+        {
+            return 0.0;
+        }
+
+        return Math.Max(0.0, cd.RemainingSeconds - GetTelemetryAgeSeconds());
+    }
+
+    private List<TelemetryBuffItemDto> GetActiveLossOfControlItems()
+    {
+        var merged = new List<TelemetryBuffItemDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        IEnumerable<TelemetryBuffItemDto> raw = (_latestTelemetry.LossOfControl ?? [])
+            .Concat(_latestTelemetry.LossOfControlEffects ?? []);
+
+        foreach (var item in raw)
+        {
+            if (item is null) continue;
+            double rem = GetLiveRemainingSeconds(item);
+            if (rem <= 0.05) continue;
+
+            string key = $"{item.SkillCode}|{item.DisplayName}|{item.TargetName}|{item.IsSelfAny}";
+            if (seen.Add(key))
+            {
+                merged.Add(item);
+            }
+        }
+
+        return merged
+            .OrderByDescending(c => c.IsSelfAny)
+            .ThenByDescending(GetLiveRemainingSeconds)
+            .ToList();
+    }
+
+    private List<TelemetryBuffItemDto> GetLiveAuraItems(string widgetId)
+    {
+        IEnumerable<TelemetryBuffItemDto> source = widgetId switch
+        {
+            "buffs" => (_latestTelemetry.Buffs is { Count: > 0 } b)
+                ? b
+                : (_latestTelemetry.ActiveBuffs ?? []).Where(a => a.IsSelfAny && !a.IsDebuff && !a.IsLossOfControl),
+            "debuffs" => (_latestTelemetry.Debuffs is { Count: > 0 } d)
+                ? d
+                : (_latestTelemetry.ActiveDebuffs ?? []).Where(a => a.IsSelfAny),
+            "target-buffs" => (_latestTelemetry.TargetBuffs is { Count: > 0 } tb)
+                ? tb
+                : (_latestTelemetry.ActiveBuffs ?? []).Where(a =>
+                    !a.IsSelfAny && !a.IsDebuff && !a.IsLossOfControl
+                    && (_latestTelemetry.ActiveTargetId == 0 || a.TargetId == _latestTelemetry.ActiveTargetId)),
+            "target-debuffs" => (_latestTelemetry.TargetDebuffs is { Count: > 0 } td)
+                ? td
+                : (_latestTelemetry.ActiveDebuffs ?? []).Where(a =>
+                    !a.IsSelfAny
+                    && (_latestTelemetry.ActiveTargetId == 0 || a.TargetId == _latestTelemetry.ActiveTargetId)),
+            _ => []
         };
 
-        host.BodyHost.Children.Add(content);
+        var active = new List<TelemetryBuffItemDto>();
+        foreach (var a in source)
+        {
+            if (a is null) continue;
+            bool hasFiniteTimer = a.RemainingSeconds > 0 || a.DurationSeconds > 0 || a.TotalSeconds > 0 || a.DurationMs > 0 || !string.IsNullOrWhiteSpace(a.ExpiresUtc);
+            if (hasFiniteTimer && GetLiveRemainingSeconds(a) <= 0.05)
+            {
+                continue;
+            }
+            active.Add(a);
+        }
+
+        return active;
+    }
+
+    private List<TelemetrySkillPopupDto> GetActiveSkillPopups()
+    {
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var list = new List<TelemetrySkillPopupDto>();
+        foreach (var p in _latestTelemetry.SkillPopups ?? [])
+        {
+            if (p is null) continue;
+            if (p.TimestampMs > 0 && (nowMs - p.TimestampMs) > 8000)
+            {
+                continue;
+            }
+            list.Add(p);
+        }
+        return list;
+    }
+
+    private AbyssLootOverlayDto? GetFreshLiveLootPopup()
+    {
+        var nowUtc = DateTime.UtcNow;
+        AbyssLootOverlayDto? best = null;
+        DateTime bestTs = DateTime.MinValue;
+
+        void Consider(AbyssLootOverlayDto candidate)
+        {
+            if (string.IsNullOrWhiteSpace(candidate.ItemName)) return;
+            if (!TryParseUtcTimestamp(candidate.TimestampUtc, out var tsUtc)) return;
+
+            double ageSeconds = (nowUtc - tsUtc).TotalSeconds;
+            if (ageSeconds < -5.0 || ageSeconds > LootPopupFreshWindowSeconds)
+            {
+                return;
+            }
+
+            if (best is null || tsUtc > bestTs)
+            {
+                best = candidate;
+                bestTs = tsUtc;
+            }
+        }
+
+        foreach (var l in _recentLoot)
+        {
+            Consider(l);
+        }
+
+        foreach (var t in _latestTelemetry.RecentLootPopups ?? [])
+        {
+            if (t is null || string.IsNullOrWhiteSpace(t.DisplayName)) continue;
+            Consider(new AbyssLootOverlayDto
+            {
+                ItemName = t.DisplayName,
+                Rarity = t.Rarity,
+                IconUrl = t.IconUrl,
+                Quantity = t.Quantity,
+                EstimatedKinah = t.EstimatedKinah,
+                Source = t.Source,
+                TimestampUtc = t.TimestampUtc
+            });
+        }
+
+        return best;
+    }
+
+    private List<AbyssLootOverlayDto> GetMergedSessionLoot()
+    {
+        var merged = new List<AbyssLootOverlayDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddItem(AbyssLootOverlayDto it)
+        {
+            if (string.IsNullOrWhiteSpace(it.ItemName)) return;
+            string key = $"{it.ItemName}|{it.Quantity}|{it.TimestampUtc}|{it.Source}";
+            if (seen.Add(key))
+            {
+                merged.Add(it);
+            }
+        }
+
+        foreach (var t in _latestTelemetry.RecentLootPopups ?? [])
+        {
+            if (t is null || string.IsNullOrWhiteSpace(t.DisplayName)) continue;
+            AddItem(new AbyssLootOverlayDto
+            {
+                ItemName = t.DisplayName,
+                Rarity = t.Rarity,
+                IconUrl = t.IconUrl,
+                Quantity = t.Quantity,
+                EstimatedKinah = t.EstimatedKinah,
+                Source = t.Source,
+                TimestampUtc = t.TimestampUtc
+            });
+        }
+
+        foreach (var l in _recentLoot)
+        {
+            AddItem(l);
+        }
+
+        return merged;
+    }
+
+    private static bool TryParseUtcTimestamp(string? raw, out DateTime utc)
+    {
+        utc = DateTime.MinValue;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        return DateTime.TryParse(
+            raw.Trim(),
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+            out utc);
+    }
+
+    private List<TelemetryPartyMemberDto> GetMergedLivePartyMembers(bool editPreview)
+    {
+        var byName = new Dictionary<string, TelemetryPartyMemberDto>(StringComparer.OrdinalIgnoreCase);
+        var ordered = new List<TelemetryPartyMemberDto>();
+
+        TelemetryPartyMemberDto GetOrAdd(string name)
+        {
+            string trimmed = name.Trim();
+            if (!byName.TryGetValue(trimmed, out var existing))
+            {
+                existing = new TelemetryPartyMemberDto { Name = trimmed };
+                byName[trimmed] = existing;
+                ordered.Add(existing);
+            }
+            return existing;
+        }
+
+        // 1. Primary source: PartyFrames (richest live HP / IsReady / InCombat / IsDead / IsLeader / CP / GS)
+        foreach (var pf in _latestTelemetry.PartyFrames ?? [])
+        {
+            if (pf is null || string.IsNullOrWhiteSpace(pf.Name)) continue;
+            var m = GetOrAdd(pf.Name);
+            m.EntityId = pf.EntityId != 0 ? pf.EntityId : m.EntityId;
+            if (!string.IsNullOrWhiteSpace(pf.ClassName)) m.ClassName = pf.ClassName;
+            if (!string.IsNullOrWhiteSpace(pf.ClassIconUrl)) m.ClassIconUrl = pf.ClassIconUrl;
+            if (!string.IsNullOrWhiteSpace(pf.Role)) m.Role = pf.Role;
+            m.HpCurrent = pf.HpCurrent;
+            m.HpMax = pf.HpMax;
+            m.HpPercent = pf.HpPercent;
+            if (pf.CombatPower > 0) m.CombatPower = pf.CombatPower;
+            if (pf.GearScore > 0) m.GearScore = pf.GearScore;
+            if (pf.Dps > 0) m.Dps = pf.Dps;
+            m.IsLeader = m.IsLeader || pf.IsLeader;
+            m.IsSelf = m.IsSelf || pf.IsSelf;
+            m.IsReady = pf.IsReady;
+            m.InCombat = m.InCombat || pf.InCombat;
+            m.IsDead = pf.IsDead || (pf.HpMax > 0 && pf.HpCurrent <= 0) || pf.HpPercent <= 0.01;
+            m.ActiveDebuffCount = Math.Max(m.ActiveDebuffCount, pf.ActiveDebuffCount);
+            if (!string.IsNullOrWhiteSpace(pf.LastSeenUtc)) m.LastSeenUtc = pf.LastSeenUtc;
+        }
+
+        // 2. Secondary source: PartyMembers (captures group roster even before HP frames arrive)
+        foreach (var pm in _latestTelemetry.PartyMembers ?? [])
+        {
+            if (pm is null || string.IsNullOrWhiteSpace(pm.Name)) continue;
+            bool isNew = !byName.ContainsKey(pm.Name.Trim());
+            var m = GetOrAdd(pm.Name);
+            if (m.EntityId == 0 && pm.EntityId != 0) m.EntityId = pm.EntityId;
+            if (string.IsNullOrWhiteSpace(m.ClassName) && !string.IsNullOrWhiteSpace(pm.ClassName)) m.ClassName = pm.ClassName;
+            if (string.IsNullOrWhiteSpace(m.ClassIconUrl) && !string.IsNullOrWhiteSpace(pm.ClassIconUrl)) m.ClassIconUrl = pm.ClassIconUrl;
+            if (string.IsNullOrWhiteSpace(m.Role) && !string.IsNullOrWhiteSpace(pm.Role)) m.Role = pm.Role;
+            if (m.CombatPower <= 0 && pm.CombatPower > 0) m.CombatPower = pm.CombatPower;
+            if (m.GearScore <= 0 && pm.GearScore > 0) m.GearScore = pm.GearScore;
+            if (m.Dps <= 0 && pm.Dps > 0) m.Dps = pm.Dps;
+            m.IsLeader = m.IsLeader || pm.IsLeader;
+            m.IsSelf = m.IsSelf || pm.IsSelf;
+            if (isNew)
+            {
+                m.IsReady = pm.IsReady;
+                m.HpPercent = pm.HpPercent > 0 ? pm.HpPercent : 100.0;
+            }
+            m.InCombat = m.InCombat || pm.InCombat;
+            m.IsDead = m.IsDead || pm.IsDead;
+            if (string.IsNullOrWhiteSpace(m.LastSeenUtc) && !string.IsNullOrWhiteSpace(pm.LastSeenUtc)) m.LastSeenUtc = pm.LastSeenUtc;
+        }
+
+        // 3. Merge live Snapshot Combatants (adds live DPS + ensures combat participants appear in roster)
+        bool encounterInCombat = _latestSnapshot.InCombat || _latestTelemetry.InCombat;
+        foreach (var c in _latestSnapshot.Combatants ?? [])
+        {
+            if (c is null || string.IsNullOrWhiteSpace(c.Name)) continue;
+            bool isNew = !byName.ContainsKey(c.Name.Trim());
+            var m = GetOrAdd(c.Name);
+            if (string.IsNullOrWhiteSpace(m.ClassName) && !string.IsNullOrWhiteSpace(c.ClassName)) m.ClassName = c.ClassName;
+            if (string.IsNullOrWhiteSpace(m.ClassIconUrl) && !string.IsNullOrWhiteSpace(c.ClassIconUrl)) m.ClassIconUrl = c.ClassIconUrl;
+            if (string.IsNullOrWhiteSpace(m.Role) && !string.IsNullOrWhiteSpace(c.Role)) m.Role = c.Role;
+            m.IsSelf = m.IsSelf || c.IsSelf;
+            if (c.Dps > m.Dps) m.Dps = c.Dps;
+            if (encounterInCombat && (c.Dps > 0 || c.TotalDamage > 0 || c.TotalHealing > 0))
+            {
+                m.InCombat = true;
+            }
+            if (isNew)
+            {
+                m.HpPercent = 100.0;
+                m.IsReady = true;
+            }
+        }
+
+        // Enrich self character CP/GS if detected
+        string selfName = GetActiveCharacterName(editPreview: false);
+        int selfCp = GetActiveCharacterCp();
+        int selfGs = GetActiveCharacterGs();
+        foreach (var m in ordered)
+        {
+            if (m.IsSelf || (!string.IsNullOrWhiteSpace(selfName) && !string.Equals(selfName, "AetherLog", StringComparison.OrdinalIgnoreCase) && string.Equals(m.Name, selfName, StringComparison.OrdinalIgnoreCase)))
+            {
+                m.IsSelf = true;
+                if (m.CombatPower <= 0 && selfCp > 0) m.CombatPower = selfCp;
+                if (m.GearScore <= 0 && selfGs > 0) m.GearScore = selfGs;
+            }
+        }
+
+        if (ordered.Count == 0 && editPreview)
+        {
+            ordered =
+            [
+                new TelemetryPartyMemberDto { Name = GetActiveCharacterName(true), ClassName = GetActiveCharacterClass(true), Role = "DPS", HpPercent = 96, CombatPower = Math.Max(selfCp, 3_620_000), GearScore = Math.Max(selfGs, 1620), IsSelf = true, IsLeader = true, IsReady = true, InCombat = false },
+                new TelemetryPartyMemberDto { Name = "Kratos", ClassName = "Templar", Role = "Tank", HpPercent = 88, CombatPower = 3_410_000, GearScore = 1590, IsReady = true, InCombat = true },
+                new TelemetryPartyMemberDto { Name = "Lyra", ClassName = "Sorcerer", Role = "DPS", HpPercent = 100, CombatPower = 3_540_000, GearScore = 1605, IsReady = true },
+                new TelemetryPartyMemberDto { Name = "Seraphine", ClassName = "Cleric", Role = "Healer", HpPercent = 92, CombatPower = 3_180_000, GearScore = 1545, IsReady = false }
+            ];
+        }
+
+        return ordered
+            .OrderByDescending(m => m.IsSelf)
+            .ThenByDescending(m => m.IsLeader)
+            .ThenByDescending(m => m.Dps)
+            .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static (string Glyph, Color Color, string LabelDe, string LabelEn) GetPartyMemberStatus(TelemetryPartyMemberDto m, bool encounterInCombat)
+    {
+        if (m.IsDead || (m.HpMax > 0 && m.HpCurrent <= 0) || m.HpPercent <= 0.01)
+        {
+            return ("✕", Color.FromRgb(0xF8, 0x71, 0x71), "Tot", "Dead");
+        }
+
+        if (m.InCombat || (encounterInCombat && m.Dps > 0))
+        {
+            return ("⚔", Color.FromRgb(0x38, 0xBD, 0xF8), "Kampf", "Combat");
+        }
+
+        if (m.IsReady)
+        {
+            return ("✓", Color.FromRgb(0x4A, 0xDE, 0x80), "Bereit", "Ready");
+        }
+
+        return ("○", Color.FromRgb(0xFA, 0xCC, 0x15), "Wartet", "Waiting");
+    }
+
+    private List<TimerEventItemDto> GetFactionFilteredTimers()
+    {
+        if (_timers.Count == 0)
+        {
+            return [];
+        }
+
+        string playerFaction = (_detectedCharacter?.Profile?.Faction ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(playerFaction))
+        {
+            return _timers;
+        }
+
+        return _timers.Where(t => MatchesPlayerFactionFilter(t, playerFaction)).ToList();
+    }
+
+    private string ComputeWidgetSignature(string id, OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    {
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        var sb = new System.Text.StringBuilder(256);
+        sb.Append(id).Append('|')
+          .Append(state.W).Append('x').Append(state.H).Append('|')
+          .Append(state.ShowHeader ? '1' : '0')
+          .Append(state.ShowBackground ? '1' : '0')
+          .Append(state.CompactMode ? '1' : '0')
+          .Append(isEn ? 'E' : 'D')
+          .Append(editPreview ? 'P' : 'L').Append('|')
+          .Append(Math.Round(state.FontScale, 2)).Append('|')
+          .Append(Math.Round(ov.Scale, 2)).Append('|')
+          .Append(state.MaxItems).Append('|')
+          .Append(_activeTheme.Name).Append('|')
+          .Append(_accentColor.ToString()).Append('|');
+
+        if (state.Options is { Count: > 0 })
+        {
+            foreach (var kv in state.Options.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                sb.Append(kv.Key).Append('=').Append(kv.Value).Append(';');
+            }
+        }
+        sb.Append("##");
+
+        switch (id)
+        {
+            case "damage-meter":
+            {
+                sb.Append(_isConnected ? '1' : '0').Append('|')
+                  .Append(_latestSnapshot.EncounterName).Append('|')
+                  .Append(_latestSnapshot.Mode).Append('|')
+                  .Append(_latestSnapshot.InCombat ? '1' : '0').Append('|')
+                  .Append((int)_latestSnapshot.DurationSeconds).Append('|')
+                  .Append((long)_latestSnapshot.PartyDps).Append('|')
+                  .Append(_latestSnapshot.BossMaxHp).Append('|')
+                  .Append(Math.Round(_latestSnapshot.BossHpPercent, 1)).Append('|')
+                  .Append(ov.ShowTotalColumn ? '1' : '0')
+                  .Append(ov.ShowCritColumn ? '1' : '0')
+                  .Append(ov.ShowHpsColumn ? '1' : '0')
+                  .Append(ov.ShowClassBadge ? '1' : '0')
+                  .Append(ov.ShowSkillIcons ? '1' : '0').Append('|')
+                  .Append(ov.BarStyle).Append('|');
+                foreach (var c in (_latestSnapshot.Combatants ?? []).Take(12))
+                {
+                    sb.Append(c.Name).Append(':').Append(c.ClassName).Append(':')
+                      .Append((long)c.Dps).Append(':').Append(c.TotalDamage).Append(':')
+                      .Append((int)c.CritPercent).Append(':').Append((int)c.MultihitPercent).Append(':')
+                      .Append((long)c.Hps).Append(';');
+                }
+                sb.Append("P=");
+                foreach (var p in GetMergedLivePartyMembers(editPreview).Take(8))
+                {
+                    sb.Append(p.Name).Append(':').Append(p.ClassName).Append(':')
+                      .Append(p.IsLeader ? 'L' : '-').Append(p.IsReady ? 'R' : '-')
+                      .Append(p.InCombat ? 'C' : '-').Append(p.IsDead ? 'D' : '-').Append(';');
+                }
+                break;
+            }
+            case "action-bars":
+            {
+                foreach (var sk in (_latestTelemetry.ActionBarCooldowns ?? []).Take(12))
+                {
+                    double rem = GetLiveCooldownRemainingSeconds(sk);
+                    sb.Append(sk.SkillCode).Append(':').Append(sk.DisplayName).Append(':')
+                      .Append(sk.Hotkey).Append(':').Append(Math.Round(rem, 1)).Append(';');
+                }
+                if ((_latestTelemetry.ActionBarCooldowns?.Count ?? 0) == 0 && _detectedCharacter?.Profile is { } prof)
+                {
+                    sb.Append("prof:").Append(prof.Name).Append(':').Append(prof.Skills?.Count ?? 0).Append(':').Append(prof.StigmaSkills?.Count ?? 0);
+                }
+                break;
+            }
+            case "class-stacks":
+            {
+                var st = (_latestTelemetry.ClassStacks ?? []).FirstOrDefault();
+                if (st is not null)
+                {
+                    sb.Append(st.DisplayName).Append(':').Append(st.Stacks).Append('/').Append(st.MaxStacks)
+                      .Append(':').Append(Math.Round(GetLiveRemainingSeconds(st), 1));
+                }
+                break;
+            }
+            case "damage-numbers":
+            {
+                foreach (var h in (_latestTelemetry.RecentDamageNumbers ?? []).TakeLast(8))
+                {
+                    sb.Append(h.TimestampMs).Append(':').Append(h.SkillCode).Append(':').Append(h.Amount)
+                      .Append(h.IsCrit ? 'C' : '-').Append(h.IsDouble ? 'D' : '-').Append(h.IsMulti ? 'M' : '-').Append(';');
+                }
+                sb.Append("ev=").Append(_latestSnapshot.RecentEvents?.Count ?? 0);
+                if (_latestSnapshot.RecentEvents is { Count: > 0 } evs)
+                {
+                    var last = evs[^1];
+                    sb.Append(':').Append(last.Timestamp).Append(':').Append(last.Amount).Append(':').Append(last.Skill);
+                }
+                break;
+            }
+            case "damage-taken":
+            {
+                sb.Append(_latestTelemetry.DamageTakenTotal).Append(':').Append((long)_latestTelemetry.DamageTakenDps).Append('|');
+                var list = (_latestTelemetry.DamageTakenRecap?.Count > 0 ? _latestTelemetry.DamageTakenRecap : _latestTelemetry.DeathRecap) ?? [];
+                foreach (var e in list.Take(6))
+                {
+                    sb.Append(e.Timestamp).Append(':').Append(e.DisplaySource).Append(':').Append(e.DisplaySkill).Append(':').Append(e.Amount).Append(';');
+                }
+                break;
+            }
+            case "death-recap":
+            {
+                var list = (_latestTelemetry.DeathRecap?.Count > 0 ? _latestTelemetry.DeathRecap : _latestTelemetry.DamageTakenRecap) ?? [];
+                foreach (var e in list.TakeLast(8))
+                {
+                    sb.Append(e.Timestamp).Append(':').Append(e.DisplaySource).Append(':').Append(e.DisplaySkill).Append(':').Append(e.Amount).Append(';');
+                }
+                break;
+            }
+            case "loss-of-control":
+            {
+                foreach (var cc in GetActiveLossOfControlItems().Take(3))
+                {
+                    sb.Append(cc.SkillCode).Append(':').Append(cc.EffectiveCcCategory).Append(':').Append(cc.DisplayName)
+                      .Append(':').Append(Math.Round(GetLiveRemainingSeconds(cc), 1)).Append(';');
+                }
+                break;
+            }
+            case "pvp-hud":
+            {
+                var arena = _latestPvp.ActiveArenaMatch ?? _latestPvp.Diagnostics?.ActiveArenaMatch;
+                var abyss = _latestPvp.ActiveAbyssSession;
+                var sum = _latestTelemetry.PvpSummary;
+                sb.Append(arena?.OpponentName).Append(':').Append(arena?.DamageDealt).Append(':').Append(arena?.DamageTaken).Append('|')
+                  .Append(abyss?.Zone).Append(':').Append(abyss?.Kills).Append(':').Append(abyss?.Deaths).Append(':').Append(abyss?.EffectiveApGained).Append('|')
+                  .Append(sum?.InAbyss).Append(':').Append(sum?.Kills).Append(':').Append(sum?.Deaths).Append(':').Append(sum?.ApGained).Append('|')
+                  .Append(ResolveDetectedAbyssOpponentServer(editPreview)).Append('|')
+                  .Append(_latestPvp.ArenaMatches.Count);
+                break;
+            }
+            case "skill-popups":
+            {
+                foreach (var p in GetActiveSkillPopups().Take(2))
+                {
+                    sb.Append(p.Id).Append(':').Append(p.DisplaySkill).Append(':').Append(p.Tag).Append(':').Append(p.Amount).Append(':').Append(p.TimestampMs).Append(';');
+                }
+                break;
+            }
+            case "training-dummy":
+            {
+                var d = _latestTelemetry.TrainingDummy;
+                if (d is not null)
+                {
+                    sb.Append(d.IsActive ? '1' : '0').Append(':').Append(d.TargetName).Append(':')
+                      .Append((long)d.Dps).Append(':').Append(d.TotalDamage).Append(':')
+                      .Append((int)d.DurationSeconds).Append(':').Append(Math.Round(d.CritPercent, 1));
+                }
+                break;
+            }
+            case "boss-health":
+            {
+                var b = _latestTelemetry.BossHealth;
+                sb.Append(b?.Name).Append(':').Append(b?.EffectiveCurrent).Append('/').Append(b?.EffectiveMax).Append(':').Append(Math.Round(b?.Percent ?? 0, 1))
+                  .Append('|').Append(_latestSnapshot.EncounterName).Append(':').Append(_latestSnapshot.BossCurrentHp).Append('/').Append(_latestSnapshot.BossMaxHp).Append(':').Append(Math.Round(_latestSnapshot.BossHpPercent, 1));
+                break;
+            }
+            case "buffs":
+            case "debuffs":
+            case "target-buffs":
+            case "target-debuffs":
+            {
+                foreach (var a in GetLiveAuraItems(id).Take(14))
+                {
+                    sb.Append(a.SkillCode).Append(':').Append(a.DisplayName).Append(':').Append(a.Stacks)
+                      .Append(':').Append(Math.Round(GetLiveRemainingSeconds(a), 1)).Append(a.Dispellable ? '!' : '.').Append(';');
+                }
+                break;
+            }
+            case "party-debuffs":
+            {
+                foreach (var d in (_latestTelemetry.PartyDebuffs ?? []).Take(8))
+                {
+                    double rem = GetLiveRemainingSeconds(d);
+                    if (rem <= 0.05) continue;
+                    sb.Append(d.MemberName).Append(':').Append(d.DisplayName).Append(':').Append(Math.Round(rem, 1)).Append(d.Dispellable ? '!' : '.').Append(';');
+                }
+                break;
+            }
+            case "party-frames":
+            case "party-check":
+            {
+                bool encCombat = _latestSnapshot.InCombat || _latestTelemetry.InCombat;
+                sb.Append(encCombat ? '1' : '0').Append('|');
+                foreach (var m in GetMergedLivePartyMembers(editPreview).Take(8))
+                {
+                    sb.Append(m.Name).Append(':').Append(m.ClassName).Append(':').Append((int)m.HpPercent).Append(':')
+                      .Append(m.CombatPower).Append(':').Append(m.GearScore).Append(':').Append(m.ActiveDebuffCount).Append(':')
+                      .Append(m.IsLeader ? 'L' : '-').Append(m.IsReady ? 'R' : '-').Append(m.InCombat ? 'C' : '-').Append(m.IsDead ? 'D' : '-').Append(';');
+                }
+                break;
+            }
+            case "player-health":
+            {
+                var hp = _latestTelemetry.PlayerHealth;
+                if (hp is not null) sb.Append(hp.EffectiveCurrent).Append('/').Append(hp.EffectiveMax).Append('+').Append(hp.Shield).Append(':').Append(Math.Round(hp.Percent, 1));
+                break;
+            }
+            case "player-stamina":
+            {
+                var st = _latestTelemetry.PlayerStamina;
+                if (st is not null) sb.Append(st.EffectiveCurrent).Append('/').Append(st.EffectiveMax).Append(':').Append(Math.Round(st.Percent, 1));
+                break;
+            }
+            case "target-health":
+            {
+                var t = _latestTelemetry.TargetHealth;
+                sb.Append(t?.Name).Append(':').Append(t?.EffectiveCurrent).Append('/').Append(t?.EffectiveMax).Append(':').Append(Math.Round(t?.Percent ?? 0, 1))
+                  .Append('|').Append(_latestSnapshot.BossCurrentHp).Append('/').Append(_latestSnapshot.BossMaxHp);
+                break;
+            }
+            case "target-player":
+            {
+                var tp = _latestTelemetry.TargetPlayer;
+                if (tp is not null) sb.Append(tp.Name).Append(':').Append(tp.ClassName).Append(':').Append(tp.CombatPower).Append(':').Append(tp.GearScore).Append(':').Append(tp.ServerName).Append(':').Append(tp.IsHostile);
+                break;
+            }
+            case "event-alerts":
+            {
+                var nowUtc = DateTime.UtcNow;
+                bool favOnly = state.GetOptionBool("favoritesOnly", false);
+                var urgent = TimerScheduleCalculator.GetUpcoming(GetFactionFilteredTimers(), nowUtc, take: 1, favoritesOnly: favOnly).FirstOrDefault();
+                if (urgent is not null)
+                {
+                    sb.Append(urgent.Timer.Id).Append(':').Append(urgent.Timer.Name).Append(':')
+                      .Append(urgent.IsActive ? 'A' : 'W').Append(':')
+                      .Append((long)urgent.Remaining.TotalSeconds).Append(':').Append(urgent.Timer.SpawnSource);
+                }
+                break;
+            }
+            case "timers":
+            {
+                var nowUtc = DateTime.UtcNow;
+                bool favOnly = state.GetOptionBool("favoritesOnly", ov.ShowFavoriteTimersOnly);
+                var filtered = GetFactionFilteredTimers();
+                int configuredMax = Math.Clamp(state.MaxItems > 0 ? state.MaxItems : 6, 1, 10);
+                sb.Append(nowUtc.ToString("HHmmss", CultureInfo.InvariantCulture)).Append('|');
+                foreach (var occ in TimerScheduleCalculator.GetUpcoming(filtered, nowUtc, take: configuredMax, favoritesOnly: favOnly))
+                {
+                    sb.Append(occ.Timer.Id).Append(':').Append(occ.IsActive ? '1' : '0').Append(':').Append((long)occ.Remaining.TotalSeconds).Append(':').Append(occ.Timer.Favorite ? 'F' : '-').Append(';');
+                }
+                break;
+            }
+            case "flight-time":
+            {
+                sb.Append(Math.Round(_latestTelemetry.FlightTimeSeconds, 1)).Append('/').Append(Math.Round(_latestTelemetry.FlightTimeMaxSeconds, 1))
+                  .Append('|').Append(Math.Round(_latestTelemetry.FlightPowerCurrent, 1)).Append('/').Append(Math.Round(_latestTelemetry.FlightPowerMax, 1));
+                break;
+            }
+            case "hidden-cubes":
+            {
+                var c = _latestTelemetry.HiddenCubeAlert;
+                if (c is not null) sb.Append(c.Active ? '1' : '0').Append(':').Append(c.Zone).Append(':').Append(c.DisplayMessage).Append(':').Append(c.DistanceMeters).Append(':').Append(c.KeysRemaining);
+                break;
+            }
+            case "loot-popup":
+            {
+                var fresh = GetFreshLiveLootPopup();
+                if (fresh is not null)
+                {
+                    sb.Append(fresh.ItemName).Append(':').Append(fresh.Quantity).Append(':').Append(fresh.Rarity).Append(':').Append(fresh.EstimatedKinah).Append(':').Append(fresh.TimestampUtc);
+                }
+                break;
+            }
+            case "loot-tracker":
+            {
+                var all = GetMergedSessionLoot();
+                long ap = _latestPvp.ActiveAbyssSession?.EffectiveApGained ?? _latestTelemetry.PvpSummary?.ApGained ?? 0;
+                sb.Append(all.Count).Append(':').Append(all.Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity))).Append(':').Append(ap).Append('|');
+                foreach (var it in all.Take(8))
+                {
+                    sb.Append(it.ItemName).Append(':').Append(it.Quantity).Append(':').Append(it.EstimatedKinah).Append(';');
+                }
+                break;
+            }
+            case "tracker":
+            case "checklist":
+            {
+                sb.Append(_latestChecklists.ActiveCharacterId).Append(':')
+                  .Append(_latestChecklists.DailyCompleted).Append('/').Append(_latestChecklists.DailyTotal).Append(':')
+                  .Append(_latestChecklists.WeeklyCompleted).Append('/').Append(_latestChecklists.WeeklyTotal).Append('|');
+                foreach (var t in (_latestChecklists.Tasks ?? []).Take(12))
+                {
+                    sb.Append(t.Id).Append('=').Append(_latestChecklists.GetTaskProgress(t.Id)).Append('/');
+                }
+                break;
+            }
+            case "tracker-map":
+            {
+                var arts = _latestPvp.EffectiveArtifacts;
+                sb.Append(arts.Count).Append('|');
+                foreach (var a in arts.Take(8)) sb.Append(a.ArtifactId).Append(':').Append(a.OwnerFaction).Append(';');
+                foreach (var occ in TimerScheduleCalculator.GetUpcoming(GetFactionFilteredTimers(), DateTime.UtcNow, take: 3))
+                {
+                    sb.Append(occ.Timer.Id).Append(':').Append(occ.IsActive ? '1' : '0').Append(';');
+                }
+                break;
+            }
+            case "clock":
+            {
+                sb.Append(DateTime.Now.ToString("HHmmss", CultureInfo.InvariantCulture));
+                break;
+            }
+            case "currencies":
+            {
+                long ap = _latestPvp.ActiveAbyssSession?.EffectiveApGained ?? _latestTelemetry.PvpSummary?.ApGained ?? 0;
+                long kinah = GetMergedSessionLoot().Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity));
+                sb.Append(kinah).Append('|').Append(ap).Append('|').Append(GetActiveCharacterCp()).Append('|').Append(GetActiveCharacterGs());
+                break;
+            }
+            case "ping":
+            {
+                int pingMs = ResolveEffectivePingMs();
+                sb.Append(pingMs).Append('|').Append(_latestPing?.Region ?? _settings.DefaultRegion);
+                break;
+            }
+            case "character-card":
+            {
+                sb.Append(GetActiveCharacterName(editPreview)).Append('|')
+                  .Append(GetActiveCharacterClass(editPreview)).Append('|')
+                  .Append(_detectedCharacter?.ServerName ?? _settings.DefaultServer).Append('|')
+                  .Append(_detectedCharacter?.Profile?.Level ?? 0).Append('|')
+                  .Append(_detectedCharacter?.Profile?.ProfileImageUrl).Append('|')
+                  .Append(GetActiveCharacterCp()).Append('|')
+                  .Append(GetActiveCharacterGs()).Append('|')
+                  .Append(ResolveEffectivePingMs()).Append('|')
+                  .Append(ResolveDetectedAbyssOpponentServer(editPreview: false));
+                break;
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private int ResolveEffectivePingMs()
+    {
+        if (_latestTelemetry.LiveGamePingMs is int livePing && livePing > 0)
+        {
+            return livePing;
+        }
+
+        return _latestPing?.PingMs ?? 0;
     }
 
     // ==================== COMBAT WIDGETS (10) ====================
@@ -4655,12 +5544,13 @@ public partial class MainWindow : Window
             string hk = !string.IsNullOrWhiteSpace(sk.Hotkey)
                 ? sk.Hotkey
                 : (i < defaultHotkeys.Length ? defaultHotkeys[i] : (i + 1).ToString(CultureInfo.InvariantCulture));
+            double liveRem = editPreview ? sk.RemainingSeconds : GetLiveCooldownRemainingSeconds(sk);
             var icon = TryGetCachedIcon(sk.IconUrl);
             var slotEl = OverlayVisuals.BuildActionBarSlot(
                 icon,
                 sk.DisplayName,
                 hk,
-                sk.RemainingSeconds,
+                liveRem,
                 sk.EffectiveTotalSeconds,
                 slotSize,
                 _accentColor,
@@ -4681,7 +5571,8 @@ public partial class MainWindow : Window
 
     private UIElement BuildClassStacksWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
     {
-        var stackBuff = (_latestTelemetry.ClassStacks ?? []).FirstOrDefault();
+        var stackBuff = (_latestTelemetry.ClassStacks ?? [])
+            .FirstOrDefault(s => s is not null && (s.RemainingSeconds <= 0 || GetLiveRemainingSeconds(s) > 0.05));
         string name = !string.IsNullOrWhiteSpace(stackBuff?.DisplayName)
             ? stackBuff!.DisplayName
             : editPreview
@@ -4689,7 +5580,7 @@ public partial class MainWindow : Window
                 : (isEn ? "Class Stacks" : "Klassen-Stacks");
         int stacks = stackBuff?.Stacks ?? (editPreview ? 4 : 0);
         int maxStacks = Math.Clamp(stackBuff?.MaxStacks ?? 5, 3, 8);
-        double rem = stackBuff?.RemainingSeconds ?? (editPreview ? 11.4 : 0);
+        double rem = stackBuff is not null ? GetLiveRemainingSeconds(stackBuff) : (editPreview ? 11.4 : 0);
         double dur = Math.Max(rem, stackBuff?.EffectiveDuration ?? (editPreview ? 15.0 : 10.0));
         bool showLabels = state.ShowHeader && state.GetOptionBool("showLabels", true);
 
@@ -4890,7 +5781,20 @@ public partial class MainWindow : Window
             }
 
             root.Children.Add(sub);
-            root.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(0, 0, 0, 3) });
+            root.Children.Add(new Border { Height = 1, Background = GetFrozenBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(0, 0, 0, 3) });
+        }
+
+        // Integrated Party Check Strip (Group Roster & Ready Status right inside Damage Meter!)
+        bool showPartyCheck = state.GetOptionBool("showPartyCheck", true);
+        var partyMembers = showPartyCheck ? GetMergedLivePartyMembers(editPreview) : [];
+        bool encounterInCombat = _latestSnapshot.InCombat || _latestTelemetry.InCombat;
+        double partyStripReserve = 0;
+
+        if (showPartyCheck && state.H >= 104)
+        {
+            var partyStrip = BuildDamageMeterPartyStrip(partyMembers, encounterInCombat, isEn, isNarrow, state.CompactMode, subFont);
+            root.Children.Add(partyStrip);
+            partyStripReserve = partyMembers.Count > 3 ? 46 : 28;
         }
 
         // Responsive Column Auto-Reflow: hide secondary columns cleanly when narrow (< 260px) or medium (< 340px)
@@ -4906,7 +5810,7 @@ public partial class MainWindow : Window
         double multiColW = showMulti ? Math.Round(Math.Clamp(38 * Math.Sqrt(mult), 36, 52)) : 0;
         double hpsColW = showHps ? Math.Round(Math.Clamp(46 * Math.Sqrt(mult), 44, 62)) : 0;
 
-        bool showColHeaders = state.H >= 132 && !state.CompactMode;
+        bool showColHeaders = state.H >= (132 + partyStripReserve) && !state.CompactMode;
         if (showColHeaders)
         {
             var hdr = new Grid { Margin = new Thickness(isNarrow ? 1 : 2, 0, isNarrow ? 1 : 2, 2) };
@@ -4929,7 +5833,7 @@ public partial class MainWindow : Window
         }
 
         double rowHeight = Math.Round(Math.Clamp(24 * Math.Max(0.95, mult * 0.92), 23, 34));
-        double headerReserve = (state.ShowHeader ? 26 : 0) + (showSubStats ? 28 : 0) + (showColHeaders ? 16 : 0) + 14;
+        double headerReserve = (state.ShowHeader ? 26 : 0) + (showSubStats ? 28 : 0) + partyStripReserve + (showColHeaders ? 16 : 0) + 14;
         int configuredMax = Math.Clamp(state.MaxItems > 0 ? state.MaxItems : ov.MaxRows, 1, 12);
         int visibleRows = ComputeVisibleRows(state.H, showHeader: true, headerReserve: headerReserve, rowHeight: rowHeight + 3, maxConfigured: configuredMax);
 
@@ -4938,6 +5842,24 @@ public partial class MainWindow : Window
             .ThenByDescending(c => c.TotalDamage)
             .Take(visibleRows)
             .ToList();
+
+        // Pre-combat live roster: even before combat starts (0 DPS), show all live party members cleanly!
+        if (combatants.Count == 0 && !editPreview && partyMembers.Count > 0)
+        {
+            combatants = partyMembers
+                .Take(visibleRows)
+                .Select(m => new CombatantDto
+                {
+                    Name = m.Name,
+                    ClassName = m.ClassName,
+                    ClassIconUrl = m.ClassIconUrl,
+                    Role = m.Role,
+                    IsSelf = m.IsSelf,
+                    Dps = m.Dps,
+                    TotalDamage = 0
+                })
+                .ToList();
+        }
 
         if (combatants.Count == 0 && editPreview)
         {
@@ -4956,14 +5878,14 @@ public partial class MainWindow : Window
         {
             root.Children.Add(new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)),
+                Background = GetFrozenBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)),
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(8, 10, 8, 10),
                 Margin = new Thickness(0, 4, 0, 0),
                 Child = new TextBlock
                 {
                     Text = isEn ? "Waiting for combat data..." : "Warte auf Kampfdaten...",
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
                     FontSize = bodyFont,
                     TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center
@@ -4974,14 +5896,16 @@ public partial class MainWindow : Window
 
         double maxDps = Math.Max(1.0, combatants[0].Dps);
         string barStyle = (state.GetOptionString("barStyle", ov.BarStyle ?? _activeTheme.BarStyle ?? "gradient")).ToLowerInvariant();
+        var partyLookup = partyMembers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < combatants.Count; i++)
         {
             var c = combatants[i];
-            double ratio = Math.Clamp(c.Dps / maxDps, 0.0, 1.0);
+            double ratio = c.Dps > 0 ? Math.Clamp(c.Dps / maxDps, 0.0, 1.0) : 0.0;
             var classColor = ResolveClassColor(c.ClassName);
+            partyLookup.TryGetValue(c.Name, out var partyInfo);
             root.Children.Add(BuildCombatantRow(
-                i + 1, c, ratio, classColor, barStyle, ov,
+                i + 1, c, partyInfo, encounterInCombat, isEn, ratio, classColor, barStyle, ov,
                 showTotal, showCrit, showMulti, showHps, showClassIcons,
                 isNarrow, rowHeight, bodyFont, subFont, dpsColW, totalColW, critColW, multiColW, hpsColW));
         }
@@ -4989,9 +5913,158 @@ public partial class MainWindow : Window
         return root;
     }
 
+    private UIElement BuildDamageMeterPartyStrip(
+        List<TelemetryPartyMemberDto> members,
+        bool encounterInCombat,
+        bool isEn,
+        bool isNarrow,
+        bool compactMode,
+        double subFont)
+    {
+        int count = members.Count;
+        int groupCap = count > 4 ? 6 : 4;
+        int readyCount = members.Count(m =>
+        {
+            var (glyph, _, _, _) = GetPartyMemberStatus(m, encounterInCombat);
+            return glyph is "✓" or "⚔";
+        });
+
+        bool isGroup = count >= 2;
+        Color stripAccent = !isGroup
+            ? Color.FromRgb(0x64, 0x74, 0x8B)
+            : readyCount == count
+                ? Color.FromRgb(0x4A, 0xDE, 0x80)
+                : Color.FromRgb(0xFA, 0xCC, 0x15);
+
+        var strip = new Border
+        {
+            Background = GetFrozenBrush(Color.FromArgb(0x1E, 0x0F, 0x17, 0x2A)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0x44, stripAccent.R, stripAccent.G, stripAccent.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(5, 3, 5, 3),
+            Margin = new Thickness(0, 0, 0, 4)
+        };
+
+        var stack = new StackPanel();
+        var topRow = new DockPanel();
+
+        string countLabel = isGroup
+            ? $"👥 {(isEn ? "Party" : "Gruppe")} {count}/{groupCap}"
+            : (count == 1 ? $"👥 Solo · {members[0].Name}" : "👥 Solo");
+
+        if (isGroup)
+        {
+            string readySummary = $"{readyCount}/{count} {(readyCount == count ? "✓" : "○")}";
+            var readyTb = new TextBlock
+            {
+                Text = readySummary,
+                Foreground = GetFrozenBrush(stripAccent),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = Math.Clamp(subFont - 1.0, 9.0, 12.5),
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            DockPanel.SetDock(readyTb, Dock.Right);
+            topRow.Children.Add(readyTb);
+        }
+        else if (count == 1)
+        {
+            var (glyph, col, lblDe, lblEn) = GetPartyMemberStatus(members[0], encounterInCombat);
+            var soloStatus = new TextBlock
+            {
+                Text = $"{glyph} {(isEn ? lblEn : lblDe)}",
+                Foreground = GetFrozenBrush(col),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = Math.Clamp(subFont - 1.0, 9.0, 12.5),
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            DockPanel.SetDock(soloStatus, Dock.Right);
+            topRow.Children.Add(soloStatus);
+        }
+
+        topRow.Children.Add(new TextBlock
+        {
+            Text = countLabel,
+            Foreground = GetFrozenBrush(isGroup ? Color.FromRgb(0xE2, 0xE8, 0xF0) : Color.FromRgb(0x94, 0xA3, 0xB8)),
+            FontSize = Math.Clamp(subFont - 1.0, 9.0, 12.5),
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        stack.Children.Add(topRow);
+
+        if (isGroup && !compactMode)
+        {
+            var chipsWrap = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
+            double chipFont = Math.Clamp(subFont - 1.2, 8.8, 12.0);
+            int maxChips = isNarrow ? 4 : 6;
+
+            foreach (var m in members.Take(maxChips))
+            {
+                var (glyph, statusColor, lblDe, lblEn) = GetPartyMemberStatus(m, encounterInCombat);
+                var clsColor = ResolveClassColor(m.ClassName);
+
+                var chipInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var clsIcon = MakeClassIconElement(m.ClassName, m.ClassIconUrl, 13, clsColor);
+                clsIcon.Margin = new Thickness(0, 0, 3, 0);
+                chipInner.Children.Add(clsIcon);
+
+                string displayName = m.IsLeader ? $"★{m.Name}" : m.Name;
+                if (displayName.Length > (isNarrow ? 8 : 11))
+                {
+                    displayName = displayName[..(isNarrow ? 8 : 11)];
+                }
+
+                chipInner.Children.Add(new TextBlock
+                {
+                    Text = displayName,
+                    Foreground = GetFrozenBrush(m.IsSelf ? Colors.White : Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                    FontSize = chipFont,
+                    FontWeight = m.IsSelf ? FontWeights.Bold : FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 3, 0)
+                });
+
+                chipInner.Children.Add(new TextBlock
+                {
+                    Text = glyph,
+                    Foreground = GetFrozenBrush(statusColor),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = chipFont,
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+
+                chipsWrap.Children.Add(new Border
+                {
+                    Background = GetFrozenBrush(Color.FromArgb(0x20, statusColor.R, statusColor.G, statusColor.B)),
+                    BorderBrush = GetFrozenBrush(Color.FromArgb(0x66, statusColor.R, statusColor.G, statusColor.B)),
+                    BorderThickness = new Thickness(0.9),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(3.5, 1, 4, 1),
+                    Margin = new Thickness(0, 0, 3, 2),
+                    ToolTip = $"{m.Name} ({m.ClassName}) · {(isEn ? lblEn : lblDe)}",
+                    Child = chipInner
+                });
+            }
+
+            stack.Children.Add(chipsWrap);
+        }
+
+        strip.Child = stack;
+        return strip;
+    }
+
     private UIElement BuildCombatantRow(
         int rank,
         CombatantDto combatant,
+        TelemetryPartyMemberDto? partyInfo,
+        bool encounterInCombat,
+        bool isEn,
         double ratio,
         Color classColor,
         string barStyle,
@@ -5016,12 +6089,12 @@ public partial class MainWindow : Window
             Height = rowHeight,
             CornerRadius = new CornerRadius(5),
             Margin = new Thickness(0, 1.5, 0, 1.5),
-            Background = new SolidColorBrush(combatant.IsSelf
+            Background = GetFrozenBrush(combatant.IsSelf
                 ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)
                 : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
             BorderThickness = combatant.IsSelf ? new Thickness(1) : new Thickness(0),
             BorderBrush = combatant.IsSelf
-                ? new SolidColorBrush(Color.FromArgb(0x99, classColor.R, classColor.G, classColor.B))
+                ? GetFrozenBrush(Color.FromArgb(0x99, classColor.R, classColor.G, classColor.B))
                 : Brushes.Transparent,
             ClipToBounds = true
         };
@@ -5041,7 +6114,7 @@ public partial class MainWindow : Window
                     Height = 3,
                     VerticalAlignment = VerticalAlignment.Bottom,
                     CornerRadius = new CornerRadius(2),
-                    Background = new SolidColorBrush(Color.FromArgb(0xE6, classColor.R, classColor.G, classColor.B))
+                    Background = GetFrozenBrush(Color.FromArgb(0xE6, classColor.R, classColor.G, classColor.B))
                 };
             }
             else if (barStyle == "solid")
@@ -5049,20 +6122,20 @@ public partial class MainWindow : Window
                 fillElement = new Border
                 {
                     CornerRadius = new CornerRadius(4),
-                    Background = new SolidColorBrush(Color.FromArgb(0x6E, classColor.R, classColor.G, classColor.B))
+                    Background = GetFrozenBrush(Color.FromArgb(0x6E, classColor.R, classColor.G, classColor.B))
                 };
             }
             else
             {
-                var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
-                gradient.GradientStops.Add(new GradientStop(Color.FromArgb(0x88, classColor.R, classColor.G, classColor.B), 0.0));
-                gradient.GradientStops.Add(new GradientStop(Color.FromArgb(0x22, classColor.R, classColor.G, classColor.B), 1.0));
                 fillElement = new Border
                 {
                     CornerRadius = new CornerRadius(4),
-                    Background = gradient,
+                    Background = OverlayVisuals.CreateFrozenLinearGradient(
+                        Color.FromArgb(0x88, classColor.R, classColor.G, classColor.B),
+                        Color.FromArgb(0x22, classColor.R, classColor.G, classColor.B),
+                        0),
                     BorderThickness = new Thickness(2.5, 0, 0, 0),
-                    BorderBrush = new SolidColorBrush(classColor)
+                    BorderBrush = GetFrozenBrush(classColor)
                 };
             }
 
@@ -5083,7 +6156,7 @@ public partial class MainWindow : Window
         var rankText = new TextBlock
         {
             Text = rank.ToString(CultureInfo.InvariantCulture),
-            Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
             FontFamily = new FontFamily("Consolas"),
             FontSize = secondaryFont,
             VerticalAlignment = VerticalAlignment.Center
@@ -5121,10 +6194,28 @@ public partial class MainWindow : Window
             }
         }
 
+        if (partyInfo is not null)
+        {
+            var (glyph, statusColor, _, _) = GetPartyMemberStatus(partyInfo, encounterInCombat);
+            var statusGlyphTb = new TextBlock
+            {
+                Text = glyph,
+                Foreground = GetFrozenBrush(statusColor),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = Math.Max(9.5, secondaryFont - 0.5),
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(3, 0, 0, 0)
+            };
+            DockPanel.SetDock(statusGlyphTb, Dock.Right);
+            namePanel.Children.Add(statusGlyphTb);
+        }
+
+        string rowName = (partyInfo?.IsLeader == true ? "★ " : "") + combatant.Name;
         namePanel.Children.Add(new TextBlock
         {
-            Text = combatant.Name,
-            Foreground = new SolidColorBrush(combatant.IsSelf ? Colors.White : Color.FromRgb(0xE2, 0xE8, 0xF0)),
+            Text = rowName,
+            Foreground = GetFrozenBrush(combatant.IsSelf ? Colors.White : Color.FromRgb(0xE2, 0xE8, 0xF0)),
             FontSize = bodyFont,
             FontWeight = combatant.IsSelf ? FontWeights.Bold : FontWeights.Medium,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -5133,11 +6224,19 @@ public partial class MainWindow : Window
         Grid.SetColumn(namePanel, 1);
         dataGrid.Children.Add(namePanel);
 
-        AddRightValue(dataGrid, 2, FormatNumber(combatant.Dps), Colors.White, bodyFont, FontWeights.Bold);
-        if (showTotal) AddRightValue(dataGrid, 3, FormatNumber(combatant.TotalDamage), Color.FromRgb(0xCB, 0xD5, 0xE1), secondaryFont, FontWeights.Normal);
+        if (combatant.Dps <= 0 && combatant.TotalDamage <= 0 && partyInfo is not null)
+        {
+            var (glyph, statusColor, lblDe, lblEn) = GetPartyMemberStatus(partyInfo, encounterInCombat);
+            AddRightValue(dataGrid, 2, $"{glyph} {(isEn ? lblEn : lblDe)}", statusColor, secondaryFont, FontWeights.Bold);
+        }
+        else
+        {
+            AddRightValue(dataGrid, 2, FormatNumber(combatant.Dps), Colors.White, bodyFont, FontWeights.Bold);
+        }
+        if (showTotal) AddRightValue(dataGrid, 3, combatant.TotalDamage > 0 ? FormatNumber(combatant.TotalDamage) : "-", Color.FromRgb(0xCB, 0xD5, 0xE1), secondaryFont, FontWeights.Normal);
         if (showCrit)
         {
-            AddRightValue(dataGrid, 4, $"{combatant.CritPercent:0}%", Color.FromRgb(0xFD, 0xE0, 0x47), secondaryFont, FontWeights.Normal);
+            AddRightValue(dataGrid, 4, combatant.CritPercent > 0 ? $"{combatant.CritPercent:0}%" : "-", Color.FromRgb(0xFD, 0xE0, 0x47), secondaryFont, FontWeights.Normal);
         }
         if (showMulti)
         {
@@ -5468,39 +6567,41 @@ public partial class MainWindow : Window
         return root;
     }
 
-    private UIElement BuildLossOfControlWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    private UIElement? BuildLossOfControlWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview, out bool standbyTransparent)
     {
-        double mainFont = ReadableFont(state, 12.5, 10.5, 18.0);
-        var cc = (_latestTelemetry.LossOfControl ?? []).FirstOrDefault();
+        double mainFont = ReadableFont(state, 12.0, 10.5, 17.5);
+        var activeCcs = GetActiveLossOfControlItems();
+        var cc = activeCcs.FirstOrDefault();
+
+        // In live Play Mode with NO active CC: stay completely clean & transparent so HUD isn't cluttered!
         if (cc is null && !editPreview)
         {
-            var clearRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var shield = OverlayVisuals.BuildVectorBadgeIcon("shield", 16, Color.FromRgb(0x4A, 0xDE, 0x80));
-            shield.Margin = new Thickness(0, 0, 6, 0);
-            clearRow.Children.Add(shield);
-            clearRow.Children.Add(new TextBlock
-            {
-                Text = isEn ? "Clear — No Active CC" : "Frei — Kein aktiver CC",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)),
-                FontSize = ReadableFont(state, 11.0, 10.5, 16.0),
-                FontWeight = FontWeights.SemiBold,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            return clearRow;
+            standbyTransparent = true;
+            return null;
         }
 
-        string ccName = cc?.DisplayName ?? "STUNNED";
-        double rem = cc?.RemainingSeconds ?? 1.8;
-        double dur = Math.Max(rem, cc?.EffectiveDuration ?? 3.0);
+        standbyTransparent = false;
+        string ccCategory = cc is not null ? cc.EffectiveCcCategory : "STUN";
+        string ccName = cc is not null && !string.IsNullOrWhiteSpace(cc.DisplayName) ? cc.DisplayName : "Shockwave Stun";
+        double rem = cc is not null ? GetLiveRemainingSeconds(cc) : 2.4;
+        double dur = Math.Max(rem, cc?.EffectiveDuration ?? 3.5);
         double iconSize = Math.Clamp(state.H - 16, 26, 40);
+
+        Color ccAccent = ccCategory switch
+        {
+            "STUN" or "KNOCKDOWN" or "PARALYZE" => Color.FromRgb(0xEF, 0x44, 0x44),
+            "FEAR" or "SLEEP" => Color.FromRgb(0xC0, 0x84, 0xFC),
+            "SILENCE" => Color.FromRgb(0x38, 0xBD, 0xF8),
+            "ROOT" or "BLIND" => Color.FromRgb(0xF5, 0x9E, 0x0B),
+            _ => Color.FromRgb(0xEF, 0x44, 0x44)
+        };
 
         var outer = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
         var ccIcon = OverlayVisuals.BuildFramedSkillIcon(
             TryGetCachedIcon(cc?.EffectiveIconUrl),
             "chain",
             iconSize,
-            Color.FromRgb(0xEF, 0x44, 0x44));
+            ccAccent);
         ccIcon.BorderThickness = new Thickness(1.5);
         ccIcon.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(ccIcon, Dock.Left);
@@ -5508,28 +6609,43 @@ public partial class MainWindow : Window
 
         var right = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-        var timeTb = new TextBlock
+
+        var rightCluster = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+        if (activeCcs.Count > 1)
+        {
+            rightCluster.Children.Add(MakeMiniBadge($"+{activeCcs.Count - 1}", Color.FromRgb(0xF5, 0x9E, 0x0B), 9.0));
+        }
+        rightCluster.Children.Add(new TextBlock
         {
             Text = $"{rem:0.0}s",
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
             FontFamily = new FontFamily("Consolas"),
             FontSize = mainFont,
             FontWeight = FontWeights.Bold,
-            Margin = new Thickness(6, 0, 0, 0)
-        };
-        DockPanel.SetDock(timeTb, Dock.Right);
-        top.Children.Add(timeTb);
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        DockPanel.SetDock(rightCluster, Dock.Right);
+        top.Children.Add(rightCluster);
 
-        top.Children.Add(new TextBlock
+        var leftCluster = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var catBadge = MakeMiniBadge(ccCategory, ccAccent, 9.5);
+        catBadge.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(catBadge, Dock.Left);
+        leftCluster.Children.Add(catBadge);
+
+        leftCluster.Children.Add(new TextBlock
         {
-            Text = ccName.ToUpperInvariant(),
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xCA, 0xCA)),
+            Text = ccName,
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFE, 0xCA, 0xCA)),
             FontSize = mainFont,
             FontWeight = FontWeights.Bold,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
         });
+        top.Children.Add(leftCluster);
+
         right.Children.Add(top);
-        right.Children.Add(MakeProgressBar(rem / Math.Max(0.1, dur), 9, Color.FromRgb(0xDC, 0x26, 0x26), Color.FromRgb(0xF5, 0x9E, 0x0B)));
+        right.Children.Add(MakeProgressBar(rem / Math.Max(0.1, dur), 9, ccAccent, Color.FromRgb(0xF5, 0x9E, 0x0B)));
         outer.Children.Add(right);
         return outer;
     }
@@ -5662,7 +6778,7 @@ public partial class MainWindow : Window
         double mainFont = ReadableFont(state, 11.5, 10.5, 16.5);
         var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         int maxCards = state.H >= 96 ? 2 : 1;
-        var popups = (_latestTelemetry.SkillPopups ?? []).Take(maxCards).ToList();
+        var popups = GetActiveSkillPopups().Take(maxCards).ToList();
         if (popups.Count == 0 && editPreview)
         {
             popups =
@@ -5756,7 +6872,10 @@ public partial class MainWindow : Window
 
         if (state.ShowHeader)
         {
-            root.Children.Add(MakeWidgetHeader(isEn ? "TRAINING DUMMY" : "TRAININGSPUPPE", state.W < 220 ? "" : (active ? "PARSING" : "READY"), Color.FromRgb(0x4A, 0xDE, 0x80), hdrFont, iconKind: "target"));
+            string dummyHeader = active && !string.IsNullOrWhiteSpace(dummy?.TargetName)
+                ? dummy!.TargetName.ToUpperInvariant()
+                : (isEn ? "TRAINING DUMMY" : "TRAININGSPUPPE");
+            root.Children.Add(MakeWidgetHeader(dummyHeader, state.W < 220 ? "" : (active ? "PARSING" : "READY"), Color.FromRgb(0x4A, 0xDE, 0x80), hdrFont, iconKind: "target"));
         }
 
         root.Children.Add(new TextBlock
@@ -5954,13 +7073,16 @@ public partial class MainWindow : Window
         var wrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         foreach (var aura in items)
         {
+            double liveRem = editPreview && (source is null || source.Count == 0)
+                ? aura.RemainingSeconds
+                : GetLiveRemainingSeconds(aura);
             var icon = TryGetCachedIcon(aura.EffectiveIconUrl);
             wrap.Children.Add(OverlayVisuals.BuildAuraTile(
                 icon,
                 aura.DisplayName,
                 aura.Stacks,
-                aura.RemainingSeconds,
-                aura.EffectiveDuration,
+                liveRem,
+                Math.Max(liveRem, aura.EffectiveDuration),
                 isDebuff || aura.IsDebuff,
                 aura.Dispellable,
                 tileSize,
@@ -5981,11 +7103,14 @@ public partial class MainWindow : Window
         }
 
         int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(29, bodyFont + 18), maxConfigured: 8);
+        bool hasLiveDebuffs = false;
         var debuffs = (_latestTelemetry.PartyDebuffs ?? [])
+            .Where(d => d is not null && GetLiveRemainingSeconds(d) > 0.05)
             .OrderByDescending(d => d.Dispellable)
-            .ThenBy(d => d.RemainingSeconds)
+            .ThenBy(GetLiveRemainingSeconds)
             .Take(visibleRows)
             .ToList();
+        hasLiveDebuffs = debuffs.Count > 0;
         if (debuffs.Count == 0 && editPreview)
         {
             debuffs =
@@ -6004,11 +7129,12 @@ public partial class MainWindow : Window
 
         foreach (var d in debuffs.Take(visibleRows))
         {
+            double liveRem = hasLiveDebuffs ? GetLiveRemainingSeconds(d) : d.RemainingSeconds;
             Color accent = d.Dispellable ? Color.FromRgb(0xF5, 0x9E, 0x0B) : Color.FromRgb(0xEF, 0x44, 0x44);
             var row = new Border
             {
-                Background = new SolidColorBrush(d.Dispellable ? Color.FromArgb(0x2C, 0xF5, 0x9E, 0x0B) : Color.FromArgb(0x20, 0xEF, 0x44, 0x44)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(d.Dispellable ? (byte)0xB0 : (byte)0x55, accent.R, accent.G, accent.B)),
+                Background = GetFrozenBrush(d.Dispellable ? Color.FromArgb(0x2C, 0xF5, 0x9E, 0x0B) : Color.FromArgb(0x20, 0xEF, 0x44, 0x44)),
+                BorderBrush = GetFrozenBrush(Color.FromArgb(d.Dispellable ? (byte)0xB0 : (byte)0x55, accent.R, accent.G, accent.B)),
                 BorderThickness = new Thickness(d.Dispellable ? 1.2 : 1.0),
                 CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(5, 3, 5, 3),
@@ -6032,8 +7158,8 @@ public partial class MainWindow : Window
             }
             right.Children.Add(new TextBlock
             {
-                Text = $"{d.RemainingSeconds:0.0}s",
-                Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
+                Text = $"{liveRem:0.0}s",
+                Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xE0, 0x47)),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = bodyFont,
                 FontWeight = FontWeights.Bold,
@@ -6052,7 +7178,7 @@ public partial class MainWindow : Window
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             mid.Children.Add(MakeProgressBar(
-                Math.Clamp(d.RemainingSeconds / Math.Max(0.1, d.EffectiveDuration), 0, 1),
+                Math.Clamp(liveRem / Math.Max(0.1, Math.Max(liveRem, d.EffectiveDuration)), 0, 1),
                 3,
                 accent,
                 LightenColor(accent, 0.3)));
@@ -6071,34 +7197,14 @@ public partial class MainWindow : Window
         double rowH = Math.Round(Math.Clamp(bodyFont + 14, 24, 34));
 
         var root = new StackPanel();
+        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: rowH + 3, maxConfigured: 6);
+        var members = GetMergedLivePartyMembers(editPreview).Take(visibleRows).ToList();
+        bool encounterInCombat = _latestSnapshot.InCombat || _latestTelemetry.InCombat;
+
         if (state.ShowHeader)
         {
-            root.Children.Add(MakeWidgetHeader(isEn ? "PARTY FRAMES" : "GRUPPENFENSTER", state.W < 220 ? "" : "HP", Color.FromRgb(0x4A, 0xDE, 0x80), ReadableFont(state, 10.5, 10.5, 15.0)));
-        }
-
-        int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: rowH + 3, maxConfigured: 6);
-        var members = (_latestTelemetry.PartyFrames ?? []).Take(visibleRows).ToList();
-        if (members.Count == 0 && (_latestSnapshot.Combatants?.Count ?? 0) > 0)
-        {
-            members = _latestSnapshot.Combatants!.Take(visibleRows).Select(c => new TelemetryPartyMemberDto
-            {
-                Name = c.Name,
-                ClassName = c.ClassName,
-                ClassIconUrl = c.ClassIconUrl,
-                Role = c.Role,
-                HpPercent = 100,
-                IsSelf = c.IsSelf
-            }).ToList();
-        }
-        if (members.Count == 0 && editPreview)
-        {
-            members =
-            [
-                new TelemetryPartyMemberDto { Name = GetActiveCharacterName(editPreview), ClassName = GetActiveCharacterClass(editPreview), HpPercent = 96, IsSelf = true },
-                new TelemetryPartyMemberDto { Name = "Kratos", ClassName = "Templar", HpPercent = 84 },
-                new TelemetryPartyMemberDto { Name = "Lyra", ClassName = "Sorcerer", HpPercent = 100 },
-                new TelemetryPartyMemberDto { Name = "Seraphine", ClassName = "Cleric", HpPercent = 91 }
-            ];
+            string rightHdr = state.W < 220 ? "" : (members.Count > 0 ? $"{members.Count} HP" : "HP");
+            root.Children.Add(MakeWidgetHeader(isEn ? "PARTY FRAMES" : "GRUPPENFENSTER", rightHdr, Color.FromRgb(0x4A, 0xDE, 0x80), ReadableFont(state, 10.5, 10.5, 15.0)));
         }
 
         if (members.Count == 0)
@@ -6110,38 +7216,48 @@ public partial class MainWindow : Window
         foreach (var m in members.Take(visibleRows))
         {
             var clsColor = ResolveClassColor(m.ClassName);
-            double hp = Math.Clamp(m.HpPercent, 0, 100);
+            var (glyph, statusCol, _, _) = GetPartyMemberStatus(m, encounterInCombat);
+            double hp = m.IsDead ? 0 : Math.Clamp(m.HpPercent, 0, 100);
             var bar = new Border
             {
                 Height = rowH,
                 CornerRadius = new CornerRadius(5),
                 Margin = new Thickness(0, 1.5, 0, 1.5),
-                Background = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
-                BorderBrush = new SolidColorBrush(m.IsSelf ? clsColor : Color.FromArgb(0x30, clsColor.R, clsColor.G, clsColor.B)),
+                Background = GetFrozenBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = GetFrozenBrush(m.IsSelf ? clsColor : Color.FromArgb(0x30, clsColor.R, clsColor.G, clsColor.B)),
                 BorderThickness = new Thickness(1),
                 ClipToBounds = true
             };
 
             var g = new Grid();
             var fillColor = hp > 45 ? Color.FromRgb(0x16, 0xA3, 0x4A) : hp > 20 ? Color.FromRgb(0xD9, 0x77, 0x06) : Color.FromRgb(0xDC, 0x26, 0x26);
-            var fillGrid = new Grid();
-            fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, hp), GridUnitType.Star) });
-            fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 100.0 - hp), GridUnitType.Star) });
-            var fill = new Border { Background = new SolidColorBrush(Color.FromArgb(0x55, fillColor.R, fillColor.G, fillColor.B)) };
-            Grid.SetColumn(fill, 0);
-            fillGrid.Children.Add(fill);
-            g.Children.Add(fillGrid);
+            if (hp > 0.5)
+            {
+                var fillGrid = new Grid();
+                fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, hp), GridUnitType.Star) });
+                fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 100.0 - hp), GridUnitType.Star) });
+                var fill = new Border { Background = GetFrozenBrush(Color.FromArgb(0x55, fillColor.R, fillColor.G, fillColor.B)) };
+                Grid.SetColumn(fill, 0);
+                fillGrid.Children.Add(fill);
+                g.Children.Add(fillGrid);
+            }
 
             var dp = new DockPanel { Margin = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
             var icon = MakeClassIconElement(m.ClassName, m.ClassIconUrl, Math.Clamp(rowH - 8, 15, 22), clsColor);
             DockPanel.SetDock(icon, Dock.Left);
             dp.Children.Add(icon);
 
-            var hpTb = new TextBlock { Text = $"{hp:0}%", Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)), FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            DockPanel.SetDock(hpTb, Dock.Right);
-            dp.Children.Add(hpTb);
+            var rightCluster = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
+            if (m.ActiveDebuffCount > 0)
+            {
+                rightCluster.Children.Add(MakeMiniBadge($"{m.ActiveDebuffCount}!", Color.FromRgb(0xF5, 0x9E, 0x0B), 8.5));
+            }
+            rightCluster.Children.Add(new TextBlock { Text = $"{glyph} ", Foreground = GetFrozenBrush(statusCol), FontFamily = new FontFamily("Consolas"), FontSize = bodyFont - 0.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            rightCluster.Children.Add(new TextBlock { Text = m.IsDead ? "DEAD" : $"{hp:0}%", Foreground = GetFrozenBrush(m.IsDead ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0xE2, 0xE8, 0xF0)), FontFamily = new FontFamily("Consolas"), FontSize = bodyFont, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            DockPanel.SetDock(rightCluster, Dock.Right);
+            dp.Children.Add(rightCluster);
 
-            dp.Children.Add(new TextBlock { Text = m.Name, Foreground = Brushes.White, FontSize = bodyFont, FontWeight = m.IsSelf ? FontWeights.Bold : FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            dp.Children.Add(new TextBlock { Text = (m.IsLeader ? "★ " : "") + m.Name, Foreground = Brushes.White, FontSize = bodyFont, FontWeight = m.IsSelf ? FontWeights.Bold : FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             g.Children.Add(dp);
             bar.Child = g;
             root.Children.Add(bar);
@@ -6422,7 +7538,7 @@ public partial class MainWindow : Window
         var nowUtc = DateTime.UtcNow;
         bool favOnly = state.GetOptionBool("favoritesOnly", false);
         int leadMin = Math.Max(2, state.GetOptionInt("leadMinutes", _settings.AlertLeadMinutes));
-        var upcoming = TimerScheduleCalculator.GetUpcoming(_timers, nowUtc, take: 2, favoritesOnly: favOnly);
+        var upcoming = TimerScheduleCalculator.GetUpcoming(GetFactionFilteredTimers(), nowUtc, take: 2, favoritesOnly: favOnly);
         var urgent = upcoming.FirstOrDefault();
 
         if (urgent is null)
@@ -6518,13 +7634,14 @@ public partial class MainWindow : Window
         var root = new StackPanel();
         var nowUtc = DateTime.UtcNow;
 
+        var filteredTimers = GetFactionFilteredTimers();
         bool favOnly = state.GetOptionBool("favoritesOnly", ov.ShowFavoriteTimersOnly);
-        bool hasFav = _timers.Any(t => t.Favorite);
+        bool hasFav = filteredTimers.Any(t => t.Favorite);
         string title = (favOnly && hasFav)
             ? (isEn ? "FAV TIMERS ★" : "FAV-TIMER ★")
             : (isEn ? "SHUGO & BOSS TIMERS" : "SHUGO & BOSS-TIMER");
 
-        string? liveServerHeader = _timers
+        string? liveServerHeader = filteredTimers
             .FirstOrDefault(t => string.Equals(t.SpawnSource, "live-server", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(t.ServerName))
             ?.ServerName;
         string rightHdr = isNarrow
@@ -6540,7 +7657,7 @@ public partial class MainWindow : Window
         int configuredMax = Math.Clamp(state.MaxItems > 0 ? state.MaxItems : 6, 1, 10);
         int take = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: rowH, maxConfigured: configuredMax);
 
-        var upcoming = TimerScheduleCalculator.GetUpcoming(_timers, nowUtc, take: take, favoritesOnly: favOnly);
+        var upcoming = TimerScheduleCalculator.GetUpcoming(filteredTimers, nowUtc, take: take, favoritesOnly: favOnly);
         if (upcoming.Count == 0)
         {
             root.Children.Add(MakeEmptyNote(isEn ? "Loading timers..." : "Lade Timer...", bodyFont));
@@ -6611,10 +7728,15 @@ public partial class MainWindow : Window
     private UIElement BuildFlightTimeWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
     {
         double font = ReadableFont(state, 10.5, 10.5, 16.0);
-        double maxSec = Math.Max(60, _latestTelemetry.FlightTimeMaxSeconds > 0 ? _latestTelemetry.FlightTimeMaxSeconds : 120);
-        bool hasLiveFlight = _latestTelemetry.FlightTimeSeconds > 0;
-        double sec = hasLiveFlight ? _latestTelemetry.FlightTimeSeconds : (editPreview ? 94 : 0);
-        double pct = (hasLiveFlight || editPreview) ? Math.Clamp(sec / maxSec, 0, 1) : 0.0;
+        double maxSec = _latestTelemetry.FlightTimeMaxSeconds > 0
+            ? _latestTelemetry.FlightTimeMaxSeconds
+            : (_latestTelemetry.FlightPowerMax > 0 ? _latestTelemetry.FlightPowerMax : 120.0);
+        double liveSec = _latestTelemetry.FlightTimeSeconds > 0
+            ? _latestTelemetry.FlightTimeSeconds
+            : _latestTelemetry.FlightPowerCurrent;
+        bool hasLiveFlight = liveSec > 0;
+        double sec = hasLiveFlight ? liveSec : (editPreview ? 94 : 0);
+        double pct = (hasLiveFlight || editPreview) ? Math.Clamp(sec / Math.Max(1.0, maxSec), 0, 1) : 0.0;
         int warnSec = Math.Max(5, state.GetOptionInt("warnSeconds", 20));
         Color barCol = (!hasLiveFlight && !editPreview)
             ? Color.FromRgb(0x64, 0x74, 0x8B)
@@ -6811,25 +7933,13 @@ public partial class MainWindow : Window
         return card;
     }
 
-    private UIElement BuildLootPopupWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview)
+    private UIElement? BuildLootPopupWidget(OverlayWidgetStateDto state, bool isEn, bool editPreview, out bool standbyTransparent)
     {
         double mainFont = ReadableFont(state, 11.5, 10.5, 16.5);
         double subFont = ReadableFont(state, 10.5, 10.5, 14.5);
 
-        var loot = _recentLoot.FirstOrDefault();
-        if (loot is null && (_latestTelemetry.RecentLootPopups?.Count ?? 0) > 0)
-        {
-            var t = _latestTelemetry.RecentLootPopups![0];
-            loot = new AbyssLootOverlayDto
-            {
-                ItemName = t.DisplayName,
-                Rarity = t.Rarity,
-                IconUrl = t.IconUrl,
-                Quantity = t.Quantity,
-                EstimatedKinah = t.EstimatedKinah,
-                Source = t.Source
-            };
-        }
+        // STRICT 10-SECOND FRESHNESS FILTER: yesterday's Abyss loot NEVER stays permanently stuck on screen!
+        var loot = GetFreshLiveLootPopup();
 
         if (loot is null && editPreview)
         {
@@ -6838,17 +7948,20 @@ public partial class MainWindow : Window
 
         if (loot is null)
         {
-            return MakeEmptyNote(isEn ? "Waiting for Heroic/Unique drops..." : "Warte auf Heroic/Unique-Drops...", subFont);
+            standbyTransparent = true;
+            return null;
         }
+
+        standbyTransparent = false;
 
         var rCol = ResolveRarityColor(loot.Rarity);
         var box = new Border
         {
-            Background = new LinearGradientBrush(
+            Background = OverlayVisuals.CreateFrozenLinearGradient(
                 Color.FromArgb(0x2E, rCol.R, rCol.G, rCol.B),
                 Color.FromArgb(0x18, 0x0B, 0x0F, 0x1A),
                 0),
-            BorderBrush = new SolidColorBrush(rCol),
+            BorderBrush = GetFrozenBrush(rCol),
             BorderThickness = new Thickness(1.3),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(7, 5, 8, 5),
@@ -6874,7 +7987,7 @@ public partial class MainWindow : Window
         priceWrap.Children.Add(new TextBlock
         {
             Text = $"~{FormatNumber(loot.EstimatedKinah * Math.Max(1, loot.Quantity))}",
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
             FontFamily = new FontFamily("Consolas"),
             FontSize = subFont,
             FontWeight = FontWeights.Bold,
@@ -6886,7 +7999,7 @@ public partial class MainWindow : Window
         top.Children.Add(new TextBlock
         {
             Text = $"{loot.ItemName} ×{Math.Max(1, loot.Quantity)}",
-            Foreground = new SolidColorBrush(LightenColor(rCol, 0.18)),
+            Foreground = GetFrozenBrush(LightenColor(rCol, 0.18)),
             FontSize = mainFont,
             FontWeight = FontWeights.Bold,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -6901,7 +8014,7 @@ public partial class MainWindow : Window
             subRow.Children.Add(new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(loot.Source) ? "Loot Drop" : loot.Source,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)),
                 FontSize = subFont,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
@@ -6920,22 +8033,7 @@ public partial class MainWindow : Window
         var root = new StackPanel();
 
         int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(24, bodyFont + 13), maxConfigured: 8);
-        var allLoot = _recentLoot;
-        if (allLoot.Count == 0 && (_latestTelemetry.RecentLootPopups?.Count ?? 0) > 0)
-        {
-            allLoot = _latestTelemetry.RecentLootPopups!
-                .Select(t => new AbyssLootOverlayDto
-                {
-                    ItemName = t.DisplayName,
-                    Rarity = t.Rarity,
-                    IconUrl = t.IconUrl,
-                    Quantity = t.Quantity,
-                    EstimatedKinah = t.EstimatedKinah,
-                    Source = t.Source,
-                    TimestampUtc = t.TimestampUtc
-                })
-                .ToList();
-        }
+        var allLoot = GetMergedSessionLoot();
         var items = allLoot.Take(visibleRows).ToList();
         bool usingPreview = false;
         if (items.Count == 0 && editPreview)
@@ -6949,14 +8047,22 @@ public partial class MainWindow : Window
             ];
         }
 
-        // FIXED: Sum ALL _recentLoot across the session, NOT just visibleRows!
         long totalKinah = usingPreview
             ? items.Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity))
             : allLoot.Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity));
+        long sessionAp = _latestPvp.ActiveAbyssSession?.EffectiveApGained ?? 0;
+        if (sessionAp <= 0 && (_latestTelemetry.PvpSummary?.ApGained ?? 0) > 0)
+        {
+            sessionAp = _latestTelemetry.PvpSummary!.ApGained;
+        }
+
+        string rightTotal = sessionAp > 0 && state.W >= 250
+            ? $"{FormatNumber(totalKinah)} K · +{FormatNumber(sessionAp)} AP"
+            : $"{FormatNumber(totalKinah)} K";
 
         if (state.ShowHeader)
         {
-            root.Children.Add(MakeWidgetHeader(isEn ? "LOOT TRACKER" : "BEUTE-TRACKER", $"{FormatNumber(totalKinah)} K", Color.FromRgb(0xFB, 0xBF, 0x24), bodyFont, iconKind: "coin"));
+            root.Children.Add(MakeWidgetHeader(isEn ? "LOOT TRACKER" : "BEUTE-TRACKER", rightTotal, Color.FromRgb(0xFB, 0xBF, 0x24), bodyFont, iconKind: "coin"));
         }
 
         if (items.Count == 0)
@@ -6976,7 +8082,7 @@ public partial class MainWindow : Window
             var valTb = new TextBlock
             {
                 Text = $"{FormatNumber(it.EstimatedKinah * Math.Max(1, it.Quantity))} K",
-                Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+                Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = bodyFont,
                 FontWeight = FontWeights.SemiBold,
@@ -6989,7 +8095,7 @@ public partial class MainWindow : Window
             dp.Children.Add(new TextBlock
             {
                 Text = $"{it.ItemName} ×{Math.Max(1, it.Quantity)}",
-                Foreground = new SolidColorBrush(ResolveRarityColor(it.Rarity)),
+                Foreground = GetFrozenBrush(ResolveRarityColor(it.Rarity)),
                 FontSize = bodyFont,
                 FontWeight = FontWeights.SemiBold,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -7205,7 +8311,7 @@ public partial class MainWindow : Window
         }
 
         // Live Server Boss Blips
-        var upcoming = TimerScheduleCalculator.GetUpcoming(_timers, DateTime.UtcNow, take: 3);
+        var upcoming = TimerScheduleCalculator.GetUpcoming(GetFactionFilteredTimers(), DateTime.UtcNow, take: 3);
         (double Fx, double Fy)[] relCoords = [(0.26, 0.26), (0.74, 0.34), (0.66, 0.74)];
         for (int i = 0; i < Math.Min(3, upcoming.Count); i++)
         {
@@ -7248,8 +8354,12 @@ public partial class MainWindow : Window
 
         if (dTot == 0 && wTot == 0 && _latestChecklists.Tasks.Count > 0)
         {
-            dTot = _latestChecklists.Tasks.Count(t => string.Equals(t.Cadence, "daily", StringComparison.OrdinalIgnoreCase));
-            wTot = _latestChecklists.Tasks.Count(t => string.Equals(t.Cadence, "weekly", StringComparison.OrdinalIgnoreCase));
+            var dailyTasks = _latestChecklists.Tasks.Where(t => string.Equals(t.Cadence, "daily", StringComparison.OrdinalIgnoreCase)).ToList();
+            var weeklyTasks = _latestChecklists.Tasks.Where(t => string.Equals(t.Cadence, "weekly", StringComparison.OrdinalIgnoreCase)).ToList();
+            dTot = dailyTasks.Count;
+            wTot = weeklyTasks.Count;
+            dDone = dailyTasks.Count(t => _latestChecklists.GetTaskProgress(t.Id) >= Math.Max(1, t.MaxCount));
+            wDone = weeklyTasks.Count(t => _latestChecklists.GetTaskProgress(t.Id) >= Math.Max(1, t.MaxCount));
         }
 
         if (state.ShowHeader)
@@ -7349,7 +8459,7 @@ public partial class MainWindow : Window
             sessionAp = _latestTelemetry.PvpSummary!.ApGained;
         }
 
-        long sessionLootKinah = _recentLoot.Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity));
+        long sessionLootKinah = GetMergedSessionLoot().Sum(x => x.EstimatedKinah * Math.Max(1, x.Quantity));
         int cp = GetActiveCharacterCp();
         int gs = GetActiveCharacterGs();
 
@@ -7390,21 +8500,22 @@ public partial class MainWindow : Window
     {
         double bodyFont = ReadableFont(state, 10.5, 10.5, 16.0);
         var root = new StackPanel();
-        if (state.ShowHeader)
-        {
-            root.Children.Add(MakeWidgetHeader(isEn ? "PARTY CHECK" : "GRUPPEN-CHECK", state.W < 230 ? "" : "CP / GS", Color.FromRgb(0x4A, 0xDE, 0x80), bodyFont));
-        }
 
         int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(22, bodyFont + 11), maxConfigured: 6);
-        var members = (_latestTelemetry.PartyFrames ?? []).Take(visibleRows).ToList();
-        if (members.Count == 0 && editPreview)
+        var members = GetMergedLivePartyMembers(editPreview).Take(visibleRows).ToList();
+        bool encounterInCombat = _latestSnapshot.InCombat || _latestTelemetry.InCombat;
+        int readyCount = members.Count(m =>
         {
-            members =
-            [
-                new TelemetryPartyMemberDto { Name = GetActiveCharacterName(editPreview), ClassName = GetActiveCharacterClass(editPreview), CombatPower = GetActiveCharacterCp(), GearScore = GetActiveCharacterGs(), IsReady = true },
-                new TelemetryPartyMemberDto { Name = "Kratos", ClassName = "Templar", CombatPower = 3_410_000, GearScore = 1590, IsReady = true },
-                new TelemetryPartyMemberDto { Name = "Seraphine", ClassName = "Cleric", CombatPower = 3_180_000, GearScore = 1545, IsReady = true }
-            ];
+            var (glyph, _, _, _) = GetPartyMemberStatus(m, encounterInCombat);
+            return glyph is "✓" or "⚔";
+        });
+
+        if (state.ShowHeader)
+        {
+            string rightHdr = state.W < 220
+                ? ""
+                : members.Count > 0 ? $"{readyCount}/{members.Count} ✓" : "SOLO";
+            root.Children.Add(MakeWidgetHeader(isEn ? "PARTY CHECK" : "GRUPPEN-CHECK", rightHdr, Color.FromRgb(0x4A, 0xDE, 0x80), bodyFont));
         }
 
         if (members.Count == 0)
@@ -7417,21 +8528,28 @@ public partial class MainWindow : Window
         bool showGs = state.GetOptionBool("showGearScore", true);
         foreach (var m in members.Take(visibleRows))
         {
+            var (glyph, statusCol, lblDe, lblEn) = GetPartyMemberStatus(m, encounterInCombat);
             var dp = new DockPanel { Margin = new Thickness(0, 1.5, 0, 1.5) };
             var icon = MakeClassIconElement(m.ClassName, m.ClassIconUrl, 16, ResolveClassColor(m.ClassName));
             DockPanel.SetDock(icon, Dock.Left);
             dp.Children.Add(icon);
 
             bool lowCp = minCpWarn > 0 && m.CombatPower > 0 && m.CombatPower < minCpWarn;
+            string cpPart = m.CombatPower > 0 ? $"CP {FormatNumber(m.CombatPower)}" : "";
+            string gsPart = showGs && m.GearScore > 0 && state.W >= 260 ? $"GS {m.GearScore:N0}" : "";
+            string statusPart = $"{glyph} {(isEn ? lblEn : lblDe)}";
             string statText = state.W < 220
-                ? $"{FormatNumber(m.CombatPower)} {(m.IsReady ? "✓" : "…")}"
-                : (showGs && m.GearScore > 0 && state.W >= 260
-                    ? $"CP {FormatNumber(m.CombatPower)} · GS {m.GearScore:N0} {(m.IsReady ? "✓" : "…")}"
-                    : $"CP {FormatNumber(m.CombatPower)} · {(m.IsReady ? "✓" : "…")}");
+                ? (m.CombatPower > 0 ? $"{FormatNumber(m.CombatPower)} {glyph}" : statusPart)
+                : (!string.IsNullOrEmpty(cpPart) && !string.IsNullOrEmpty(gsPart)
+                    ? $"{cpPart} · {gsPart} {glyph}"
+                    : !string.IsNullOrEmpty(cpPart)
+                        ? $"{cpPart} · {glyph}"
+                        : statusPart);
+
             var stat = new TextBlock
             {
                 Text = statText,
-                Foreground = new SolidColorBrush(lowCp ? Color.FromRgb(0xF5, 0x9E, 0x0B) : (m.IsReady ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0xFA, 0xCC, 0x15))),
+                Foreground = GetFrozenBrush(lowCp ? Color.FromRgb(0xF5, 0x9E, 0x0B) : statusCol),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = bodyFont,
                 FontWeight = FontWeights.Bold,
@@ -7441,7 +8559,15 @@ public partial class MainWindow : Window
             DockPanel.SetDock(stat, Dock.Right);
             dp.Children.Add(stat);
 
-            dp.Children.Add(new TextBlock { Text = m.Name, Foreground = Brushes.White, FontSize = bodyFont, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            dp.Children.Add(new TextBlock
+            {
+                Text = (m.IsLeader ? "★ " : "") + m.Name,
+                Foreground = GetFrozenBrush(m.IsSelf ? Colors.White : Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                FontSize = bodyFont,
+                FontWeight = m.IsSelf ? FontWeights.Bold : FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
             root.Children.Add(dp);
         }
 
@@ -7452,9 +8578,7 @@ public partial class MainWindow : Window
     {
         double mainFont = ReadableFont(state, 13.0, 10.5, 18.0);
         double subFont = ReadableFont(state, 10.5, 10.5, 14.0);
-        int pingMs = (_latestPing?.PingMs ?? 0) > 0
-            ? _latestPing!.PingMs
-            : (_latestTelemetry.LiveGamePingMs ?? 0);
+        int pingMs = ResolveEffectivePingMs();
         int warnMs = state.GetOptionInt("warnMs", 90);
         int critMs = Math.Max(warnMs + 10, state.GetOptionInt("critMs", 150));
         bool showBars = state.GetOptionBool("showBars", true);
@@ -7542,9 +8666,7 @@ public partial class MainWindow : Window
         int level = _detectedCharacter?.Profile?.Level > 0 ? _detectedCharacter.Profile.Level : 0;
         int cp = GetActiveCharacterCp();
         int gs = GetActiveCharacterGs();
-        int pingMs = (_latestPing?.PingMs ?? 0) > 0
-            ? _latestPing!.PingMs
-            : (_latestTelemetry.LiveGamePingMs ?? 0);
+        int pingMs = ResolveEffectivePingMs();
 
         var clsColor = ResolveClassColor(cls);
         var root = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -7694,7 +8816,7 @@ public partial class MainWindow : Window
             var badge = new TextBlock
             {
                 Text = rightBadge,
-                Foreground = new SolidColorBrush(LightenColor(accent, 0.25)),
+                Foreground = GetFrozenBrush(LightenColor(accent, 0.25)),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = Math.Clamp(fontSize, 10.5, 14.5),
                 FontWeight = FontWeights.Bold,
@@ -7715,14 +8837,14 @@ public partial class MainWindow : Window
         }
         else
         {
-            var dot = new Ellipse { Width = 6, Height = 6, Fill = new SolidColorBrush(accent), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
+            var dot = new Ellipse { Width = 6, Height = 6, Fill = GetFrozenBrush(accent), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(dot, Dock.Left);
             left.Children.Add(dot);
         }
         left.Children.Add(new TextBlock
         {
             Text = title,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
             FontSize = Math.Clamp(fontSize, 10.5, 15.0),
             FontWeight = FontWeights.Bold,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -7740,7 +8862,7 @@ public partial class MainWindow : Window
         {
             Height = height,
             CornerRadius = new CornerRadius(height / 2.0),
-            Background = new SolidColorBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)),
+            Background = GetFrozenBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)),
             ClipToBounds = true
         };
         if (clamped > 0.005)
@@ -7751,7 +8873,7 @@ public partial class MainWindow : Window
             var fill = new Border
             {
                 CornerRadius = new CornerRadius(height / 2.0),
-                Background = new LinearGradientBrush(start, end, 0)
+                Background = OverlayVisuals.CreateFrozenLinearGradient(start, end, 0)
             };
             Grid.SetColumn(fill, 0);
             g.Children.Add(fill);
@@ -7762,8 +8884,8 @@ public partial class MainWindow : Window
 
     private static Border MakeMiniBadge(string text, Color color, double fontSize = 10.5) => new()
     {
-        Background = new SolidColorBrush(Color.FromArgb(0x28, color.R, color.G, color.B)),
-        BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, color.R, color.G, color.B)),
+        Background = GetFrozenBrush(Color.FromArgb(0x28, color.R, color.G, color.B)),
+        BorderBrush = GetFrozenBrush(Color.FromArgb(0x88, color.R, color.G, color.B)),
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(4),
         Padding = new Thickness(5, 1, 5, 1),
@@ -7771,7 +8893,7 @@ public partial class MainWindow : Window
         Child = new TextBlock
         {
             Text = text,
-            Foreground = new SolidColorBrush(LightenColor(color, 0.35)),
+            Foreground = GetFrozenBrush(LightenColor(color, 0.35)),
             FontFamily = new FontFamily("Consolas"),
             FontSize = Math.Clamp(fontSize, 10.0, 14.0),
             FontWeight = FontWeights.Bold
@@ -7787,7 +8909,7 @@ public partial class MainWindow : Window
         sp.Children.Add(new TextBlock
         {
             Text = label + " ",
-            Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+            Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
             FontSize = Math.Clamp(fontSize - 0.5, 10.0, 14.0),
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
@@ -7795,7 +8917,7 @@ public partial class MainWindow : Window
         sp.Children.Add(new TextBlock
         {
             Text = val,
-            Foreground = new SolidColorBrush(LightenColor(color, 0.2)),
+            Foreground = GetFrozenBrush(LightenColor(color, 0.2)),
             FontFamily = new FontFamily("Consolas"),
             FontSize = Math.Clamp(fontSize, 10.5, 16.0),
             FontWeight = FontWeights.Bold,
@@ -7804,8 +8926,8 @@ public partial class MainWindow : Window
 
         return new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0x22, color.R, color.G, color.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, color.R, color.G, color.B)),
+            Background = GetFrozenBrush(Color.FromArgb(0x22, color.R, color.G, color.B)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0x66, color.R, color.G, color.B)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(6, 2.5, 6, 2.5),
@@ -7816,7 +8938,7 @@ public partial class MainWindow : Window
 
     private static Border MakeKpiTile(string label, string value, Color color, double valueFontSize = 11.5) => new()
     {
-        Background = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)),
+        Background = GetFrozenBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)),
         CornerRadius = new CornerRadius(5),
         Padding = new Thickness(4, 2.5, 4, 2.5),
         Margin = new Thickness(2, 0, 2, 0),
@@ -7825,8 +8947,8 @@ public partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = label, Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontSize = 8.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center },
-                new TextBlock { Text = value, Foreground = new SolidColorBrush(color), FontFamily = new FontFamily("Consolas"), FontSize = Math.Clamp(valueFontSize, 10.5, 17.0), FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center }
+                new TextBlock { Text = label, Foreground = GetFrozenBrush(Color.FromRgb(0x94, 0xA3, 0xB8)), FontSize = 8.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center },
+                new TextBlock { Text = value, Foreground = GetFrozenBrush(color), FontFamily = new FontFamily("Consolas"), FontSize = Math.Clamp(valueFontSize, 10.5, 17.0), FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center }
             }
         }
     };
@@ -7834,7 +8956,7 @@ public partial class MainWindow : Window
     private static TextBlock MakeEmptyNote(string text, double fontSize = 10.5) => new()
     {
         Text = text,
-        Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
+        Foreground = GetFrozenBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
         FontSize = Math.Clamp(fontSize, 10.5, 15.0),
         TextWrapping = TextWrapping.Wrap,
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -7844,14 +8966,14 @@ public partial class MainWindow : Window
 
     private static void AddColHeader(Grid grid, int col, string text, HorizontalAlignment align)
     {
-        var tb = new TextBlock { Text = text, Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, HorizontalAlignment = align };
+        var tb = new TextBlock { Text = text, Foreground = GetFrozenBrush(Color.FromRgb(0x64, 0x74, 0x8B)), FontSize = 8.5, FontWeight = FontWeights.Bold, HorizontalAlignment = align };
         Grid.SetColumn(tb, col);
         grid.Children.Add(tb);
     }
 
     private static void AddRightValue(Grid grid, int col, string text, Color color, double size, FontWeight weight)
     {
-        var tb = new TextBlock { Text = text, Foreground = new SolidColorBrush(color), FontFamily = new FontFamily("Consolas"), FontSize = size, FontWeight = weight, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var tb = new TextBlock { Text = text, Foreground = GetFrozenBrush(color), FontFamily = new FontFamily("Consolas"), FontSize = size, FontWeight = weight, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(tb, col);
         grid.Children.Add(tb);
     }
@@ -7865,8 +8987,8 @@ public partial class MainWindow : Window
             Height = size,
             CornerRadius = new CornerRadius(Math.Max(3, size * 0.2)),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, classColor.R, classColor.G, classColor.B)),
-            Background = new SolidColorBrush(Color.FromRgb(0x0D, 0x13, 0x22)),
+            BorderBrush = GetFrozenBrush(Color.FromArgb(0xAA, classColor.R, classColor.G, classColor.B)),
+            Background = GetFrozenBrush(Color.FromRgb(0x0D, 0x13, 0x22)),
             Margin = new Thickness(0, 0, 5, 0),
             ClipToBounds = true,
             VerticalAlignment = VerticalAlignment.Center
@@ -7882,7 +9004,7 @@ public partial class MainWindow : Window
             box.Child = new TextBlock
             {
                 Text = GetClassAbbreviation(string.IsNullOrWhiteSpace(className) ? "A2" : className),
-                Foreground = new SolidColorBrush(LightenColor(classColor, 0.35)),
+                Foreground = GetFrozenBrush(LightenColor(classColor, 0.35)),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = Math.Max(8.0, size * 0.42),
                 FontWeight = FontWeights.Bold,
@@ -7918,11 +9040,27 @@ public partial class MainWindow : Window
 
     // ==================== ICON, COLOR & FORMATTING HELPERS (OVERLAY ICON ENGINE v7.3) ====================
 
-    private BitmapImage? TryGetClassIcon(string? className, string? explicitUrl) =>
-        _iconLoader.TryGetClassIcon(className, explicitUrl);
+    private BitmapImage? TryGetClassIcon(string? className, string? explicitUrl)
+    {
+        var bmp = _iconLoader.TryGetClassIcon(className, explicitUrl);
+        if (bmp is null
+            && _activeRenderWidgetId is not null
+            && (!string.IsNullOrWhiteSpace(explicitUrl) || !string.IsNullOrWhiteSpace(OverlayWidgetCatalog.GetClassSlug(className))))
+        {
+            _widgetsAwaitingIcons.Add(_activeRenderWidgetId);
+        }
+        return bmp;
+    }
 
-    private BitmapImage? TryGetCachedIcon(string? rawUrl, int decodeWidth = 64) =>
-        _iconLoader.TryGetIcon(rawUrl, decodeWidth);
+    private BitmapImage? TryGetCachedIcon(string? rawUrl, int decodeWidth = 64)
+    {
+        var bmp = _iconLoader.TryGetIcon(rawUrl, decodeWidth);
+        if (bmp is null && _activeRenderWidgetId is not null && !string.IsNullOrWhiteSpace(rawUrl))
+        {
+            _widgetsAwaitingIcons.Add(_activeRenderWidgetId);
+        }
+        return bmp;
+    }
 
     private static Color ResolveRarityColor(string? rarity) => OverlayVisuals.ResolveRarityColor(rarity);
 
@@ -8422,16 +9560,6 @@ public partial class MainWindow : Window
                     ? Math.Clamp(timeLeftBeforeDismiss / 2.0, 0.0, 1.0)
                     : 1.0;
             }
-            else if (remaining <= 10.0)
-            {
-                // Subtle imminent heartbeat in final 10s before spawn
-                anyNeedsAnim = true;
-                double pulse = 0.5 + 0.5 * Math.Sin(remaining * 4.0);
-                entry.GlowOuterBorder.Opacity = 0.25 + 0.35 * pulse;
-                entry.GlowWashOverlay.Opacity = 0.05 + 0.08 * pulse;
-                entry.IconHaloBorder.Opacity = 0.35 + 0.25 * pulse;
-                entry.RootBorder.Opacity = 1.0;
-            }
             else
             {
                 entry.GlowOuterBorder.Opacity = 0.18;
@@ -8882,7 +10010,8 @@ public partial class MainWindow : Window
         }
 
         var nowUtc = DateTime.UtcNow;
-        bool needsAnim = _activeTimerPopups.Any(p => (p.SpawnUtc - nowUtc).TotalSeconds <= 10.0);
+        // Keep _timerPopupAnimTimer strictly STOPPED unless a spawn popup is actively in its spawn-glow phase!
+        bool needsAnim = _activeTimerPopups.Any(p => (p.SpawnUtc - nowUtc).TotalSeconds <= 0.0);
         if (needsAnim && !_timerPopupAnimTimer.IsEnabled)
         {
             _timerPopupAnimTimer.Start();

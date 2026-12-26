@@ -2068,7 +2068,18 @@ public class PlayNcArmoryService
         int? serverId,
         bool? liveParam,
         CancellationToken ct)
-        => GetCharacterAsync(id, region, serverId, liveParam, ct, deep: true, lang: null);
+        => GetCharacterAsync(id, region, serverId, liveParam, ct, deep: true, lang: null, fallbackName: null);
+
+    public Task<ArmoryCharacterResponse> GetCharacterDetailAsync(
+        string id,
+        string? region,
+        int? serverId,
+        bool? liveParam,
+        CancellationToken ct,
+        bool deep = true,
+        string? lang = null,
+        string? fallbackName = null)
+        => GetCharacterAsync(id, region, serverId, liveParam, ct, deep, lang, fallbackName);
 
     public async Task<ArmoryCharacterResponse> GetCharacterAsync(
         string id,
@@ -2077,7 +2088,8 @@ public class PlayNcArmoryService
         bool? liveParam,
         CancellationToken ct,
         bool deep = true,
-        string? lang = null)
+        string? lang = null,
+        string? fallbackName = null)
     {
         var settings = _store.GetSettings();
         var useLive = liveParam ?? (settings.ArmoryEndpoints?.PreferLiveApi ?? true);
@@ -2086,11 +2098,13 @@ public class PlayNcArmoryService
             ? DefaultCdnHost
             : settings.ArmoryEndpoints.CdnBaseUrl.TrimEnd('/');
 
-        var isDemoId = id.StartsWith("demo-", StringComparison.OrdinalIgnoreCase);
+        var safeId = (id ?? string.Empty).Trim();
+        var safeFallbackName = (fallbackName ?? string.Empty).Trim();
+        var isDemoId = safeId.StartsWith("demo-", StringComparison.OrdinalIgnoreCase);
 
         if (useLive && !isDemoId)
         {
-            if (string.IsNullOrWhiteSpace(id))
+            if (string.IsNullOrWhiteSpace(safeId) && string.IsNullOrWhiteSpace(safeFallbackName))
             {
                 return new ArmoryCharacterResponse
                 {
@@ -2102,9 +2116,38 @@ public class PlayNcArmoryService
                 };
             }
 
-            var unescapedId = SafeUnescape(id);
-            var fastKey = $"{route.Region}:{route.LangParam}:{serverId ?? 0}:{unescapedId}:False";
-            var deepKey = $"{route.Region}:{route.LangParam}:{serverId ?? 0}:{unescapedId}:True";
+            var unescapedId = SafeUnescape(safeId);
+            var effectiveServerId = serverId;
+
+            // Pre-flight name -> real PlayNC characterId resolution (eliminates HTTP 404 when inspecting kisk.app / spotted members!)
+            if (!IsLikelyPlayNcCharacterId(unescapedId))
+            {
+                var candidateName = !string.IsNullOrWhiteSpace(safeFallbackName)
+                    ? safeFallbackName
+                    : unescapedId;
+
+                var resolved = await ResolveRealCharacterFromSearchAsync(candidateName, route, effectiveServerId, ct);
+                if (resolved is null)
+                {
+                    return new ArmoryCharacterResponse
+                    {
+                        Source = "error",
+                        Warning = route.IsDe
+                            ? $"Charakter '{candidateName}' wurde in der PlayNC Armory ({route.Region.ToUpperInvariant()}) nicht gefunden."
+                            : $"Character '{candidateName}' was not found in PlayNC Armory ({route.Region.ToUpperInvariant()}).",
+                        Character = null
+                    };
+                }
+
+                unescapedId = resolved.Value.CharacterId;
+                if (resolved.Value.ServerId > 0)
+                    effectiveServerId = resolved.Value.ServerId;
+                if (string.IsNullOrWhiteSpace(safeFallbackName))
+                    safeFallbackName = candidateName;
+            }
+
+            var fastKey = $"{route.Region}:{route.LangParam}:{effectiveServerId ?? 0}:{unescapedId}:False";
+            var deepKey = $"{route.Region}:{route.LangParam}:{effectiveServerId ?? 0}:{unescapedId}:True";
             var now = DateTime.UtcNow;
 
             // Fast-path cache hits: a valid deep cache satisfies both deep=true and deep=false immediately!
@@ -2132,9 +2175,12 @@ public class PlayNcArmoryService
 
             // In-flight request coalescing: concurrent/rapid calls for the same character share ONE PlayNC fetch!
             var cacheKey = deep ? deepKey : fastKey;
+            var resolvedIdForTask = unescapedId;
+            var resolvedServerForTask = effectiveServerId;
+            var fallbackForTask = safeFallbackName;
             var sharedTask = _inFlightCharacters.GetOrAdd(cacheKey, key =>
             {
-                var task = FetchCharacterLiveCoreAsync(unescapedId, route, serverId, cdnBase, deep, fastKey, deepKey);
+                var task = FetchCharacterLiveCoreAsync(resolvedIdForTask, route, resolvedServerForTask, cdnBase, deep, fastKey, deepKey, fallbackForTask);
                 _ = task.ContinueWith(
                     completed => _inFlightCharacters.TryRemove(new KeyValuePair<string, Task<ArmoryCharacterResponse>>(key, completed)),
                     CancellationToken.None,
@@ -2152,8 +2198,230 @@ public class PlayNcArmoryService
             Warning = isDemoId
                 ? null
                 : (route.IsDe ? "Demo-Profil geladen (PlayNC Live-API deaktiviert)." : "Demo profile loaded (PlayNC Live API disabled)."),
-            Character = WithResonance(FindDemoCharacter(id), route.IsDe)
+            Character = WithResonance(FindDemoCharacter(safeId), route.IsDe)
         };
+    }
+
+    private sealed record CharacterInfoEquipAttempt(
+        HttpStatusCode StatusCode,
+        CharacterDetailDto? Detail,
+        string EncCid,
+        string? EquipJson);
+
+    private async Task<CharacterInfoEquipAttempt> FetchInfoAndEquipOnceAsync(
+        string unescapedId,
+        PlayNcRoute route,
+        int? serverId,
+        string cdnBase,
+        CancellationToken ct)
+    {
+        var normalizedId = SafeUnescape(unescapedId);
+        var encCid = Uri.EscapeDataString(normalizedId);
+
+        var commonParams = new List<string>
+        {
+            $"lang={Uri.EscapeDataString(route.LangParam)}",
+            $"characterId={encCid}"
+        };
+
+        if (serverId is > 0)
+            commonParams.Add($"serverId={serverId.Value}");
+
+        if (route.IncludeRegionParam)
+            commonParams.Add($"region={Uri.EscapeDataString(route.Region)}");
+
+        var qs = string.Join('&', commonParams);
+        var infoUrl = $"{route.InfoBaseUrl}?{qs}";
+        var equipUrl = $"{route.EquipmentBaseUrl}?{qs}";
+
+        // Staggered parallel fetch (info starts immediately, equipment starts 60ms later) -> fast <0.5s load without burst 429
+        var infoTask = GetWithRateLimitRetryAsync(infoUrl, ct);
+        var equipTask = Task.Run<HttpResponseMessage?>(async () =>
+        {
+            try
+            {
+                await Task.Delay(60, ct);
+                return await GetWithRateLimitRetryAsync(equipUrl, ct);
+            }
+            catch
+            {
+                return null;
+            }
+        }, ct);
+
+        using var infoResp = await infoTask;
+        HttpResponseMessage? equipResp = null;
+        try
+        {
+            equipResp = await equipTask;
+        }
+        catch
+        {
+            // Non-fatal: still return valid character info if equipment endpoint temporarily failed
+        }
+
+        using (equipResp)
+        {
+            CharacterDetailDto? detail = null;
+            string? equipJson = null;
+
+            if (infoResp.IsSuccessStatusCode)
+            {
+                var infoJson = await infoResp.Content.ReadAsStringAsync(ct);
+                detail = ParsePlayNcCharacterInfo(infoJson, normalizedId, route.Region, serverId ?? 0, cdnBase, route.IsDe);
+                if (detail is not null && equipResp is { IsSuccessStatusCode: true })
+                {
+                    equipJson = await equipResp.Content.ReadAsStringAsync(ct);
+                }
+            }
+
+            return new CharacterInfoEquipAttempt(infoResp.StatusCode, detail, encCid, equipJson);
+        }
+    }
+
+    private async Task<(string CharacterId, int ServerId)?> ResolveRealCharacterFromSearchAsync(
+        string candidateName,
+        PlayNcRoute route,
+        int? preferredServerId,
+        CancellationToken ct,
+        bool skipCache = false)
+    {
+        var cleanName = HtmlTagRegex.Replace(candidateName ?? string.Empty, string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(cleanName))
+            return null;
+
+        // Instant in-memory hit if we already fetched this character recently in this region
+        if (!skipCache)
+        {
+            var now = DateTime.UtcNow;
+            CharacterDetailDto? sameServerCached = null;
+            CharacterDetailDto? anyServerCached = null;
+
+            foreach (var kv in _characterCache)
+            {
+                if (kv.Value.ExpiresUtc <= now)
+                    continue;
+                var data = kv.Value.Data;
+                if (data is null || !IsLikelyPlayNcCharacterId(data.Id))
+                    continue;
+                if (!string.Equals(NormalizeRegion(data.Region), route.Region, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!string.Equals(data.Name?.Trim(), cleanName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (preferredServerId is > 0 && data.ServerId == preferredServerId.Value)
+                {
+                    sameServerCached = data;
+                    break;
+                }
+                anyServerCached ??= data;
+            }
+
+            var cachedHit = sameServerCached ?? anyServerCached;
+            if (cachedHit is not null)
+                return (SafeUnescape(cachedHit.Id), cachedHit.ServerId);
+        }
+
+        var combined = new List<CharacterSummaryDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Collect(List<CharacterSummaryDto>? items)
+        {
+            if (items is null) return;
+            foreach (var item in items)
+            {
+                if (item is null || string.IsNullOrWhiteSpace(item.Name) || !IsLikelyPlayNcCharacterId(item.Id))
+                    continue;
+                var unescaped = SafeUnescape(item.Id);
+                if (seen.Add($"{item.ServerId}:{unescaped}"))
+                {
+                    combined.Add(item);
+                }
+            }
+        }
+
+        // 1. Targeted search on preferred serverId first (exact match fast-path)
+        if (preferredServerId is > 0)
+        {
+            var serverSearch = await SearchCharactersAsync(
+                cleanName,
+                route.Region,
+                preferredServerId.Value.ToString(),
+                liveParam: true,
+                ct,
+                lang: route.LangParam);
+            Collect(serverSearch.Results);
+
+            var exactSameServer = combined
+                .Where(c => c.ServerId == preferredServerId.Value &&
+                            string.Equals(c.Name.Trim(), cleanName, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(c => c.CombatPower)
+                .ThenByDescending(c => c.Level)
+                .FirstOrDefault();
+
+            if (exactSameServer is not null)
+                return (SafeUnescape(exactSameServer.Id), exactSameServer.ServerId);
+        }
+
+        // 2. Region-wide search fallback (covers wrong/missing serverId or server transfer)
+        var regionSearch = await SearchCharactersAsync(
+            cleanName,
+            route.Region,
+            serverId: null,
+            liveParam: true,
+            ct,
+            lang: route.LangParam);
+        Collect(regionSearch.Results);
+
+        if (combined.Count == 0)
+            return null;
+
+        // Priority 1: Exact case-insensitive name match on preferred serverId
+        CharacterSummaryDto? best = null;
+        if (preferredServerId is > 0)
+        {
+            best = combined
+                .Where(c => c.ServerId == preferredServerId.Value &&
+                            string.Equals(c.Name.Trim(), cleanName, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(c => c.CombatPower)
+                .ThenByDescending(c => c.Level)
+                .FirstOrDefault();
+        }
+
+        // Priority 2: Exact case-insensitive name match on any server in the region
+        best ??= combined
+            .Where(c => string.Equals(c.Name.Trim(), cleanName, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(c => c.CombatPower)
+            .ThenByDescending(c => c.Level)
+            .FirstOrDefault();
+
+        // Priority 3: Closest name match (starts-with > contains, preferring preferredServerId and closest length)
+        best ??= combined
+            .OrderByDescending(c => preferredServerId is > 0 && c.ServerId == preferredServerId.Value)
+            .ThenByDescending(c => c.Name.Trim().StartsWith(cleanName, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(c => c.Name.Trim().Contains(cleanName, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(c => Math.Abs(c.Name.Trim().Length - cleanName.Length))
+            .ThenByDescending(c => c.CombatPower)
+            .ThenByDescending(c => c.Level)
+            .FirstOrDefault();
+
+        return best is not null ? (SafeUnescape(best.Id), best.ServerId) : null;
+    }
+
+    private static bool LooksLikePlainNameFallback(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+        var clean = SafeUnescape(raw);
+        if (!IsLikelyPlayNcCharacterId(clean))
+            return true;
+        // Even if >= 20 chars, pure letters with no Base64 punctuation/digits can still be a long player name
+        foreach (var ch in clean)
+        {
+            if (!char.IsLetter(ch))
+                return false;
+        }
+        return true;
     }
 
     private async Task<ArmoryCharacterResponse> FetchCharacterLiveCoreAsync(
@@ -2163,14 +2431,16 @@ public class PlayNcArmoryService
         string cdnBase,
         bool deep,
         string fastKey,
-        string deepKey)
+        string deepKey,
+        string? fallbackName = null)
     {
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(deep ? 32 : 16));
         var ct = timeoutCts.Token;
 
         try
         {
-            var encCid = Uri.EscapeDataString(unescapedId);
+            var normalizedId = SafeUnescape(unescapedId);
+            var encCid = Uri.EscapeDataString(normalizedId);
 
             // Two-phase cached fast-path: if Phase 1 (deep=false) just populated fastKey, clone it and ONLY hydrate deep item details!
             if (deep &&
@@ -2180,7 +2450,8 @@ public class PlayNcArmoryService
                 var cloned = CloneCharacterDetail(freshFast.Data);
                 if (cloned is not null)
                 {
-                    await EnrichDeepItemsAndArcanasAsync(cloned, route, encCid, cdnBase, ct);
+                    var clonedEncCid = Uri.EscapeDataString(SafeUnescape(!string.IsNullOrWhiteSpace(cloned.Id) ? cloned.Id : normalizedId));
+                    await EnrichDeepItemsAndArcanasAsync(cloned, route, clonedEncCid, cdnBase, ct);
                     FinalizeDerivedFields(cloned, route.IsDe);
                     PruneExpiredCachesIfNeeded();
                     _characterCache[deepKey] = (DateTime.UtcNow.AddMinutes(10), cloned);
@@ -2194,137 +2465,131 @@ public class PlayNcArmoryService
                 }
             }
 
-            var commonParams = new List<string>
+            var attempt = await FetchInfoAndEquipOnceAsync(normalizedId, route, serverId, cdnBase, ct);
+            string? resolvedFastKey = null;
+            string? resolvedDeepKey = null;
+
+            // Automatic 404 / empty-profile recovery: discover fresh real PlayNC characterId + serverId via search and retry ONCE!
+            if (attempt.Detail is null && attempt.StatusCode != HttpStatusCode.TooManyRequests)
             {
-                $"lang={Uri.EscapeDataString(route.LangParam)}",
-                $"characterId={encCid}"
-            };
+                var retryName = !string.IsNullOrWhiteSpace(fallbackName)
+                    ? fallbackName.Trim()
+                    : (LooksLikePlainNameFallback(normalizedId) ? normalizedId : null);
 
-            if (serverId is > 0)
-                commonParams.Add($"serverId={serverId.Value}");
-
-            if (route.IncludeRegionParam)
-                commonParams.Add($"region={Uri.EscapeDataString(route.Region)}");
-
-            var qs = string.Join('&', commonParams);
-            var infoUrl = $"{route.InfoBaseUrl}?{qs}";
-            var equipUrl = $"{route.EquipmentBaseUrl}?{qs}";
-
-            // Staggered parallel fetch (info starts immediately, equipment starts 60ms later) -> fast <0.5s load without burst 429
-            var infoTask = GetWithRateLimitRetryAsync(infoUrl, ct);
-            var equipTask = Task.Run<HttpResponseMessage?>(async () =>
-            {
-                try
+                if (!string.IsNullOrWhiteSpace(retryName))
                 {
-                    await Task.Delay(60, ct);
-                    return await GetWithRateLimitRetryAsync(equipUrl, ct);
-                }
-                catch
-                {
-                    return null;
-                }
-            }, ct);
-
-            using var infoResp = await infoTask;
-            HttpResponseMessage? equipResp = null;
-            try
-            {
-                equipResp = await equipTask;
-            }
-            catch
-            {
-                // Non-fatal: still return valid character info if equipment endpoint temporarily failed
-            }
-
-            using (equipResp)
-            {
-                if (infoResp.IsSuccessStatusCode)
-                {
-                    var infoJson = await infoResp.Content.ReadAsStringAsync(ct);
-                    var detail = ParsePlayNcCharacterInfo(infoJson, unescapedId, route.Region, serverId ?? 0, cdnBase, route.IsDe);
-
-                    if (detail is not null)
+                    var fresh = await ResolveRealCharacterFromSearchAsync(retryName, route, serverId, ct, skipCache: true);
+                    if (fresh is not null)
                     {
-                        if (equipResp is { IsSuccessStatusCode: true })
-                        {
-                            var equipJson = await equipResp.Content.ReadAsStringAsync(ct);
-                            ApplyPlayNcEquipmentAndSkills(detail, equipJson, cdnBase, route.IsDe);
-                        }
+                        var freshId = fresh.Value.CharacterId;
+                        var freshServerId = fresh.Value.ServerId > 0 ? fresh.Value.ServerId : serverId;
+                        bool changedTarget =
+                            !string.Equals(freshId, normalizedId, StringComparison.Ordinal) ||
+                            freshServerId != serverId;
 
-                        if (!deep)
+                        if (changedTarget || attempt.StatusCode == HttpStatusCode.NotFound)
                         {
-                            FinalizeDerivedFields(detail, route.IsDe);
-                            PruneExpiredCachesIfNeeded();
-                            _characterCache[fastKey] = (DateTime.UtcNow.AddMinutes(5), detail);
-                            try { CharacterProfileFetched?.Invoke(detail); } catch { }
-
-                            return new ArmoryCharacterResponse
+                            var retryAttempt = await FetchInfoAndEquipOnceAsync(freshId, route, freshServerId, cdnBase, ct);
+                            if (retryAttempt.Detail is not null)
                             {
-                                Source = "plaync",
-                                Character = detail
-                            };
+                                attempt = retryAttempt;
+                                resolvedFastKey = $"{route.Region}:{route.LangParam}:{freshServerId ?? 0}:{freshId}:False";
+                                resolvedDeepKey = $"{route.Region}:{route.LangParam}:{freshServerId ?? 0}:{freshId}:True";
+                            }
                         }
-
-                        // Save a clean fast snapshot before deep hydration so parallel fast requests hit cache immediately
-                        var fastSnapshot = CloneCharacterDetail(detail);
-                        if (fastSnapshot is not null)
-                        {
-                            FinalizeDerivedFields(fastSnapshot, route.IsDe);
-                            _characterCache[fastKey] = (DateTime.UtcNow.AddMinutes(5), fastSnapshot);
-                        }
-
-                        await EnrichDeepItemsAndArcanasAsync(detail, route, encCid, cdnBase, ct);
-                        FinalizeDerivedFields(detail, route.IsDe);
-                        PruneExpiredCachesIfNeeded();
-                        _characterCache[deepKey] = (DateTime.UtcNow.AddMinutes(10), detail);
-                        try { CharacterProfileFetched?.Invoke(detail); } catch { }
-
-                        return new ArmoryCharacterResponse
-                        {
-                            Source = "plaync",
-                            Character = detail
-                        };
                     }
                 }
+            }
 
-                // Graceful stale-cache fallback on PlayNC HTTP 429 so UI never breaks on transient rate limiting
-                if (infoResp.StatusCode == HttpStatusCode.TooManyRequests)
+            if (attempt.Detail is not null)
+            {
+                var detail = attempt.Detail;
+                if (!string.IsNullOrWhiteSpace(attempt.EquipJson))
                 {
-                    if (_characterCache.TryGetValue(deepKey, out var staleDeep))
-                    {
-                        ApplyLocalSpecialtySelections(staleDeep.Data, route.IsDe);
-                        return new ArmoryCharacterResponse
-                        {
-                            Source = "plaync",
-                            Warning = route.IsDe
-                                ? "PlayNC Rate-Limit (HTTP 429) — zwischengespeichertes Profil angezeigt."
-                                : "PlayNC rate limit (HTTP 429) — showing cached profile.",
-                            Character = staleDeep.Data
-                        };
-                    }
-                    if (_characterCache.TryGetValue(fastKey, out var staleFast))
-                    {
-                        ApplyLocalSpecialtySelections(staleFast.Data, route.IsDe);
-                        return new ArmoryCharacterResponse
-                        {
-                            Source = "plaync",
-                            Warning = route.IsDe
-                                ? "PlayNC Rate-Limit (HTTP 429) — zwischengespeichertes Profil angezeigt."
-                                : "PlayNC rate limit (HTTP 429) — showing cached profile.",
-                            Character = staleFast.Data
-                        };
-                    }
+                    ApplyPlayNcEquipmentAndSkills(detail, attempt.EquipJson, cdnBase, route.IsDe);
                 }
+
+                if (!deep)
+                {
+                    FinalizeDerivedFields(detail, route.IsDe);
+                    PruneExpiredCachesIfNeeded();
+                    var expiresFast = DateTime.UtcNow.AddMinutes(5);
+                    _characterCache[fastKey] = (expiresFast, detail);
+                    if (!string.IsNullOrWhiteSpace(resolvedFastKey) && !string.Equals(resolvedFastKey, fastKey, StringComparison.Ordinal))
+                        _characterCache[resolvedFastKey] = (expiresFast, detail);
+                    try { CharacterProfileFetched?.Invoke(detail); } catch { }
+
+                    return new ArmoryCharacterResponse
+                    {
+                        Source = "plaync",
+                        Character = detail
+                    };
+                }
+
+                // Save a clean fast snapshot before deep hydration so parallel fast requests hit cache immediately
+                var fastSnapshot = CloneCharacterDetail(detail);
+                if (fastSnapshot is not null)
+                {
+                    FinalizeDerivedFields(fastSnapshot, route.IsDe);
+                    var expiresFast = DateTime.UtcNow.AddMinutes(5);
+                    _characterCache[fastKey] = (expiresFast, fastSnapshot);
+                    if (!string.IsNullOrWhiteSpace(resolvedFastKey) && !string.Equals(resolvedFastKey, fastKey, StringComparison.Ordinal))
+                        _characterCache[resolvedFastKey] = (expiresFast, fastSnapshot);
+                }
+
+                await EnrichDeepItemsAndArcanasAsync(detail, route, attempt.EncCid, cdnBase, ct);
+                FinalizeDerivedFields(detail, route.IsDe);
+                PruneExpiredCachesIfNeeded();
+                var expiresDeep = DateTime.UtcNow.AddMinutes(10);
+                _characterCache[deepKey] = (expiresDeep, detail);
+                if (!string.IsNullOrWhiteSpace(resolvedDeepKey) && !string.Equals(resolvedDeepKey, deepKey, StringComparison.Ordinal))
+                    _characterCache[resolvedDeepKey] = (expiresDeep, detail);
+                try { CharacterProfileFetched?.Invoke(detail); } catch { }
 
                 return new ArmoryCharacterResponse
                 {
-                    Source = "error",
-                    Warning = route.IsDe
-                        ? $"PlayNC Charakter-Detail nicht verfügbar (HTTP {(int)infoResp.StatusCode})."
-                        : $"PlayNC character detail unavailable (HTTP {(int)infoResp.StatusCode}).",
-                    Character = null
+                    Source = "plaync",
+                    Character = detail
                 };
             }
+
+            // Graceful stale-cache fallback on PlayNC HTTP 429 so UI never breaks on transient rate limiting
+            if (attempt.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                if (_characterCache.TryGetValue(deepKey, out var staleDeep))
+                {
+                    ApplyLocalSpecialtySelections(staleDeep.Data, route.IsDe);
+                    return new ArmoryCharacterResponse
+                    {
+                        Source = "plaync",
+                        Warning = route.IsDe
+                            ? "PlayNC Rate-Limit (HTTP 429) — zwischengespeichertes Profil angezeigt."
+                            : "PlayNC rate limit (HTTP 429) — showing cached profile.",
+                        Character = staleDeep.Data
+                    };
+                }
+                if (_characterCache.TryGetValue(fastKey, out var staleFast))
+                {
+                    ApplyLocalSpecialtySelections(staleFast.Data, route.IsDe);
+                    return new ArmoryCharacterResponse
+                    {
+                        Source = "plaync",
+                        Warning = route.IsDe
+                            ? "PlayNC Rate-Limit (HTTP 429) — zwischengespeichertes Profil angezeigt."
+                            : "PlayNC rate limit (HTTP 429) — showing cached profile.",
+                        Character = staleFast.Data
+                    };
+                }
+            }
+
+            return new ArmoryCharacterResponse
+            {
+                Source = "error",
+                Warning = route.IsDe
+                    ? $"PlayNC Charakter-Detail nicht verfügbar (HTTP {(int)attempt.StatusCode})."
+                    : $"PlayNC character detail unavailable (HTTP {(int)attempt.StatusCode}).",
+                Character = null
+            };
         }
         catch (Exception ex)
         {
@@ -3037,7 +3302,10 @@ public class PlayNcArmoryService
             if (string.IsNullOrWhiteSpace(name))
                 return null;
 
-            var rawTitleGrade = GetStr(profile, "titleGrade");
+            var profileTitleId = GetInt(profile, 0, "titleId", "equipTitleId");
+            var rawTitleGrade = GetStr(profile, "titleGrade", "titleRarity", "equipTitleGrade");
+            var rawTitleName = GetStr(profile, "titleName", "title") ?? "";
+            var cleanTitleName = HtmlTagRegex.Replace(rawTitleName, "").Trim();
             var level = GetInt(profile, 1, "characterLevel", "level");
 
             var detail = new CharacterDetailDto
@@ -3056,7 +3324,7 @@ public class PlayNcArmoryService
                 Legion = GetStr(profile, "regionName", "guildName", "legionName", "legion") ?? "",
                 ServerRank = GetInt(profile, 0, "rank", "serverRank"),
                 ProfileImageUrl = NormalizeProfileImageUrl(GetStr(profile, "profileImage", "profileImageUrl")),
-                Title = GetStr(profile, "titleName", "title") ?? "",
+                Title = cleanTitleName,
                 TitleGrade = string.IsNullOrWhiteSpace(rawTitleGrade) ? "" : NormalizeRarity(rawTitleGrade),
                 AbyssRankTitle = GetStr(profile, "abyssRankName", "gradeName") ?? "",
                 AbyssRankPoints = GetInt(profile, 0, "abyssPoint", "abyssPoints"),
@@ -3070,15 +3338,49 @@ public class PlayNcArmoryService
                 detail.TitlesOwnedCount = GetInt(titleObj, 0, "ownedCount");
                 detail.TitlesTotalCount = GetInt(titleObj, 0, "totalCount");
 
-                var seenCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                // Check for equipped title metadata object when profile.titleGrade / titleName was omitted
+                foreach (var eqProp in new[] { "equippedTitle", "equipTitle", "currentTitle" })
+                {
+                    if (titleObj.TryGetProperty(eqProp, out var eqObj) && eqObj.ValueKind == JsonValueKind.Object)
+                    {
+                        if (profileTitleId <= 0)
+                            profileTitleId = GetInt(eqObj, 0, "id", "titleId");
+                        if (string.IsNullOrWhiteSpace(detail.Title))
+                        {
+                            var eqName = GetStr(eqObj, "name", "titleName");
+                            if (!string.IsNullOrWhiteSpace(eqName))
+                                detail.Title = HtmlTagRegex.Replace(eqName, "").Trim();
+                        }
+                        if (string.IsNullOrWhiteSpace(detail.TitleGrade))
+                        {
+                            var eqGrade = GetStr(eqObj, "grade", "titleGrade", "rarity");
+                            if (!string.IsNullOrWhiteSpace(eqGrade))
+                                detail.TitleGrade = NormalizeRarity(eqGrade);
+                        }
+                        break;
+                    }
+                }
 
-                if (titleObj.TryGetProperty("titleList", out var titleArr) && titleArr.ValueKind == JsonValueKind.Array)
+                var seenCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                JsonElement titleArr = default;
+                foreach (var arrProp in new[] { "titleList", "equipTitleList", "list" })
+                {
+                    if (titleObj.TryGetProperty(arrProp, out var candArr) && candArr.ValueKind == JsonValueKind.Array)
+                    {
+                        titleArr = candArr;
+                        break;
+                    }
+                }
+
+                if (titleArr.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var t in titleArr.EnumerateArray())
                     {
                         if (t.ValueKind != JsonValueKind.Object) continue;
-                        var tName = GetStr(t, "name");
-                        var equipCategory = GetStr(t, "equipCategory") ?? "";
+                        var tId = GetInt(t, 0, "id", "titleId");
+                        var rawTName = GetStr(t, "name", "titleName");
+                        var tName = string.IsNullOrWhiteSpace(rawTName) ? null : HtmlTagRegex.Replace(rawTName, "").Trim();
+                        var equipCategory = GetStr(t, "equipCategory", "category") ?? "";
                         var catOwned = GetInt(t, 0, "ownedCount");
                         var catTotal = GetInt(t, 0, "totalCount");
                         var catPct = GetInt(t, 0, "ownedPercent");
@@ -3114,15 +3416,39 @@ public class PlayNcArmoryService
                             }
                         }
 
+                        var rawEntryGrade = GetStr(t, "grade", "titleGrade", "rarity");
+                        var normalizedEntryGrade = string.IsNullOrWhiteSpace(rawEntryGrade)
+                            ? "Unique"
+                            : NormalizeRarity(rawEntryGrade);
+
                         detail.Titles.Add(new CharacterTitleDto
                         {
-                            Id = GetInt(t, 0, "id"),
+                            Id = tId,
                             Name = tName,
                             EquipCategory = equipCategory,
-                            Grade = NormalizeRarity(GetStr(t, "grade")),
+                            Grade = normalizedEntryGrade,
                             OwnedPercent = catPct,
                             EquipStats = equipStats
                         });
+                    }
+                }
+
+                // Backfill equipped Title / TitleGrade from titleList by titleId or exact name match if PlayNC omitted profile.titleGrade
+                if (detail.Titles.Count > 0 &&
+                    (string.IsNullOrWhiteSpace(detail.TitleGrade) || string.IsNullOrWhiteSpace(detail.Title)))
+                {
+                    CharacterTitleDto? matchedTitle = null;
+                    if (profileTitleId > 0)
+                        matchedTitle = detail.Titles.FirstOrDefault(ti => ti.Id == profileTitleId);
+                    if (matchedTitle is null && !string.IsNullOrWhiteSpace(detail.Title))
+                        matchedTitle = detail.Titles.FirstOrDefault(ti => string.Equals(ti.Name, detail.Title, StringComparison.OrdinalIgnoreCase));
+
+                    if (matchedTitle is not null)
+                    {
+                        if (string.IsNullOrWhiteSpace(detail.Title))
+                            detail.Title = matchedTitle.Name;
+                        if (string.IsNullOrWhiteSpace(detail.TitleGrade) && !string.IsNullOrWhiteSpace(matchedTitle.Grade))
+                            detail.TitleGrade = matchedTitle.Grade;
                     }
                 }
 
@@ -4077,16 +4403,60 @@ public class PlayNcArmoryService
 
     // ==================== NORMALIZATION HELPERS ====================
 
-    private static string SafeUnescape(string raw)
+    /// <summary>
+    /// Detects whether <paramref name="id"/> looks like a genuine PlayNC encoded Base64 characterId token
+    /// (len >= 12 with '=', '+', '/', '%', '_', '-' OR >= 20 valid Base64 chars) rather than a plain player name
+    /// (e.g. a plain display name) or synthetic demo/packet ID.
+    /// </summary>
+    public static bool IsLikelyPlayNcCharacterId(string? id)
     {
-        try
+        if (string.IsNullOrWhiteSpace(id))
+            return false;
+
+        var raw = id.Trim();
+        if (raw.StartsWith("demo-", StringComparison.OrdinalIgnoreCase) ||
+            raw.StartsWith("pkt-", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var unescaped = SafeUnescape(raw);
+        if (unescaped.Length < 12)
+            return false;
+
+        bool hasTokenSymbol = raw.Contains('%');
+        foreach (var ch in unescaped)
         {
-            return raw.Contains('%') ? Uri.UnescapeDataString(raw) : raw;
+            bool isAlphaNum = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+            bool isBase64Sym = ch is '=' or '+' or '/' or '_' or '-';
+            if (!isAlphaNum && !isBase64Sym)
+                return false;
+            if (isBase64Sym)
+                hasTokenSymbol = true;
         }
-        catch
+
+        return hasTokenSymbol || unescaped.Length >= 20;
+    }
+
+    public static string SafeUnescape(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return string.Empty;
+
+        var current = raw.Trim();
+        for (int i = 0; i < 3 && current.Contains('%'); i++)
         {
-            return raw;
+            try
+            {
+                var next = Uri.UnescapeDataString(current);
+                if (string.Equals(next, current, StringComparison.Ordinal))
+                    break;
+                current = next;
+            }
+            catch
+            {
+                break;
+            }
         }
+        return current;
     }
 
     public static string NormalizeProfileImageUrl(string? raw)
@@ -4188,11 +4558,11 @@ public class PlayNcArmoryService
         if (string.IsNullOrWhiteSpace(raw)) return "Unique";
         return raw.Trim().ToLowerInvariant() switch
         {
-            "epic" or "heroic" or "hero" or "영웅" or "heldenhaft" or "episch" or "전승" => "Heroic",
-            "unique" or "유일" or "einzigartig" => "Unique",
-            "special" or "legend" or "legendary" or "전설" or "spezial" or "besonders" => "Special",
-            "rare" or "희귀" or "selten" => "Rare",
-            "common" or "normal" or "일반" or "gewöhnlich" => "Common",
+            "epic" or "heroic" or "hero" or "mythic" or "eternal" or "영웅" or "heldenhaft" or "episch" or "전승" or "5" => "Heroic",
+            "unique" or "fabled" or "유일" or "einzigartig" or "4" => "Unique",
+            "special" or "legend" or "legendary" or "전설" or "spezial" or "besonders" or "3" => "Special",
+            "rare" or "superior" or "uncommon" or "희귀" or "selten" or "2" => "Rare",
+            "common" or "normal" or "일반" or "gewöhnlich" or "1" => "Common",
             "none" => "None",
             _ => "Unique"
         };

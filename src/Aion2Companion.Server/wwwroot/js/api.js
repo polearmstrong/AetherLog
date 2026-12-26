@@ -1,8 +1,8 @@
-// Typed REST + SSE client wrapper for AetherLog v7.14.0 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.15.0 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
-export const APP_VERSION = '7.14.0';
+export const APP_VERSION = '7.15.0';
 const API_BASE = '';
 
 async function request(path, options = {}) {
@@ -106,35 +106,49 @@ export const api = {
     })}`);
   },
 
-  getCharacter: (idOrOpts, region = 'eu', serverIdOrLive = '', liveOrServerId = true, langOrDeep, deepArg) => {
+  getCharacter: (idOrOpts, region = 'eu', serverIdOrLive = '', liveOrServerId = true, langOrDeep, deepArg, nameArg) => {
     let opts;
     if (typeof idOrOpts === 'object' && idOrOpts !== null) {
       opts = idOrOpts;
     } else if (typeof serverIdOrLive === 'boolean') {
-      // Backward-compatible legacy positional form: (id, region, live, serverId, deep, lang)
+      // Backward-compatible legacy positional form: (id, region, live, serverId, deep, lang, name)
       opts = {
         id: idOrOpts,
         region,
         live: serverIdOrLive,
         serverId: typeof liveOrServerId === 'boolean' ? '' : (liveOrServerId ?? ''),
         deep: typeof langOrDeep === 'boolean' ? langOrDeep : true,
-        lang: typeof deepArg === 'string' ? deepArg : (typeof langOrDeep === 'string' ? langOrDeep : undefined)
+        lang: typeof deepArg === 'string' ? deepArg : (typeof langOrDeep === 'string' ? langOrDeep : undefined),
+        name: typeof nameArg === 'string' ? nameArg : (typeof nameArg === 'object' && nameArg ? (nameArg.name ?? nameArg.fallbackName ?? '') : '')
+      };
+    } else if (typeof liveOrServerId === 'object' && liveOrServerId !== null) {
+      // Modern form: (id, region, serverId, opts)
+      opts = {
+        ...liveOrServerId,
+        id: idOrOpts,
+        region: region ?? liveOrServerId.region ?? 'eu',
+        serverId: serverIdOrLive ?? liveOrServerId.serverId ?? ''
       };
     } else {
-      // Standard v7.5 two-phase signature: (id, region, serverId, live, lang, deep = true)
+      // Standard two-phase signature: (id, region, serverId, live, lang, deep = true, nameOrOpts)
+      const extraOpts = typeof nameArg === 'object' && nameArg !== null ? nameArg : {};
       opts = {
+        ...extraOpts,
         id: idOrOpts,
         region,
         serverId: serverIdOrLive ?? '',
         live: typeof liveOrServerId === 'boolean' ? liveOrServerId : true,
-        lang: typeof langOrDeep === 'string' ? langOrDeep : undefined,
+        lang: typeof langOrDeep === 'string' ? langOrDeep : extraOpts.lang,
         deep: typeof deepArg === 'boolean'
           ? deepArg
-          : (typeof langOrDeep === 'boolean' ? langOrDeep : true)
+          : (typeof langOrDeep === 'boolean' ? langOrDeep : (extraOpts.deep ?? true)),
+        name: typeof nameArg === 'string' ? nameArg : (extraOpts.name ?? extraOpts.fallbackName ?? '')
       };
     }
+    const fallbackName = String(opts.name ?? opts.fallbackName ?? '').trim();
     return request(`/api/armory/character${buildQuery({
       id: opts.id ?? '',
+      name: fallbackName,
       region: opts.region ?? 'eu',
       serverId: opts.serverId ?? '',
       live: opts.live !== undefined ? opts.live : true,
@@ -143,12 +157,30 @@ export const api = {
     })}`);
   },
 
-  getCharacterDeep: (idOrOpts, region = 'eu', serverId = '', lang) => {
+  getArmoryCharacter: (idOrOpts, region = 'eu', serverId = '', opts = {}) => {
+    if (typeof idOrOpts === 'object' && idOrOpts !== null) {
+      return api.getCharacter(idOrOpts);
+    }
+    const extra = typeof opts === 'object' && opts !== null
+      ? opts
+      : (typeof opts === 'string' ? { name: opts } : {});
+    return api.getCharacter({
+      ...extra,
+      id: idOrOpts,
+      region: region ?? extra.region ?? 'eu',
+      serverId: serverId ?? extra.serverId ?? '',
+      name: extra.name ?? extra.fallbackName ?? ''
+    });
+  },
+
+  getCharacterDeep: (idOrOpts, region = 'eu', serverId = '', lang, name = '') => {
     const opts = typeof idOrOpts === 'object' && idOrOpts !== null
       ? idOrOpts
-      : { id: idOrOpts, region, serverId, lang };
+      : { id: idOrOpts, region, serverId, lang, name };
+    const fallbackName = String(opts.name ?? opts.fallbackName ?? '').trim();
     return request(`/api/armory/character/deep${buildQuery({
       id: opts.id ?? '',
+      name: fallbackName,
       region: opts.region ?? 'eu',
       serverId: opts.serverId ?? '',
       lang: resolveLang(opts.lang)
@@ -202,7 +234,7 @@ export const api = {
   // Legion Roster Database (Location-Bound PlayNC Armory Discovery + In-Game S2C Harvester + Batch Import)
   getLegion: (name, serverId = '', region = 'eu') =>
     request(`/api/armory/legion${buildQuery({ name, serverId, region })}`),
-  discoverLegion: ({ legionName, name, serverId = 0, region = 'eu', faction = '', deepScan = true } = {}) => {
+  discoverLegion: ({ legionName, name, serverId = 0, region = 'eu', faction = '', deepScan = true, background = false } = {}) => {
     const cleanName = legionName || name || '';
     return request('/api/armory/legion/discover', {
       method: 'POST',
@@ -211,10 +243,12 @@ export const api = {
         serverId: Number(serverId) || 0,
         region: region || 'eu',
         faction: faction || '',
-        deepScan: deepScan !== false
+        deepScan: deepScan !== false,
+        background: Boolean(background)
       }
     });
   },
+  startLegionDiscovery: (payload = {}) => api.discoverLegion(payload),
   getLegionDiscoveryStatus: (name, serverId = '', region = 'eu') =>
     request(`/api/armory/legion/discover/status${buildQuery({ name, serverId, region })}`),
   stopLegionDiscovery: ({ legionName, name, serverId = 0, region = 'eu' } = {}) => {

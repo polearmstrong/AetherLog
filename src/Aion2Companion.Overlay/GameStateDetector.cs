@@ -38,7 +38,7 @@ public sealed class GameStateDetector : IDisposable
     private const long MenuCursorHysteresisMs = 1200;
     private const long NotFocusedHysteresisMs = 450;
     private const long CombatReturnHysteresisMs = 250;
-    private const int BoundsJitterThresholdPx = 4;
+    private const int BoundsJitterThresholdPx = 6;
     private const long PidCacheTtlMs = 2000;
     private const long ProcessScanTtlMs = 2500;
     private const int MinGameClientWidth = 320;
@@ -309,10 +309,10 @@ public sealed class GameStateDetector : IDisposable
             return a != b;
         }
 
-        return Math.Abs(a.Left - b.Left) > BoundsJitterThresholdPx
-            || Math.Abs(a.Top - b.Top) > BoundsJitterThresholdPx
-            || Math.Abs(a.Width - b.Width) > BoundsJitterThresholdPx
-            || Math.Abs(a.Height - b.Height) > BoundsJitterThresholdPx;
+        return Math.Abs(a.Left - b.Left) >= BoundsJitterThresholdPx
+            || Math.Abs(a.Top - b.Top) >= BoundsJitterThresholdPx
+            || Math.Abs(a.Width - b.Width) >= BoundsJitterThresholdPx
+            || Math.Abs(a.Height - b.Height) >= BoundsJitterThresholdPx;
     }
 
     private void RefreshGameWindowHandle(bool forceScan)

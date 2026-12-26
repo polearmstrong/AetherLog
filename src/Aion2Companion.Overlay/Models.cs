@@ -329,9 +329,14 @@ public sealed class TelemetryActionCooldownDto
 
 public sealed class TelemetryBuffItemDto
 {
+    public ulong TargetId { get; set; }
+    public string TargetName { get; set; } = "";
+    public bool IsSelf { get; set; }
+    public bool IsSelfTarget { get; set; }
     public int SkillCode { get; set; }
     public string Name { get; set; } = "";
     public string SkillName { get; set; } = "";
+    public string Category { get; set; } = "";
     public string IconUrl { get; set; } = "";
     public string SkillIconUrl { get; set; } = "";
     public int Stacks { get; set; } = 1;
@@ -346,7 +351,10 @@ public sealed class TelemetryBuffItemDto
     public string MemberName { get; set; } = "";
     public string Source { get; set; } = "";
     public string Type { get; set; } = "";
+    public string AppliedUtc { get; set; } = "";
+    public string ExpiresUtc { get; set; } = "";
 
+    public bool IsSelfAny => IsSelf || IsSelfTarget;
     public string DisplayName => !string.IsNullOrWhiteSpace(Name) ? Name : SkillName;
     public string EffectiveIconUrl => !string.IsNullOrWhiteSpace(IconUrl) ? IconUrl : SkillIconUrl;
     public double EffectiveDuration =>
@@ -354,6 +362,33 @@ public sealed class TelemetryBuffItemDto
         : TotalSeconds > 0 ? TotalSeconds
         : DurationMs > 0 ? DurationMs / 1000.0
         : Math.Max(RemainingSeconds, 3.0);
+
+    public string EffectiveCcCategory
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Category))
+            {
+                return Category.Trim().ToUpperInvariant();
+            }
+
+            if (!string.IsNullOrWhiteSpace(Type))
+            {
+                return Type.Trim().ToUpperInvariant();
+            }
+
+            string lower = DisplayName.ToLowerInvariant();
+            if (lower.Contains("stun") || lower.Contains("betäub") || lower.Contains("shock") || lower.Contains("daze")) return "STUN";
+            if (lower.Contains("fear") || lower.Contains("furcht") || lower.Contains("shriek") || lower.Contains("terror")) return "FEAR";
+            if (lower.Contains("silence") || lower.Contains("stille") || lower.Contains("mute")) return "SILENCE";
+            if (lower.Contains("root") || lower.Contains("bind") || lower.Contains("snare") || lower.Contains("fessel") || lower.Contains("immobil")) return "ROOT";
+            if (lower.Contains("knock") || lower.Contains("stumble") || lower.Contains("trip") || lower.Contains("aether's hold") || lower.Contains("aerial")) return "KNOCKDOWN";
+            if (lower.Contains("sleep") || lower.Contains("schlaf") || lower.Contains("slumber") || lower.Contains("tranquil")) return "SLEEP";
+            if (lower.Contains("paraly") || lower.Contains("petrif") || lower.Contains("freeze") || lower.Contains("frozen")) return "PARALYZE";
+            if (lower.Contains("blind") || lower.Contains("blend")) return "BLIND";
+            return "CC";
+        }
+    }
 }
 
 public sealed class TelemetryDamageTakenItemDto
@@ -376,12 +411,16 @@ public sealed class TelemetryDamageTakenItemDto
 
 public sealed class TelemetrySkillPopupDto
 {
+    public string Id { get; set; } = "";
+    public int SkillCode { get; set; }
     public string Skill { get; set; } = "";
     public string SkillName { get; set; } = "";
     public string Tag { get; set; } = "";
     public string IconUrl { get; set; } = "";
     public long Amount { get; set; }
     public bool IsCrit { get; set; }
+    public bool IsTheostone { get; set; }
+    public long TimestampMs { get; set; }
 
     public string DisplaySkill => !string.IsNullOrWhiteSpace(Skill) ? Skill : SkillName;
 }
@@ -393,11 +432,13 @@ public sealed class TelemetryDummyDto
     public double Dps { get; set; }
     public long TotalDamage { get; set; }
     public double DurationSeconds { get; set; }
+    public int Hits { get; set; }
     public double CritPercent { get; set; }
 }
 
 public sealed class TelemetryGaugeDto
 {
+    public ulong EntityId { get; set; }
     public string Name { get; set; } = "";
     public long Current { get; set; }
     public long Max { get; set; }
@@ -405,6 +446,8 @@ public sealed class TelemetryGaugeDto
     public long MaxHp { get; set; }
     public long Shield { get; set; }
     public double Percent { get; set; }
+    public bool IsBoss { get; set; }
+    public bool IsActive { get; set; }
 
     public long EffectiveCurrent => Current > 0 ? Current : CurrentHp;
     public long EffectiveMax => Max > 0 ? Max : MaxHp;
@@ -412,6 +455,7 @@ public sealed class TelemetryGaugeDto
 
 public sealed class TelemetryTargetPlayerDto
 {
+    public ulong EntityId { get; set; }
     public string Name { get; set; } = "";
     public string ClassName { get; set; } = "";
     public string ClassIconUrl { get; set; } = "";
@@ -424,15 +468,27 @@ public sealed class TelemetryTargetPlayerDto
 
 public sealed class TelemetryPartyMemberDto
 {
+    public ulong EntityId { get; set; }
     public string Name { get; set; } = "";
     public string ClassName { get; set; } = "";
     public string ClassIconUrl { get; set; } = "";
     public string Role { get; set; } = "DPS";
+    public long HpCurrent { get; set; }
+    public long HpMax { get; set; }
     public double HpPercent { get; set; } = 100.0;
     public int CombatPower { get; set; }
     public int GearScore { get; set; }
+    public double Dps { get; set; }
+    public bool IsLeader { get; set; }
     public bool IsSelf { get; set; }
     public bool IsReady { get; set; } = true;
+    public bool InCombat { get; set; }
+    public bool IsDead { get; set; }
+    public int ActiveDebuffCount { get; set; }
+    public string LastSeenUtc { get; set; } = "";
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public sealed class TelemetryLootPopupDto
@@ -480,6 +536,12 @@ public sealed class LiveTelemetryDto
 {
     public bool InCombat { get; set; }
     public string Mode { get; set; } = "idle";
+    public string EncounterName { get; set; } = "";
+    public string SelfName { get; set; } = "";
+    public string SelfClassName { get; set; } = "";
+    public string SelfClassIconUrl { get; set; } = "";
+    public double DurationSeconds { get; set; }
+    public ulong ActiveTargetId { get; set; }
     public List<TelemetryDamageNumberDto> RecentDamageNumbers { get; set; } = [];
     public List<TelemetryActionCooldownDto> ActionBarCooldowns { get; set; } = [];
     public List<TelemetryBuffItemDto> ClassStacks { get; set; } = [];
@@ -488,6 +550,7 @@ public sealed class LiveTelemetryDto
     public List<TelemetryDamageTakenItemDto> DeathRecap { get; set; } = [];
     public List<TelemetryDamageTakenItemDto> DamageTakenRecap { get; set; } = [];
     public List<TelemetryBuffItemDto> LossOfControl { get; set; } = [];
+    public List<TelemetryBuffItemDto> LossOfControlEffects { get; set; } = [];
     public List<TelemetrySkillPopupDto> SkillPopups { get; set; } = [];
     public TelemetryDummyDto? TrainingDummy { get; set; }
     public string PvpStatus { get; set; } = "";
@@ -499,16 +562,21 @@ public sealed class LiveTelemetryDto
     public TelemetryGaugeDto? PlayerStamina { get; set; }
     public TelemetryGaugeDto? TargetHealth { get; set; }
     public TelemetryTargetPlayerDto? TargetPlayer { get; set; }
+    public List<TelemetryBuffItemDto> ActiveBuffs { get; set; } = [];
+    public List<TelemetryBuffItemDto> ActiveDebuffs { get; set; } = [];
     public List<TelemetryBuffItemDto> Buffs { get; set; } = [];
     public List<TelemetryBuffItemDto> Debuffs { get; set; } = [];
     public List<TelemetryBuffItemDto> TargetBuffs { get; set; } = [];
     public List<TelemetryBuffItemDto> TargetDebuffs { get; set; } = [];
     public List<TelemetryPartyMemberDto> PartyFrames { get; set; } = [];
+    public List<TelemetryPartyMemberDto> PartyMembers { get; set; } = [];
     public List<TelemetryBuffItemDto> PartyDebuffs { get; set; } = [];
 
     public List<TelemetryLootPopupDto> RecentLootPopups { get; set; } = [];
     public double FlightTimeSeconds { get; set; }
     public double FlightTimeMaxSeconds { get; set; } = 120;
+    public double FlightPowerCurrent { get; set; }
+    public double FlightPowerMax { get; set; }
     public int? LiveGamePingMs { get; set; }
     public TelemetryHiddenCubeDto? HiddenCubeAlert { get; set; }
 
@@ -881,7 +949,7 @@ public static class OverlayWidgetCatalog
     {
         return (mode ?? "minimized").Trim().ToLowerInvariant() switch
         {
-            "off" => "off",
+            "off" or "never" => "off",
             "fade" => "fade",
             "hide" => "hide",
             _ => "minimized"

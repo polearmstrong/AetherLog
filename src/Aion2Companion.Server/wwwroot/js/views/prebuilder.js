@@ -12,18 +12,20 @@ import {
 
 function ensurePreBuilderDaevStyles() {
   if (typeof document === 'undefined') return;
-  const legacy = document.getElementById('aetherlog-daev-ingame-v713');
-  if (legacy) legacy.remove();
-  if (document.getElementById('aetherlog-daev-rune-styles')) return;
+  for (const legacyId of ['aetherlog-daev-ingame-v713', 'aetherlog-daev-rune-styles']) {
+    const legacy = document.getElementById(legacyId);
+    if (legacy) legacy.remove();
+  }
+  if (document.getElementById('aetherlog-daev-rune-styles-v715')) return;
   const style = document.createElement('style');
-  style.id = 'aetherlog-daev-rune-styles';
+  style.id = 'aetherlog-daev-rune-styles-v715';
   style.textContent = `
-    /* AetherLog — Official In-Game Square Rune-Stone Daevanion Tiles */
+    /* AetherLog v7.15 — Square Beveled Rune-Stone Daevanion Tiles with In-Tile Stats */
     .daev-board-canvas .daev-rune-tile {
       position: absolute;
       transform: translate(-50%, -50%);
-      width: 56px;
-      height: 56px;
+      width: 68px;
+      height: 68px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -42,15 +44,15 @@ function ensurePreBuilderDaevStyles() {
       user-select: none;
     }
     .daev-board-canvas .daev-rune-tile.daev-rune-start {
-      width: 62px;
-      height: 62px;
+      width: 74px;
+      height: 74px;
     }
     .daev-board-canvas .daev-rune-tile.daev-rune-keystone {
-      width: 60px;
-      height: 60px;
+      width: 72px;
+      height: 72px;
     }
     .daev-board-canvas .daev-rune-tile:hover {
-      transform: translate(-50%, -50%) scale(1.1) !important;
+      transform: translate(-50%, -50%) scale(1.09) !important;
       z-index: 28 !important;
     }
     .daev-board-canvas .daev-rune-tile.is-selected {
@@ -68,17 +70,18 @@ function ensurePreBuilderDaevStyles() {
       width: 100%;
       height: 100%;
       border-radius: 10px;
-      padding: 3px;
+      padding: 4px 3px;
       box-sizing: border-box;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
       background: linear-gradient(160deg, rgba(24, 32, 48, 0.96) 0%, rgba(10, 14, 24, 0.98) 100%);
       border: 1.5px solid var(--tile-border, rgba(148, 163, 184, 0.34));
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.12),
-        inset 0 -2px 4px rgba(0, 0, 0, 0.65),
-        0 4px 10px rgba(0, 0, 0, 0.62);
+        inset 0 -2px 4px rgba(0, 0, 0, 0.68),
+        0 4px 10px rgba(0, 0, 0, 0.64);
       transition: border-color 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
       overflow: hidden;
     }
@@ -91,15 +94,142 @@ function ensurePreBuilderDaevStyles() {
       border-width: 2px;
     }
 
-    .daev-rune-sprite {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      display: block;
+    .daev-rune-watermark {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
       pointer-events: none;
-      user-select: none;
-      -webkit-user-drag: none;
-      transition: filter 0.14s ease, opacity 0.14s ease;
+      z-index: 1;
+      opacity: 0.24;
+      transition: opacity 0.16s ease, filter 0.16s ease;
+    }
+    .daev-rune-watermark svg {
+      width: 78%;
+      height: 78%;
+      display: block;
+    }
+    .daev-rune-tile.is-active .daev-rune-watermark {
+      opacity: 0.26;
+      filter: drop-shadow(0 0 5px var(--tile-glow, rgba(56, 189, 248, 0.45)));
+    }
+    .daev-rune-tile.is-locked .daev-rune-watermark {
+      opacity: 0.16;
+      filter: grayscale(0.72) brightness(0.62);
+    }
+    .daev-board-canvas:not(.show-rune-labels) .daev-rune-in-body {
+      display: none !important;
+    }
+    .daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-active .daev-rune-watermark {
+      opacity: 0.94;
+    }
+    .daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-locked .daev-rune-watermark {
+      opacity: 0.48;
+    }
+
+    .daev-rune-in-body {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      text-align: center;
+      pointer-events: none;
+      padding: 0 2px;
+      box-sizing: border-box;
+    }
+    .daev-rune-in-val {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      font-weight: 900;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+      color: var(--tile-val-color, #f8fafc);
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96), 0 0 8px rgba(0, 0, 0, 0.75);
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .daev-rune-in-stat {
+      font-size: 8px;
+      font-weight: 800;
+      line-height: 1.1;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      color: var(--tile-stat-color, #cbd5e1);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.96);
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .daev-rune-in-skill {
+      font-size: 8.5px;
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.01em;
+      color: var(--tile-val-color, #fef3c7);
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+      max-width: 100%;
+    }
+    .daev-rune-in-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 5px;
+      min-height: 13px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 8.5px;
+      font-weight: 900;
+      line-height: 1.15;
+      color: #fffbeb;
+      background: var(--tile-pill-bg, rgba(245, 158, 11, 0.32));
+      border: 1px solid var(--tile-border, rgba(251, 191, 36, 0.72));
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+    }
+    .daev-rune-in-star {
+      font-size: 13px;
+      line-height: 1;
+      color: #fde047;
+      text-shadow: 0 0 8px rgba(250, 204, 21, 0.85), 0 1px 2px rgba(0, 0, 0, 0.95);
+    }
+    .daev-rune-in-board {
+      font-size: 8.5px;
+      font-weight: 900;
+      line-height: 1.08;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      color: #fef08a;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .daev-rune-in-start-tag {
+      font-family: var(--font-mono);
+      font-size: 7px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      color: #fde68a;
+      padding: 0 4px;
+      border-radius: 3px;
+      background: rgba(250, 204, 21, 0.2);
+      border: 1px solid rgba(250, 204, 21, 0.52);
+      line-height: 1.3;
     }
 
     .daev-rune-tile.is-active .daev-rune-stone {
@@ -111,58 +241,66 @@ function ensurePreBuilderDaevStyles() {
         inset 0 -2px 4px rgba(0, 0, 0, 0.55),
         0 4px 12px rgba(0, 0, 0, 0.68);
     }
-    .daev-rune-tile.is-active .daev-rune-sprite {
-      opacity: 1;
-      filter: brightness(1.08) saturate(1.16) drop-shadow(0 0 4px var(--tile-glow, rgba(56, 189, 248, 0.45)));
-    }
 
     .daev-rune-tile.is-locked .daev-rune-stone {
-      background: linear-gradient(160deg, rgba(16, 21, 33, 0.95) 0%, rgba(7, 10, 18, 0.98) 100%);
-      border-color: rgba(100, 116, 139, 0.3);
+      background: linear-gradient(160deg, rgba(16, 21, 33, 0.96) 0%, rgba(7, 10, 18, 0.99) 100%);
+      border-color: rgba(100, 116, 139, 0.34);
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.05),
-        inset 0 -2px 5px rgba(0, 0, 0, 0.78),
-        0 3px 8px rgba(0, 0, 0, 0.58);
+        inset 0 -2px 5px rgba(0, 0, 0, 0.8),
+        0 3px 8px rgba(0, 0, 0, 0.6);
     }
-    .daev-rune-tile.is-locked .daev-rune-sprite {
-      opacity: 0.46;
-      filter: grayscale(0.78) brightness(0.58) contrast(1.06);
+    .daev-rune-tile.is-locked .daev-rune-in-val,
+    .daev-rune-tile.is-locked .daev-rune-in-skill {
+      color: #cbd5e1;
+      opacity: 0.78;
+    }
+    .daev-rune-tile.is-locked .daev-rune-in-stat {
+      color: #94a3b8;
+      opacity: 0.72;
+    }
+    .daev-rune-tile.is-locked .daev-rune-in-pill {
+      background: rgba(51, 65, 85, 0.55);
+      border-color: rgba(100, 116, 139, 0.45);
+      color: #cbd5e1;
     }
     .daev-rune-tile.is-locked:hover .daev-rune-stone {
-      border-color: rgba(148, 163, 184, 0.65);
+      border-color: rgba(148, 163, 184, 0.72);
     }
-    .daev-rune-tile.is-locked:hover .daev-rune-sprite {
-      opacity: 0.88;
-      filter: grayscale(0.22) brightness(0.92);
+    .daev-rune-tile.is-locked:hover .daev-rune-in-val,
+    .daev-rune-tile.is-locked:hover .daev-rune-in-skill,
+    .daev-rune-tile.is-locked:hover .daev-rune-in-stat {
+      opacity: 1;
+      color: #f1f5f9;
     }
 
     .daev-rune-tile.is-added .daev-rune-stone {
       border-color: #4ade80 !important;
       box-shadow:
-        0 0 16px rgba(74, 222, 128, 0.72),
+        0 0 16px rgba(74, 222, 128, 0.74),
         inset 0 1px 0 rgba(187, 247, 208, 0.34),
-        0 4px 12px rgba(0, 0, 0, 0.68) !important;
+        0 4px 12px rgba(0, 0, 0, 0.7) !important;
     }
     .daev-rune-tile.is-removed .daev-rune-stone {
       border-color: #f87171 !important;
       border-style: dashed !important;
-      box-shadow: 0 0 12px rgba(248, 113, 113, 0.45) !important;
+      box-shadow: 0 0 12px rgba(248, 113, 113, 0.48) !important;
     }
     .daev-rune-diff-badge {
       position: absolute;
-      top: -4px;
-      right: -4px;
-      width: 15px;
-      height: 15px;
+      top: -5px;
+      right: -5px;
+      width: 16px;
+      height: 16px;
       border-radius: 50%;
       display: grid;
       place-items: center;
       font-size: 10px;
       font-weight: 900;
       line-height: 1;
-      z-index: 4;
+      z-index: 6;
       pointer-events: none;
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.75);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.78);
     }
     .daev-rune-diff-badge.is-add {
       background: #16a34a;
@@ -173,39 +311,6 @@ function ensurePreBuilderDaevStyles() {
       background: #b91c1c;
       color: #fef2f2;
       border: 1px solid #fca5a5;
-    }
-
-    .daev-rune-label {
-      display: none;
-      position: absolute;
-      left: 50%;
-      bottom: -7px;
-      transform: translateX(-50%);
-      max-width: 66px;
-      padding: 1px 4px;
-      border-radius: 4px;
-      background: rgba(6, 10, 20, 0.94);
-      border: 1px solid var(--tile-label-border, rgba(148, 163, 184, 0.42));
-      color: var(--tile-label-color, #e2e8f0);
-      font-size: 8.5px;
-      font-weight: 800;
-      line-height: 1.15;
-      letter-spacing: -0.01em;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
-      pointer-events: none;
-      z-index: 5;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.72);
-    }
-    .daev-board-canvas.show-rune-labels .daev-rune-label {
-      display: block;
-    }
-    .daev-rune-tile.is-locked .daev-rune-label {
-      opacity: 0.78;
-      color: #94a3b8;
-      border-color: rgba(100, 116, 139, 0.34);
     }
   `;
   document.head.appendChild(style);
@@ -921,39 +1026,70 @@ function trimWordSafe(str, maxLen = 15) {
 }
 
 const PB_DAEV_SHORT_STATS = [
-  [/pvp\s*attack(?:\s*power)?|pvp-angriff/i, 'PvP Atk'],
-  [/pvp\s*defense|pvp-vert/i, 'PvP Def'],
-  [/pve\s*attack(?:\s*power)?|pve-angriff/i, 'PvE Atk'],
-  [/pve\s*defense|pve-vert/i, 'PvE Def'],
-  [/crit(?:ical)?\s*(?:hit\s*)?resist|krit.*resist/i, 'Crit Res'],
-  [/crit(?:ical)?\s*damage(?:\s*boost)?|krit.*schaden/i, 'Crit Dmg'],
-  [/crit(?:ical)?\s*(?:hit|rate)|krit.*treffer|krit.*rate/i, 'Crit'],
-  [/boss\s*damage(?:\s*boost)?|boss-schaden/i, 'Boss Dmg'],
-  [/weapon\s*damage(?:\s*boost)?|waffenschaden/i, 'Wpn Dmg'],
-  [/damage\s*tolerance|damage\s*reduction|schadenstoleranz|schadensred/i, 'Dmg Res'],
-  [/damage\s*boost|schadensverst|schadensbonus/i, 'Dmg+'],
-  [/combat\s*speed|attack\s*speed|kampftempo|angriffstempo/i, 'Spd'],
-  [/cast(?:ing)?\s*speed|wirkgeschwindigkeit|zaubertempo/i, 'Cast Spd'],
-  [/move(?:ment)?\s*speed|bewegungstempo/i, 'Move Spd'],
-  [/cooldown|abklingzeit/i, 'CD'],
-  [/multi-?hit(?:\s*chance)?|mehrfachtreffer/i, 'Multi-Hit'],
-  [/magic\s*resist(?:ance)?|magieresist/i, 'M.Res'],
-  [/magic\s*boost|magieverst/i, 'M.Boost'],
-  [/magic\s*attack|magieangriff/i, 'M.Atk'],
-  [/magic\s*acc|magiepräz/i, 'M.Acc'],
-  [/attack\s*(?:power|bonus)?|angriffskraft|angriffsbonus|^angriff$/i, 'Atk'],
-  [/accuracy|präzision|genauigkeit/i, 'Acc'],
-  [/defense|verteidigung|abwehr/i, 'Def'],
-  [/evasion|ausweichen/i, 'Eva'],
-  [/parry|parieren/i, 'Parry'],
-  [/block/i, 'Block'],
-  [/hp\s*regen|tp-regen/i, 'HP Reg'],
-  [/mp\s*regen|mp-regen/i, 'MP Reg'],
-  [/max\.?\s*hp|^hp$|^tp$|lebenspunkte|max\.?\s*tp/i, 'HP'],
+  [/pvp-angriff/i, 'PVP-ANGR.'],
+  [/pvp\s*attack(?:\s*power)?/i, 'PVP ATK'],
+  [/pvp-vert/i, 'PVP-VERT.'],
+  [/pvp\s*defense/i, 'PVP DEF'],
+  [/pve-angriff/i, 'PVE-ANGR.'],
+  [/pve\s*attack(?:\s*power)?/i, 'PVE ATK'],
+  [/pve-vert/i, 'PVE-VERT.'],
+  [/pve\s*defense/i, 'PVE DEF'],
+  [/krit.*resist/i, 'KRIT-RES.'],
+  [/crit(?:ical)?\s*(?:hit\s*)?resist/i, 'CRIT RES'],
+  [/krit.*schaden/i, 'KRIT-SCH.'],
+  [/crit(?:ical)?\s*damage(?:\s*boost)?/i, 'CRIT DMG'],
+  [/krit.*treffer|krit.*rate|^krit$/i, 'KRIT'],
+  [/crit(?:ical)?\s*(?:hit|rate)/i, 'CRIT'],
+  [/boss-schaden/i, 'BOSS-SCH.'],
+  [/boss\s*damage(?:\s*boost)?/i, 'BOSS DMG'],
+  [/waffenschaden/i, 'WAFF.-SCH.'],
+  [/weapon\s*damage(?:\s*boost)?/i, 'WPN DMG'],
+  [/schadenstoleranz|schadensred/i, 'SCH.-RES.'],
+  [/damage\s*tolerance|damage\s*reduction/i, 'DMG RES'],
+  [/schadensverst|schadensbonus/i, 'SCHADEN+'],
+  [/damage\s*boost/i, 'DMG+'],
+  [/kampftempo|angriffstempo/i, 'TEMPO'],
+  [/combat\s*speed|attack\s*speed/i, 'SPD'],
+  [/wirkgeschwindigkeit|zaubertempo/i, 'ZAUB.-TMP'],
+  [/cast(?:ing)?\s*speed/i, 'CAST SPD'],
+  [/bewegungstempo/i, 'BEW.-TMP'],
+  [/move(?:ment)?\s*speed/i, 'MOVE SPD'],
+  [/abklingzeit/i, 'ABKL.'],
+  [/cooldown/i, 'CD'],
+  [/mehrfachtreffer/i, 'MEHRFACH'],
+  [/multi-?hit(?:\s*chance)?/i, 'MULTI-HIT'],
+  [/magieresist/i, 'M.RES.'],
+  [/magic\s*resist(?:ance)?/i, 'M.RES'],
+  [/magieverst/i, 'M.VERST.'],
+  [/magic\s*boost/i, 'M.BOOST'],
+  [/magieangriff/i, 'M.ANGR.'],
+  [/magic\s*attack/i, 'M.ATK'],
+  [/magiepräz/i, 'M.PRÄZ.'],
+  [/magic\s*acc/i, 'M.ACC'],
+  [/angriffskraft|angriffsbonus|^angriff$/i, 'ANGRIFF'],
+  [/attack\s*(?:power|bonus)?/i, 'ATK'],
+  [/präzision|genauigkeit/i, 'PRÄZ.'],
+  [/accuracy/i, 'ACC'],
+  [/verteidigung|abwehr/i, 'VERTEID.'],
+  [/defense/i, 'DEF'],
+  [/ausweichen/i, 'AUSW.'],
+  [/evasion/i, 'EVA'],
+  [/parieren/i, 'PARIEREN'],
+  [/parry/i, 'PARRY'],
+  [/block/i, 'BLOCK'],
+  [/tp-regen|lp-regen/i, 'LP-REG.'],
+  [/hp\s*regen/i, 'HP REG'],
+  [/mp-regen/i, 'MP-REG.'],
+  [/mp\s*regen/i, 'MP REG'],
+  [/lebenspunkte|max\.?\s*tp|^tp$|^lp$/i, 'LP'],
+  [/max\.?\s*hp|^hp$/i, 'HP'],
   [/max\.?\s*mp|^mp$|mana/i, 'MP'],
-  [/stamina|ausdauer/i, 'Stam'],
-  [/heal(?:ing)?|heilung/i, 'Heal'],
-  [/penetrat|durchschlag/i, 'Pen']
+  [/ausdauer/i, 'AUSD.'],
+  [/stamina/i, 'STAM'],
+  [/heilung/i, 'HEIL.'],
+  [/heal(?:ing)?/i, 'HEAL'],
+  [/durchschlag/i, 'DURCH.'],
+  [/penetrat/i, 'PEN']
 ];
 
 function abbreviatePbStat(rawStat, maxLen = 11) {
@@ -1406,7 +1542,7 @@ const ui = {
   boardZoom: 0.72, // 0.35 - 1.50 (auto-fitted on open & board switch)
   needsAutoFit: true,
   boardFullscreen: false,
-  boardShowLabels: false,
+  boardShowLabels: true,
   fullscreenInspectorOpen: true,
   boardScrollLeft: null,
   boardScrollTop: null,
@@ -1969,7 +2105,6 @@ function classifyPbDaevNode(node, isStart, cap, nr) {
 
 function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdded = false, isRemoved = false } = {}) {
   const cap = formatNodeCaption(node, boardTitle);
-  const iconUrl = getValidDaevanionIconUrl(node);
 
   const isStart = tier === 'start';
   const isHeroic = nr.key === 'heroic';
@@ -1977,54 +2112,82 @@ function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdd
   const isSpecialOrRare = nr.key === 'special' || nr.key === 'rare';
 
   const borderCol = isStart
-    ? 'rgba(251, 191, 36, 0.92)'
+    ? 'rgba(251, 191, 36, 0.94)'
     : isHeroic
-      ? 'rgba(249, 115, 22, 0.9)'
+      ? 'rgba(249, 115, 22, 0.92)'
       : isUnique
-        ? 'rgba(56, 189, 248, 0.88)'
+        ? 'rgba(56, 189, 248, 0.9)'
         : isSpecialOrRare
-          ? 'rgba(52, 211, 153, 0.82)'
-          : 'rgba(212, 180, 118, 0.62)';
+          ? 'rgba(52, 211, 153, 0.85)'
+          : 'rgba(212, 180, 118, 0.65)';
 
   const bgGrad = isStart
-    ? 'radial-gradient(circle at 50% 35%, rgba(251, 191, 36, 0.34), rgba(20, 14, 7, 0.96) 72%)'
+    ? 'radial-gradient(circle at 50% 35%, rgba(251, 191, 36, 0.34), rgba(20, 14, 7, 0.96) 74%)'
     : isHeroic
-      ? 'radial-gradient(circle at 50% 35%, rgba(234, 88, 12, 0.36), rgba(18, 12, 16, 0.97) 74%)'
+      ? 'radial-gradient(circle at 50% 35%, rgba(234, 88, 12, 0.38), rgba(18, 12, 16, 0.97) 75%)'
       : isUnique
-        ? 'radial-gradient(circle at 50% 35%, rgba(14, 116, 144, 0.38), rgba(10, 16, 28, 0.97) 74%)'
+        ? 'radial-gradient(circle at 50% 35%, rgba(14, 116, 144, 0.4), rgba(10, 16, 28, 0.97) 75%)'
         : isSpecialOrRare
-          ? 'radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.30), rgba(10, 20, 22, 0.97) 74%)'
-          : 'radial-gradient(circle at 50% 35%, rgba(212, 180, 118, 0.18), rgba(12, 15, 22, 0.97) 74%)';
+          ? 'radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.32), rgba(10, 20, 22, 0.97) 75%)'
+          : 'radial-gradient(circle at 50% 35%, rgba(212, 180, 118, 0.2), rgba(12, 15, 22, 0.97) 75%)';
 
-  const labelColor = isStart
+  const valColor = isStart
     ? '#fef08a'
     : isHeroic
       ? '#fed7aa'
       : isUnique
-        ? '#bae6fd'
+        ? '#e0f2fe'
         : isSpecialOrRare
-          ? '#a7f3d0'
-          : '#e2e8f0';
+          ? '#d1fae5'
+          : '#f8fafc';
 
-  const compactLabel = isStart
-    ? 'START'
-    : (cap.isSkill
-        ? `${trimWordSafe(cap.line1 || 'Skill', 8)} ${cap.line2 || ''}`.trim()
-        : (cap.line1 && cap.line2 ? `${cap.line1} ${cap.line2}` : (cap.line1 || cap.text || '')));
+  const statColor = isStart
+    ? '#fde68a'
+    : isHeroic
+      ? '#fdba74'
+      : isUnique
+        ? '#7dd3fc'
+        : isSpecialOrRare
+          ? '#6ee7b7'
+          : '#cbd5e1';
 
-  const runeSvg = renderPbRuneSvg(node, tier, isOn, nr, isStart ? 36 : isHeroic ? 34 : 30);
+  const pillBg = isHeroic
+    ? 'rgba(234, 88, 12, 0.38)'
+    : isUnique
+      ? 'rgba(14, 116, 144, 0.42)'
+      : 'rgba(245, 158, 11, 0.34)';
+
+  const runeSvg = renderPbRuneSvg(node, tier, isOn, nr, isStart ? 46 : isHeroic ? 44 : 40);
+
+  let inTileHtml = '';
+  if (isStart) {
+    const boardShort = trimWordSafe(cap.line1 || boardTitle || 'Start', 10);
+    inTileHtml = `
+      <span class="daev-rune-in-star">★</span>
+      <span class="daev-rune-in-board">${esc(boardShort)}</span>
+      <span class="daev-rune-in-start-tag">START</span>`;
+  } else if (cap.isSkill) {
+    const skillName = trimWordSafe(cap.line1 || node.name || 'Skill', 20);
+    const pillVal = cap.line2 || '+1';
+    inTileHtml = `
+      <span class="daev-rune-in-skill">${esc(skillName)}</span>
+      <span class="daev-rune-in-pill">${esc(pillVal)}</span>`;
+  } else if (cap.line1 && cap.line2) {
+    inTileHtml = `
+      <span class="daev-rune-in-val">${esc(cap.line1)}</span>
+      <span class="daev-rune-in-stat">${esc(cap.line2)}</span>`;
+  } else {
+    const single = cap.line1 || cap.text || 'Node';
+    inTileHtml = `<span class="daev-rune-in-skill">${esc(single)}</span>`;
+  }
 
   return `
-    <span class="daev-rune-stone" style="--tile-border:${borderCol};--tile-bg:${bgGrad};">
-      ${iconUrl
-        ? `<img class="daev-rune-sprite" src="${esc(iconUrl)}" referrerpolicy="no-referrer" alt=""
-            onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid';" />
-           <span style="display:none;place-items:center;width:100%;height:100%;">${runeSvg}</span>`
-        : `<span style="display:grid;place-items:center;width:100%;height:100%;">${runeSvg}</span>`}
+    <span class="daev-rune-stone" style="--tile-border:${borderCol};--tile-bg:${bgGrad};--tile-val-color:${valColor};--tile-stat-color:${statColor};--tile-pill-bg:${pillBg};">
+      <span class="daev-rune-watermark" aria-hidden="true">${runeSvg}</span>
+      <span class="daev-rune-in-body">${inTileHtml}</span>
     </span>
     ${isAdded ? '<span class="daev-rune-diff-badge is-add">+</span>' : ''}
     ${isRemoved ? '<span class="daev-rune-diff-badge is-rem">−</span>' : ''}
-    ${compactLabel ? `<span class="daev-rune-label" style="--tile-label-color:${labelColor};--tile-label-border:${borderCol};">${esc(compactLabel)}</span>` : ''}
   `;
 }
 
@@ -2037,9 +2200,9 @@ function computeBoardMetrics(nodes) {
   const minC = Math.min(...activeNodes.map(n => Number(n.col || 0)));
   const maxRawC = Math.max(...activeNodes.map(n => Number(n.col || 0)));
 
-  const STRIDE_X = 68;
-  const STRIDE_Y = 68;
-  const PAD = 54;
+  const STRIDE_X = 78;
+  const STRIDE_Y = 78;
+  const PAD = 58;
 
   const normNodes = activeNodes.map(n => {
     const r = Math.max(0, Number(n.row || 0) - minR);
@@ -2313,7 +2476,7 @@ function renderDaevanionTab(bonuses, ctx) {
 
   const zoomControlsHtml = `
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-      <button type="button" class="btn btn-sm ${ui.boardShowLabels ? 'btn-primary' : 'btn-ghost'}" data-pb-toggle-labels aria-pressed="${ui.boardShowLabels ? 'true' : 'false'}" style="border:1px solid ${ui.boardShowLabels ? 'rgba(56,189,248,0.65)' : 'var(--border-subtle)'};" title="${t('Kompakte Stat-Labels auf den Runen-Kacheln ein-/ausblenden', 'Toggle compact stat labels on rune tiles')}">🏷 ${t('Texte', 'Labels')}</button>
+      <button type="button" class="btn btn-sm ${ui.boardShowLabels ? 'btn-primary' : 'btn-ghost'}" data-pb-toggle-labels aria-pressed="${ui.boardShowLabels ? 'true' : 'false'}" style="border:1px solid ${ui.boardShowLabels ? 'rgba(56,189,248,0.65)' : 'var(--border-subtle)'};" title="${t('Stat-Texte direkt in den Runen-Kacheln ein-/ausblenden', 'Toggle stat text inside rune tiles')}">🏷 ${t('Texte', 'Labels')}</button>
       <button type="button" class="btn btn-sm" data-pb-fit-view title="${t('Gesamtes Board einpassen', 'Fit full board into view')}">⊡ ${t('Einpassen', 'Fit')}</button>
       <button type="button" class="btn btn-sm" data-pb-zoom-step="-0.1" title="${t('Herauszoomen', 'Zoom out')}">−</button>
       <input type="range" data-pb-zoom-range min="0.35" max="1.5" step="0.05" value="${ui.boardZoom || 0.72}" style="width:105px;" />

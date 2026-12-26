@@ -30,6 +30,7 @@ public class UserSettings
     public string OverlayToggleHotkey { get; set; } = "Ctrl+Shift+O";
     public string PreferredVoice { get; set; } = "";
     public bool LegionAutoScan { get; set; } = false;
+    public bool AutoScanLegionOnArmory { get; set; } = true;
     public bool AutoCheckUpdates { get; set; } = true;
     public bool AutoInstallUpdates { get; set; } = true;
     public bool OnboardingCompleted { get; set; } = false;
@@ -169,7 +170,7 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.14.0";
+    public string AppVersion { get; set; } = "7.15.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();

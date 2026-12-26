@@ -1,4 +1,4 @@
-// AetherLog v7.14 — Streamlined Compact Settings Studio (Themes, Class Colors, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
+// AetherLog v7.15 — Streamlined Compact Settings Studio (Themes, Class Colors, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
 
 import {
   AION2_CLASSES,
@@ -262,6 +262,20 @@ function renderAlertsNpcapApiTab(s, ctx) {
           </div>
         </div>
 
+        <label class="switch panel" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;border-color:rgba(var(--accent-rgb),0.32);">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <input type="checkbox" id="inp-autoscan-legion-armory" ${s.autoScanLegionOnArmory !== false ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <div>
+              <div style="font-weight:700;font-size:0.84rem;">🛡️ ${ctx.t('Legion beim Armory-Öffnen automatisch im Hintergrund scannen', 'Auto-Scan Legion in Background on Armory Open')}</div>
+              <div class="muted" style="font-size:0.73rem;">${ctx.t('Lädt beim Inspizieren eines Spielers still den vollständigen Legions-Kader & cached echte PlayNC-IDs (mit 15-Min.-Cooldown, jederzeit umschaltbar).', 'Silently imports the full Legion roster & caches real PlayNC IDs when inspecting a player in Armory (15-min cooldown, toggleable anytime).')}</div>
+            </div>
+          </div>
+          <span class="badge ${s.autoScanLegionOnArmory !== false ? 'badge-live' : 'badge-idle'}" id="autoscan-legion-badge" style="font-size:0.7rem;flex-shrink:0;">
+            ${s.autoScanLegionOnArmory !== false ? ctx.t('Aktiv', 'On') : ctx.t('Aus', 'Off')}
+          </span>
+        </label>
+
         ${ctx.state?.health?.isAdminClient ? `
         <div class="grid-2">
           <div class="form-group">
@@ -410,7 +424,7 @@ function renderWidgetsTab(s, ctx) {
 function renderProfileTab(ctx) {
   const s = ctx.state.settings || {};
   const u = ctx.state.updateStatus || {};
-  const curVer = u.currentVersion || ctx.state?.health?.version || '7.14.0';
+  const curVer = u.currentVersion || ctx.state?.health?.version || '7.15.0';
   const latestVer = u.latestVersion || curVer;
   const st = u.state || 'idle';
   const isBusy = st === 'checking' || st === 'downloading' || st === 'installing';
@@ -868,6 +882,26 @@ function bindSettingsEvents(container, ctx) {
     renderSettings(container, ctx);
   });
 
+  container.querySelector('#inp-autoscan-legion-armory')?.addEventListener('change', async (e) => {
+    const enabled = Boolean(e.target.checked);
+    const next = structuredClone(ctx.state.settings);
+    next.autoScanLegionOnArmory = enabled;
+    next.legionAutoScan = enabled;
+    const badge = container.querySelector('#autoscan-legion-badge');
+    if (badge) {
+      badge.className = `badge ${enabled ? 'badge-live' : 'badge-idle'}`;
+      badge.textContent = enabled ? ctx.t('Aktiv', 'On') : ctx.t('Aus', 'Off');
+    }
+    await ctx.saveSettings(next, { silent: true, rerender: false });
+    ctx.notify(
+      enabled
+        ? ctx.t('🛡️ Automatischer Hintergrund-Legionsscan aktiviert', '🛡️ Background Legion Auto-Scan enabled')
+        : ctx.t('🛡️ Automatischer Hintergrund-Legionsscan deaktiviert', '🛡️ Background Legion Auto-Scan disabled'),
+      'info',
+      2400
+    );
+  });
+
   container.querySelector('[data-action="save-api-client"]')?.addEventListener('click', async () => {
     const next = structuredClone(ctx.state.settings);
     next.voiceAlertsEnabled = Boolean(container.querySelector('#inp-voice-alerts')?.checked);
@@ -881,6 +915,11 @@ function bindSettingsEvents(container, ctx) {
     }
     setLiveVoiceVolume(next.voiceVolume);
     next.autoStartNpcap = Boolean(container.querySelector('#inp-autostart-npcap')?.checked);
+    const autoScanLegionEl = container.querySelector('#inp-autoscan-legion-armory');
+    if (autoScanLegionEl) {
+      next.autoScanLegionOnArmory = Boolean(autoScanLegionEl.checked);
+      next.legionAutoScan = next.autoScanLegionOnArmory;
+    }
     next.alertLeadMinutes = Math.max(1, Math.min(60, Number(container.querySelector('#inp-alert-lead')?.value) || 5));
     next.combatIdleResetSeconds = Math.max(5, Math.min(120, Number(container.querySelector('#inp-idle-reset')?.value) || 12));
     next.defaultRegion = container.querySelector('#inp-default-region')?.value || 'eu';
@@ -1009,7 +1048,7 @@ function bindSettingsEvents(container, ctx) {
       } else if (res?.state === 'error') {
         ctx.notify(res.error || res.lastError || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
       } else {
-        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.14.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.14.0'} is up to date.`), 'success');
+        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.15.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.15.0'} is up to date.`), 'success');
       }
     } catch (err) {
       ctx.notify(err?.message || String(err), 'error');

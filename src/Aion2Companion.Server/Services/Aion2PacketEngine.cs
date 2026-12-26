@@ -330,11 +330,13 @@ public sealed record Aion2PartyMemberInfo(
     string Name,
     string? ClassName,
     int ServerId,
-    bool IsLeader);
+    bool IsLeader,
+    bool? IsReady = null);
 
 public sealed record Aion2PartyInfoEvent(
     List<Aion2PartyMemberInfo> Members,
-    DateTime TimestampUtc);
+    DateTime TimestampUtc,
+    bool IsReadyCheckPacket = false);
 
 public interface IAion2CombatSink
 {
@@ -563,6 +565,10 @@ public class Aion2PacketEngine
     private const ushort ItemsGainedOpcode = 0x561B;      // wire: 1B 56
     private const ushort PingResponseOpcode = 0x3603;     // wire: 03 36
     private const ushort OtherPlayersAltOpcode = 0x3644;  // wire: 44 36 (post-June 2026 OtherPlayersInfo)
+    private const ushort SkillCastAltOpcode = 0x381C;     // wire: 1C 38 (EU/Global SkillCast/SkillUse)
+    private const ushort PartyInfoAltOpcode = 0x9701;     // wire: 01 97 (Party roster update)
+    private const ushort PartyReadyCheckOpcode = 0x9703;  // wire: 03 97 (Party Ready Check status)
+    private const ushort PartyReadyCheckAltOpcode = 0x9704; // wire: 04 97 (Party Ready Check response)
 
     private readonly Aion2CatalogService _catalog;
     private readonly IAion2CombatSink _sink;
@@ -583,16 +589,38 @@ public class Aion2PacketEngine
     private static readonly string[] LossOfControlKeywords =
     {
         "stun", "fear", "sleep", "silence", "root", "bind", "freeze", "paralyze",
-        "knockdown", "knockback", "aerial", "petrify", "shock", "snare", "blind",
-        "pull", "grapple", "aether's hold", "shackle", "stumble", "spin",
-        "betäub", "furcht", "schlaf", "stille", "fessel", "lähm"
+        "knockdown", "knockback", "knock", "aerial", "petrify", "shock", "snare", "blind",
+        "pull", "grapple", "aether's hold", "aether hold", "shackle", "stumble", "spin",
+        "ankle slice", "crushing wave", "leaping slam", "body smash", "shield bash",
+        "ferocious strike", "seismic", "uppercut", "vacuum choke", "capturing", "doom lure",
+        "illusion chains", "chain of", "airbind", "entangle", "immob", "incapacit",
+        "polymorph", "stagger", "daze", "disarm", "terrify", "shriek", "trip",
+        "betäub", "furcht", "schlaf", "stille", "fessel", "lähm", "niederschlag",
+        "rückstoß", "zurückstoß", "versteiner", "einfrier", "blend", "ketten", "griff",
+        "schock", "stolper", "luftfessel", "knöchelschnitt", "schildschlag", "körperschmetter"
     };
 
     private static readonly string[] DebuffKeywords =
     {
         "poison", "bleed", "burn", "curse", "weaken", "vulnerability", "shred",
         "corrode", "blight", "choke", "slow", "reduce", "debuff", "hex", "mark",
-        "frostbite", "ignite", "decay", "wound", "rupture", "gift", "blut"
+        "frostbite", "ignite", "decay", "wound", "rupture", "erosion", "corrupt",
+        "plague", "venom", "toxic", "hemorrhage", "lacerat", "scorch", "sear",
+        "chill", "sunder", "expose", "breach", "shatter", "drain", "siphon", "leech",
+        "afflict", "agony", "torment", "gift", "blut", "brand", "brenn", "fluch",
+        "schwäch", "verlangsam", "vergift", "wunde", "zerreiß", "korros"
+    };
+
+    private static readonly string[] BuffKeywords =
+    {
+        "blessing", "mantra", "aegis", "shield", "barrier", "protection", "berserk",
+        "fury", "iron skin", "determination", "word of protection", "word of",
+        "recovery", "sprint", "quickness", "wisdom", "boon", "aura", "vigor",
+        "ward", "empyrean", "armor", "stance", "fortitude", "haste", "celerity",
+        "devotion", "benediction", "grace", "sanctuary", "valor", "steel wall",
+        "radiant", "splendor", "ripple", "rebirth", "regen", "mend", "cleanse",
+        "segen", "schild", "barriere", "schutz", "raserei", "zorn", "eisenhaut",
+        "entschlossen", "erholung", "heilung", "tempo", "weisheit", "rüstung", "haltung"
     };
 
     private static readonly string[] ForbiddenSocialNameTokens =
@@ -973,14 +1001,16 @@ public class Aion2PacketEngine
             TryDecodeDamage(frame);
         else if (opcode == _dotDamageOpcode)
             TryDecodeDotDamage(frame);
-        else if (opcode == _skillCastOpcode)
+        else if (opcode == _skillCastOpcode || opcode == SkillCastAltOpcode)
             TryDecodeSkillCast(frame);
         else if (opcode == _buffEffectOpcode || opcode == _buffEffectAltOpcode)
             TryDecodeBuffEffect(frame, opcode == _buffEffectAltOpcode);
         else if (opcode == _buffRemovedOpcode)
             TryDecodeBuffRemoved(frame);
-        else if (opcode == _partyInfoOpcode)
+        else if (opcode == _partyInfoOpcode || opcode == PartyInfoAltOpcode)
             TryDecodePartyInfo(frame);
+        else if (opcode == PartyReadyCheckOpcode || opcode == PartyReadyCheckAltOpcode)
+            TryDecodePartyReadyCheck(frame);
         else if (opcode == _remainHpOpcode)
             TryDecodeRemainHp(frame);
         else if (opcode == _mobSummonOpcode)
@@ -1354,12 +1384,30 @@ public class Aion2PacketEngine
                     if (!isHeal && _knownPlayerEntities.Contains(targetId))
                     {
                         _sink.OnIncomingDamage(dmgEvent);
+                        TryEmitDerivedEffectFromSkill(
+                            effectiveActorId,
+                            targetId,
+                            skillCode,
+                            skillName,
+                            isHeal: false,
+                            isDot: false,
+                            isDamageHit: true,
+                            isHostileActor: true);
                     }
                     continue;
                 }
 
                 _sink.OnPacketMatched();
                 _sink.OnDamageOrHeal(dmgEvent);
+                TryEmitDerivedEffectFromSkill(
+                    effectiveActorId,
+                    targetId,
+                    skillCode,
+                    skillName,
+                    isHeal: isHeal,
+                    isDot: false,
+                    isDamageHit: !isHeal,
+                    isHostileActor: false);
             }
         }
         catch
@@ -1406,8 +1454,11 @@ public class Aion2PacketEngine
             if (actorId == targetId && !isHeal)
                 return;
 
-            // Reject non-DoT 0x3805 buff/status packets (allow verified DoT damage, Theostone procs, and 0x01/0x09/0x0B heals/HoTs)
-            if (!isDotDamage && !isTheostone && !isHeal)
+            // Reject non-DoT 0x3805 buff/status packets for player DPS (allow verified DoT damage, Theostone procs,
+            // 0x01/0x09/0x0B heals/HoTs, and enemy-to-player incoming DoTs)
+            bool incomingEnemyDot = isDamageEffect && !isHeal && _knownPlayerEntities.Contains(targetId) &&
+                                    (_knownMobEntities.Contains(actorId) || _catalog.GetClassBySkillCode(skillCode) is null);
+            if (!isDotDamage && !isTheostone && !isHeal && !incomingEnemyDot)
                 return;
 
             ulong effectiveActorId = ResolveSummonOwner(actorId, out bool isLinkedSummon);
@@ -1429,6 +1480,8 @@ public class Aion2PacketEngine
                 className = cachedCls;
             }
 
+            string skillName = _catalog.GetSkillName(skillCode);
+
             bool actorIsKnownPlayer = !actorIsHostileMob && _knownPlayerEntities.Contains(effectiveActorId);
             bool isKnownTheostone = isTheostone && actorIsKnownPlayer;
             bool isKnownPlayerVsPlayer = !isHeal && actorIsKnownPlayer && _knownPlayerEntities.Contains(targetId);
@@ -1440,7 +1493,7 @@ public class Aion2PacketEngine
                         effectiveActorId,
                         targetId,
                         skillCode,
-                        _catalog.GetSkillName(skillCode),
+                        skillName,
                         null,
                         amount,
                         IsCrit: false,
@@ -1448,11 +1501,19 @@ public class Aion2PacketEngine
                         IsDot: true,
                         AttackAngle: "DoT",
                         BaseDamage: amount));
+
+                    TryEmitDerivedEffectFromSkill(
+                        effectiveActorId,
+                        targetId,
+                        skillCode,
+                        skillName,
+                        isHeal: false,
+                        isDot: true,
+                        isDamageHit: true,
+                        isHostileActor: true);
                 }
                 return;
             }
-
-            string skillName = _catalog.GetSkillName(skillCode);
 
             _sink.OnPacketMatched();
             _sink.OnDamageOrHeal(new Aion2DamageEvent(
@@ -1470,6 +1531,17 @@ public class Aion2PacketEngine
                 MultihitDamage: 0,
                 MultihitCount: 0,
                 IsSummon: isUnlinkedSummon));
+
+            // Always emit live DoT debuff (or HoT buff) from real 0x3805 ticks so Target Debuffs & Self Debuffs stay live
+            TryEmitDerivedEffectFromSkill(
+                effectiveActorId,
+                targetId,
+                skillCode,
+                skillName,
+                isHeal: isHeal,
+                isDot: !isHeal,
+                isDamageHit: !isHeal,
+                isHostileActor: false);
         }
         catch
         {
@@ -1483,36 +1555,59 @@ public class Aion2PacketEngine
         {
             var r = new Aion2BinaryReader(frame);
             if (!r.TryReadVarInt(out _)) return; // len
-            if (!r.TryReadU16(out _)) return;    // opcode (0x3802)
+            if (!r.TryReadU16(out _)) return;    // opcode (0x3802 / 0x381C)
             if (!r.TryReadVarInt64(out ulong actorId)) return;
             if (actorId == 0) return;
 
-            ulong effectiveActorId = _summonOwners.TryGetValue(actorId, out var ownerId) ? ownerId : actorId;
+            ulong effectiveActorId = ResolveSummonOwner(actorId, out _);
             ulong targetId = 0;
             int skillCode = 0;
 
             int afterActorPos = r.Position;
-            // Standard layout: optional targetId varint + u32 skillCode
+            // Layout A: targetId varint + u32 skillCode
             if (r.TryReadVarInt64(out ulong candidateTarget) && r.TryReadU32(out uint candidateSkill))
             {
-                int sc = unchecked((int)candidateSkill);
-                if (IsPlausibleTelemetrySkillCode(sc))
+                int sc = NormalizeBuffSkillCode(candidateSkill);
+                if (sc > 0 && (IsPlausibleTelemetrySkillCode(sc) || _catalog.HasSkill(sc)))
                 {
                     targetId = candidateTarget;
                     skillCode = sc;
                 }
             }
 
-            // Safe bounded scan for known player skill code if mask/flags preceded skillCode
+            // Layout B: direct u32 skillCode + optional targetId varint (common in 0x381C self-cast/buff frames)
             if (skillCode == 0)
             {
-                int scanEnd = Math.Min(frame.Length - 4, afterActorPos + 24);
-                for (int i = afterActorPos; i <= scanEnd; i++)
+                var r2 = new Aion2BinaryReader(frame, afterActorPos);
+                if (r2.TryReadU32(out uint directSkill))
                 {
-                    int sc = unchecked((int)BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(i, 4)));
-                    if (IsPlausibleTelemetrySkillCode(sc) && _catalog.HasSkill(sc))
+                    int sc = NormalizeBuffSkillCode(directSkill);
+                    if (sc > 0 && (IsPlausibleTelemetrySkillCode(sc) || _catalog.HasSkill(sc)))
                     {
                         skillCode = sc;
+                        if (r2.TryReadVarInt64(out ulong directTarget) && directTarget is > 0 and <= 500_000_000)
+                            targetId = directTarget;
+                    }
+                }
+            }
+
+            // Layout C: safe bounded scan for known skill code if mask/flags preceded skillCode
+            if (skillCode == 0)
+            {
+                int scanEnd = Math.Min(frame.Length - 4, afterActorPos + 32);
+                for (int i = afterActorPos; i <= scanEnd; i++)
+                {
+                    uint raw = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(i, 4));
+                    int sc = NormalizeBuffSkillCode(raw);
+                    if (sc > 0 && (IsPlausibleTelemetrySkillCode(sc) || _catalog.HasSkill(sc)))
+                    {
+                        skillCode = sc;
+                        if (targetId == 0 && i > afterActorPos &&
+                            TryPeekVarInt64(frame.Slice(afterActorPos), out ulong preTarget, out int tLen) &&
+                            tLen > 0 && afterActorPos + tLen <= i && preTarget is >= 100 and <= 500_000_000)
+                        {
+                            targetId = preTarget;
+                        }
                         break;
                     }
                 }
@@ -1521,8 +1616,9 @@ public class Aion2PacketEngine
             if (skillCode == 0)
                 return;
 
-            string? className = _catalog.GetClassBySkillCode(skillCode);
-            if (className is not null)
+            bool actorIsHostileMob = _knownMobEntities.Contains(effectiveActorId);
+            string? className = actorIsHostileMob ? null : _catalog.GetClassBySkillCode(skillCode);
+            if (!actorIsHostileMob && className is not null)
             {
                 TrackKnownPlayerEntity(effectiveActorId, className);
             }
@@ -1538,11 +1634,151 @@ public class Aion2PacketEngine
                 className,
                 iconUrl,
                 DateTime.UtcNow));
+
+            TryEmitDerivedEffectFromSkill(
+                effectiveActorId,
+                targetId,
+                skillCode,
+                skillName,
+                isHeal: _catalog.IsHealingSkill(skillCode),
+                isDot: _catalog.IsDotDamageSkill(skillCode),
+                isDamageHit: false,
+                isHostileActor: actorIsHostileMob);
         }
         catch
         {
             // Never crash on SkillCast variation
         }
+    }
+
+    private void TryEmitDerivedEffectFromSkill(
+        ulong sourceId,
+        ulong targetId,
+        int skillCode,
+        string skillName,
+        bool isHeal,
+        bool isDot,
+        bool isDamageHit,
+        bool isHostileActor)
+    {
+        if (skillCode <= 0 || string.IsNullOrWhiteSpace(skillName))
+            return;
+
+        string lower = skillName.ToLowerInvariant();
+        bool isLoc = !isHeal && ContainsAny(lower, LossOfControlKeywords);
+        bool isDebuffKeyword = !isHeal && ContainsAny(lower, DebuffKeywords);
+        bool isBuffKeyword = isHeal || ContainsAny(lower, BuffKeywords);
+
+        // 1. Loss of Control / CC on victim (Target Debuff or Self Loss-of-Control!)
+        if (isLoc && targetId != 0 && targetId != sourceId)
+        {
+            int durMs = EstimateEffectDurationMs(lower, isLoc: true, isDot: false, isBuff: false);
+            _sink.OnBuffEffect(new Aion2BuffEffectEvent(
+                TargetId: targetId,
+                SourceId: sourceId,
+                SkillCode: skillCode,
+                SkillName: skillName,
+                SkillIconUrl: _catalog.GetSkillIconUrl(skillCode),
+                DurationMs: durMs,
+                Stacks: 1,
+                IsDebuff: true,
+                IsLossOfControl: true,
+                TimestampUtc: DateTime.UtcNow));
+            return;
+        }
+
+        // 2. DoT / Debuff on victim (Target Debuff or Self Debuff when mob/enemy hits player!)
+        if (!isHeal && (isDot || isDebuffKeyword) && targetId != 0 && targetId != sourceId)
+        {
+            int durMs = EstimateEffectDurationMs(lower, isLoc: false, isDot: isDot, isBuff: false);
+            _sink.OnBuffEffect(new Aion2BuffEffectEvent(
+                TargetId: targetId,
+                SourceId: sourceId,
+                SkillCode: skillCode,
+                SkillName: skillName,
+                SkillIconUrl: _catalog.GetSkillIconUrl(skillCode),
+                DurationMs: durMs,
+                Stacks: 1,
+                IsDebuff: true,
+                IsLossOfControl: false,
+                TimestampUtc: DateTime.UtcNow));
+            return;
+        }
+
+        // 3. Buff / Shield / Mantra / Heal (Self Buff, Ally Buff, or Boss Self-Buff -> Target Buffs!)
+        if (isBuffKeyword && (!isDamageHit || isHeal || targetId == sourceId))
+        {
+            ulong recipientId;
+            if (isHeal && targetId != 0)
+            {
+                recipientId = targetId;
+            }
+            else if (isHostileActor)
+            {
+                // Mob/Boss casting a buff skill -> lands on the mob itself (Target Buffs!)
+                recipientId = (targetId != 0 && _knownMobEntities.Contains(targetId)) ? targetId : sourceId;
+            }
+            else
+            {
+                // Player casting a buff/mantra/shield -> lands on targeted ally if known player, otherwise on self
+                recipientId = (targetId != 0 && (_knownPlayerEntities.Contains(targetId) || targetId == sourceId))
+                    ? targetId
+                    : sourceId;
+            }
+
+            if (recipientId == 0)
+                return;
+
+            int durMs = EstimateEffectDurationMs(lower, isLoc: false, isDot: false, isBuff: true);
+            _sink.OnBuffEffect(new Aion2BuffEffectEvent(
+                TargetId: recipientId,
+                SourceId: sourceId,
+                SkillCode: skillCode,
+                SkillName: skillName,
+                SkillIconUrl: _catalog.GetSkillIconUrl(skillCode),
+                DurationMs: durMs,
+                Stacks: 1,
+                IsDebuff: false,
+                IsLossOfControl: false,
+                TimestampUtc: DateTime.UtcNow));
+        }
+    }
+
+    private static int EstimateEffectDurationMs(string lowerName, bool isLoc, bool isDot, bool isBuff)
+    {
+        if (isLoc)
+        {
+            if (lowerName.Contains("sleep") || lowerName.Contains("schlaf") ||
+                lowerName.Contains("fear") || lowerName.Contains("furcht") ||
+                lowerName.Contains("silence") || lowerName.Contains("stille") ||
+                lowerName.Contains("root") || lowerName.Contains("bind") || lowerName.Contains("fessel"))
+                return 4_500;
+            if (lowerName.Contains("pull") || lowerName.Contains("grapple") ||
+                lowerName.Contains("stumble") || lowerName.Contains("snare") ||
+                lowerName.Contains("knockback") || lowerName.Contains("rückstoß"))
+                return 2_500;
+            return 3_500;
+        }
+
+        if (isDot)
+            return 10_000;
+
+        if (isBuff)
+        {
+            if (lowerName.Contains("mantra") || lowerName.Contains("blessing") || lowerName.Contains("segen") ||
+                lowerName.Contains("aura") || lowerName.Contains("word of") || lowerName.Contains("wisdom") ||
+                lowerName.Contains("weisheit"))
+                return 30_000;
+            if (lowerName.Contains("shield") || lowerName.Contains("schild") || lowerName.Contains("barrier") ||
+                lowerName.Contains("aegis") || lowerName.Contains("armor") || lowerName.Contains("rüstung") ||
+                lowerName.Contains("protection") || lowerName.Contains("schutz") || lowerName.Contains("berserk") ||
+                lowerName.Contains("fury") || lowerName.Contains("iron skin") || lowerName.Contains("determination") ||
+                lowerName.Contains("quickness") || lowerName.Contains("empyrean"))
+                return 15_000;
+            return 10_000;
+        }
+
+        return 10_000;
     }
 
     private void TryDecodeBuffEffect(ReadOnlySpan<byte> frame, bool isAltOpcode)
@@ -1558,31 +1794,54 @@ public class Aion2PacketEngine
             int bodyStart = r.Position;
             ulong sourceId = 0;
             int skillCode = 0;
-            int durationMs = 10_000;
+            int durationMs = 0;
             int stacks = 1;
 
-            // Try common layout: u8/u16 flags + varint sourceId + u32 skillCode + varint duration
-            if (r.TryReadU8(out _))
+            // Layout A: u8 flags + varint sourceId + u32 skillCode + optional varint duration + optional u8 stacks
             {
-                if (r.TryReadVarInt64(out ulong srcCandidate) && r.TryReadU32(out uint scCandidate))
+                var ra = new Aion2BinaryReader(frame, bodyStart);
+                if (ra.TryReadU8(out _) && ra.TryReadVarInt64(out ulong srcCandidate) && ra.TryReadU32(out uint scCandidate))
                 {
                     int sc = NormalizeBuffSkillCode(scCandidate);
                     if (sc > 0 && _catalog.HasSkill(sc))
                     {
                         sourceId = srcCandidate;
                         skillCode = sc;
-                        if (r.TryReadVarInt(out uint dur) && dur is >= 250 and <= 3_600_000)
-                            durationMs = (int)dur;
-                        if (r.TryReadU8(out byte st) && st is >= 1 and <= 99)
+                        if (ra.TryReadVarInt(out uint dur))
+                            durationMs = NormalizeBuffDurationMs(dur);
+                        if (ra.TryReadU8(out byte st) && st is >= 1 and <= 99)
                             stacks = st;
                     }
                 }
             }
 
-            // Fallback bounded scan for valid skillCode in frame
+            // Layout B: direct u32 skillCode (or u16 flags + u32 skillCode) without sourceId prefix
             if (skillCode == 0)
             {
-                int scanEnd = Math.Min(frame.Length - 4, bodyStart + 28);
+                ReadOnlySpan<int> offsets = stackalloc int[] { 0, 1, 2, 3 };
+                foreach (int delta in offsets)
+                {
+                    int p = bodyStart + delta;
+                    if (p + 4 > frame.Length) break;
+                    uint raw = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(p, 4));
+                    int sc = NormalizeBuffSkillCode(raw);
+                    if (sc > 0 && _catalog.HasSkill(sc))
+                    {
+                        skillCode = sc;
+                        var rb = new Aion2BinaryReader(frame, p + 4);
+                        if (rb.TryReadVarInt(out uint dur))
+                            durationMs = NormalizeBuffDurationMs(dur);
+                        if (rb.TryReadU8(out byte st) && st is >= 1 and <= 99)
+                            stacks = st;
+                        break;
+                    }
+                }
+            }
+
+            // Layout C: bounded scan up to +48 bytes for any known skillCode in frame
+            if (skillCode == 0)
+            {
+                int scanEnd = Math.Min(frame.Length - 4, bodyStart + 48);
                 for (int i = bodyStart; i <= scanEnd; i++)
                 {
                     uint raw = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(i, 4));
@@ -1590,6 +1849,9 @@ public class Aion2PacketEngine
                     if (sc > 0 && _catalog.HasSkill(sc))
                     {
                         skillCode = sc;
+                        var rc = new Aion2BinaryReader(frame, i + 4);
+                        if (rc.TryReadVarInt(out uint dur))
+                            durationMs = NormalizeBuffDurationMs(dur);
                         break;
                     }
                 }
@@ -1605,9 +1867,13 @@ public class Aion2PacketEngine
             bool isLoc = ContainsAny(lowerName, LossOfControlKeywords);
             bool isHeal = _catalog.IsHealingSkill(skillCode);
             bool isDot = _catalog.IsDotDamageSkill(skillCode);
+            bool isBuff = isHeal || ContainsAny(lowerName, BuffKeywords);
             bool isDebuff = isLoc || isDot || isAltOpcode ||
                             ContainsAny(lowerName, DebuffKeywords) ||
-                            (sourceId != 0 && sourceId != targetId && !isHeal && _catalog.GetClassBySkillCode(skillCode) is null);
+                            (!isBuff && sourceId != 0 && sourceId != targetId && _catalog.GetClassBySkillCode(skillCode) is null);
+
+            if (durationMs <= 0)
+                durationMs = EstimateEffectDurationMs(lowerName, isLoc, isDot, !isDebuff);
 
             _sink.OnBuffEffect(new Aion2BuffEffectEvent(
                 targetId,
@@ -1615,7 +1881,7 @@ public class Aion2PacketEngine
                 skillCode,
                 skillName,
                 iconUrl,
-                durationMs,
+                Math.Clamp(durationMs, 1_500, 300_000),
                 stacks,
                 isDebuff,
                 isLoc,
@@ -1625,6 +1891,15 @@ public class Aion2PacketEngine
         {
             // Resilient against malformed buff packets
         }
+    }
+
+    private static int NormalizeBuffDurationMs(uint raw)
+    {
+        if (raw == 0) return 0;
+        if (raw is >= 250 and <= 300_000) return (int)raw;
+        if (raw is >= 1 and <= 249) return (int)(raw * 1000);
+        if (raw is > 300_000 and <= 3_600_000) return 300_000;
+        return 0;
     }
 
     private void TryDecodeBuffRemoved(ReadOnlySpan<byte> frame)
@@ -1649,7 +1924,7 @@ public class Aion2PacketEngine
 
             if (skillCode == 0)
             {
-                int scanEnd = Math.Min(frame.Length - 4, bodyStart + 16);
+                int scanEnd = Math.Min(frame.Length - 4, bodyStart + 32);
                 for (int i = bodyStart; i <= scanEnd; i++)
                 {
                     uint raw = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(i, 4));
@@ -1678,17 +1953,17 @@ public class Aion2PacketEngine
         try
         {
             if (!TryPeekVarInt(frame, out _, out int lenBytes)) return;
-            int pos = lenBytes + 2; // len + opcode (0x9702)
-            if (pos + 4 >= frame.Length) return;
+            int pos = lenBytes + 2; // len + opcode (0x9702 / 0x9701)
+            if (pos + 3 >= frame.Length) return;
 
             var members = new List<Aion2PartyMemberInfo>();
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // Safe structural scan for party member blocks (length-prefixed UTF-8/Aion2 names + entity/job/server hints)
-            for (int i = pos; i < frame.Length - 4 && members.Count < 24; i++)
+            for (int i = pos; i < frame.Length - 3 && members.Count < 24; i++)
             {
                 byte nameLen = frame[i];
-                if (nameLen < 3 || nameLen > 32) continue;
+                if (nameLen < 2 || nameLen > 36) continue;
                 if (i + 1 + nameLen > frame.Length) continue;
 
                 // Validate bytes look like printable ASCII/UTF-8 character name bytes
@@ -1696,17 +1971,48 @@ public class Aion2PacketEngine
                 if (!LooksLikeNameSlice(slice)) continue;
 
                 string name = DecodeGameString(frame, i + 1, nameLen);
-                if (string.IsNullOrWhiteSpace(name) || name.Length < 2 || name.Length > 24 || IsAllDigits(name))
+                if (string.IsNullOrWhiteSpace(name) || name.Length < 2 || name.Length > 24 ||
+                    !char.IsLetter(name[0]) || IsAllDigits(name))
                     continue;
                 if (!seenNames.Add(name))
                     continue;
 
                 ulong entityId = 0;
+                // Strategy 1: direct u32le entityId immediately before nameLen
                 if (i >= pos + 4)
                 {
                     uint maybeId = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(i - 4, 4));
                     if (maybeId is >= 100 and <= 500_000_000)
                         entityId = maybeId;
+                }
+                // Strategy 2: u32le entityId preceding a 1..5 byte flag/header before nameLen (ReadPlayerName-style)
+                if (entityId == 0 && i >= pos + 5)
+                {
+                    int maxBack = Math.Min(9, i - pos);
+                    for (int back = 5; back <= maxBack; back++)
+                    {
+                        if (i - back >= pos && i - back + 4 <= i)
+                        {
+                            uint cand = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(i - back, 4));
+                            if (cand is >= 100 and <= 500_000_000 && !_knownMobEntities.Contains(cand))
+                            {
+                                entityId = cand;
+                                break;
+                            }
+                        }
+                    }
+                }
+                // Strategy 3: match already-known player name -> entityId
+                if (entityId == 0)
+                {
+                    foreach (var kv in _knownPlayerNames)
+                    {
+                        if (string.Equals(kv.Value, name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            entityId = kv.Key;
+                            break;
+                        }
+                    }
                 }
 
                 int after = i + 1 + nameLen;
@@ -1724,10 +2030,12 @@ public class Aion2PacketEngine
                     className = MapJobCodeToClass(frame[after]);
                     if (className is null && after + 2 < frame.Length)
                         className = MapJobCodeToClass(frame[after + 2]);
+                    if (className is null && after + 3 < frame.Length)
+                        className = MapJobCodeToClass(frame[after + 3]);
                 }
 
                 if (entityId > 0)
-                    TrackKnownPlayerEntity(entityId, className, authoritativePlayerPacket: true);
+                    TrackKnownPlayerEntity(entityId, className, authoritativePlayerPacket: true, playerName: name);
 
                 members.Add(new Aion2PartyMemberInfo(
                     entityId,
@@ -1736,17 +2044,65 @@ public class Aion2PacketEngine
                     serverId,
                     IsLeader: members.Count == 0));
 
-                i = after + 1;
+                i = after;
             }
 
             if (members.Count > 0)
             {
-                _sink.OnPartyInfo(new Aion2PartyInfoEvent(members, DateTime.UtcNow));
+                _sink.OnPacketMatched();
+                _sink.OnPartyInfo(new Aion2PartyInfoEvent(members, DateTime.UtcNow, IsReadyCheckPacket: false));
             }
         }
         catch
         {
             // Resilient against malformed party packets
+        }
+    }
+
+    private void TryDecodePartyReadyCheck(ReadOnlySpan<byte> frame)
+    {
+        try
+        {
+            var r = new Aion2BinaryReader(frame);
+            if (!r.TryReadVarInt(out _)) return; // len
+            if (!r.TryReadU16(out _)) return;    // opcode (0x9703 / 0x9704)
+            if (r.Remaining < 2) return;
+
+            var members = new List<Aion2PartyMemberInfo>();
+            var seenIds = new HashSet<ulong>();
+
+            // Parse one or more [entityId varint64][readyState u8 (0=pending, 1=ready, 2=not ready)] entries
+            while (r.Remaining >= 2 && members.Count < 16)
+            {
+                if (!r.TryReadVarInt64(out ulong eid) || eid < 100 || eid > 500_000_000)
+                    break;
+                if (!r.TryReadU8(out byte readyFlag))
+                    break;
+                if (readyFlag > 2)
+                    break;
+                if (!seenIds.Add(eid))
+                    continue;
+
+                string name = _knownPlayerNames.TryGetValue(eid, out var knownName) ? knownName : "";
+                string? cls = _knownPlayerClasses.TryGetValue(eid, out var knownCls) ? knownCls : null;
+                members.Add(new Aion2PartyMemberInfo(
+                    eid,
+                    name,
+                    cls,
+                    ServerId: 0,
+                    IsLeader: false,
+                    IsReady: readyFlag == 1));
+            }
+
+            if (members.Count > 0)
+            {
+                _sink.OnPacketMatched();
+                _sink.OnPartyInfo(new Aion2PartyInfoEvent(members, DateTime.UtcNow, IsReadyCheckPacket: true));
+            }
+        }
+        catch
+        {
+            // Resilient against malformed party ready-check packets
         }
     }
 
@@ -3260,7 +3616,8 @@ public class Aion2PacketEngine
 
     private static bool IsExcludedSocialHarvestOpcode(ushort opcode) => opcode switch
     {
-        0x3804 or 0x3805 or 0x3802 or 0x382A or 0x382B or 0x382C or
+        0x3804 or 0x3805 or 0x3802 or 0x381C or 0x382A or 0x382B or 0x382C or
+        0x9701 or 0x9702 or 0x9703 or 0x9704 or
         0x8D00 or 0x8D04 or 0x3603 or 0x3641 or
         0x400A or 0xE305 or 0xE307 or 0x561E or 0x561B or 0xFFFF => true,
         _ => false

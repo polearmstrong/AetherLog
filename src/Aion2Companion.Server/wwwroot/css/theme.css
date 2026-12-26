@@ -7228,7 +7228,7 @@ input[type="color"] {
 }
 
 /* ==========================================================================
-   v7.14 EXACT SQUARE AION 2 RUNE-TILE DAEVANION BOARD (.daev-rune-tile)
+   v7.15 SQUARE BEVELED RUNE-STONE DAEVANION BOARD WITH IN-TILE STATS
    ========================================================================== */
 
 .daev-board-viewport.is-rune-grid,
@@ -7247,29 +7247,27 @@ input[type="color"] {
 .daev-ingame-tile.daev-rune-tile {
   position: absolute;
   transform: translate(-50%, -50%);
-  width: 56px;
-  height: 56px;
-  padding: 3px;
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  margin: 0;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 7px;
-  border: 1.5px solid rgba(148, 163, 184, 0.26);
-  background: linear-gradient(160deg, #181f2e 0%, #121722 55%, #0c1018 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
-    0 3px 10px rgba(0, 0, 0, 0.68);
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
   cursor: pointer;
   z-index: 3;
   user-select: none;
   overflow: visible;
   color: #f1f5f9;
+  font-family: inherit;
   transition:
     transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
     filter 0.16s ease,
     opacity 0.16s ease;
 }
@@ -7277,23 +7275,22 @@ input[type="color"] {
 .daev-rune-tile.is-start,
 .daev-rune-tile.daev-rune-start,
 .daev-rune-tile.daev-ingame-start {
-  width: 62px;
-  height: 62px;
-  border-radius: 8px;
-  --tile-glow: rgba(250, 204, 21, 0.65);
-  border-color: rgba(251, 191, 36, 0.72);
+  width: 74px;
+  height: 74px;
+  border-radius: 12px;
+  --tile-glow: rgba(250, 204, 21, 0.68);
 }
 
 .daev-rune-tile.is-keystone,
+.daev-rune-tile.daev-rune-keystone,
 .daev-rune-tile.daev-rune-legend,
 .daev-rune-tile.daev-grade-legend,
 .daev-rune-tile.daev-grade-heroic,
 .daev-rune-tile.daev-ingame-keystone {
-  width: 60px;
-  height: 60px;
-  border-radius: 8px;
-  --tile-glow: rgba(249, 115, 22, 0.66);
-  border-color: rgba(251, 146, 60, 0.72);
+  width: 72px;
+  height: 72px;
+  border-radius: 11px;
+  --tile-glow: rgba(249, 115, 22, 0.68);
 }
 
 .daev-rune-tile.daev-grade-common {
@@ -7306,145 +7303,323 @@ input[type="color"] {
 
 .daev-rune-tile.daev-grade-special,
 .daev-rune-tile.daev-grade-unique {
-  --tile-glow: rgba(56, 189, 248, 0.6);
+  --tile-glow: rgba(56, 189, 248, 0.62);
 }
 
-.daev-rune-tile img {
+.daev-rune-stone {
+  position: relative;
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  display: block;
+  border-radius: 10px;
+  padding: 4px 3px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(160deg, rgba(24, 32, 48, 0.96) 0%, rgba(10, 14, 24, 0.98) 100%);
+  border: 1.5px solid var(--tile-border, rgba(148, 163, 184, 0.34));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.68),
+    0 4px 10px rgba(0, 0, 0, 0.64);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+  overflow: hidden;
+}
+
+.daev-rune-start .daev-rune-stone {
+  border-radius: 12px;
+  border-width: 2px;
+}
+
+.daev-rune-keystone .daev-rune-stone {
+  border-radius: 11px;
+  border-width: 2px;
+}
+
+/* Subtle Inline SVG Rune Watermark Behind In-Tile Stats (Zero External 404s) */
+.daev-rune-watermark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
   pointer-events: none;
-  user-select: none;
-  -webkit-user-drag: none;
+  z-index: 1;
+  opacity: 0.24;
+  transition: opacity 0.16s ease, transform 0.16s ease, filter 0.16s ease;
 }
 
-.daev-rune-tile.is-locked:not(:has(.daev-rune-stone)) {
-  filter: grayscale(0.55) brightness(0.38) contrast(1.05);
-  opacity: 0.82;
-  border-color: rgba(71, 85, 105, 0.32);
+.daev-rune-watermark svg {
+  width: 78%;
+  height: 78%;
+  display: block;
+}
+
+.daev-rune-tile.is-locked .daev-rune-watermark {
+  opacity: 0.16;
+  filter: grayscale(0.72) brightness(0.62);
+}
+
+.daev-rune-tile.is-active .daev-rune-watermark {
+  opacity: 0.26;
+  filter: drop-shadow(0 0 5px var(--tile-glow, rgba(56, 189, 248, 0.45)));
+}
+
+/* When Texte/Labels toggle is OFF, hide text and let the rune SVG shine brightly */
+.daev-board-canvas:not(.show-rune-labels) .daev-rune-in-body {
+  display: none !important;
+}
+
+.daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-active .daev-rune-watermark {
+  opacity: 0.94;
+}
+
+.daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-locked .daev-rune-watermark {
+  opacity: 0.48;
+}
+
+/* Crisp In-Tile Stat / Skill / Start Content Directly Inside .daev-rune-stone */
+.daev-rune-in-body {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  text-align: center;
+  pointer-events: none;
+  padding: 0 2px;
+  box-sizing: border-box;
+}
+
+.daev-rune-in-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--tile-val-color, #f8fafc);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96), 0 0 8px rgba(0, 0, 0, 0.75);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.daev-rune-in-stat {
+  font-family: var(--font-sans);
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--tile-stat-color, #cbd5e1);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.96);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.daev-rune-in-skill {
+  font-family: var(--font-sans);
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
+  color: var(--tile-val-color, #fef3c7);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+  max-width: 100%;
+}
+
+.daev-rune-in-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  min-height: 13px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 1.15;
+  color: #fffbeb;
+  background: var(--tile-pill-bg, rgba(245, 158, 11, 0.32));
+  border: 1px solid var(--tile-border, rgba(251, 191, 36, 0.72));
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.daev-rune-in-star {
+  font-size: 13px;
+  line-height: 1;
+  color: #fde047;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.85), 0 1px 2px rgba(0, 0, 0, 0.95);
+}
+
+.daev-rune-in-board {
+  font-family: var(--font-sans);
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 1.08;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #fef08a;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.daev-rune-in-start-tag {
+  font-family: var(--font-mono);
+  font-size: 7px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #fde68a;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(250, 204, 21, 0.2);
+  border: 1px solid rgba(250, 204, 21, 0.52);
+  line-height: 1.3;
+}
+
+/* Active (Open) Luminous Rune Stone */
+.daev-rune-tile.is-active .daev-rune-stone {
+  background: var(--tile-bg, linear-gradient(160deg, rgba(22, 44, 74, 0.96) 0%, rgba(9, 14, 26, 0.98) 100%));
+  border-color: var(--tile-border, rgba(56, 189, 248, 0.86));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
-    0 2px 6px rgba(0, 0, 0, 0.58);
+    0 0 14px var(--tile-glow, rgba(56, 189, 248, 0.55)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.58),
+    0 4px 12px rgba(0, 0, 0, 0.7);
 }
 
-.daev-rune-tile.is-locked:not(:has(.daev-rune-stone)):hover {
-  filter: grayscale(0.22) brightness(0.72) contrast(1.06);
-  opacity: 0.96;
-}
-
-.daev-rune-tile.is-active {
-  filter: none;
-  opacity: 1;
-  border-color: color-mix(in srgb, var(--tile-glow, #fbbf24) 82%, #ffffff 18%);
-  background: linear-gradient(160deg, #1d2638 0%, #121722 58%, #0c1018 100%);
+.daev-rune-tile.is-active.is-start .daev-rune-stone,
+.daev-rune-tile.is-active.daev-rune-start .daev-rune-stone {
+  border-color: rgba(253, 224, 71, 0.94);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 0 14px var(--tile-glow, rgba(251, 191, 36, 0.55)),
-    0 0 4px var(--tile-glow, rgba(251, 191, 36, 0.4)),
-    0 4px 12px rgba(0, 0, 0, 0.72);
-}
-
-.daev-rune-tile.is-active.is-start,
-.daev-rune-tile.is-active.daev-rune-start,
-.daev-rune-tile.is-active.daev-ingame-start {
-  border-color: rgba(253, 224, 71, 0.92);
-  box-shadow:
+    0 0 18px rgba(250, 204, 21, 0.7),
     inset 0 1px 0 rgba(254, 249, 195, 0.34),
-    0 0 18px rgba(250, 204, 21, 0.68),
-    0 0 6px rgba(251, 191, 36, 0.5),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.6),
     0 4px 14px rgba(0, 0, 0, 0.76);
 }
 
-.daev-rune-tile.is-active.daev-grade-rare {
-  border-color: rgba(52, 211, 153, 0.84);
-}
-
-.daev-rune-tile.is-active.daev-grade-special,
-.daev-rune-tile.is-active.daev-grade-unique {
-  border-color: rgba(56, 189, 248, 0.86);
-}
-
-.daev-rune-tile.is-active.daev-grade-heroic,
-.daev-rune-tile.is-active.daev-grade-legend,
-.daev-rune-tile.is-active.is-keystone {
-  border-color: rgba(251, 146, 60, 0.92);
+.daev-rune-tile.is-active.daev-grade-heroic .daev-rune-stone,
+.daev-rune-tile.is-active.daev-grade-legend .daev-rune-stone,
+.daev-rune-tile.is-active.is-keystone .daev-rune-stone {
   box-shadow:
+    0 0 18px var(--tile-glow, rgba(249, 115, 22, 0.72)),
     inset 0 1px 0 rgba(255, 237, 213, 0.3),
-    0 0 18px rgba(249, 115, 22, 0.72),
-    0 0 6px rgba(251, 191, 36, 0.45),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.6),
     0 4px 14px rgba(0, 0, 0, 0.76);
+}
+
+/* Locked Dark Stone (Stats Stay Crisp & Legible in Muted Slate) */
+.daev-rune-tile.is-locked .daev-rune-stone {
+  background: linear-gradient(160deg, rgba(16, 21, 33, 0.96) 0%, rgba(7, 10, 18, 0.99) 100%);
+  border-color: rgba(100, 116, 139, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.8),
+    0 3px 8px rgba(0, 0, 0, 0.6);
+}
+
+.daev-rune-tile.is-locked .daev-rune-in-val,
+.daev-rune-tile.is-locked .daev-rune-in-skill {
+  color: #cbd5e1;
+  opacity: 0.78;
+}
+
+.daev-rune-tile.is-locked .daev-rune-in-stat {
+  color: #94a3b8;
+  opacity: 0.72;
+}
+
+.daev-rune-tile.is-locked .daev-rune-in-pill {
+  background: rgba(51, 65, 85, 0.55);
+  border-color: rgba(100, 116, 139, 0.45);
+  color: #cbd5e1;
+}
+
+.daev-rune-tile.is-locked:hover .daev-rune-stone {
+  border-color: rgba(148, 163, 184, 0.72);
+}
+
+.daev-rune-tile.is-locked:hover .daev-rune-in-val,
+.daev-rune-tile.is-locked:hover .daev-rune-in-skill,
+.daev-rune-tile.is-locked:hover .daev-rune-in-stat {
+  opacity: 1;
+  color: #f1f5f9;
 }
 
 .daev-rune-tile:hover {
-  transform: translate(-50%, -50%) scale(1.12);
-  z-index: 25;
-  border-color: rgba(241, 245, 249, 0.92);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 0 18px var(--tile-glow, rgba(56, 189, 248, 0.58)),
-    0 8px 20px rgba(0, 0, 0, 0.82);
+  transform: translate(-50%, -50%) scale(1.09);
+  z-index: 28;
 }
 
 .daev-rune-tile.is-selected {
   z-index: 26;
-  outline: 2px solid #38bdf8;
-  outline-offset: 2px;
-  box-shadow:
-    0 0 0 4px rgba(250, 204, 21, 0.46),
-    0 0 20px rgba(56, 189, 248, 0.72),
-    0 6px 16px rgba(0, 0, 0, 0.82);
 }
 
-.daev-rune-tile.is-added {
+.daev-rune-tile.is-selected .daev-rune-stone {
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 18px rgba(56, 189, 248, 0.88),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+}
+
+.daev-rune-tile.is-added .daev-rune-stone {
   border-color: #4ade80 !important;
   box-shadow:
-    inset 0 1px 0 rgba(187, 247, 208, 0.3),
-    0 0 16px rgba(74, 222, 128, 0.72),
-    0 4px 12px rgba(0, 0, 0, 0.74);
+    0 0 16px rgba(74, 222, 128, 0.74),
+    inset 0 1px 0 rgba(187, 247, 208, 0.34),
+    0 4px 12px rgba(0, 0, 0, 0.72) !important;
 }
 
-.daev-rune-tile.is-removed {
-  border-color: #ef4444 !important;
-  border-style: dashed;
-  opacity: 0.7;
+.daev-rune-tile.is-removed .daev-rune-stone {
+  border-color: #f87171 !important;
+  border-style: dashed !important;
+  box-shadow: 0 0 12px rgba(248, 113, 113, 0.48) !important;
 }
 
-/* Optional bottom stat label pill (hidden unless .show-labels is on board container) */
-.daev-rune-label {
-  display: none;
+.daev-rune-diff-badge {
   position: absolute;
-  top: calc(100% + 2px);
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: 74px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(7, 10, 18, 0.94);
-  border: 1px solid rgba(148, 163, 184, 0.34);
-  color: #e2e8f0;
-  font-family: var(--font-sans);
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  top: -5px;
+  right: -5px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  z-index: 6;
   pointer-events: none;
-  z-index: 12;
-  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.78);
 }
 
-.show-labels .daev-rune-label,
-.show-rune-labels .daev-rune-label {
-  display: block;
+.daev-rune-diff-badge.is-add {
+  background: #16a34a;
+  color: #f0fdf4;
+  border: 1px solid #86efac;
 }
 
-.daev-rune-tile.is-active .daev-rune-label {
-  border-color: color-mix(in srgb, var(--tile-glow, #38bdf8) 60%, rgba(148, 163, 184, 0.35));
-  color: #f8fafc;
+.daev-rune-diff-badge.is-rem {
+  background: #b91c1c;
+  color: #fef2f2;
+  border: 1px solid #fca5a5;
 }
 
 /* ==========================================================================
@@ -7605,4 +7780,369 @@ input[type="color"] {
   color: #7dd3fc;
   background: rgba(56, 189, 248, 0.11);
   border-color: rgba(56, 189, 248, 0.36);
+}
+
+/* ==========================================================================
+   v7.15 AUTHENTIC AION 2 IN-GAME TITLE CRESTS (.a2-title-crest*)
+   ========================================================================== */
+
+@keyframes a2TitleShimmer {
+  0% { background-position: -180% 0; }
+  100% { background-position: 220% 0; }
+}
+
+@keyframes a2TitlePulseAura {
+  0%, 100% { box-shadow: var(--title-shadow-rest); }
+  50% { box-shadow: var(--title-shadow-peak); }
+}
+
+.a2-title-crest {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 4px 12px 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: linear-gradient(110deg, rgba(16, 22, 36, 0.94) 0%, rgba(26, 34, 52, 0.92) 50%, rgba(13, 18, 30, 0.96) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.58),
+    0 3px 10px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  vertical-align: middle;
+  line-height: 1.2;
+  user-select: text;
+}
+
+.a2-title-crest::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(108deg, transparent 20%, rgba(255, 255, 255, 0.08) 48%, transparent 72%);
+  background-size: 240% 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.a2-title-crest > * {
+  position: relative;
+  z-index: 1;
+}
+
+.a2-title-crest.is-size-hero {
+  padding: 4px 13px 4px 9px;
+  margin-bottom: 5px;
+  border-radius: 8px;
+}
+
+.a2-title-crest.is-size-card {
+  width: 100%;
+  padding: 5px 10px 5px 8px;
+  border-radius: 7px;
+  justify-content: flex-start;
+  box-sizing: border-box;
+}
+
+.a2-title-crest.is-size-compact {
+  padding: 2px 9px 2px 7px;
+  border-radius: 6px;
+  gap: 5px;
+}
+
+.a2-title-crest-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 5px var(--title-emblem-glow, rgba(251, 191, 36, 0.55)));
+}
+
+.a2-title-crest-text {
+  font-size: 0.77rem;
+  font-weight: 800;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #f1f5f9;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+.a2-title-crest.is-size-card .a2-title-crest-text {
+  font-size: 0.75rem;
+  letter-spacing: 0.035em;
+  white-space: normal;
+  word-break: break-word;
+  flex: 1;
+}
+
+.a2-title-crest.is-size-compact .a2-title-crest-text {
+  font-size: 0.71rem;
+  letter-spacing: 0.04em;
+}
+
+.a2-title-crest-wing-r {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.82;
+  flex-shrink: 0;
+}
+
+.a2-title-crest-tag {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(6, 9, 18, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: inherit;
+}
+
+/* 1) Sanctuary / Ludra / Raid First-Clear Prestige Banner (Molten Gold + Dark Crimson) */
+.a2-title-crest--ludra {
+  --title-emblem-glow: rgba(251, 146, 60, 0.88);
+  --title-shadow-rest: inset 0 1px 0 rgba(254, 215, 170, 0.34), inset 0 -1px 0 rgba(127, 29, 29, 0.75), 0 0 14px rgba(220, 38, 38, 0.44), 0 2px 10px rgba(0, 0, 0, 0.65);
+  --title-shadow-peak: inset 0 1px 0 rgba(254, 240, 138, 0.5), inset 0 -1px 0 rgba(153, 27, 27, 0.85), 0 0 22px rgba(249, 115, 22, 0.66), 0 2px 12px rgba(0, 0, 0, 0.72);
+  background: linear-gradient(110deg, #1b070c 0%, #440e19 28%, #260b14 52%, #4a1c0b 78%, #18060a 100%);
+  border: 1px solid rgba(251, 146, 60, 0.85);
+  box-shadow: var(--title-shadow-rest);
+  animation: a2TitlePulseAura 3.8s ease-in-out infinite;
+}
+
+.a2-title-crest--ludra::before {
+  background: linear-gradient(108deg, transparent 15%, rgba(253, 224, 71, 0.24) 45%, rgba(248, 113, 113, 0.22) 55%, transparent 80%);
+  background-size: 240% 100%;
+  animation: a2TitleShimmer 4.2s linear infinite;
+}
+
+.a2-title-crest--ludra .a2-title-crest-text {
+  background: linear-gradient(180deg, #fffbeb 0%, #fde047 38%, #fb923c 72%, #fb7185 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.92)) drop-shadow(0 0 8px rgba(249, 115, 22, 0.45));
+}
+
+.a2-title-crest--ludra .a2-title-crest-tag {
+  color: #fed7aa;
+  border-color: rgba(251, 146, 60, 0.62);
+  background: rgba(69, 10, 10, 0.72);
+}
+
+/* 2) Divine / Empyrean / Lord / Immortal / Heroic Prestige Crest (Celestial Gold-Amber) */
+.a2-title-crest--divine {
+  --title-emblem-glow: rgba(250, 204, 21, 0.85);
+  --title-shadow-rest: inset 0 1px 0 rgba(254, 249, 195, 0.36), inset 0 -1px 0 rgba(120, 53, 15, 0.72), 0 0 14px rgba(245, 158, 11, 0.42), 0 2px 10px rgba(0, 0, 0, 0.62);
+  --title-shadow-peak: inset 0 1px 0 rgba(254, 249, 195, 0.52), inset 0 -1px 0 rgba(146, 64, 14, 0.8), 0 0 20px rgba(250, 204, 21, 0.62), 0 2px 12px rgba(0, 0, 0, 0.7);
+  background: linear-gradient(110deg, #1e1406 0%, #42290a 32%, #2c1709 64%, #1a1005 100%);
+  border: 1px solid rgba(251, 191, 36, 0.85);
+  box-shadow: var(--title-shadow-rest);
+  animation: a2TitlePulseAura 4.4s ease-in-out infinite;
+}
+
+.a2-title-crest--divine::before {
+  background: linear-gradient(108deg, transparent 18%, rgba(254, 240, 138, 0.22) 50%, transparent 78%);
+  background-size: 240% 100%;
+  animation: a2TitleShimmer 5.2s linear infinite;
+}
+
+.a2-title-crest--divine .a2-title-crest-text {
+  background: linear-gradient(180deg, #ffffff 0%, #fef08a 42%, #f59e0b 84%, #ea580c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.92)) drop-shadow(0 0 7px rgba(245, 158, 11, 0.4));
+}
+
+.a2-title-crest--divine .a2-title-crest-tag {
+  color: #fef08a;
+  border-color: rgba(251, 191, 36, 0.6);
+  background: rgba(66, 32, 6, 0.74);
+}
+
+/* 3) Abyss / Commander / Governor / General / PvP Rank Crest (Crimson-Violet) */
+.a2-title-crest--abyss {
+  --title-emblem-glow: rgba(192, 132, 252, 0.84);
+  --title-shadow-rest: inset 0 1px 0 rgba(233, 213, 255, 0.28), inset 0 -1px 0 rgba(88, 28, 135, 0.72), 0 0 14px rgba(168, 85, 247, 0.42), 0 2px 10px rgba(0, 0, 0, 0.65);
+  --title-shadow-peak: inset 0 1px 0 rgba(245, 208, 254, 0.42), inset 0 -1px 0 rgba(126, 34, 206, 0.82), 0 0 20px rgba(225, 29, 72, 0.56), 0 2px 12px rgba(0, 0, 0, 0.72);
+  background: linear-gradient(110deg, #17081e 0%, #371142 36%, #360c22 70%, #15071b 100%);
+  border: 1px solid rgba(192, 132, 252, 0.78);
+  box-shadow: var(--title-shadow-rest);
+  animation: a2TitlePulseAura 4.6s ease-in-out infinite;
+}
+
+.a2-title-crest--abyss::before {
+  background: linear-gradient(108deg, transparent 18%, rgba(216, 180, 254, 0.2) 48%, rgba(244, 63, 94, 0.18) 58%, transparent 80%);
+  background-size: 240% 100%;
+  animation: a2TitleShimmer 5.6s linear infinite;
+}
+
+.a2-title-crest--abyss .a2-title-crest-text {
+  background: linear-gradient(180deg, #fdf4ff 0%, #e9d5ff 40%, #c084fc 74%, #fb7185 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.92)) drop-shadow(0 0 7px rgba(168, 85, 247, 0.44));
+}
+
+.a2-title-crest--abyss .a2-title-crest-tag {
+  color: #e9d5ff;
+  border-color: rgba(192, 132, 252, 0.56);
+  background: rgba(59, 7, 100, 0.72);
+}
+
+/* 4) Unique Metallic Plate (Amber-Gold) */
+.a2-title-crest--unique {
+  --title-emblem-glow: rgba(245, 158, 11, 0.65);
+  background: linear-gradient(110deg, #18140c 0%, #2c2110 48%, #16120b 100%);
+  border-color: rgba(245, 158, 11, 0.65);
+  box-shadow: inset 0 1px 0 rgba(253, 230, 138, 0.22), 0 0 10px rgba(245, 158, 11, 0.22), 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.a2-title-crest--unique .a2-title-crest-text {
+  color: #fde68a;
+}
+
+.a2-title-crest--unique .a2-title-crest-tag {
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.48);
+}
+
+/* 5) Special Metallic Plate (Azure-Cyan) */
+.a2-title-crest--special {
+  --title-emblem-glow: rgba(56, 189, 248, 0.65);
+  background: linear-gradient(110deg, #0b1624 0%, #112842 48%, #0a1420 100%);
+  border-color: rgba(56, 189, 248, 0.62);
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.22), 0 0 10px rgba(56, 189, 248, 0.22), 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.a2-title-crest--special .a2-title-crest-text {
+  color: #bae6fd;
+}
+
+.a2-title-crest--special .a2-title-crest-tag {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+/* 6) Rare Metallic Plate (Emerald) */
+.a2-title-crest--rare {
+  --title-emblem-glow: rgba(52, 211, 153, 0.6);
+  background: linear-gradient(110deg, #0a1a16 0%, #103028 48%, #091714 100%);
+  border-color: rgba(52, 211, 153, 0.58);
+  box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.2), 0 0 10px rgba(16, 185, 129, 0.2), 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.a2-title-crest--rare .a2-title-crest-text {
+  color: #a7f3d0;
+}
+
+.a2-title-crest--rare .a2-title-crest-tag {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.44);
+}
+
+/* 7) Common Brushed-Steel Plate */
+.a2-title-crest--common {
+  --title-emblem-glow: rgba(148, 163, 184, 0.45);
+  background: linear-gradient(110deg, #111622 0%, #1d2536 48%, #0e131e 100%);
+  border-color: rgba(148, 163, 184, 0.42);
+}
+
+.a2-title-crest--common .a2-title-crest-text {
+  color: #e2e8f0;
+}
+
+/* Title Collection Card Container */
+.a2-title-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: linear-gradient(165deg, rgba(15, 22, 36, 0.92), rgba(9, 13, 24, 0.96));
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  transition: border-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+}
+
+.a2-title-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(148, 163, 184, 0.42);
+}
+
+.a2-title-card.is-equipped {
+  border-color: rgba(251, 191, 36, 0.58);
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.16);
+}
+
+.a2-title-card-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 2px;
+  font-size: 0.76rem;
+  color: var(--text-primary);
+}
+
+.a2-title-card-stat-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.3;
+}
+
+.a2-title-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  padding-top: 3px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+/* Compact Hero Header Legion Auto-Scan Toggle Pill */
+.legion-autoscan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72em;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(15, 23, 42, 0.72);
+  color: #94a3b8;
+  line-height: 1.45;
+  font-family: inherit;
+}
+
+.legion-autoscan-pill:hover {
+  border-color: rgba(148, 163, 184, 0.65);
+  color: #e2e8f0;
+}
+
+.legion-autoscan-pill.is-on {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.52);
+  color: #86efac;
+}
+
+.legion-autoscan-pill.is-on:hover {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: rgba(74, 222, 128, 0.75);
 }

@@ -37,7 +37,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     private Task? _workerTask;
     private readonly CancellationTokenSource _watchdogCts = new();
     private readonly Task _watchdogTask;
+    private readonly Task _pingProbeTask;
+    private readonly DateTime _appSessionStartedUtc = DateTime.UtcNow;
     private long _lastWatchdogFailureUtcTicks;
+    private long _lastImmediateTelemetryBroadcastTickMs;
 
     private string _mode = "idle";
     private bool _active;
@@ -85,6 +88,11 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     private readonly Dictionary<ulong, int> _entityPowerScalars = new();
     private readonly Dictionary<ulong, ulong> _orphanSummonToOwner = new();
     private readonly Dictionary<ulong, (long Current, long Max)> _entityHp = new();
+    private readonly Dictionary<ulong, DateTime> _entityLastActionUtc = new();
+    private readonly Dictionary<ulong, bool> _partyReadyByEntity = new();
+    private readonly Dictionary<string, bool> _partyReadyByName = new(StringComparer.OrdinalIgnoreCase);
+    private DateTime _readyCheckActiveUtc = DateTime.MinValue;
+    private DateTime _currentTargetDeadUtc = DateTime.MinValue;
     private readonly Dictionary<ulong, (int MobCode, string Name, bool IsBoss, bool IsDummy, bool IsAbyss, ulong MaxHp)> _mobs = new();
     private readonly Dictionary<ulong, TargetDamageTracker> _targetBuckets = new();
     private readonly LinkedList<CombatLogEventDto> _recentEvents = new();
@@ -113,7 +121,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     private List<long> _prevPingCandidateOffsets = new();
     private int? _liveGamePingMs;
     private int? _measuredTcpPingMs;
+    private int? _directGameTcpPingMs;
+    private int _directPingConsecutiveSpikes;
     private DateTime _lastMeasuredTcpPingUtc = DateTime.MinValue;
+    private DateTime _lastDirectGameTcpPingUtc = DateTime.MinValue;
     private DateTime _lastLiveGamePingUtc = DateTime.MinValue;
     private DateTime _lastDirectPingResponseUtc = DateTime.MinValue;
 
@@ -262,6 +273,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         _gameProcessDetected = IsAion2ProcessRunning();
         SeedSelfIdentityFromStore();
         _watchdogTask = Task.Run(() => RunAutoCaptureWatchdogAsync(_watchdogCts.Token));
+        _pingProbeTask = Task.Run(() => RunDirectGamePingLoopAsync(_watchdogCts.Token));
     }
 
     public void StartAutoCaptureIfEnabled()
@@ -380,11 +392,25 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         int LocalPort,
         string LocalIp = "");
 
-    private static readonly int[] PreferredGamePorts = { 13328, 7777, 10241, 17700, 2106 };
+    private static readonly int[] PreferredGamePorts = { 13328, 13329, 13330, 23328, 7777, 10241, 17700, 2106 };
+
+    private static bool IsPrivateOrLoopbackIpv4(string? ipStr)
+    {
+        if (string.IsNullOrWhiteSpace(ipStr) || !IPAddress.TryParse(ipStr.Trim(), out var ip))
+            return true;
+        if (IPAddress.IsLoopback(ip))
+            return true;
+        var b = ip.GetAddressBytes();
+        if (b.Length != 4) return false;
+        return b[0] == 0 || b[0] == 10 || b[0] == 127 ||
+               (b[0] == 192 && b[1] == 168) ||
+               (b[0] == 172 && b[1] >= 16 && b[1] <= 31);
+    }
 
     /// <summary>
     /// Returns the live detected (RemoteIp, RemotePort) of AION2.exe via Windows GetExtendedTcpTable
-    /// (falling back to the currently locked Npcap game server endpoint), so Ping probes hit the real game server.
+    /// (falling back to the currently locked Npcap game server endpoint), prioritizing true world ports
+    /// (13328/13329/13330/23328) over lobby/chat port 13700 so Ping probes hit the real game server.
     /// </summary>
     public (string RemoteIp, int RemotePort)? GetActiveGameServerEndpoint()
     {
@@ -400,15 +426,20 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         if (live.Count > 0)
         {
             var preferred = live
-                .OrderByDescending(e => Array.IndexOf(PreferredGamePorts, e.RemotePort) >= 0)
+                .OrderByDescending(e => !IsPrivateOrLoopbackIpv4(e.RemoteIp))
+                .ThenByDescending(e => e.RemotePort is 13328 or 13329 or 13330 or 23328)
+                .ThenByDescending(e => Array.IndexOf(PreferredGamePorts, e.RemotePort) >= 0)
+                .ThenByDescending(e => e.RemotePort != 13700)
                 .ThenByDescending(e => lockedPort > 0 && e.RemotePort == lockedPort)
                 .First();
-            return (preferred.RemoteIp, preferred.RemotePort);
+            if (!IsPrivateOrLoopbackIpv4(preferred.RemoteIp))
+                return (preferred.RemoteIp, preferred.RemotePort);
         }
 
         if (!string.IsNullOrWhiteSpace(lockedIp) &&
             lockedPort > 0 &&
-            !lockedIp.StartsWith("127.", StringComparison.Ordinal))
+            lockedPort != 13700 &&
+            !IsPrivateOrLoopbackIpv4(lockedIp))
         {
             return (lockedIp, lockedPort);
         }
@@ -1626,7 +1657,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     }
 
                     if (broadcastNow)
+                    {
                         Broadcast(GetSnapshot());
+                        TriggerImmediateDirectPingProbe();
+                    }
 
                     if (feedToEngine)
                     {
@@ -2198,6 +2232,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 }
 
                 var actorKey = $"ent-{effectiveEv.ActorId}";
+                _entityLastActionUtc[effectiveEv.ActorId] = now;
+                if (effectiveEv.TargetId != 0)
+                    _entityLastActionUtc[effectiveEv.TargetId] = now;
                 bool isSelf = effectiveEv.ActorId == _selfEntityId && _selfEntityId != 0;
                 if (isSelf && !string.IsNullOrWhiteSpace(effectiveEv.ClassName) && string.IsNullOrWhiteSpace(_detectedSelfClass))
                     _detectedSelfClass = effectiveEv.ClassName;
@@ -2290,6 +2327,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     if (isSelf || _selfEntityId == 0)
                     {
                         _currentTargetEntityId = effectiveEv.TargetId;
+                        _currentTargetDeadUtc = DateTime.MinValue;
                         RecordDamageNumberLocked(
                             effectiveEv.SkillCode,
                             effectiveEv.SkillName,
@@ -2599,6 +2637,9 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
 
         lock (_stateLock)
         {
+            if (ev.EntityId != 0)
+                _entityLastActionUtc[ev.EntityId] = DateTime.UtcNow;
+
             long? maxHpLong = ev.MaxHp.HasValue && ev.MaxHp.Value > 0
                 ? (long)Math.Min(ev.MaxHp.Value, (ulong)long.MaxValue)
                 : null;
@@ -2845,11 +2886,23 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         {
             if (ev.EntityId != 0)
             {
+                var deathNow = DateTime.UtcNow;
                 if (_entityHp.TryGetValue(ev.EntityId, out var prevHp))
                     _entityHp[ev.EntityId] = (0, prevHp.Max);
 
                 if (_selfEntityId != 0 && ev.EntityId == _selfEntityId)
                     _playerCurrentHp = 0;
+
+                if (_currentTargetEntityId == ev.EntityId)
+                    _currentTargetDeadUtc = deathNow;
+
+                // Expire any active buffs/debuffs/CCs on the dead entity immediately
+                if (_activeBuffs.Count > 0)
+                {
+                    var deadKeys = _activeBuffs.Keys.Where(k => k.TargetId == ev.EntityId).ToList();
+                    foreach (var dk in deadKeys)
+                        _activeBuffs.Remove(dk);
+                }
 
                 if (_mobs.TryGetValue(ev.EntityId, out var deadMob))
                 {
@@ -2977,6 +3030,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         }
 
         SafeInvoke(LootDropped, ev);
+        RequestImmediateTelemetryBroadcast();
         if (lootActivity.HasValue)
             SafeInvokeActivityObserved(lootActivity.Value.ActivityType, lootActivity.Value.DetailLabel);
     }
@@ -3248,6 +3302,160 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         return $"sync={eng.IsSynchronized} hb={eng.HeartbeatsSeen} frames={eng.FramesDecoded} lz4Ok={eng.Lz4BundlesDecoded} lz4Fail={eng.Lz4BundlesFailed} gaps={eng.StreamGapsDetected} ops=[{topOps}]";
     }
 
+    private void TriggerImmediateDirectPingProbe()
+    {
+        var ep = GetActiveGameServerEndpoint();
+        if (ep is null) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var rtt = await ProbeGameServerTcpRttAsync(ep.Value.RemoteIp, ep.Value.RemotePort, _watchdogCts.Token);
+                if (rtt.HasValue)
+                {
+                    lock (_pingLock)
+                    {
+                        RecordDirectGameTcpPingLocked(rtt.Value, DateTime.UtcNow);
+                    }
+                }
+            }
+            catch { }
+        });
+    }
+
+    private async Task RunDirectGamePingLoopAsync(CancellationToken ct)
+    {
+        try { await Task.Delay(500, ct); } catch { return; }
+
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(8));
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    var ep = GetActiveGameServerEndpoint();
+                    if (ep is not null)
+                    {
+                        var rtt = await ProbeGameServerTcpRttAsync(ep.Value.RemoteIp, ep.Value.RemotePort, ct);
+                        if (rtt.HasValue)
+                        {
+                            lock (_pingLock)
+                            {
+                                RecordDirectGameTcpPingLocked(rtt.Value, DateTime.UtcNow);
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch
+                {
+                    // Best-effort ping probe
+                }
+
+                if (!await timer.WaitForNextTickAsync(ct))
+                    break;
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private static async Task<int?> ProbeGameServerTcpRttAsync(string ipStr, int port, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(ipStr) || port <= 0 || !IPAddress.TryParse(ipStr.Trim(), out var targetIp))
+            return null;
+
+        // 4 sequential TCP SYN-ACK probes: discard cold 1st probe (ARP/route warm-up), median of warm probes 2..4!
+        var rawSamples = new List<int>(4);
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            if (attempt > 0)
+            {
+                try { await Task.Delay(15, ct); }
+                catch (OperationCanceledException) { return null; }
+            }
+
+            try
+            {
+                using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                probeCts.CancelAfter(700);
+                using var client = new TcpClient(targetIp.AddressFamily);
+                client.NoDelay = true;
+                var sw = Stopwatch.StartNew();
+                await client.ConnectAsync(targetIp, port, probeCts.Token);
+                sw.Stop();
+                rawSamples.Add(Math.Max(1, (int)Math.Round(sw.Elapsed.TotalMilliseconds)));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return null;
+            }
+            catch
+            {
+                if (attempt == 0 && rawSamples.Count == 0)
+                    return null;
+            }
+        }
+
+        if (rawSamples.Count == 0)
+            return null;
+
+        var samples = rawSamples.Count >= 3 ? rawSamples.Skip(1).ToList() : rawSamples;
+        samples.Sort();
+
+        if (samples.Count >= 3)
+        {
+            if (samples[1] > samples[0] * 2.2 && samples[1] - samples[0] > 25)
+                return samples[0];
+            return samples[1];
+        }
+
+        if (samples.Count == 2)
+        {
+            if (samples[1] > samples[0] * 2.2 && samples[1] - samples[0] > 25)
+                return samples[0];
+            return (samples[0] + samples[1]) / 2;
+        }
+
+        return samples[0];
+    }
+
+    private void RecordDirectGameTcpPingLocked(int rawMedianMs, DateTime nowUtc)
+    {
+        int clamped = Math.Clamp(rawMedianMs, 1, 2000);
+        if (!_directGameTcpPingMs.HasValue || (nowUtc - _lastDirectGameTcpPingUtc).TotalMinutes > 3)
+        {
+            _directGameTcpPingMs = clamped;
+            _directPingConsecutiveSpikes = 0;
+            _lastDirectGameTcpPingUtc = nowUtc;
+            return;
+        }
+
+        int prev = _directGameTcpPingMs.Value;
+        int spikeThreshold = Math.Max(prev * 3, prev + 80);
+        if (clamped > spikeThreshold)
+        {
+            _directPingConsecutiveSpikes++;
+            if (_directPingConsecutiveSpikes < 2)
+            {
+                // Reject isolated single-cycle spike
+                _lastDirectGameTcpPingUtc = nowUtc;
+                return;
+            }
+            _directGameTcpPingMs = Math.Max(1, (int)Math.Round(prev * 0.30 + clamped * 0.70));
+            _directPingConsecutiveSpikes = 0;
+            _lastDirectGameTcpPingUtc = nowUtc;
+            return;
+        }
+
+        _directPingConsecutiveSpikes = 0;
+        _directGameTcpPingMs = Math.Max(1, (int)Math.Round(prev * 0.35 + clamped * 0.65));
+        _lastDirectGameTcpPingUtc = nowUtc;
+    }
+
     public void SetMeasuredTcpPingMs(int rttMs)
     {
         if (rttMs is < 1 or > 2000)
@@ -3262,13 +3470,23 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
 
     public int? GetLiveInGamePingMs()
     {
-        // Prefer direct warm TCP SYN-ACK RTT to the active AION2.exe game server endpoint
-        // (accurate to ~1ms without UE5 server tick or pcap buffer inflation!)
+        var nowUtc = DateTime.UtcNow;
+
+        // Priority 1: Direct 4-sample warm TCP SYN-ACK median to the active AION2.exe world server (IP:13328)
+        // (immune to lobby port 13700, regional web fallback, UE5 server tick, and pcap buffer inflation!)
         lock (_pingLock)
         {
+            if (_directGameTcpPingMs is >= 1 and <= 2000 &&
+                _lastDirectGameTcpPingUtc != DateTime.MinValue &&
+                (nowUtc - _lastDirectGameTcpPingUtc).TotalSeconds <= 45.0)
+            {
+                return _directGameTcpPingMs.Value;
+            }
+
+            // Priority 2: Armory-measured regional TCP RTT fallback (when AION2.exe world endpoint isn't open yet)
             if (_measuredTcpPingMs is >= 1 and <= 2000 &&
                 _lastMeasuredTcpPingUtc != DateTime.MinValue &&
-                (DateTime.UtcNow - _lastMeasuredTcpPingUtc).TotalSeconds <= 60.0)
+                (nowUtc - _lastMeasuredTcpPingUtc).TotalSeconds <= 60.0)
             {
                 return _measuredTcpPingMs.Value;
             }
@@ -3282,11 +3500,12 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         if (!captureRunning)
             return null;
 
+        // Priority 3: In-game 0x3603 / heartbeat packet RTT fallback (only if direct TCP probes were blocked)
         lock (_pingLock)
         {
             if (_liveGamePingMs is >= 1 and <= 2000 &&
                 _lastLiveGamePingUtc != DateTime.MinValue &&
-                (DateTime.UtcNow - _lastLiveGamePingUtc).TotalSeconds <= 45.0)
+                (nowUtc - _lastLiveGamePingUtc).TotalSeconds <= 45.0)
             {
                 return _liveGamePingMs.Value;
             }
@@ -3588,14 +3807,59 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                lower.Contains("schatztruhe");
     }
 
+    private void RequestImmediateTelemetryBroadcast()
+    {
+        long nowTick = Environment.TickCount64;
+        long prevTick = Interlocked.Read(ref _lastImmediateTelemetryBroadcastTickMs);
+        if (nowTick - prevTick < 200)
+            return;
+        if (Interlocked.CompareExchange(ref _lastImmediateTelemetryBroadcastTickMs, nowTick, prevTick) != prevTick)
+            return;
+
+        if (_subscribers.IsEmpty)
+            return;
+
+        try
+        {
+            Broadcast(GetSnapshot());
+        }
+        catch { }
+    }
+
     public void OnSkillCast(Aion2SkillCastEvent ev)
     {
+        bool shouldPush = false;
         lock (_stateLock)
         {
-            bool isSelf = ev.ActorId == _selfEntityId && _selfEntityId != 0;
+            var castUtc = ev.TimestampUtc == default ? DateTime.UtcNow : ev.TimestampUtc;
+            if (ev.ActorId != 0)
+                _entityLastActionUtc[ev.ActorId] = castUtc;
+
             string? resolvedClass = !string.IsNullOrWhiteSpace(ev.ClassName)
                 ? ev.ClassName
                 : _catalog.GetClassBySkillCode(ev.SkillCode);
+
+            // Provisional self-entity binding from skill cast if 0x3633 was missed
+            if (_selfEntityId == 0 &&
+                ev.ActorId != 0 &&
+                !_mobs.ContainsKey(ev.ActorId) &&
+                !string.IsNullOrWhiteSpace(_detectedSelfName) &&
+                !string.IsNullOrWhiteSpace(_detectedSelfClass) &&
+                !HasRealPlayerNameLocked(ev.ActorId) &&
+                string.Equals(resolvedClass, _detectedSelfClass, StringComparison.OrdinalIgnoreCase))
+            {
+                bool anotherSameClass = _combatants.Values.Any(c =>
+                    !string.Equals(c.Id, $"ent-{ev.ActorId}", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(c.ClassName, _detectedSelfClass, StringComparison.OrdinalIgnoreCase));
+                if (!anotherSameClass)
+                {
+                    _selfEntityId = ev.ActorId;
+                    _selfEntityIdProvisional = true;
+                    RegisterKnownPlayerLocked(ev.ActorId, _detectedSelfClass, _detectedSelfName, _detectedSelfServerId, isSelf: true, _detectedSelfCombatPower);
+                }
+            }
+
+            bool isSelf = ev.ActorId == _selfEntityId && _selfEntityId != 0;
 
             if (!string.IsNullOrWhiteSpace(resolvedClass) && !_mobs.ContainsKey(ev.ActorId))
                 RegisterKnownPlayerLocked(ev.ActorId, resolvedClass);
@@ -3604,7 +3868,10 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 _detectedSelfClass = resolvedClass;
 
             if (isSelf && ev.TargetId != 0 && ev.TargetId != _selfEntityId)
+            {
                 _currentTargetEntityId = ev.TargetId;
+                _currentTargetDeadUtc = DateTime.MinValue;
+            }
 
             if (isSelf && ev.SkillCode > 0)
             {
@@ -3613,7 +3880,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     ev.SkillName,
                     ev.SkillIconUrl,
                     EstimateSkillCooldownSeconds(ev.SkillCode, ev.SkillName),
-                    ev.TimestampUtc);
+                    castUtc);
+                shouldPush = true;
             }
 
             string actorName = isSelf && !string.IsNullOrWhiteSpace(_detectedSelfName)
@@ -3634,7 +3902,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 SkillName = ev.SkillName,
                 ClassName = resolvedClass ?? "",
                 SkillIconUrl = ev.SkillIconUrl,
-                TimestampUtc = ev.TimestampUtc.ToString("O")
+                TimestampUtc = castUtc.ToString("O")
             });
 
             while (_recentSkillCasts.Count > 24)
@@ -3642,14 +3910,24 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         }
 
         SafeInvoke(SkillCastObserved, ev);
+        if (shouldPush)
+            RequestImmediateTelemetryBroadcast();
     }
 
     public void OnBuffEffect(Aion2BuffEffectEvent ev)
     {
         lock (_stateLock)
         {
-            PruneExpiredBuffsLocked(DateTime.UtcNow);
-            bool isSelfTarget = ev.TargetId == _selfEntityId && _selfEntityId != 0;
+            var nowUtc = ev.TimestampUtc == default ? DateTime.UtcNow : ev.TimestampUtc;
+            PruneExpiredBuffsLocked(nowUtc);
+
+            if (ev.SourceId != 0)
+                _entityLastActionUtc[ev.SourceId] = nowUtc;
+            if (ev.TargetId != 0)
+                _entityLastActionUtc[ev.TargetId] = nowUtc;
+
+            bool isSelfTarget = (ev.TargetId == _selfEntityId && _selfEntityId != 0) ||
+                                (_entityPlayers.TryGetValue(ev.TargetId, out var tpSelf) && tpSelf.IsSelf);
             string targetName = isSelfTarget && !string.IsNullOrWhiteSpace(_detectedSelfName)
                 ? _detectedSelfName
                 : _entityPlayers.TryGetValue(ev.TargetId, out var p)
@@ -3657,6 +3935,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     : _mobs.TryGetValue(ev.TargetId, out var m)
                         ? m.Name
                         : $"Entity #{ev.TargetId % 10000}";
+
+            int clampedDurMs = Math.Clamp(ev.DurationMs, 500, 300_000);
 
             _activeBuffs[(ev.TargetId, ev.SkillCode)] = new ActiveBuffDto
             {
@@ -3667,83 +3947,123 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 SkillCode = ev.SkillCode,
                 SkillName = ev.SkillName,
                 SkillIconUrl = ev.SkillIconUrl,
-                DurationMs = ev.DurationMs,
-                Stacks = ev.Stacks,
+                DurationMs = clampedDurMs,
+                Stacks = Math.Max(1, ev.Stacks),
                 IsDebuff = ev.IsDebuff,
                 IsLossOfControl = ev.IsLossOfControl,
-                AppliedUtc = ev.TimestampUtc.ToString("O"),
-                ExpiresUtc = ev.TimestampUtc.AddMilliseconds(Math.Max(500, ev.DurationMs)).ToString("O")
+                AppliedUtc = nowUtc.ToString("O"),
+                ExpiresUtc = nowUtc.AddMilliseconds(clampedDurMs).ToString("O")
             };
         }
 
         SafeInvoke(BuffEffectObserved, ev);
+        RequestImmediateTelemetryBroadcast();
     }
 
     public void OnBuffRemoved(Aion2BuffRemovedEvent ev)
     {
+        bool removed;
         lock (_stateLock)
         {
-            _activeBuffs.Remove((ev.TargetId, ev.SkillCode));
+            removed = _activeBuffs.Remove((ev.TargetId, ev.SkillCode));
         }
 
         SafeInvoke(BuffRemovedObserved, ev);
+        if (removed)
+            RequestImmediateTelemetryBroadcast();
     }
 
     public void OnPartyInfo(Aion2PartyInfoEvent ev)
     {
         lock (_stateLock)
         {
-            _partyMembers = ev.Members.Select(m => new PartyMemberTelemetryDto
-            {
-                EntityId = m.EntityId,
-                Name = m.Name,
-                ClassName = m.ClassName ?? "",
-                ClassIconUrl = _catalog.GetClassIconPath(m.ClassName),
-                ServerId = m.ServerId,
-                IsLeader = m.IsLeader,
-                IsSelf = (m.EntityId != 0 && m.EntityId == _selfEntityId) ||
-                         (!string.IsNullOrWhiteSpace(_detectedSelfName) &&
-                          string.Equals(m.Name, _detectedSelfName, StringComparison.OrdinalIgnoreCase))
-            }).ToList();
+            var nowUtc = ev.TimestampUtc == default ? DateTime.UtcNow : ev.TimestampUtc;
 
-            foreach (var m in ev.Members)
+            if (ev.IsReadyCheckPacket)
             {
-                bool isSelfMember = (m.EntityId != 0 && m.EntityId == _selfEntityId) ||
-                                    (!string.IsNullOrWhiteSpace(_detectedSelfName) &&
-                                     string.Equals(m.Name, _detectedSelfName, StringComparison.OrdinalIgnoreCase));
-                if (isSelfMember && m.EntityId > 0)
+                _readyCheckActiveUtc = nowUtc;
+                foreach (var m in ev.Members)
                 {
-                    _selfEntityId = m.EntityId;
-                    _selfEntityIdProvisional = false;
-                }
-
-                if (m.EntityId > 0)
-                {
-                    RegisterKnownPlayerLocked(m.EntityId, m.ClassName, m.Name, m.ServerId, isSelfMember);
-                    if (_combatants.TryGetValue($"ent-{m.EntityId}", out var existing))
+                    if (m.EntityId != 0)
+                        _entityLastActionUtc[m.EntityId] = nowUtc;
+                    if (m.IsReady.HasValue)
                     {
-                        existing.UpdateIdentity(m.Name, isSelfMember);
-                        if (!string.IsNullOrWhiteSpace(m.ClassName))
-                            existing.UpdateClass(m.ClassName, ResolveRole(m.ClassName));
+                        if (m.EntityId != 0)
+                            _partyReadyByEntity[m.EntityId] = m.IsReady.Value;
+                        if (!string.IsNullOrWhiteSpace(m.Name))
+                            _partyReadyByName[m.Name] = m.IsReady.Value;
                     }
                 }
             }
-
-            // Backfill any unnamed placeholder combatants ("Templar #2273") using unique party-member class match
-            foreach (var combatant in _combatants.Values)
+            else
             {
-                if (IsPlaceholderName(combatant.Name) &&
-                    !string.IsNullOrWhiteSpace(combatant.ClassName) &&
-                    TryResolveUniquePartyMemberNameLocked(combatant.ClassName, out var partyName))
+                _partyMembers = ev.Members.Select(m =>
                 {
-                    bool isSelfMatch = !string.IsNullOrWhiteSpace(_detectedSelfName) &&
-                                       string.Equals(partyName, _detectedSelfName, StringComparison.OrdinalIgnoreCase);
-                    combatant.UpdateIdentity(partyName, isSelfMatch);
+                    bool isSelfMember = (m.EntityId != 0 && m.EntityId == _selfEntityId) ||
+                                        (!string.IsNullOrWhiteSpace(_detectedSelfName) &&
+                                         string.Equals(m.Name, _detectedSelfName, StringComparison.OrdinalIgnoreCase));
+                    if (m.EntityId != 0)
+                        _entityLastActionUtc[m.EntityId] = nowUtc;
+                    if (m.IsReady.HasValue)
+                    {
+                        if (m.EntityId != 0) _partyReadyByEntity[m.EntityId] = m.IsReady.Value;
+                        if (!string.IsNullOrWhiteSpace(m.Name)) _partyReadyByName[m.Name] = m.IsReady.Value;
+                    }
+                    return new PartyMemberTelemetryDto
+                    {
+                        EntityId = m.EntityId,
+                        Name = m.Name,
+                        ClassName = m.ClassName ?? "",
+                        ClassIconUrl = _catalog.GetClassIconPath(m.ClassName),
+                        Role = ResolveRole(m.ClassName ?? ""),
+                        ServerId = m.ServerId,
+                        IsLeader = m.IsLeader,
+                        IsSelf = isSelfMember,
+                        IsReady = m.IsReady ?? true,
+                        LastSeenUtc = nowUtc.ToString("O")
+                    };
+                }).ToList();
+
+                foreach (var m in ev.Members)
+                {
+                    bool isSelfMember = (m.EntityId != 0 && m.EntityId == _selfEntityId) ||
+                                        (!string.IsNullOrWhiteSpace(_detectedSelfName) &&
+                                         string.Equals(m.Name, _detectedSelfName, StringComparison.OrdinalIgnoreCase));
+                    if (isSelfMember && m.EntityId > 0)
+                    {
+                        _selfEntityId = m.EntityId;
+                        _selfEntityIdProvisional = false;
+                    }
+
+                    if (m.EntityId > 0)
+                    {
+                        RegisterKnownPlayerLocked(m.EntityId, m.ClassName, m.Name, m.ServerId, isSelfMember);
+                        if (_combatants.TryGetValue($"ent-{m.EntityId}", out var existing))
+                        {
+                            existing.UpdateIdentity(m.Name, isSelfMember);
+                            if (!string.IsNullOrWhiteSpace(m.ClassName))
+                                existing.UpdateClass(m.ClassName, ResolveRole(m.ClassName));
+                        }
+                    }
+                }
+
+                // Backfill any unnamed placeholder combatants ("Templar #2273") using unique party-member class match
+                foreach (var combatant in _combatants.Values)
+                {
+                    if (IsPlaceholderName(combatant.Name) &&
+                        !string.IsNullOrWhiteSpace(combatant.ClassName) &&
+                        TryResolveUniquePartyMemberNameLocked(combatant.ClassName, out var partyName))
+                    {
+                        bool isSelfMatch = !string.IsNullOrWhiteSpace(_detectedSelfName) &&
+                                           string.Equals(partyName, _detectedSelfName, StringComparison.OrdinalIgnoreCase);
+                        combatant.UpdateIdentity(partyName, isSelfMatch);
+                    }
                 }
             }
         }
 
         SafeInvoke(PartyInfoObserved, ev);
+        RequestImmediateTelemetryBroadcast();
     }
 
     public void OnSocialRosterNamesSpotted(IReadOnlyList<string> candidateNames)
@@ -3955,6 +4275,16 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             if (_selfEntityId != 0) _knownPlayerEntities.Add(_selfEntityId);
             foreach (var id in _entityPlayers.Keys)
                 _knownPlayerEntities.Add(id);
+        }
+        if (_entityLastActionUtc.Count > 4000)
+        {
+            var cutoff = DateTime.UtcNow.AddMinutes(-15);
+            var staleAct = _entityLastActionUtc
+                .Where(kv => kv.Key != _selfEntityId && kv.Value < cutoff)
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var id in staleAct)
+                _entityLastActionUtc.Remove(id);
         }
     }
 
@@ -4535,7 +4865,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             double duration = ComputeEffectiveDurationLocked();
             double safeDuration = Math.Max(1.0, duration);
 
-            // Compute live RemainingSeconds on all active buffs/debuffs
+            // Compute live RemainingSeconds on all active buffs/debuffs (strictly excluding expired 0.0s entries)
             var allBuffs = _activeBuffs.Values.Select(b =>
             {
                 double rem = 0;
@@ -4558,7 +4888,17 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                     AppliedUtc = b.AppliedUtc,
                     ExpiresUtc = b.ExpiresUtc
                 };
-            }).ToList();
+            }).Where(b => b.RemainingSeconds > 0.0).ToList();
+
+            // Clear stale dead target selection after 10 seconds so Target Buffs/Debuffs/Health stay clean
+            if (_mode != "simulator" &&
+                _currentTargetEntityId != 0 &&
+                _currentTargetDeadUtc != DateTime.MinValue &&
+                (nowUtc - _currentTargetDeadUtc).TotalSeconds > 10.0)
+            {
+                _currentTargetEntityId = 0;
+                _currentTargetDeadUtc = DateTime.MinValue;
+            }
 
             ulong effectiveTargetId = _currentTargetEntityId != 0 ? _currentTargetEntityId : _activeBossEntityId;
 
@@ -4769,8 +5109,90 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 targetHealth = bossHealth;
             }
 
-            // Party frames & party debuffs
-            var partyIds = _partyMembers.Select(m => m.EntityId).Where(id => id != 0).ToHashSet();
+            // Build merged real Party Roster (explicit 0x9702 party members + live co-combatants + Self, zero fake entries!)
+            var mergedRoster = new List<PartyMemberTelemetryDto>();
+            var seenRosterIds = new HashSet<ulong>();
+            var seenRosterNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var pm in _partyMembers)
+            {
+                if (pm.EntityId != 0 && _mobs.ContainsKey(pm.EntityId))
+                    continue;
+                if (pm.EntityId != 0 && !seenRosterIds.Add(pm.EntityId))
+                    continue;
+                if (!string.IsNullOrWhiteSpace(pm.Name) && !seenRosterNames.Add(pm.Name))
+                    continue;
+                mergedRoster.Add(pm);
+            }
+
+            if (_mode != "simulator")
+            {
+                // Include Self if known and not already in party roster
+                bool selfAlreadyPresent = mergedRoster.Any(m =>
+                    m.IsSelf ||
+                    (_selfEntityId != 0 && m.EntityId == _selfEntityId) ||
+                    (!string.IsNullOrWhiteSpace(selfDisplayName) && string.Equals(m.Name, selfDisplayName, StringComparison.OrdinalIgnoreCase)));
+                if (!selfAlreadyPresent && (_selfEntityId != 0 || !string.IsNullOrWhiteSpace(selfDisplayName)))
+                {
+                    var selfEntryName = !string.IsNullOrWhiteSpace(selfDisplayName)
+                        ? selfDisplayName
+                        : (!string.IsNullOrWhiteSpace(selfDisplayClass) ? selfDisplayClass : "Self");
+                    if (_selfEntityId != 0) seenRosterIds.Add(_selfEntityId);
+                    seenRosterNames.Add(selfEntryName);
+                    mergedRoster.Insert(0, new PartyMemberTelemetryDto
+                    {
+                        EntityId = _selfEntityId,
+                        Name = selfEntryName,
+                        ClassName = selfDisplayClass,
+                        ClassIconUrl = _catalog.GetClassIconPath(selfDisplayClass),
+                        Role = ResolveRole(selfDisplayClass),
+                        ServerId = _detectedSelfServerId,
+                        IsLeader = mergedRoster.Count == 0,
+                        IsSelf = true
+                    });
+                }
+
+                // Merge real co-combatants from the current encounter/instance (excluding mobs/dummies/summons)
+                foreach (var c in _combatants.Values
+                    .OrderByDescending(x => x.IsSelf)
+                    .ThenByDescending(x => x.TotalDamage)
+                    .ThenByDescending(x => x.TotalHealing))
+                {
+                    if (mergedRoster.Count >= 10)
+                        break;
+
+                    ulong eid = TryParseEntityIdFromKey(c.Id, out var parsedEid) ? parsedEid : 0;
+                    if (eid != 0 && (_mobs.ContainsKey(eid) || _orphanSummonToOwner.ContainsKey(eid)))
+                        continue;
+                    if (eid != 0 && seenRosterIds.Contains(eid))
+                        continue;
+                    if (!string.IsNullOrWhiteSpace(c.Name) && seenRosterNames.Contains(c.Name))
+                        continue;
+
+                    int srvId = eid != 0 && _entityPlayers.TryGetValue(eid, out var epInfo) ? epInfo.ServerId : 0;
+                    if (eid != 0) seenRosterIds.Add(eid);
+                    if (!string.IsNullOrWhiteSpace(c.Name)) seenRosterNames.Add(c.Name);
+                    mergedRoster.Add(new PartyMemberTelemetryDto
+                    {
+                        EntityId = eid,
+                        Name = c.Name,
+                        ClassName = c.ClassName,
+                        ClassIconUrl = _catalog.GetClassIconPath(c.ClassName),
+                        Role = ResolveRole(c.ClassName),
+                        ServerId = srvId,
+                        IsLeader = false,
+                        IsSelf = c.IsSelf || (eid != 0 && eid == _selfEntityId)
+                    });
+                }
+            }
+
+            if (mergedRoster.Count > 0 && !mergedRoster.Any(m => m.IsLeader))
+                mergedRoster[0].IsLeader = true;
+
+            bool readyCheckWindowActive = _readyCheckActiveUtc != DateTime.MinValue &&
+                                          (nowUtc - _readyCheckActiveUtc).TotalSeconds <= 45.0;
+
+            var partyIds = mergedRoster.Select(m => m.EntityId).Where(id => id != 0).ToHashSet();
             var partyDebuffs = allBuffs
                 .Where(b => b.IsDebuff && (b.IsSelfTarget || partyIds.Contains(b.TargetId)))
                 .Select(b => new PartyDebuffEntryDto
@@ -4785,57 +5207,231 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 })
                 .ToList();
 
-            var partyFrames = _partyMembers.Select(pm =>
+            var enrichedPartyMembers = new List<PartyMemberTelemetryDto>(mergedRoster.Count);
+            var partyFrames = new List<PartyFrameTelemetryDto>(mergedRoster.Count);
+
+            foreach (var pm in mergedRoster)
             {
-                var hp = _entityHp.TryGetValue(pm.EntityId, out var h)
-                    ? h
-                    : (pm.IsSelf ? (_playerCurrentHp, _playerMaxHp) : (68_000L, 74_000L));
-                double pct = hp.Item2 > 0 ? Math.Round(Math.Clamp(hp.Item1 * 100.0 / hp.Item2, 0.0, 100.0), 1) : 100.0;
-                int debuffCnt = partyDebuffs.Count(d => d.MemberEntityId == pm.EntityId || string.Equals(d.MemberName, pm.Name, StringComparison.OrdinalIgnoreCase));
-                return new PartyFrameTelemetryDto
+                bool isSelfMember = pm.IsSelf || (pm.EntityId != 0 && pm.EntityId == _selfEntityId);
+                LiveCombatant? comb = null;
+                if (pm.EntityId != 0)
+                    _combatants.TryGetValue($"ent-{pm.EntityId}", out comb);
+                comb ??= _combatants.Values.FirstOrDefault(c =>
+                    (isSelfMember && c.IsSelf) ||
+                    (!string.IsNullOrWhiteSpace(pm.Name) && string.Equals(c.Name, pm.Name, StringComparison.OrdinalIgnoreCase)));
+
+                string memberClass = !string.IsNullOrWhiteSpace(pm.ClassName)
+                    ? pm.ClassName
+                    : (comb?.ClassName ?? (isSelfMember ? selfDisplayClass : ""));
+                string memberIcon = !string.IsNullOrWhiteSpace(pm.ClassIconUrl)
+                    ? pm.ClassIconUrl
+                    : _catalog.GetClassIconPath(memberClass);
+                string memberRole = ResolveRole(memberClass);
+                double memberDps = comb is not null ? Math.Round(comb.TotalDamage / safeDuration, 1) : 0.0;
+
+                long hpCur;
+                long hpMax;
+                bool hasKnownHp;
+                if (pm.EntityId != 0 && _entityHp.TryGetValue(pm.EntityId, out var eh))
+                {
+                    hpCur = eh.Current;
+                    hpMax = eh.Max;
+                    hasKnownHp = hpMax > 0;
+                }
+                else if (isSelfMember && _playerMaxHp > 0)
+                {
+                    hpCur = _playerCurrentHp;
+                    hpMax = _playerMaxHp;
+                    hasKnownHp = true;
+                }
+                else
+                {
+                    hpCur = 0;
+                    hpMax = 0;
+                    hasKnownHp = false;
+                }
+
+                double pct = hasKnownHp
+                    ? Math.Round(Math.Clamp(hpCur * 100.0 / hpMax, 0.0, 100.0), 1)
+                    : 100.0;
+                bool isDead = hasKnownHp && hpCur <= 0;
+
+                DateTime lastSeenUtc = DateTime.MinValue;
+                if (pm.EntityId != 0 && _entityLastActionUtc.TryGetValue(pm.EntityId, out var entSeen))
+                    lastSeenUtc = entSeen;
+                else if (isSelfMember && (_streamSynchronized || _mode == "simulator"))
+                    lastSeenUtc = _lastCombatEventUtc != DateTime.MinValue ? _lastCombatEventUtc : nowUtc;
+                else if (comb is not null && _lastCombatEventUtc != DateTime.MinValue)
+                    lastSeenUtc = _lastCombatEventUtc;
+                else if (DateTime.TryParse(pm.LastSeenUtc, out var parsedSeen))
+                    lastSeenUtc = parsedSeen.ToUniversalTime();
+
+                bool memberInCombat = (_mode == "simulator" && _inCombat) ||
+                                      (lastSeenUtc != DateTime.MinValue && (nowUtc - lastSeenUtc).TotalSeconds < 8.0 && (_inCombat || comb is not null));
+
+                bool isReady;
+                if (isDead)
+                {
+                    isReady = false;
+                }
+                else if (readyCheckWindowActive)
+                {
+                    if (pm.EntityId != 0 && _partyReadyByEntity.TryGetValue(pm.EntityId, out var rById))
+                        isReady = rById;
+                    else if (!string.IsNullOrWhiteSpace(pm.Name) && _partyReadyByName.TryGetValue(pm.Name, out var rByName))
+                        isReady = rByName;
+                    else
+                        isReady = false;
+                }
+                else if (pm.EntityId != 0 && _partyReadyByEntity.TryGetValue(pm.EntityId, out var explicitReady))
+                {
+                    isReady = explicitReady;
+                }
+                else if (!string.IsNullOrWhiteSpace(pm.Name) && _partyReadyByName.TryGetValue(pm.Name, out var explicitNameReady))
+                {
+                    isReady = explicitNameReady;
+                }
+                else
+                {
+                    bool recentlyActive = isSelfMember ||
+                                          _mode == "simulator" ||
+                                          (lastSeenUtc != DateTime.MinValue && (nowUtc - lastSeenUtc).TotalSeconds <= 120.0);
+                    isReady = pct >= 50.0 && recentlyActive;
+                }
+
+                string lastSeenIso = lastSeenUtc != DateTime.MinValue ? lastSeenUtc.ToString("O") : nowUtc.ToString("O");
+                int debuffCnt = partyDebuffs.Count(d =>
+                    (pm.EntityId != 0 && d.MemberEntityId == pm.EntityId) ||
+                    (!string.IsNullOrWhiteSpace(pm.Name) && string.Equals(d.MemberName, pm.Name, StringComparison.OrdinalIgnoreCase)));
+
+                enrichedPartyMembers.Add(new PartyMemberTelemetryDto
                 {
                     EntityId = pm.EntityId,
                     Name = pm.Name,
-                    ClassName = pm.ClassName,
-                    ClassIconUrl = pm.ClassIconUrl,
-                    Role = ResolveRole(pm.ClassName),
-                    HpCurrent = hp.Item1,
-                    HpMax = hp.Item2,
+                    ClassName = memberClass,
+                    ClassIconUrl = memberIcon,
+                    Role = memberRole,
+                    ServerId = pm.ServerId,
+                    IsLeader = pm.IsLeader,
+                    IsSelf = isSelfMember,
+                    IsReady = isReady,
+                    InCombat = memberInCombat,
+                    Dps = memberDps,
+                    HpPercent = pct,
+                    LastSeenUtc = lastSeenIso
+                });
+
+                partyFrames.Add(new PartyFrameTelemetryDto
+                {
+                    EntityId = pm.EntityId,
+                    Name = pm.Name,
+                    ClassName = memberClass,
+                    ClassIconUrl = memberIcon,
+                    Role = memberRole,
+                    HpCurrent = hpCur,
+                    HpMax = hpMax,
                     HpPercent = pct,
                     IsLeader = pm.IsLeader,
-                    IsSelf = pm.IsSelf,
-                    IsDead = hp.Item1 <= 0,
+                    IsSelf = isSelfMember,
+                    IsDead = isDead,
+                    IsReady = isReady,
+                    InCombat = memberInCombat,
+                    Dps = memberDps,
+                    LastSeenUtc = lastSeenIso,
                     ActiveDebuffCount = debuffCnt
-                };
-            }).ToList();
+                });
+            }
 
-            // Training Dummy telemetry
+            // Training Dummy telemetry (auto-expire after 120s idle so old dummy runs don't stick forever)
             var dummyBucket = _targetBuckets.Values.FirstOrDefault(t => t.IsDummy);
-            bool dummyActive = _activeBossIsDummy || dummyBucket is not null;
+            bool dummyFresh = dummyBucket is not null && (nowUtc - dummyBucket.LastHitUtc).TotalSeconds <= 120.0;
+            bool dummyActive = (_mode == "simulator" && _activeBossIsDummy) ||
+                               dummyFresh ||
+                               (_activeBossIsDummy && _lastHitUtc != DateTime.MinValue && (nowUtc - _lastHitUtc).TotalSeconds <= 120.0);
             var dummyTelemetry = new TrainingDummyTelemetryDto
             {
                 IsActive = dummyActive,
-                TargetName = dummyBucket?.TargetName ?? (_activeBossIsDummy ? CleanEncounterDisplayName(_encounterName) : ""),
-                TotalDamage = dummyBucket?.TotalDamage ?? (dummyActive ? (selfCombatant?.TotalDamage ?? 0) : 0),
-                DurationSeconds = dummyBucket is not null
-                    ? Math.Round(Math.Max(1.0, (dummyBucket.LastHitUtc - dummyBucket.FirstHitUtc).TotalSeconds), 1)
-                    : (dummyActive ? Math.Round(duration, 1) : 0),
-                Dps = dummyBucket is not null
-                    ? Math.Round(dummyBucket.TotalDamage / Math.Max(1.0, (dummyBucket.LastHitUtc - dummyBucket.FirstHitUtc).TotalSeconds), 1)
-                    : (dummyActive && selfCombatant is not null ? Math.Round(selfCombatant.TotalDamage / safeDuration, 1) : 0),
-                Hits = dummyBucket?.Hits ?? (dummyActive ? (selfCombatant?.Hits ?? 0) : 0),
-                CritPercent = dummyBucket is { Hits: > 0 }
-                    ? Math.Round(dummyBucket.Crits * 100.0 / dummyBucket.Hits, 1)
-                    : (dummyActive && selfCombatant is { Hits: > 0 } ? Math.Round(selfCombatant.Crits * 100.0 / selfCombatant.Hits, 1) : 0)
+                TargetName = dummyActive ? (dummyBucket?.TargetName ?? CleanEncounterDisplayName(_encounterName)) : "",
+                TotalDamage = dummyActive ? (dummyBucket?.TotalDamage ?? (selfCombatant?.TotalDamage ?? 0)) : 0,
+                DurationSeconds = dummyActive
+                    ? (dummyBucket is not null
+                        ? Math.Round(Math.Max(1.0, (dummyBucket.LastHitUtc - dummyBucket.FirstHitUtc).TotalSeconds), 1)
+                        : Math.Round(duration, 1))
+                    : 0,
+                Dps = dummyActive
+                    ? (dummyBucket is not null
+                        ? Math.Round(dummyBucket.TotalDamage / Math.Max(1.0, (dummyBucket.LastHitUtc - dummyBucket.FirstHitUtc).TotalSeconds), 1)
+                        : (selfCombatant is not null ? Math.Round(selfCombatant.TotalDamage / safeDuration, 1) : 0))
+                    : 0,
+                Hits = dummyActive ? (dummyBucket?.Hits ?? (selfCombatant?.Hits ?? 0)) : 0,
+                CritPercent = dummyActive
+                    ? (dummyBucket is { Hits: > 0 }
+                        ? Math.Round(dummyBucket.Crits * 100.0 / dummyBucket.Hits, 1)
+                        : (selfCombatant is { Hits: > 0 } ? Math.Round(selfCombatant.Crits * 100.0 / selfCombatant.Hits, 1) : 0))
+                    : 0
             };
 
+            // Prune stale live loot drops (> 5 min old) and NEVER leak yesterday's persisted Abyss loot into live popups!
+            while (_liveLootPopups.Last is not null &&
+                   DateTime.TryParse(_liveLootPopups.Last.Value.TimestampUtc, out var oldestLootTs) &&
+                   (nowUtc - oldestLootTs.ToUniversalTime()).TotalMinutes > 5.0)
+            {
+                _liveLootPopups.RemoveLast();
+            }
+
             var combinedLoot = new List<LootPopupTelemetryDto>();
-            if (_liveLootPopups.Count > 0)
-                combinedLoot.AddRange(_liveLootPopups);
-            if (pvpLootPopups is { Count: > 0 })
-                combinedLoot.AddRange(pvpLootPopups);
-            if (_mode == "simulator" && _simLootPopups.Count > 0)
-                combinedLoot.AddRange(_simLootPopups);
+            var seenLootKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void TryAddSessionLoot(LootPopupTelemetryDto item, bool enforceCurrentSession)
+            {
+                if (item is null || string.IsNullOrWhiteSpace(item.ItemName))
+                    return;
+                DateTime tsUtc = DateTime.MinValue;
+                if (!DateTime.TryParse(item.TimestampUtc, out var parsedTs))
+                    return;
+                tsUtc = parsedTs.ToUniversalTime();
+
+                if (enforceCurrentSession && tsUtc < _appSessionStartedUtc)
+                    return;
+
+                double ageSec = (nowUtc - tsUtc).TotalSeconds;
+                if (enforceCurrentSession && ageSec > 300.0)
+                    return;
+
+                string dedupeKey = $"{item.ItemName}|{item.Quantity}|{(long)(tsUtc.Ticks / TimeSpan.TicksPerSecond / 3)}";
+                if (!seenLootKeys.Add(dedupeKey))
+                    return;
+
+                combinedLoot.Add(new LootPopupTelemetryDto
+                {
+                    Id = item.Id,
+                    ItemName = item.ItemName,
+                    IconUrl = item.IconUrl,
+                    Rarity = item.Rarity,
+                    Quantity = item.Quantity,
+                    EstimatedKinah = item.EstimatedKinah,
+                    Source = item.Source,
+                    TimestampUtc = tsUtc.ToString("O"),
+                    IsFresh = ageSec <= 10.0
+                });
+            }
+
+            if (_mode == "simulator")
+            {
+                foreach (var l in _simLootPopups)
+                    TryAddSessionLoot(l, enforceCurrentSession: false);
+            }
+            else
+            {
+                foreach (var l in _liveLootPopups)
+                    TryAddSessionLoot(l, enforceCurrentSession: true);
+                if (pvpLootPopups is { Count: > 0 })
+                {
+                    foreach (var l in pvpLootPopups)
+                        TryAddSessionLoot(l, enforceCurrentSession: true);
+                }
+            }
+
             var recentLootPopups = combinedLoot
                 .OrderByDescending(l => l.TimestampUtc, StringComparer.Ordinal)
                 .Take(8)
@@ -4865,7 +5461,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                 LossOfControlEffects = allBuffs.Where(b => b.IsLossOfControl).ToList(),
                 RecentSkillCasts = _recentSkillCasts.ToList(),
                 DamageTakenRecap = _damageTakenRecap.ToList(),
-                PartyMembers = _partyMembers.ToList(),
+                PartyMembers = enrichedPartyMembers,
                 Targets = _targetBuckets.Values
                     .OrderByDescending(t => t.IsBoss)
                     .ThenByDescending(t => t.TotalDamage)
@@ -4929,13 +5525,15 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     private static string ClassifyCcCategory(string? skillName)
     {
         var s = (skillName ?? "").ToLowerInvariant();
-        if (s.Contains("stun") || s.Contains("shock") || s.Contains("betäub")) return "Stun";
-        if (s.Contains("paralyz") || s.Contains("lähm")) return "Paralyze";
+        if (s.Contains("stun") || s.Contains("shock") || s.Contains("bash") || s.Contains("daze") || s.Contains("betäub") || s.Contains("schock")) return "Stun";
+        if (s.Contains("paralyz") || s.Contains("petrif") || s.Contains("lähm") || s.Contains("versteiner")) return "Paralyze";
         if (s.Contains("sleep") || s.Contains("schlaf")) return "Sleep";
-        if (s.Contains("fear") || s.Contains("furcht")) return "Fear";
-        if (s.Contains("root") || s.Contains("bind") || s.Contains("snare") || s.Contains("shackle") || s.Contains("fessel")) return "Root";
+        if (s.Contains("fear") || s.Contains("terrif") || s.Contains("shriek") || s.Contains("furcht")) return "Fear";
+        if (s.Contains("root") || s.Contains("bind") || s.Contains("snare") || s.Contains("shackle") || s.Contains("chain") || s.Contains("ankle") || s.Contains("fessel") || s.Contains("ketten")) return "Root";
         if (s.Contains("silence") || s.Contains("stille")) return "Silence";
-        if (s.Contains("knock") || s.Contains("aerial") || s.Contains("stumble") || s.Contains("spin")) return "Knockdown";
+        if (s.Contains("pull") || s.Contains("grapple") || s.Contains("lure") || s.Contains("captur") || s.Contains("griff")) return "Pull";
+        if (s.Contains("blind") || s.Contains("blend")) return "Blind";
+        if (s.Contains("knock") || s.Contains("aerial") || s.Contains("slam") || s.Contains("smash") || s.Contains("stumble") || s.Contains("spin") || s.Contains("trip") || s.Contains("niederschlag") || s.Contains("rückstoß")) return "Knockdown";
         return "CC";
     }
 
@@ -5317,6 +5915,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
     {
         try { _watchdogCts.Cancel(); } catch { }
         try { _watchdogTask.Wait(TimeSpan.FromSeconds(1)); } catch { }
+        try { _pingProbeTask.Wait(TimeSpan.FromSeconds(1)); } catch { }
         try { _watchdogCts.Dispose(); } catch { }
 
         lock (_lifecycleLock)
@@ -6023,6 +6622,10 @@ namespace Aion2Companion.Server.Models
         public bool IsLeader { get; set; }
         public bool IsSelf { get; set; }
         public bool IsDead { get; set; }
+        public bool IsReady { get; set; } = true;
+        public bool InCombat { get; set; }
+        public double Dps { get; set; }
+        public string LastSeenUtc { get; set; } = "";
         public int ActiveDebuffCount { get; set; }
     }
 
@@ -6047,6 +6650,7 @@ namespace Aion2Companion.Server.Models
         public long EstimatedKinah { get; set; }
         public string Source { get; set; } = "";
         public string TimestampUtc { get; set; } = "";
+        public bool IsFresh { get; set; } = true;
     }
 
     public sealed class HiddenCubeAlertDto
@@ -6153,8 +6757,14 @@ namespace Aion2Companion.Server.Models
         public string Name { get; set; } = "";
         public string ClassName { get; set; } = "";
         public string ClassIconUrl { get; set; } = "";
+        public string Role { get; set; } = "DPS";
         public int ServerId { get; set; }
         public bool IsLeader { get; set; }
         public bool IsSelf { get; set; }
+        public bool IsReady { get; set; } = true;
+        public bool InCombat { get; set; }
+        public double Dps { get; set; }
+        public double HpPercent { get; set; } = 100.0;
+        public string LastSeenUtc { get; set; } = "";
     }
 }

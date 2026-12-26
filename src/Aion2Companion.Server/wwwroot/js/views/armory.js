@@ -16,21 +16,21 @@ import {
 
 function ensureArmoryStyles() {
   if (typeof document === 'undefined') return;
-  for (const legacyId of ['armory-v712-styles', 'armory-v713-styles', 'aetherlog-daev-ingame-v713']) {
+  for (const legacyId of ['armory-v712-styles', 'armory-v713-styles', 'aetherlog-daev-ingame-v713', 'aetherlog-daev-rune-styles']) {
     const legacy = document.getElementById(legacyId);
     if (legacy) legacy.remove();
   }
 
-  if (!document.getElementById('aetherlog-daev-rune-styles')) {
+  if (!document.getElementById('aetherlog-daev-rune-styles-v715')) {
     const shared = document.createElement('style');
-    shared.id = 'aetherlog-daev-rune-styles';
+    shared.id = 'aetherlog-daev-rune-styles-v715';
     shared.textContent = `
-      /* AetherLog — Official In-Game Square Rune-Stone Daevanion Tiles */
+      /* AetherLog v7.15 — Square Beveled Rune-Stone Daevanion Tiles with In-Tile Stats */
       .daev-board-canvas .daev-rune-tile {
         position: absolute;
         transform: translate(-50%, -50%);
-        width: 56px;
-        height: 56px;
+        width: 68px;
+        height: 68px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -49,15 +49,15 @@ function ensureArmoryStyles() {
         user-select: none;
       }
       .daev-board-canvas .daev-rune-tile.daev-rune-start {
-        width: 62px;
-        height: 62px;
+        width: 74px;
+        height: 74px;
       }
       .daev-board-canvas .daev-rune-tile.daev-rune-keystone {
-        width: 60px;
-        height: 60px;
+        width: 72px;
+        height: 72px;
       }
       .daev-board-canvas .daev-rune-tile:hover {
-        transform: translate(-50%, -50%) scale(1.1) !important;
+        transform: translate(-50%, -50%) scale(1.09) !important;
         z-index: 28 !important;
       }
       .daev-board-canvas .daev-rune-tile.is-selected {
@@ -75,17 +75,18 @@ function ensureArmoryStyles() {
         width: 100%;
         height: 100%;
         border-radius: 10px;
-        padding: 3px;
+        padding: 4px 3px;
         box-sizing: border-box;
         display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
         background: linear-gradient(160deg, rgba(24, 32, 48, 0.96) 0%, rgba(10, 14, 24, 0.98) 100%);
         border: 1.5px solid var(--tile-border, rgba(148, 163, 184, 0.34));
         box-shadow:
           inset 0 1px 0 rgba(255, 255, 255, 0.12),
-          inset 0 -2px 4px rgba(0, 0, 0, 0.65),
-          0 4px 10px rgba(0, 0, 0, 0.62);
+          inset 0 -2px 4px rgba(0, 0, 0, 0.68),
+          0 4px 10px rgba(0, 0, 0, 0.64);
         transition: border-color 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
         overflow: hidden;
       }
@@ -98,15 +99,142 @@ function ensureArmoryStyles() {
         border-width: 2px;
       }
 
-      .daev-rune-sprite {
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-        display: block;
+      .daev-rune-watermark {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
         pointer-events: none;
-        user-select: none;
-        -webkit-user-drag: none;
-        transition: filter 0.14s ease, opacity 0.14s ease;
+        z-index: 1;
+        opacity: 0.24;
+        transition: opacity 0.16s ease, filter 0.16s ease;
+      }
+      .daev-rune-watermark svg {
+        width: 78%;
+        height: 78%;
+        display: block;
+      }
+      .daev-rune-tile.is-active .daev-rune-watermark {
+        opacity: 0.26;
+        filter: drop-shadow(0 0 5px var(--tile-glow, rgba(56, 189, 248, 0.45)));
+      }
+      .daev-rune-tile.is-locked .daev-rune-watermark {
+        opacity: 0.16;
+        filter: grayscale(0.72) brightness(0.62);
+      }
+      .daev-board-canvas:not(.show-rune-labels) .daev-rune-in-body {
+        display: none !important;
+      }
+      .daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-active .daev-rune-watermark {
+        opacity: 0.94;
+      }
+      .daev-board-canvas:not(.show-rune-labels) .daev-rune-tile.is-locked .daev-rune-watermark {
+        opacity: 0.48;
+      }
+
+      .daev-rune-in-body {
+        position: relative;
+        z-index: 2;
+        width: 100%;
+        max-width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        text-align: center;
+        pointer-events: none;
+        padding: 0 2px;
+        box-sizing: border-box;
+      }
+      .daev-rune-in-val {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 11.5px;
+        font-weight: 900;
+        line-height: 1.05;
+        letter-spacing: -0.02em;
+        color: var(--tile-val-color, #f8fafc);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96), 0 0 8px rgba(0, 0, 0, 0.75);
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .daev-rune-in-stat {
+        font-size: 8px;
+        font-weight: 800;
+        line-height: 1.1;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        color: var(--tile-stat-color, #cbd5e1);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.96);
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .daev-rune-in-skill {
+        font-size: 8.5px;
+        font-weight: 800;
+        line-height: 1.12;
+        letter-spacing: -0.01em;
+        color: var(--tile-val-color, #fef3c7);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        word-break: break-word;
+        max-width: 100%;
+      }
+      .daev-rune-in-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 5px;
+        min-height: 13px;
+        border-radius: 999px;
+        font-family: var(--font-mono);
+        font-size: 8.5px;
+        font-weight: 900;
+        line-height: 1.15;
+        color: #fffbeb;
+        background: var(--tile-pill-bg, rgba(245, 158, 11, 0.32));
+        border: 1px solid var(--tile-border, rgba(251, 191, 36, 0.72));
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+      }
+      .daev-rune-in-star {
+        font-size: 13px;
+        line-height: 1;
+        color: #fde047;
+        text-shadow: 0 0 8px rgba(250, 204, 21, 0.85), 0 1px 2px rgba(0, 0, 0, 0.95);
+      }
+      .daev-rune-in-board {
+        font-size: 8.5px;
+        font-weight: 900;
+        line-height: 1.08;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        color: #fef08a;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .daev-rune-in-start-tag {
+        font-family: var(--font-mono);
+        font-size: 7px;
+        font-weight: 900;
+        letter-spacing: 0.1em;
+        color: #fde68a;
+        padding: 0 4px;
+        border-radius: 3px;
+        background: rgba(250, 204, 21, 0.2);
+        border: 1px solid rgba(250, 204, 21, 0.52);
+        line-height: 1.3;
       }
 
       /* Active (Open) Luminous Rune Stone */
@@ -119,60 +247,68 @@ function ensureArmoryStyles() {
           inset 0 -2px 4px rgba(0, 0, 0, 0.55),
           0 4px 12px rgba(0, 0, 0, 0.68);
       }
-      .daev-rune-tile.is-active .daev-rune-sprite {
-        opacity: 1;
-        filter: brightness(1.08) saturate(1.16) drop-shadow(0 0 4px var(--tile-glow, rgba(56, 189, 248, 0.45)));
-      }
 
       /* Locked Dark Stone */
       .daev-rune-tile.is-locked .daev-rune-stone {
-        background: linear-gradient(160deg, rgba(16, 21, 33, 0.95) 0%, rgba(7, 10, 18, 0.98) 100%);
-        border-color: rgba(100, 116, 139, 0.3);
+        background: linear-gradient(160deg, rgba(16, 21, 33, 0.96) 0%, rgba(7, 10, 18, 0.99) 100%);
+        border-color: rgba(100, 116, 139, 0.34);
         box-shadow:
           inset 0 1px 0 rgba(255, 255, 255, 0.05),
-          inset 0 -2px 5px rgba(0, 0, 0, 0.78),
-          0 3px 8px rgba(0, 0, 0, 0.58);
+          inset 0 -2px 5px rgba(0, 0, 0, 0.8),
+          0 3px 8px rgba(0, 0, 0, 0.6);
       }
-      .daev-rune-tile.is-locked .daev-rune-sprite {
-        opacity: 0.46;
-        filter: grayscale(0.78) brightness(0.58) contrast(1.06);
+      .daev-rune-tile.is-locked .daev-rune-in-val,
+      .daev-rune-tile.is-locked .daev-rune-in-skill {
+        color: #cbd5e1;
+        opacity: 0.78;
+      }
+      .daev-rune-tile.is-locked .daev-rune-in-stat {
+        color: #94a3b8;
+        opacity: 0.72;
+      }
+      .daev-rune-tile.is-locked .daev-rune-in-pill {
+        background: rgba(51, 65, 85, 0.55);
+        border-color: rgba(100, 116, 139, 0.45);
+        color: #cbd5e1;
       }
       .daev-rune-tile.is-locked:hover .daev-rune-stone {
-        border-color: rgba(148, 163, 184, 0.65);
+        border-color: rgba(148, 163, 184, 0.72);
       }
-      .daev-rune-tile.is-locked:hover .daev-rune-sprite {
-        opacity: 0.88;
-        filter: grayscale(0.22) brightness(0.92);
+      .daev-rune-tile.is-locked:hover .daev-rune-in-val,
+      .daev-rune-tile.is-locked:hover .daev-rune-in-skill,
+      .daev-rune-tile.is-locked:hover .daev-rune-in-stat {
+        opacity: 1;
+        color: #f1f5f9;
       }
 
       /* Pre-Builder Preview Diff States */
       .daev-rune-tile.is-added .daev-rune-stone {
         border-color: #4ade80 !important;
         box-shadow:
-          0 0 16px rgba(74, 222, 128, 0.72),
+          0 0 16px rgba(74, 222, 128, 0.74),
           inset 0 1px 0 rgba(187, 247, 208, 0.34),
-          0 4px 12px rgba(0, 0, 0, 0.68) !important;
+          0 4px 12px rgba(0, 0, 0, 0.7) !important;
       }
       .daev-rune-tile.is-removed .daev-rune-stone {
         border-color: #f87171 !important;
         border-style: dashed !important;
-        box-shadow: 0 0 12px rgba(248, 113, 113, 0.45) !important;
+        box-shadow: 0 0 12px rgba(248, 113, 113, 0.48) !important;
       }
       .daev-rune-diff-badge {
         position: absolute;
-        top: -4px;
-        right: -4px;
-        width: 15px;
-        height: 15px;
+        top: -5px;
+        right: -5px;
+        width: 16px;
+        height: 16px;
         border-radius: 50%;
         display: grid;
         place-items: center;
         font-size: 10px;
         font-weight: 900;
         line-height: 1;
-        z-index: 4;
+        z-index: 6;
         pointer-events: none;
-        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.75);
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.78);
       }
       .daev-rune-diff-badge.is-add {
         background: #16a34a;
@@ -183,40 +319,6 @@ function ensureArmoryStyles() {
         background: #b91c1c;
         color: #fef2f2;
         border: 1px solid #fca5a5;
-      }
-
-      /* Optional Compact Stat Label Pill (Hidden by default; shown when Texte / Labels is toggled ON) */
-      .daev-rune-label {
-        display: none;
-        position: absolute;
-        left: 50%;
-        bottom: -7px;
-        transform: translateX(-50%);
-        max-width: 66px;
-        padding: 1px 4px;
-        border-radius: 4px;
-        background: rgba(6, 10, 20, 0.94);
-        border: 1px solid var(--tile-label-border, rgba(148, 163, 184, 0.42));
-        color: var(--tile-label-color, #e2e8f0);
-        font-size: 8.5px;
-        font-weight: 800;
-        line-height: 1.15;
-        letter-spacing: -0.01em;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
-        pointer-events: none;
-        z-index: 5;
-        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.72);
-      }
-      .daev-board-canvas.show-rune-labels .daev-rune-label {
-        display: block;
-      }
-      .daev-rune-tile.is-locked .daev-rune-label {
-        opacity: 0.78;
-        color: #94a3b8;
-        border-color: rgba(100, 116, 139, 0.34);
       }
     `;
     document.head.appendChild(shared);
@@ -475,39 +577,70 @@ function trimAtWordBoundary(str, maxLen = 15) {
 }
 
 const DAEV_SHORT_STAT_MAP = [
-  [/pvp\s*attack(?:\s*power)?|pvp-angriff/i, 'PvP Atk'],
-  [/pvp\s*defense|pvp-vert/i, 'PvP Def'],
-  [/pve\s*attack(?:\s*power)?|pve-angriff/i, 'PvE Atk'],
-  [/pve\s*defense|pve-vert/i, 'PvE Def'],
-  [/crit(?:ical)?\s*(?:hit\s*)?resist|krit.*resist/i, 'Crit Res'],
-  [/crit(?:ical)?\s*damage(?:\s*boost)?|krit.*schaden/i, 'Crit Dmg'],
-  [/crit(?:ical)?\s*(?:hit|rate)|krit.*treffer|krit.*rate/i, 'Crit'],
-  [/boss\s*damage(?:\s*boost)?|boss-schaden/i, 'Boss Dmg'],
-  [/weapon\s*damage(?:\s*boost)?|waffenschaden/i, 'Wpn Dmg'],
-  [/damage\s*tolerance|damage\s*reduction|schadenstoleranz|schadensred/i, 'Dmg Res'],
-  [/damage\s*boost|schadensverst|schadensbonus/i, 'Dmg+'],
-  [/combat\s*speed|attack\s*speed|kampftempo|angriffstempo/i, 'Spd'],
-  [/cast(?:ing)?\s*speed|wirkgeschwindigkeit|zaubertempo/i, 'Cast Spd'],
-  [/move(?:ment)?\s*speed|bewegungstempo/i, 'Move Spd'],
-  [/cooldown|abklingzeit/i, 'CD'],
-  [/multi-?hit(?:\s*chance)?|mehrfachtreffer/i, 'Multi-Hit'],
-  [/magic\s*resist(?:ance)?|magieresist/i, 'M.Res'],
-  [/magic\s*boost|magieverst/i, 'M.Boost'],
-  [/magic\s*attack|magieangriff/i, 'M.Atk'],
-  [/magic\s*acc|magiepräz/i, 'M.Acc'],
-  [/attack\s*(?:power|bonus)?|angriffskraft|angriffsbonus|^angriff$/i, 'Atk'],
-  [/accuracy|präzision|genauigkeit/i, 'Acc'],
-  [/defense|verteidigung|abwehr/i, 'Def'],
-  [/evasion|ausweichen/i, 'Eva'],
-  [/parry|parieren/i, 'Parry'],
-  [/block/i, 'Block'],
-  [/hp\s*regen|tp-regen/i, 'HP Reg'],
-  [/mp\s*regen|mp-regen/i, 'MP Reg'],
-  [/max\.?\s*hp|^hp$|^tp$|lebenspunkte|max\.?\s*tp/i, 'HP'],
+  [/pvp-angriff/i, 'PVP-ANGR.'],
+  [/pvp\s*attack(?:\s*power)?/i, 'PVP ATK'],
+  [/pvp-vert/i, 'PVP-VERT.'],
+  [/pvp\s*defense/i, 'PVP DEF'],
+  [/pve-angriff/i, 'PVE-ANGR.'],
+  [/pve\s*attack(?:\s*power)?/i, 'PVE ATK'],
+  [/pve-vert/i, 'PVE-VERT.'],
+  [/pve\s*defense/i, 'PVE DEF'],
+  [/krit.*resist/i, 'KRIT-RES.'],
+  [/crit(?:ical)?\s*(?:hit\s*)?resist/i, 'CRIT RES'],
+  [/krit.*schaden/i, 'KRIT-SCH.'],
+  [/crit(?:ical)?\s*damage(?:\s*boost)?/i, 'CRIT DMG'],
+  [/krit.*treffer|krit.*rate|^krit$/i, 'KRIT'],
+  [/crit(?:ical)?\s*(?:hit|rate)/i, 'CRIT'],
+  [/boss-schaden/i, 'BOSS-SCH.'],
+  [/boss\s*damage(?:\s*boost)?/i, 'BOSS DMG'],
+  [/waffenschaden/i, 'WAFF.-SCH.'],
+  [/weapon\s*damage(?:\s*boost)?/i, 'WPN DMG'],
+  [/schadenstoleranz|schadensred/i, 'SCH.-RES.'],
+  [/damage\s*tolerance|damage\s*reduction/i, 'DMG RES'],
+  [/schadensverst|schadensbonus/i, 'SCHADEN+'],
+  [/damage\s*boost/i, 'DMG+'],
+  [/kampftempo|angriffstempo/i, 'TEMPO'],
+  [/combat\s*speed|attack\s*speed/i, 'SPD'],
+  [/wirkgeschwindigkeit|zaubertempo/i, 'ZAUB.-TMP'],
+  [/cast(?:ing)?\s*speed/i, 'CAST SPD'],
+  [/bewegungstempo/i, 'BEW.-TMP'],
+  [/move(?:ment)?\s*speed/i, 'MOVE SPD'],
+  [/abklingzeit/i, 'ABKL.'],
+  [/cooldown/i, 'CD'],
+  [/mehrfachtreffer/i, 'MEHRFACH'],
+  [/multi-?hit(?:\s*chance)?/i, 'MULTI-HIT'],
+  [/magieresist/i, 'M.RES.'],
+  [/magic\s*resist(?:ance)?/i, 'M.RES'],
+  [/magieverst/i, 'M.VERST.'],
+  [/magic\s*boost/i, 'M.BOOST'],
+  [/magieangriff/i, 'M.ANGR.'],
+  [/magic\s*attack/i, 'M.ATK'],
+  [/magiepräz/i, 'M.PRÄZ.'],
+  [/magic\s*acc/i, 'M.ACC'],
+  [/angriffskraft|angriffsbonus|^angriff$/i, 'ANGRIFF'],
+  [/attack\s*(?:power|bonus)?/i, 'ATK'],
+  [/präzision|genauigkeit/i, 'PRÄZ.'],
+  [/accuracy/i, 'ACC'],
+  [/verteidigung|abwehr/i, 'VERTEID.'],
+  [/defense/i, 'DEF'],
+  [/ausweichen/i, 'AUSW.'],
+  [/evasion/i, 'EVA'],
+  [/parieren/i, 'PARIEREN'],
+  [/parry/i, 'PARRY'],
+  [/block/i, 'BLOCK'],
+  [/tp-regen|lp-regen/i, 'LP-REG.'],
+  [/hp\s*regen/i, 'HP REG'],
+  [/mp-regen/i, 'MP-REG.'],
+  [/mp\s*regen/i, 'MP REG'],
+  [/lebenspunkte|max\.?\s*tp|^tp$|^lp$/i, 'LP'],
+  [/max\.?\s*hp|^hp$/i, 'HP'],
   [/max\.?\s*mp|^mp$|mana/i, 'MP'],
-  [/stamina|ausdauer/i, 'Stam'],
-  [/heal(?:ing)?|heilung/i, 'Heal'],
-  [/penetrat|durchschlag/i, 'Pen']
+  [/ausdauer/i, 'AUSD.'],
+  [/stamina/i, 'STAM'],
+  [/heilung/i, 'HEIL.'],
+  [/heal(?:ing)?/i, 'HEAL'],
+  [/durchschlag/i, 'DURCH.'],
+  [/penetrat/i, 'PEN']
 ];
 
 function abbreviateDaevStat(rawStat, maxLen = 11) {
@@ -1062,7 +1195,7 @@ const ui = {
   boardUserAdjusted: false,
   boardLastBounds: null,
   boardFullscreen: false,
-  boardShowLabels: false,
+  boardShowLabels: true,
   // 3D Character Model Viewer (Beta, active by default next to Equipment)
   show3dModel: true,
   // External Intel Caches (Non-blocking async enrichment: Npcap Observed Specialties + kisk.app Character Intel)
@@ -1108,6 +1241,8 @@ let _legionPollTimer = null;
 let _legionPollInFlight = false;
 let _legionSessionId = 0;
 const _legionLastCompletedAt = new Map();
+const _bgLegionScanState = new Map();
+let _bgLegionPollTimer = null;
 
 let _escListenerBound = false;
 let _daevResizeBound = false;
@@ -1177,17 +1312,32 @@ function isRateLimitMessage(msg, status) {
   return /429|rate\s*limit|too\s*many\s*requests|unavailable/i.test(String(msg || ''));
 }
 
-async function fetchCharacterDetail(id, region, serverId, live, ctx, { deep = true } = {}) {
+async function fetchCharacterDetail(id, region, serverId, live, ctx, { deep = true, fallbackName = '' } = {}) {
   const reg = normalizeRegion(region || ui.region || 'eu');
   const sid = serverId ? String(serverId) : '';
+  const cleanName = String(fallbackName || '').trim();
+  const lang = getPlayNcLang();
+  if (ctx?.api?.getArmoryCharacter) {
+    return await ctx.api.getArmoryCharacter({
+      id: String(id),
+      region: reg,
+      serverId: sid,
+      live: Boolean(live),
+      deep: Boolean(deep),
+      name: cleanName,
+      fallbackName: cleanName,
+      lang
+    });
+  }
   const params = new URLSearchParams({
     id: String(id),
     region: reg,
     live: String(Boolean(live)),
     deep: String(Boolean(deep)),
-    lang: getPlayNcLang()
+    lang
   });
   if (sid) params.set('serverId', sid);
+  if (cleanName) params.set('name', cleanName);
   return await fetchJson(`/api/armory/character?${params.toString()}`);
 }
 
@@ -1646,14 +1796,14 @@ function renderKiskCharacterIntelCard(c, ctx) {
   `;
 }
 
-async function hydrateCharacterDeep(seq, id, region, serverId, container, ctx) {
+async function hydrateCharacterDeep(seq, id, region, serverId, container, ctx, { fallbackName = '' } = {}) {
   ui.deepHydrating = true;
   ui.deepWarning = null;
   if (container?.querySelector?.('[data-armory-root]')) {
     drawPreservingArmoryState(container, ctx);
   }
   try {
-    const deepRes = await fetchCharacterDetail(id, region, serverId, ui.live, ctx, { deep: true });
+    const deepRes = await fetchCharacterDetail(id, region, serverId, ui.live, ctx, { deep: true, fallbackName });
     if (seq !== _inspectSeq) return;
     if (deepRes?.character && !isDemoCharacter(deepRes.character)) {
       const merged = mergeHydratedCharacter(ui.inspectedChar, deepRes.character);
@@ -1685,17 +1835,19 @@ async function hydrateCharacterDeep(seq, id, region, serverId, container, ctx) {
   }
 }
 
-async function inspectCharacter(id, region, serverId, container, ctx, { silentLoading = false, deepOnly = false } = {}) {
-  if (!id) return;
+async function inspectCharacter(id, region, serverId, container, ctx, { silentLoading = false, deepOnly = false, fallbackName = '' } = {}) {
+  if (!id && !fallbackName) return;
   const seq = ++_inspectSeq;
   const reg = normalizeRegion(region || ui.region || 'eu');
   const sid = serverId ? String(serverId) : '';
-  ui.lastInspectTarget = { id: String(id), region: reg, serverId: sid };
+  const cleanFallbackName = String(fallbackName || '').trim();
+  const effectiveId = String(id || cleanFallbackName);
+  ui.lastInspectTarget = { id: effectiveId, region: reg, serverId: sid, name: cleanFallbackName };
   ui.inspectError = null;
   ui.deepWarning = null;
 
-  if (deepOnly && ui.inspectedChar && String(ui.inspectedChar.id) === String(id)) {
-    await hydrateCharacterDeep(seq, id, reg, sid, container, ctx);
+  if (deepOnly && ui.inspectedChar && String(ui.inspectedChar.id) === effectiveId) {
+    await hydrateCharacterDeep(seq, effectiveId, reg, sid, container, ctx, { fallbackName: ui.inspectedChar.name || cleanFallbackName });
     return;
   }
 
@@ -1708,7 +1860,7 @@ async function inspectCharacter(id, region, serverId, container, ctx, { silentLo
   let fastLoaded = false;
   try {
     // Phase 1: Instant Fast Load (deep=false -> renders full Armory immediately <0.5s!)
-    const fastRes = await fetchCharacterDetail(id, reg, sid, ui.live, ctx, { deep: false });
+    const fastRes = await fetchCharacterDetail(effectiveId, reg, sid, ui.live, ctx, { deep: false, fallbackName: cleanFallbackName });
     if (seq !== _inspectSeq) return;
 
     ui.inspectedSource = fastRes?.source || 'plaync';
@@ -1766,13 +1918,18 @@ async function inspectCharacter(id, region, serverId, container, ctx, { silentLo
   // Phase 2: Asynchronous Background Deep Hydration (deep=true -> patches Tooltips, Soul Binding & Arcanas in place!)
   if (fastLoaded && seq === _inspectSeq) {
     const c = ui.inspectedChar;
-    const targetId = c?.id || id;
+    const targetId = c?.id || effectiveId;
     const targetReg = normalizeRegion(c?.region || reg);
     const targetSid = c?.serverId ? String(c.serverId) : sid;
+    const targetName = c?.name || cleanFallbackName;
     // Fire without blocking caller so UI is immediately interactive
-    hydrateCharacterDeep(seq, targetId, targetReg, targetSid, container, ctx);
+    hydrateCharacterDeep(seq, targetId, targetReg, targetSid, container, ctx, { fallbackName: targetName });
     // Fire non-blocking external enrichment (Npcap Observed Specialties + kisk.app Character Intel)
     enrichCharacterExternalIntel(seq, c, container, ctx);
+    // Fire non-blocking silent background Legion discovery scan if Auto-Scan is enabled (default ON)
+    if (c?.legion && isLegionAutoScanEnabled(ctx)) {
+      triggerSilentBackgroundLegionScan(c, container, ctx);
+    }
   }
 }
 
@@ -1974,6 +2131,14 @@ function getSoulBindingReport(c, mode, ctx) {
 function renderLegionBadge(legionName, { compact = false, serverId = '', serverName = '', region = '', faction = '' } = {}) {
   const clean = String(legionName || '').trim();
   if (!clean) return '';
+  const lKey = makeLegionKey(clean, serverId, region || ui.region || 'eu');
+  const bgState = _bgLegionScanState.get(lKey);
+  const countChip = !compact && bgState?.memberCount > 0
+    ? `<span class="mono" style="font-size:0.84em;opacity:0.86;padding:0 4px;border-radius:999px;background:rgba(56,189,248,0.16);color:#bae6fd;">${bgState.memberCount}</span>`
+    : '';
+  const liveDot = !compact && bgState?.running
+    ? `<span class="legion-spinner" style="width:9px;height:9px;border-width:1.6px;" title="Background scan active"></span>`
+    : '';
   return `
     <button type="button"
       class="legion-badge-btn${compact ? ' is-compact' : ''}"
@@ -1985,6 +2150,8 @@ function renderLegionBadge(legionName, { compact = false, serverId = '', serverN
       title="${esc(clean)} — Legion Roster">
       <span class="legion-badge-sword">⚔</span>
       <span>${esc(clean)}</span>
+      ${countChip}
+      ${liveDot}
       <span class="legion-badge-arrow">↗</span>
     </button>`;
 }
@@ -2052,12 +2219,122 @@ function closeLegionModal(container, ctx, { redraw = true } = {}) {
 }
 
 function isLegionAutoScanEnabled(ctx) {
-  return Boolean(ctx?.state?.settings?.legionAutoScan);
+  const s = ctx?.state?.settings;
+  if (!s || typeof s !== 'object') return true;
+  if (typeof s.autoScanLegionOnArmory === 'boolean') return s.autoScanLegionOnArmory;
+  if (typeof s.legionAutoScan === 'boolean') return s.legionAutoScan;
+  return true;
+}
+
+function stopBackgroundLegionPoll() {
+  if (_bgLegionPollTimer !== null) {
+    clearInterval(_bgLegionPollTimer);
+    _bgLegionPollTimer = null;
+  }
+}
+
+async function triggerSilentBackgroundLegionScan(c, container, ctx, { force = false } = {}) {
+  const legionName = String(c?.legion || '').trim();
+  if (!legionName || !isLegionAutoScanEnabled(ctx)) return;
+  const reg = normalizeRegion(c?.region || ui.region || 'eu');
+  const srvId = Number(c?.serverId || 0);
+  const key = makeLegionKey(legionName, srvId, reg);
+  const now = Date.now();
+  const prev = _bgLegionScanState.get(key);
+  const lastDone = _legionLastCompletedAt.get(key) || 0;
+
+  if (!force && ((now - lastDone) < LEGION_DISCOVERY_COOLDOWN_MS || (prev?.running && (now - (prev.startedAt || 0)) < LEGION_DISCOVERY_COOLDOWN_MS))) {
+    // Still quietly refresh cached member count once if we don't have it yet
+    if (!prev?.memberCount) {
+      try {
+        const roster = await fetchLegionRosterRaw(legionName, srvId || '', reg, ctx);
+        const cnt = Number(roster?.memberCount || roster?.members?.length || 0);
+        if (cnt > 0) {
+          _bgLegionScanState.set(key, { ...(prev || {}), running: false, memberCount: cnt, updatedAt: Date.now() });
+          if (container?.isConnected && container.querySelector('[data-armory-root]') && !ui.legionModal.open) {
+            drawPreservingArmoryState(container, ctx);
+          }
+        }
+      } catch {}
+    }
+    return;
+  }
+
+  _bgLegionScanState.set(key, { running: true, startedAt: now, memberCount: prev?.memberCount || 0 });
+  if (container?.isConnected && container.querySelector('[data-armory-root]') && !ui.legionModal.open) {
+    drawPreservingArmoryState(container, ctx);
+  }
+
+  const payload = {
+    legionName,
+    serverId: srvId,
+    region: reg,
+    faction: String(c?.faction || '').trim(),
+    deepScan: false,
+    background: true
+  };
+
+  try {
+    const status = ctx.api?.startLegionDiscovery
+      ? await ctx.api.startLegionDiscovery(payload)
+      : ctx.api?.discoverLegion
+        ? await ctx.api.discoverLegion(payload)
+        : await fetchJson('/api/armory/legion/discover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+    const found = Number(status?.roster?.memberCount || status?.roster?.members?.length || status?.foundCount || prev?.memberCount || 0);
+    const stillRunning = Boolean(status?.running);
+    _bgLegionScanState.set(key, { running: stillRunning, startedAt: now, memberCount: found });
+    if (!stillRunning && (status?.stage === 'completed' || status?.completedAtUtc)) {
+      _legionLastCompletedAt.set(key, Date.now());
+    }
+    if (container?.isConnected && container.querySelector('[data-armory-root]') && !ui.legionModal.open) {
+      drawPreservingArmoryState(container, ctx);
+    }
+
+    if (stillRunning) {
+      stopBackgroundLegionPoll();
+      let polls = 0;
+      _bgLegionPollTimer = setInterval(async () => {
+        polls += 1;
+        if (polls > 25 || !container?.isConnected || !container.querySelector('[data-armory-root]')) {
+          stopBackgroundLegionPoll();
+          return;
+        }
+        try {
+          const st = await fetchLegionDiscoveryStatusRaw(legionName, srvId, reg, ctx);
+          const cnt = Number(st?.roster?.memberCount || st?.roster?.members?.length || st?.foundCount || _bgLegionScanState.get(key)?.memberCount || 0);
+          const running = Boolean(st?.running);
+          _bgLegionScanState.set(key, { running, startedAt: now, memberCount: cnt });
+          if (!running) {
+            stopBackgroundLegionPoll();
+            if (st?.stage === 'completed' || st?.completedAtUtc) {
+              _legionLastCompletedAt.set(key, Date.now());
+            }
+          }
+          if (!ui.legionModal.open && container?.isConnected && container.querySelector('[data-armory-root]')) {
+            drawPreservingArmoryState(container, ctx);
+          }
+        } catch {
+          stopBackgroundLegionPoll();
+        }
+      }, 3500);
+    }
+  } catch {
+    _bgLegionScanState.set(key, { running: false, startedAt: now, memberCount: prev?.memberCount || 0 });
+    if (container?.isConnected && container.querySelector('[data-armory-root]') && !ui.legionModal.open) {
+      drawPreservingArmoryState(container, ctx);
+    }
+  }
 }
 
 export function cleanupArmory() {
   _legionSessionId += 1;
   stopLegionDiscoveryPolling();
+  stopBackgroundLegionPoll();
 }
 
 function drawPreservingLegionFocus(container, ctx) {
@@ -2374,7 +2651,7 @@ async function openLegionModal(opts, container, ctx) {
 
   if (sessionId !== _legionSessionId || !lm.open) return;
 
-  // 2) Respect legionAutoScan setting (default OFF!). Only auto-start PlayNC discovery when explicitly enabled.
+  // 2) Respect autoScanLegionOnArmory setting (default ON). Auto-start or attach to PlayNC background discovery when enabled.
   const resolvedKey = makeLegionKey(lm.legionName, lm.serverId, lm.region);
   const resolvedLastDone = Math.max(_legionLastCompletedAt.get(initialKey) || 0, _legionLastCompletedAt.get(resolvedKey) || 0);
   const isFresh = (Date.now() - resolvedLastDone) < LEGION_DISCOVERY_COOLDOWN_MS;
@@ -2616,39 +2893,55 @@ async function toggleLegionAutoScan(container, ctx) {
   const baseSettings = ctx?.state?.settings && typeof ctx.state.settings === 'object'
     ? { ...ctx.state.settings }
     : {};
-  const nextSettings = { ...baseSettings, legionAutoScan: nextVal };
+  const nextSettings = {
+    ...baseSettings,
+    autoScanLegionOnArmory: nextVal,
+    legionAutoScan: nextVal
+  };
 
   if (ctx.state) {
     ctx.state.settings = nextSettings;
   }
-  drawPreservingLegionFocus(container, ctx);
+  if (!nextVal) {
+    stopBackgroundLegionPoll();
+  }
+  if (ui.legionModal.open) {
+    drawPreservingLegionFocus(container, ctx);
+  } else {
+    drawPreservingArmoryState(container, ctx);
+  }
 
   try {
     if (typeof ctx.saveSettings === 'function') {
       await ctx.saveSettings(nextSettings, { silent: true, rerender: false });
     } else if (ctx.api?.saveSettings) {
       const saved = await ctx.api.saveSettings(nextSettings);
-      if (saved && ctx.state) ctx.state.settings = saved;
+      if (saved && ctx.state) ctx.state.settings = { ...nextSettings, ...saved };
     } else {
       const saved = await fetchJson('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextSettings)
       });
-      if (saved && ctx.state) ctx.state.settings = saved;
+      if (saved && ctx.state) ctx.state.settings = { ...nextSettings, ...saved };
     }
     ctx.notify?.(
       nextVal
-        ? t('⚡ Legions Auto-Scan aktiviert (scannt beim Öffnen automatisch).', '⚡ Legion Auto-Scan enabled (scans automatically on open).')
+        ? t('⚡ Legions Auto-Scan aktiviert (scannt im Hintergrund bei Armory-Aufruf).', '⚡ Legion Auto-Scan enabled (scans silently in background on Armory load).')
         : t('⏸ Legions Auto-Scan deaktiviert (nur noch manueller Scan).', '⏸ Legion Auto-Scan disabled (manual scan only).'),
       'success',
       2500
     );
+    if (nextVal && !ui.legionModal.open && ui.inspectedChar?.legion) {
+      triggerSilentBackgroundLegionScan(ui.inspectedChar, container, ctx);
+    }
   } catch (err) {
     ctx.notify?.(err?.message || t('Auto-Scan Einstellung konnte nicht gespeichert werden.', 'Failed to save Auto-Scan setting.'), 'error');
   } finally {
     if (ui.legionModal.open) {
       drawPreservingLegionFocus(container, ctx);
+    } else {
+      drawPreservingArmoryState(container, ctx);
     }
   }
 }
@@ -2799,7 +3092,7 @@ function renderLegionModal(ctx) {
               data-legion-toggle-autoscan
               aria-pressed="${autoScanOn ? 'true' : 'false'}"
               style="border:1px solid ${autoScanOn ? 'rgba(34,197,94,0.55)' : 'var(--border-subtle)'};"
-              title="${t('Wenn aktiviert, startet beim Öffnen einer Legion automatisch ein PlayNC Armory-Scan. Standardmäßig AUS zum ruhigen Stöbern.', 'When enabled, opening a Legion automatically starts a PlayNC Armory scan. Default OFF for calm browsing.')}">
+              title="${t('Wenn aktiviert, wird die Legion eines Spielers automatisch im Hintergrund beim Armory-Aufruf & Öffnen gescannt. Jederzeit manuell umschaltbar.', 'When enabled, a player\'s Legion is scanned automatically in the background on Armory inspect & modal open. Toggle off anytime for manual-only scans.')}">
               ${autoScanOn ? `⚡ ${t('Auto-Scan: AN', 'Auto-Scan: ON')}` : `⏸ ${t('Auto-Scan: AUS', 'Auto-Scan: OFF')}`}
             </button>
             ${isScanning
@@ -3100,14 +3393,112 @@ function renderRosterStrip(ctx) {
   `;
 }
 
+// ==================== AUTHENTIC IN-GAME TITLE CRESTS ====================
+
+const TITLE_RX_LUDRA = /ludra|erste[rn]?\s*versiegler|first\s*sealer|versiegler|sealer\s*of|rahu|ketu|sanctuary|zuflucht|sanktuarium|tiamat|beritra|ereshkigal|first\s*clear|erstbezwinger|welterst|world\s*first|bakarma|kromede|tahabata|stormwing|sturmflügel|padmarashka|hyperion|katalam|dragon\s*lord|drachenlord/i;
+const TITLE_RX_DIVINE = /divine|göttlich|empyrean|äther|aether|lord|gebieter|immortal|unsterblich|conqueror|eroberer|heroic|heldenhaft|legend|legende|sovereign|herrscher|seraph|archon|guardian\s*general|wächtergeneral|transcend|transzendenz|supreme|erhaben|ascended|aufgestiegen|celestial|himmlisch|shining|strahlend|eternal|ewig|mythic|mythisch|radiant/i;
+const TITLE_RX_ABYSS = /abyss|commander|kommandant|governor|gouverneur|general|oberbefehlshaber|officer|offizier|star\s*officer|sternenoffizier|brigade|centurion|zenturio|warlord|kriegsherr|slayer|schlächter|executioner|henker|champion|duelist|duellant|rank\s*1|rang\s*1|blood|blut|crimson|purpur|shadow|schatten|rift|riss|pvp|arena/i;
+
+function classifyInGameTitle(titleName, titleGrade, titlesArray) {
+  const cleanName = String(titleName || '').trim();
+  const list = Array.isArray(titlesArray) ? titlesArray : [];
+  const matched = cleanName
+    ? list.find((ti) => String(ti?.name || '').trim().toLowerCase() === cleanName.toLowerCase())
+    : null;
+  const resolvedGrade = matched?.grade || titleGrade || 'Common';
+  const r = strictRarity(resolvedGrade);
+
+  if (TITLE_RX_LUDRA.test(cleanName)) {
+    return { tier: 'ludra', tag: 'SANCTUARY', rarity: r, matched };
+  }
+  if (TITLE_RX_DIVINE.test(cleanName) || r.key === 'heroic' || /legend|mythic/i.test(String(resolvedGrade))) {
+    return { tier: 'divine', tag: r.key === 'heroic' ? 'HEROIC' : 'DIVINE', rarity: r, matched };
+  }
+  if (TITLE_RX_ABYSS.test(cleanName)) {
+    return { tier: 'abyss', tag: 'ABYSS', rarity: r, matched };
+  }
+  if (r.key === 'unique') return { tier: 'unique', tag: r.label, rarity: r, matched };
+  if (r.key === 'special') return { tier: 'special', tag: r.label, rarity: r, matched };
+  if (r.key === 'rare') return { tier: 'rare', tag: r.label, rarity: r, matched };
+  return { tier: 'common', tag: r.label, rarity: r, matched };
+}
+
+function renderTitleCrestEmblem(tier, size = 16) {
+  if (tier === 'ludra') {
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <path d="M12 2.2L15.4 8.2L22 9.4L16.8 14L18.2 20.6L12 17.2L5.8 20.6L7.2 14L2 9.4L8.6 8.2L12 2.2Z" stroke="#fbbf24" stroke-width="1.35" fill="rgba(249,115,22,0.38)"/>
+      <polygon points="12,6.2 15.2,12 12,17.8 8.8,12" stroke="#fde047" stroke-width="1.2" fill="rgba(239,68,68,0.62)"/>
+      <circle cx="12" cy="12" r="1.8" fill="#fffbeb"/>
+    </svg>`;
+  }
+  if (tier === 'divine') {
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <path d="M12 1.8L14.4 9.6L22.2 12L14.4 14.4L12 22.2L9.6 14.4L1.8 12L9.6 9.6L12 1.8Z" stroke="#fde047" stroke-width="1.4" fill="rgba(251,191,36,0.34)"/>
+      <circle cx="12" cy="12" r="2.6" fill="#fffbeb"/>
+    </svg>`;
+  }
+  if (tier === 'abyss') {
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <path d="M4.5 19.5L18.5 5.5M19.5 19.5L5.5 5.5" stroke="#e9d5ff" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M15.5 4.5H19.5V8.5M8.5 4.5H4.5V8.5" stroke="#fb7185" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <polygon points="12,8.5 15.2,12 12,15.5 8.8,12" fill="rgba(192,132,252,0.72)" stroke="#f5d0fe" stroke-width="1"/>
+    </svg>`;
+  }
+  if (tier === 'unique') {
+    return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <polygon points="10,2 17,10 10,18 3,10" stroke="#fbbf24" stroke-width="1.5" fill="rgba(245,158,11,0.32)"/>
+      <circle cx="10" cy="10" r="2.2" fill="#fef08a"/>
+    </svg>`;
+  }
+  if (tier === 'special') {
+    return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <polygon points="10,2.5 16.5,10 10,17.5 3.5,10" stroke="#38bdf8" stroke-width="1.5" fill="rgba(56,189,248,0.28)"/>
+      <circle cx="10" cy="10" r="2" fill="#bae6fd"/>
+    </svg>`;
+  }
+  if (tier === 'rare') {
+    return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <polygon points="10,3 16,10 10,17 4,10" stroke="#34d399" stroke-width="1.5" fill="rgba(16,185,129,0.26)"/>
+      <circle cx="10" cy="10" r="1.9" fill="#a7f3d0"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" aria-hidden="true">
+    <polygon points="10,4 15,10 10,16 5,10" stroke="#94a3b8" stroke-width="1.4" fill="rgba(148,163,184,0.2)"/>
+  </svg>`;
+}
+
+function renderInGameTitleCrest(titleName, titleGrade, titlesArray, opts = {}) {
+  const cleanName = String(titleName || '').trim();
+  if (!cleanName) return '';
+  const size = opts.size || 'hero';
+  const showGradeTag = Boolean(opts.showGradeTag);
+  const info = classifyInGameTitle(cleanName, titleGrade, titlesArray);
+  const iconSize = size === 'hero' ? 17 : size === 'compact' ? 13 : 15;
+  const isPrestige = info.tier === 'ludra' || info.tier === 'divine' || info.tier === 'abyss';
+  const rightWing = isPrestige && !showGradeTag && size !== 'compact'
+    ? `<span class="a2-title-crest-wing-r" aria-hidden="true">${info.tier === 'ludra' ? '❖' : info.tier === 'divine' ? '✦' : '⚔'}</span>`
+    : '';
+  const tooltipStats = Array.isArray(info.matched?.equipStats) && info.matched.equipStats.length > 0
+    ? ` — ${info.matched.equipStats.join(' · ')}`
+    : '';
+
+  return `
+    <span class="a2-title-crest a2-title-crest--${info.tier} is-size-${size}" title="${esc(`${cleanName} (${info.tag})${tooltipStats}`)}">
+      <span class="a2-title-crest-emblem">${renderTitleCrestEmblem(info.tier, iconSize)}</span>
+      <span class="a2-title-crest-text">${esc(cleanName)}</span>
+      ${rightWing}
+      ${showGradeTag ? `<span class="a2-title-crest-tag">${esc(info.tag)}</span>` : ''}
+    </span>`;
+}
+
 function renderHeroHeader(c, ctx) {
   const t = ctx.t || ((de, en) => en);
   const col = getClassColor(ctx, c.className);
   const pinned = isPinned(c.id);
   const ilvl = computeItemLevel(c);
-  const titleR = strictRarity(c.titleGrade || 'Unique');
   const inCompare = ui.compareIds.includes(c.id);
   const isMe = ctx.state?.myCharacter?.name?.toLowerCase() === String(c.name || '').toLowerCase();
+  const autoScanOn = isLegionAutoScanEnabled(ctx);
 
   return `
     <div class="card hero-profile-banner" style="padding:16px 18px;margin-bottom:12px;border-top:2px solid ${col};background:linear-gradient(135deg, rgba(var(--surface-rgb), 0.92), rgba(var(--surface-2-rgb), 0.85));">
@@ -3115,10 +3506,7 @@ function renderHeroHeader(c, ctx) {
         <div style="display:flex;align-items:center;gap:14px;min-width:0;flex:1;">
           ${renderAvatar(c, col, 64)}
           <div style="min-width:0;">
-            ${c.title ? `
-              <div style="font-size:0.71em;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;color:${titleR.text};margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                ✦ ${esc(c.title)}
-              </div>` : ''}
+            ${c.title ? `<div style="margin-bottom:4px;max-width:100%;">${renderInGameTitleCrest(c.title, c.titleGrade, c.titles, { size: 'hero' })}</div>` : ''}
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
               <h2 style="margin:0;font-size:1.35rem;font-weight:800;letter-spacing:-0.02em;">${esc(c.name)}</h2>
               <span class="badge" style="background:${col}1f;color:${col};border:1px solid ${col}55;font-weight:700;gap:5px;">
@@ -3129,9 +3517,17 @@ function renderHeroHeader(c, ctx) {
               ${isMe ? `<span class="badge badge-live" style="font-size:0.7em;">● ${t('Aktiv', 'Active')}</span>` : ''}
               ${ui.deepHydrating ? `<span class="badge" style="font-size:0.68em;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.42);display:inline-flex;align-items:center;gap:5px;"><span class="legion-spinner" style="width:10px;height:10px;border-width:1.8px;"></span> ${t('Lade Tooltips & Soul Binding…', 'Hydrating tooltips & Soul Binding…')}</span>` : ''}
             </div>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:0.82em;color:var(--text-secondary);">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.82em;color:var(--text-secondary);">
               <span>🌐 <strong style="color:var(--text-primary);">${esc(c.server || 'Lumiel')}</strong> · ${esc(String(c.region || ui.region || 'EU').toUpperCase())}</span>
-              ${c.legion ? renderLegionBadge(c.legion, { serverId: c.serverId, serverName: c.server, region: c.region || ui.region, faction: c.faction }) : ''}
+              ${c.legion ? `
+                ${renderLegionBadge(c.legion, { serverId: c.serverId, serverName: c.server, region: c.region || ui.region, faction: c.faction })}
+                <button type="button"
+                  class="legion-autoscan-pill${autoScanOn ? ' is-on' : ''}"
+                  data-legion-toggle-autoscan
+                  aria-pressed="${autoScanOn ? 'true' : 'false'}"
+                  title="${t('Automatischen Hintergrund-Scan der Legion beim Aufrufen der Armory ein-/ausschalten', 'Toggle automatic background Legion scan when viewing Armory profiles')}">
+                  ${autoScanOn ? `⚡ ${t('Auto-Scan: AN', 'Auto-Scan: ON')}` : `⏸ ${t('Auto-Scan: AUS', 'Auto-Scan: OFF')}`}
+                </button>` : ''}
               ${c.abyssRankTitle ? `<span>⚔ ${esc(c.abyssRankTitle)}${c.abyssRankPoints ? ` (${fmtNum(ctx, c.abyssRankPoints)} AP)` : ''}</span>` : ''}
               ${c.serverRank ? `<span>🏆 #${c.serverRank}</span>` : ''}
             </div>
@@ -4217,9 +4613,9 @@ function buildDaevanionBoardGraph(detail, boardTitle = '') {
   const minC = Math.min(...rawNodes.map((n) => Number(n.col || 0)));
   const maxC = Math.max(...rawNodes.map((n) => Number(n.col || 0)));
 
-  const STRIDE_X = 68;
-  const STRIDE_Y = 68;
-  const PAD = 54;
+  const STRIDE_X = 78;
+  const STRIDE_Y = 78;
+  const PAD = 58;
   const normNodes = rawNodes.map((n) => {
     const r = Number(n.row || 0) - minR;
     const col = Number(n.col || 0) - minC;
@@ -4336,7 +4732,6 @@ function renderOfficialRuneDaevTile(node, nr, boardTitle = '') {
   const tier = node._tier;
   const open = Boolean(node.open);
   const cap = node._cap || compactNodeCaption(node, boardTitle);
-  const iconUrl = getValidDaevanionIconUrl(node);
 
   const isStart = tier === 'start';
   const isHeroic = nr.key === 'heroic';
@@ -4344,52 +4739,80 @@ function renderOfficialRuneDaevTile(node, nr, boardTitle = '') {
   const isSpecialOrRare = nr.key === 'special' || nr.key === 'rare';
 
   const borderCol = isStart
-    ? 'rgba(251, 191, 36, 0.92)'
+    ? 'rgba(251, 191, 36, 0.94)'
     : isHeroic
-      ? 'rgba(249, 115, 22, 0.9)'
+      ? 'rgba(249, 115, 22, 0.92)'
       : isUnique
-        ? 'rgba(56, 189, 248, 0.88)'
+        ? 'rgba(56, 189, 248, 0.9)'
         : isSpecialOrRare
-          ? 'rgba(52, 211, 153, 0.82)'
-          : 'rgba(212, 180, 118, 0.62)';
+          ? 'rgba(52, 211, 153, 0.85)'
+          : 'rgba(212, 180, 118, 0.65)';
 
   const bgGrad = isStart
-    ? 'radial-gradient(circle at 50% 35%, rgba(251, 191, 36, 0.34), rgba(20, 14, 7, 0.96) 72%)'
+    ? 'radial-gradient(circle at 50% 35%, rgba(251, 191, 36, 0.34), rgba(20, 14, 7, 0.96) 74%)'
     : isHeroic
-      ? 'radial-gradient(circle at 50% 35%, rgba(234, 88, 12, 0.36), rgba(18, 12, 16, 0.97) 74%)'
+      ? 'radial-gradient(circle at 50% 35%, rgba(234, 88, 12, 0.38), rgba(18, 12, 16, 0.97) 75%)'
       : isUnique
-        ? 'radial-gradient(circle at 50% 35%, rgba(14, 116, 144, 0.38), rgba(10, 16, 28, 0.97) 74%)'
+        ? 'radial-gradient(circle at 50% 35%, rgba(14, 116, 144, 0.4), rgba(10, 16, 28, 0.97) 75%)'
         : isSpecialOrRare
-          ? 'radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.30), rgba(10, 20, 22, 0.97) 74%)'
-          : 'radial-gradient(circle at 50% 35%, rgba(212, 180, 118, 0.18), rgba(12, 15, 22, 0.97) 74%)';
+          ? 'radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.32), rgba(10, 20, 22, 0.97) 75%)'
+          : 'radial-gradient(circle at 50% 35%, rgba(212, 180, 118, 0.2), rgba(12, 15, 22, 0.97) 75%)';
 
-  const labelColor = isStart
+  const valColor = isStart
     ? '#fef08a'
     : isHeroic
       ? '#fed7aa'
       : isUnique
-        ? '#bae6fd'
+        ? '#e0f2fe'
         : isSpecialOrRare
-          ? '#a7f3d0'
-          : '#e2e8f0';
+          ? '#d1fae5'
+          : '#f8fafc';
 
-  const compactLabel = isStart
-    ? 'START'
-    : (cap.isSkill
-        ? `${trimAtWordBoundary(cap.line1 || 'Skill', 8)} ${cap.line2 || ''}`.trim()
-        : (cap.line1 && cap.line2 ? `${cap.line1} ${cap.line2}` : (cap.line1 || cap.text || '')));
+  const statColor = isStart
+    ? '#fde68a'
+    : isHeroic
+      ? '#fdba74'
+      : isUnique
+        ? '#7dd3fc'
+        : isSpecialOrRare
+          ? '#6ee7b7'
+          : '#cbd5e1';
 
-  const runeSvg = renderDaevanionRuneSvg(node, tier, open, nr, isStart ? 36 : isHeroic ? 34 : 30);
+  const pillBg = isHeroic
+    ? 'rgba(234, 88, 12, 0.38)'
+    : isUnique
+      ? 'rgba(14, 116, 144, 0.42)'
+      : 'rgba(245, 158, 11, 0.34)';
+
+  const runeSvg = renderDaevanionRuneSvg(node, tier, open, nr, isStart ? 46 : isHeroic ? 44 : 40);
+
+  let inTileHtml = '';
+  if (isStart) {
+    const boardShort = trimAtWordBoundary(cap.line1 || boardTitle || 'Start', 10);
+    inTileHtml = `
+      <span class="daev-rune-in-star">★</span>
+      <span class="daev-rune-in-board">${esc(boardShort)}</span>
+      <span class="daev-rune-in-start-tag">START</span>`;
+  } else if (cap.isSkill) {
+    const skillName = trimAtWordBoundary(cap.line1 || node.name || 'Skill', 20);
+    const pillVal = cap.line2 || '+1';
+    inTileHtml = `
+      <span class="daev-rune-in-skill">${esc(skillName)}</span>
+      <span class="daev-rune-in-pill">${esc(pillVal)}</span>`;
+  } else if (cap.line1 && cap.line2) {
+    inTileHtml = `
+      <span class="daev-rune-in-val">${esc(cap.line1)}</span>
+      <span class="daev-rune-in-stat">${esc(cap.line2)}</span>`;
+  } else {
+    const single = cap.line1 || cap.text || 'Node';
+    inTileHtml = `<span class="daev-rune-in-skill">${esc(single)}</span>`;
+  }
 
   return `
-    <span class="daev-rune-stone" style="--tile-border:${borderCol};--tile-bg:${bgGrad};">
-      ${iconUrl
-        ? `<img class="daev-rune-sprite" src="${esc(iconUrl)}" referrerpolicy="no-referrer" alt=""
-            onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid';" />
-           <span style="display:none;place-items:center;width:100%;height:100%;">${runeSvg}</span>`
-        : `<span style="display:grid;place-items:center;width:100%;height:100%;">${runeSvg}</span>`}
+    <span class="daev-rune-stone" style="--tile-border:${borderCol};--tile-bg:${bgGrad};--tile-val-color:${valColor};--tile-stat-color:${statColor};--tile-pill-bg:${pillBg};">
+      <span class="daev-rune-watermark" aria-hidden="true">${runeSvg}</span>
+      <span class="daev-rune-in-body">${inTileHtml}</span>
     </span>
-    ${compactLabel ? `<span class="daev-rune-label" style="--tile-label-color:${labelColor};--tile-label-border:${borderCol};">${esc(compactLabel)}</span>` : ''}
   `;
 }
 
@@ -4602,7 +5025,7 @@ function bindDaevanionInteractions(container, ctx) {
     fitDaevanionViewport(viewport, { markFitted: true });
   });
 
-  // Compact Rune Labels toggle pill (default OFF for exact in-game look)
+  // In-tile stat text toggle pill (default ON so node stats are immediately readable inside every square tile)
   container.querySelectorAll('[data-armory-daev-labels]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.boardShowLabels = !ui.boardShowLabels;
@@ -4805,7 +5228,7 @@ function renderDaevanionTab(c, ctx) {
         <span style="white-space:nowrap;"><span style="color:#fbbf24;">⬡</span> Keystone</span>
         <span style="white-space:nowrap;"><span style="color:#38bdf8;">━</span> ${t('Geskillter Pfad', 'Skilled Path')}</span>
       </span>
-      <button type="button" class="btn btn-xs ${ui.boardShowLabels ? 'btn-primary' : 'btn-ghost'}" data-armory-daev-labels aria-pressed="${ui.boardShowLabels ? 'true' : 'false'}" style="border:1px solid ${ui.boardShowLabels ? 'rgba(56,189,248,0.65)' : 'var(--border-subtle)'};" title="${t('Kompakte Stat-Labels auf den Runen-Kacheln ein-/ausblenden', 'Toggle compact stat labels on rune tiles')}">🏷 ${t('Texte', 'Labels')}</button>
+      <button type="button" class="btn btn-xs ${ui.boardShowLabels ? 'btn-primary' : 'btn-ghost'}" data-armory-daev-labels aria-pressed="${ui.boardShowLabels ? 'true' : 'false'}" style="border:1px solid ${ui.boardShowLabels ? 'rgba(56,189,248,0.65)' : 'var(--border-subtle)'};" title="${t('Stat-Texte direkt in den Runen-Kacheln ein-/ausblenden', 'Toggle stat text inside rune tiles')}">🏷 ${t('Texte', 'Labels')}</button>
       <button type="button" class="btn btn-xs btn-primary" data-armory-daev-fit title="${t('Gesamtes Board automatisch einpassen & zentrieren', 'Auto-fit & center 100% of board')}">⊡ ${t('Fit', 'Fit')}</button>
       <button type="button" class="btn btn-xs" data-armory-daev-zoom="-0.15" title="${t('Herauszoomen', 'Zoom out')}">−</button>
       <span class="mono muted" data-daev-zoom-readout style="font-size:0.74em;min-width:38px;text-align:center;">${Math.round((ui.boardZoom || 0.9) * 100)}%</span>
@@ -4992,7 +5415,7 @@ function renderTitlesTab(c, ctx) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
         <div>
           <h4 style="font-size:0.95rem;">🏆 ${t('Titel-Sammlung', 'Title Collection')}</h4>
-          ${c.title ? `<div style="font-size:0.8em;color:var(--text-secondary);margin-top:2px;">${t('Aktiver Anzeige-Titel', 'Active Display Title')}: <strong style="color:${strictRarity(c.titleGrade).text};">${esc(c.title)}</strong></div>` : ''}
+          ${c.title ? `<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:0.8em;color:var(--text-secondary);margin-top:5px;"><span>${t('Aktiver Anzeige-Titel', 'Active Display Title')}:</span> ${renderInGameTitleCrest(c.title, c.titleGrade, titles, { size: 'compact' })}</div>` : ''}
         </div>
         <div style="text-align:right;">
           <div class="mono" style="font-size:1.28rem;font-weight:800;">${owned} <span style="color:var(--text-muted);font-size:0.72em;">/ ${total || '?'}</span></div>
@@ -5044,19 +5467,27 @@ function renderTitlesTab(c, ctx) {
               ? `<div style="font-size:0.8em;color:var(--text-muted);">${t('Kein Titel in dieser Kategorie ausgerüstet.', 'No title equipped in this category.')}</div>`
               : `<div style="display:flex;flex-direction:column;gap:8px;">
                   ${list.map((ti) => {
-                    const tr = strictRarity(ti.grade || 'Unique');
+                    const isEquippedDisplay = Boolean(c.title && String(ti.name || '').trim().toLowerCase() === String(c.title).trim().toLowerCase());
+                    const equipStats = Array.isArray(ti.equipStats) ? ti.equipStats.filter(Boolean) : [];
+                    const ownedStats = Array.isArray(ti.ownedStats) ? ti.ownedStats.filter(Boolean) : (Array.isArray(ti.bonusStats) ? ti.bonusStats.filter(Boolean) : []);
                     return `
-                      <div class="panel" style="padding:9px 11px;border-color:${tr.border};background:${tr.bg};">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-                          <strong style="font-size:0.86em;color:${tr.text};">${esc(ti.name)}</strong>
-                          <span class="badge" style="color:${tr.text};border-color:${tr.border};font-size:0.68em;">${tr.label}</span>
-                        </div>
-                        ${Array.isArray(ti.equipStats) && ti.equipStats.length > 0
-                          ? `<div style="display:flex;flex-direction:column;gap:2px;font-size:0.76em;color:var(--text-primary);">
-                              ${ti.equipStats.map((st) => `<div>✦ ${esc(st)}</div>`).join('')}
+                      <div class="a2-title-card${isEquippedDisplay ? ' is-equipped' : ''}">
+                        ${renderInGameTitleCrest(ti.name, ti.grade || 'Unique', titles, { size: 'card', showGradeTag: true })}
+                        ${equipStats.length > 0
+                          ? `<div class="a2-title-card-stats">
+                              ${equipStats.map((st) => `<div class="a2-title-card-stat-row"><span style="color:#fbbf24;">✦</span><span>${esc(st)}</span></div>`).join('')}
                             </div>`
                           : ''}
-                        ${ti.ownedPercent ? `<div style="font-size:0.7em;color:var(--text-muted);margin-top:4px;">${t('Besitzrate', 'Owned by')}: ${ti.ownedPercent}%</div>` : ''}
+                        ${ownedStats.length > 0
+                          ? `<div class="a2-title-card-stats" style="color:#86efac;">
+                              ${ownedStats.map((st) => `<div class="a2-title-card-stat-row"><span>◈</span><span>${esc(st)}</span></div>`).join('')}
+                            </div>`
+                          : ''}
+                        ${(isEquippedDisplay || ti.ownedPercent) ? `
+                          <div class="a2-title-card-foot">
+                            ${isEquippedDisplay ? `<span style="color:#fde047;font-weight:700;">★ ${t('Angezeigt', 'Displayed')}</span>` : `<span></span>`}
+                            ${ti.ownedPercent ? `<span>${t('Besitzrate', 'Owned by')}: <strong class="mono" style="color:var(--text-secondary);">${ti.ownedPercent}%</strong></span>` : ''}
+                          </div>` : ''}
                       </div>`;
                   }).join('')}
                 </div>`}
@@ -5604,8 +6035,11 @@ function bindEvents(container, ctx) {
   container.querySelector('[data-close-legion-modal-btn]')?.addEventListener('click', () => {
     closeLegionModal(container, ctx);
   });
-  container.querySelector('[data-legion-toggle-autoscan]')?.addEventListener('click', () => {
-    toggleLegionAutoScan(container, ctx);
+  container.querySelectorAll('[data-legion-toggle-autoscan]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleLegionAutoScan(container, ctx);
+    });
   });
   container.querySelector('[data-legion-start-scan]')?.addEventListener('click', () => {
     startManualLegionScan(container, ctx);
@@ -5654,11 +6088,14 @@ function bindEvents(container, ctx) {
   });
   container.querySelectorAll('[data-legion-inspect-member]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-legion-inspect-member') || btn.getAttribute('data-legion-member-name');
+      const memberName = (btn.getAttribute('data-legion-member-name') || '').trim();
+      const rawId = (btn.getAttribute('data-legion-inspect-member') || '').trim();
+      const id = rawId || memberName;
       const srv = btn.getAttribute('data-legion-member-server') || '';
       const reg = btn.getAttribute('data-legion-member-region') || ui.region;
+      if (!id) return;
       closeLegionModal(container, ctx, { redraw: false });
-      inspectCharacter(id, reg, srv, container, ctx);
+      inspectCharacter(id, reg, srv, container, ctx, { fallbackName: memberName });
     });
   });
 
@@ -5693,10 +6130,11 @@ function bindEvents(container, ctx) {
     const tgt = ui.inspectError?.target || ui.lastInspectTarget || (ui.inspectedChar ? {
       id: ui.inspectedChar.id,
       region: ui.inspectedChar.region || ui.region,
-      serverId: ui.inspectedChar.serverId || ''
+      serverId: ui.inspectedChar.serverId || '',
+      name: ui.inspectedChar.name || ''
     } : null);
-    if (tgt?.id) {
-      inspectCharacter(tgt.id, tgt.region, tgt.serverId, container, ctx);
+    if (tgt?.id || tgt?.name) {
+      inspectCharacter(tgt.id || tgt.name, tgt.region, tgt.serverId, container, ctx, { fallbackName: tgt.name || '' });
     }
   });
 
@@ -5745,7 +6183,7 @@ function bindEvents(container, ctx) {
     ui.boardCache = {};
     delete ui.observedSpecCache[makeObservedSpecKey(c)];
     delete ui.kiskCharCache[makeKiskCharKey(c)];
-    await inspectCharacter(c.id, c.region || ui.region, c.serverId || '', container, ctx);
+    await inspectCharacter(c.id, c.region || ui.region, c.serverId || '', container, ctx, { fallbackName: c.name || '' });
     ctx.notify?.(t(`${c.name} live von PlayNC aktualisiert.`, `${c.name} refreshed live from PlayNC.`), 'success', 2400);
   });
 

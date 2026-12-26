@@ -49,6 +49,7 @@ public sealed class LegionService : IDisposable
     private const int KiskGetLegionTimeoutSeconds = 5;
     private const int KiskDiscoveryTimeoutSeconds = 6;
     private const int KiskFullRosterSkipSweepThreshold = 15;
+    private const int BgScanCooldownMinutes = 15;
 
     private static readonly Lazy<Dictionary<string, int>> CatalogServerIdByRegionAndName = new(BuildCatalogServerIdMap);
 
@@ -173,6 +174,7 @@ public sealed class LegionService : IDisposable
     private readonly Channel<SpottedPlayerWorkItem> _socialHarvesterChannel;
     private readonly ConcurrentDictionary<string, DateTime> _spottedCooldowns = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _socialCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _bgScanCooldowns = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, DateTime>> _recentSpottedByServer = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, LegionDiscoveryState> _discoveryJobs = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _harvesterCts = new();
@@ -281,6 +283,226 @@ public sealed class LegionService : IDisposable
         await Task.WhenAll(kiskTask, altTask);
 
         return BuildRosterDto(cleanLegion, resolvedServerId, resolvedRegion);
+    }
+
+    /// <summary>
+    /// Silent, non-blocking background legion scan triggered when opening a character's Armory.
+    /// Guarded by a 15-minute per-legion cooldown and the user's AutoScanLegionOnArmory toggle.
+    /// Immediately imports the full roster from kisk.app (&lt;400ms) and starts rate-limit-safe PlayNC member enrichment
+    /// (StartDiscovery if not already running) so every member's real PlayNC characterId, portrait, and CP are cached.
+    /// </summary>
+    public void EnsureBackgroundScanForCharacter(string? legionName, int serverId, string? region, string? faction = null)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        var cleanLegion = (legionName ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanLegion))
+            return;
+
+        if (!_store.GetSettings().AutoScanLegionOnArmory)
+            return;
+
+        var (resolvedServerId, resolvedRegion) = ResolveContext(cleanLegion, serverId, region);
+        var key = BuildLegionKey(resolvedRegion, resolvedServerId, cleanLegion);
+
+        // Skip if a discovery job for this legion is already running
+        if (_discoveryJobs.TryGetValue(key, out var existingJob))
+        {
+            lock (existingJob.Sync)
+            {
+                if (existingJob.Running)
+                    return;
+            }
+        }
+
+        // 15-minute per-legion cooldown so inspecting members of the same guild repeatedly never hammers PlayNC
+        var nowUtc = DateTime.UtcNow;
+        if (_bgScanCooldowns.TryGetValue(key, out var lastScanUtc) &&
+            (nowUtc - lastScanUtc).TotalMinutes < BgScanCooldownMinutes)
+        {
+            return;
+        }
+
+        _bgScanCooldowns[key] = nowUtc;
+        if (_bgScanCooldowns.Count > 500)
+        {
+            PruneExpiredCooldowns(_bgScanCooldowns, BgScanCooldownMinutes, nowUtc);
+        }
+
+        var resolvedFaction = NormalizeFaction(faction);
+        if (string.IsNullOrWhiteSpace(resolvedFaction) && resolvedServerId > 0)
+            resolvedFaction = Aion2CatalogService.ResolveServerFaction(resolvedServerId);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (Volatile.Read(ref _disposed) != 0 || _harvesterCts.IsCancellationRequested)
+                    return;
+
+                // 1. Seed local caches + persistent server-characters.json index
+                SeedFromAllLocalSources(cleanLegion, resolvedServerId, resolvedRegion);
+                SeedFromServerIndex(cleanLegion, resolvedServerId, resolvedRegion);
+
+                // 2. Immediately import the full legion roster from kisk.app (<400ms live, <1ms cached)
+                await ImportFromKiskAsync(
+                    cleanLegion,
+                    resolvedServerId,
+                    resolvedRegion,
+                    serverNameHint: null,
+                    timeout: TimeSpan.FromSeconds(KiskGetLegionTimeoutSeconds),
+                    ct: _harvesterCts.Token).ConfigureAwait(false);
+
+                if (Volatile.Read(ref _disposed) != 0 || _harvesterCts.IsCancellationRequested)
+                    return;
+
+                // Respect toggle if user disabled auto-scan while kisk.app import was in flight
+                if (!_store.GetSettings().AutoScanLegionOnArmory)
+                    return;
+
+                // 3. Start rate-limit-safe background PlayNC member enrichment (if not already running)
+                StartDiscovery(new DiscoverLegionRequest
+                {
+                    LegionName = cleanLegion,
+                    ServerId = resolvedServerId,
+                    Region = resolvedRegion,
+                    Faction = resolvedFaction,
+                    DeepScan = false
+                });
+            }
+            catch
+            {
+                // Silent fire-and-forget scan must never throw unobserved exceptions
+            }
+        }, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Persists a freshly resolved PlayNC characterId into both server-characters.json and legions.json
+    /// so subsequent legion member clicks never suffer HTTP 404 or redundant PlayNC searches.
+    /// </summary>
+    public void CacheResolvedCharacterId(string name, string characterId, int serverId, string region, string? legionName = null)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        var cleanName = (name ?? "").Trim();
+        var cleanId = PlayNcArmoryService.SafeUnescape(characterId);
+        if (!IsValidRealPlayerName(cleanName) || !PlayNcArmoryService.IsLikelyPlayNcCharacterId(cleanId))
+            return;
+
+        var cleanLegion = (legionName ?? "").Trim();
+        var effectiveServerId = serverId;
+        if (effectiveServerId <= 0)
+        {
+            var resolved = ResolveContext(cleanLegion, 0, region);
+            effectiveServerId = resolved.ServerId;
+        }
+        if (effectiveServerId <= 0)
+            return;
+
+        var effectiveRegion = ResolveRegion(region, effectiveServerId);
+        var serverName = PlayNcArmoryService.NormalizeServerName(Aion2CatalogService.ResolveServerName(effectiveServerId));
+        var faction = Aion2CatalogService.ResolveServerFaction(effectiveServerId);
+        var nowIso = DateTime.UtcNow.ToString("O");
+
+        // 1. Persist into server-characters.json immediately
+        var idxKey = BuildServerCharacterKey(effectiveRegion, effectiveServerId, cleanName);
+        lock (_indexLock)
+        {
+            var map = LoadServerIndexLocked();
+            if (map.TryGetValue(idxKey, out var existing) && existing is not null)
+            {
+                bool changed = false;
+                if (!string.Equals(existing.CharacterId, cleanId, StringComparison.Ordinal))
+                {
+                    existing.CharacterId = cleanId;
+                    changed = true;
+                }
+                if (!string.IsNullOrWhiteSpace(cleanLegion) &&
+                    !string.Equals(existing.LegionName, cleanLegion, StringComparison.OrdinalIgnoreCase))
+                {
+                    existing.LegionName = cleanLegion;
+                    existing.UpdatedUtc = nowIso;
+                    changed = true;
+                }
+                if (string.IsNullOrWhiteSpace(existing.ServerName) && !string.IsNullOrWhiteSpace(serverName))
+                {
+                    existing.ServerName = serverName;
+                    changed = true;
+                }
+                if (string.IsNullOrWhiteSpace(existing.Faction) && !string.IsNullOrWhiteSpace(faction))
+                {
+                    existing.Faction = faction;
+                    changed = true;
+                }
+
+                if (changed)
+                {
+                    _store.Write(ServerIndexFileName, map);
+                    _dirtyServerIndexUpdates = 0;
+                    _lastServerIndexFlushTickMs = Environment.TickCount64;
+                }
+            }
+            else
+            {
+                map[idxKey] = new ServerCharacterIndexEntry
+                {
+                    CharacterId = cleanId,
+                    Name = cleanName,
+                    LegionName = cleanLegion,
+                    ServerId = effectiveServerId,
+                    ServerName = serverName,
+                    Faction = faction,
+                    Region = effectiveRegion,
+                    UpdatedUtc = !string.IsNullOrWhiteSpace(cleanLegion) ? nowIso : DateTime.MinValue.ToString("O")
+                };
+                _store.Write(ServerIndexFileName, map);
+                _dirtyServerIndexUpdates = 0;
+                _lastServerIndexFlushTickMs = Environment.TickCount64;
+            }
+        }
+
+        // 2. Backfill matching member rows in legions.json (avoid unnecessary writes if already up to date)
+        lock (_dbLock)
+        {
+            var db = _store.Read(FileName, CreateEmptyDb);
+            bool mutated = false;
+
+            foreach (var rec in db.Values)
+            {
+                if (rec?.Members is null || rec.Members.Count == 0)
+                    continue;
+                if (rec.ServerId > 0 && rec.ServerId != effectiveServerId)
+                    continue;
+                if (!string.Equals(PlayNcArmoryService.NormalizeRegion(rec.Region), effectiveRegion, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                bool isTargetLegion = !string.IsNullOrWhiteSpace(cleanLegion) &&
+                    string.Equals((rec.LegionName ?? "").Trim(), cleanLegion, StringComparison.OrdinalIgnoreCase);
+
+                foreach (var m in rec.Members)
+                {
+                    if (m is null || !string.Equals(m.Name?.Trim(), cleanName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (!IsRealPlayNcId(m.CharacterId) || (isTargetLegion && !string.Equals(SafeUnescape(m.CharacterId), cleanId, StringComparison.Ordinal)))
+                    {
+                        m.CharacterId = cleanId;
+                        m.Source = NormalizeMemberSource(m.Source, cleanId);
+                        m.UpdatedUtc = nowIso;
+                        rec.LastUpdatedUtc = nowIso;
+                        mutated = true;
+                    }
+                }
+            }
+
+            if (mutated)
+            {
+                _store.Write(FileName, db);
+            }
+        }
     }
 
     public LegionDiscoveryStatusDto StartDiscovery(DiscoverLegionRequest? req)
@@ -2338,6 +2560,7 @@ public sealed class LegionService : IDisposable
         var incomingMembers = new List<LegionMemberDto>(intel.Members.Count);
         var memberNames = new List<string>(intel.Members.Count);
         var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var serverIndexSnapshot = ReadServerIndexSnapshot();
 
         foreach (var km in intel.Members)
         {
@@ -2352,9 +2575,24 @@ public sealed class LegionService : IDisposable
                 ? NormalizeFaction(km.Faction)
                 : displayFaction;
 
+            // Cross-fill already-known PlayNC CharacterId & portrait from server-characters.json immediately
+            var knownCharId = "";
+            var knownPortrait = "";
+            if (effectiveServerId > 0 &&
+                serverIndexSnapshot.TryGetValue(BuildServerCharacterKey(effectiveRegion, effectiveServerId, cleanName), out var idxEntry) &&
+                idxEntry is not null)
+            {
+                if (IsRealPlayNcId(idxEntry.CharacterId))
+                    knownCharId = SafeUnescape(idxEntry.CharacterId);
+                if (!string.IsNullOrWhiteSpace(idxEntry.ProfileImageUrl))
+                    knownPortrait = idxEntry.ProfileImageUrl;
+                if (string.IsNullOrWhiteSpace(normClass) && !string.IsNullOrWhiteSpace(idxEntry.ClassName))
+                    normClass = NormalizeClassName(idxEntry.ClassName);
+            }
+
             incomingMembers.Add(new LegionMemberDto
             {
-                CharacterId = "",
+                CharacterId = knownCharId,
                 Name = cleanName,
                 ClassName = normClass,
                 ClassIconUrl = Aion2CatalogService.ResolveClassIconPath(normClass),
@@ -2365,8 +2603,8 @@ public sealed class LegionService : IDisposable
                 ServerId = effectiveServerId,
                 ServerName = displayServerName,
                 Region = effectiveRegion,
-                ProfileImageUrl = "",
-                Source = KiskSource,
+                ProfileImageUrl = knownPortrait,
+                Source = NormalizeMemberSource(KiskSource, knownCharId),
                 UpdatedUtc = nowIso
             });
             memberNames.Add(cleanName);
@@ -3145,12 +3383,8 @@ public sealed class LegionService : IDisposable
         }
     }
 
-    private static string SafeUnescape(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "";
-        try { return Uri.UnescapeDataString(raw.Trim()); }
-        catch { return raw.Trim(); }
-    }
+    private static string SafeUnescape(string? raw) =>
+        PlayNcArmoryService.SafeUnescape(raw);
 
     private static string NormalizeProfileImageUrl(string? raw)
     {
@@ -3619,6 +3853,42 @@ public sealed class LegionService : IDisposable
             .ToList();
 
         var effectiveServerId = serverId > 0 ? serverId : (record?.ServerId ?? 0);
+
+        // Always cross-fill missing PlayNC CharacterId / portrait from persistent server-characters.json
+        // so members imported via kisk.app immediately inherit any already-known real PlayNC CharacterId!
+        if (members.Any(m => !IsRealPlayNcId(m.CharacterId) || string.IsNullOrWhiteSpace(m.ProfileImageUrl)))
+        {
+            var indexSnapshot = ReadServerIndexSnapshot();
+            if (indexSnapshot.Count > 0)
+            {
+                foreach (var m in members)
+                {
+                    var memberServerId = m.ServerId > 0 ? m.ServerId : effectiveServerId;
+                    if (memberServerId <= 0 || string.IsNullOrWhiteSpace(m.Name))
+                        continue;
+
+                    var idxKey = BuildServerCharacterKey(normRegion, memberServerId, m.Name);
+                    if (!indexSnapshot.TryGetValue(idxKey, out var idxEntry) || idxEntry is null)
+                        continue;
+
+                    if (!IsRealPlayNcId(m.CharacterId) && IsRealPlayNcId(idxEntry.CharacterId))
+                    {
+                        m.CharacterId = SafeUnescape(idxEntry.CharacterId);
+                        m.Source = NormalizeMemberSource(m.Source, m.CharacterId);
+                    }
+                    if (string.IsNullOrWhiteSpace(m.ProfileImageUrl) && !string.IsNullOrWhiteSpace(idxEntry.ProfileImageUrl))
+                    {
+                        m.ProfileImageUrl = idxEntry.ProfileImageUrl;
+                    }
+                    if (string.IsNullOrWhiteSpace(m.ClassName) && !string.IsNullOrWhiteSpace(idxEntry.ClassName))
+                    {
+                        m.ClassName = NormalizeClassName(idxEntry.ClassName);
+                        m.ClassIconUrl = Aion2CatalogService.ResolveClassIconPath(m.ClassName);
+                    }
+                }
+            }
+        }
+
         var serverName = !string.IsNullOrWhiteSpace(record?.ServerName)
             ? PlayNcArmoryService.NormalizeServerName(record.ServerName)
             : (effectiveServerId > 0
@@ -4032,9 +4302,7 @@ public sealed class LegionService : IDisposable
         !string.IsNullOrWhiteSpace(id) && id.StartsWith("demo-", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsRealPlayNcId(string? id) =>
-        !string.IsNullOrWhiteSpace(id) &&
-        !id.StartsWith("demo-", StringComparison.OrdinalIgnoreCase) &&
-        !id.StartsWith("pkt-", StringComparison.OrdinalIgnoreCase);
+        PlayNcArmoryService.IsLikelyPlayNcCharacterId(id);
 
     private bool IsDe() =>
         !((_store.GetSettings().Language ?? "de").Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase));
