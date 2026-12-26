@@ -87,6 +87,7 @@ public class DashboardWidgetConfig
 public class OverlaySettings
 {
     public bool Enabled { get; set; } = true;
+    public bool OnlyShowInGame { get; set; } = true;
     public bool ClickThrough { get; set; } = true;
     public bool AlwaysOnTop { get; set; } = true;
     public int PosX { get; set; } = 32;

@@ -6918,7 +6918,6 @@ function renderHeroHeader(c, ctx) {
   const col = getClassColor(ctx, c.className);
   const pinned = isPinned(c.id);
   const ilvl = computeItemLevel(c);
-  const inCompare = ui.compareIds.includes(c.id);
   const isMe = ctx.state?.myCharacter?.name?.toLowerCase() === String(c.name || '').toLowerCase();
   const isOwner = isAetherLogOwner(c);
   const autoScanOn = isLegionAutoScanEnabled(ctx);
@@ -7012,7 +7011,7 @@ function renderHeroHeader(c, ctx) {
             { id: 'genus', label: t('Genus Insight', 'Genus Insight') },
             { id: 'skills', label: t('Skills & Stigmas', 'Skills & Stigmas') },
             { id: 'titles', label: `${t('Titel', 'Titles')}${c.titlesOwnedCount ? ` (${c.titlesOwnedCount})` : ''}` },
-            { id: 'compare', label: `${t('Vergleich', 'Compare')}${ui.compareIds.length ? ` (${ui.compareIds.length})` : ''}` }
+            { id: 'compare', label: `⇄ ${t('Vergleich', 'Compare')}${ui.compareIds.length ? ` (${ui.compareIds.length})` : ''}` }
           ].map((tab) => `
             <button type="button" data-profile-tab="${tab.id}" class="btn btn-sm ${ui.profileTab === tab.id ? 'btn-primary' : 'btn-ghost'}"
               style="padding:5px 10px;font-size:0.79em;">
@@ -7021,9 +7020,6 @@ function renderHeroHeader(c, ctx) {
           `).join('')}
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm ${inCompare ? 'btn-primary' : 'btn-ghost'}" data-hero-compare="${esc(c.id)}" style="border:1px solid var(--border-subtle);">
-            ⇄ ${inCompare ? t('Im Vergleich', 'Comparing') : t('Vergleichen', 'Compare')}
-          </button>
           <button type="button" class="btn btn-sm btn-ghost" data-hero-refresh style="border:1px solid var(--border-subtle);" ${ui.inspectLoading ? 'disabled' : ''}>
             ↻ ${t('Aktualisieren', 'Refresh')}
           </button>
@@ -7414,51 +7410,124 @@ function renderStandingCard(c, intel, ctx) {
 
 function buildGearUpgradeRows(c, intel, ctx) {
   const res = getSoulBindingReport(c, ui.resonanceMode, ctx);
-  const pieces = Array.isArray(res?.pieces) ? res.pieces : [];
-  const eq = Array.isArray(c?.equipment) ? c.equipment : [];
+  const rawPieces = Array.isArray(res?.pieces) ? res.pieces : [];
+  const eq = (Array.isArray(c?.equipment) ? c.equipment : []).filter((e) => e && !isExcludedFromSoulBinding(e));
   const kiskUpgrades = Array.isArray(intel?.gearUpgrades)
     ? intel.gearUpgrades
     : (Array.isArray(intel?.upgrades) ? intel.upgrades : []);
 
-  const eqByPos = new Map(eq.map((e, i) => [Number(e.slotPos || 0), { item: e, idx: i }]));
-  const eqBySlot = new Map(eq.map((e, i) => [String(e.slot || '').toLowerCase(), { item: e, idx: i }]));
+  // Build eligible pieces list: start from report pieces (strictly excluding Amulet/Belt/Runes),
+  // and if any equipped non-excluded piece is missing from the report, include it so nothing real is dropped.
+  const pieces = rawPieces.filter((p) => p && !isExcludedFromSoulBinding(p));
+  const usedEqIdx = new Set();
 
-  const rows = pieces.map((p, idx) => {
-    const match = eqByPos.get(Number(p.slotPos || 0)) || eqBySlot.get(String(p.slot || '').toLowerCase());
-    const eqItem = match?.item || null;
-    const eqIdx = match?.idx;
-    const slotKey = String(p.slotPos || p.slot || idx);
+  const matchEqItem = (p) => {
+    const pos = Number(p.slotPos || 0);
+    const slotLow = String(p.slot || '').trim().toLowerCase();
+    const nameLow = String(p.itemName || '').trim().toLowerCase();
+
+    // Pass 1: exact slotPos + itemName
+    let idx = eq.findIndex((e, i) => !usedEqIdx.has(i) && pos > 0 && Number(e.slotPos || 0) === pos && (!nameLow || String(e.itemName || '').trim().toLowerCase() === nameLow));
+    // Pass 2: exact slotPos
+    if (idx < 0 && pos > 0) {
+      idx = eq.findIndex((e, i) => !usedEqIdx.has(i) && Number(e.slotPos || 0) === pos);
+    }
+    // Pass 3: exact itemName + slot
+    if (idx < 0 && nameLow) {
+      idx = eq.findIndex((e, i) => !usedEqIdx.has(i) && String(e.itemName || '').trim().toLowerCase() === nameLow && (!slotLow || String(e.slot || '').trim().toLowerCase() === slotLow));
+    }
+    // Pass 4: slot name fallback
+    if (idx < 0 && slotLow) {
+      idx = eq.findIndex((e, i) => !usedEqIdx.has(i) && String(e.slot || '').trim().toLowerCase() === slotLow);
+    }
+    if (idx >= 0) {
+      usedEqIdx.add(idx);
+      const item = eq[idx];
+      const fullEqIdx = (Array.isArray(c?.equipment) ? c.equipment : []).indexOf(item);
+      return { item, fullEqIdx: fullEqIdx >= 0 ? fullEqIdx : undefined };
+    }
+    return { item: null, fullEqIdx: undefined };
+  };
+
+  const rows = [];
+  for (let idx = 0; idx < pieces.length; idx++) {
+    const p = pieces[idx];
+    const { item: eqItem, fullEqIdx } = matchEqItem(p);
+    if (eqItem && isExcludedFromSoulBinding(eqItem)) continue;
+
+    const slotPos = Number(eqItem?.slotPos || p.slotPos || 0);
+    const slotName = eqItem?.slot || p.slot || '';
+    const itemName = eqItem?.itemName || p.itemName || '';
+    const slotKey = String(slotPos > 0 ? slotPos : `${slotName || 'slot'}-${idx}`);
     const kiskMatch = kiskUpgrades.find((ku) =>
-      (Number(ku.slotPos || 0) > 0 && Number(ku.slotPos) === Number(p.slotPos)) ||
-      (ku.slot && String(ku.slot).toLowerCase() === String(p.slot || '').toLowerCase()) ||
-      (ku.itemName && String(ku.itemName).toLowerCase() === String(p.itemName || '').toLowerCase())
+      (Number(ku.slotPos || 0) > 0 && slotPos > 0 && Number(ku.slotPos) === slotPos) ||
+      (ku.itemName && itemName && String(ku.itemName).trim().toLowerCase() === String(itemName).trim().toLowerCase()) ||
+      (ku.slot && slotName && String(ku.slot).trim().toLowerCase() === String(slotName).trim().toLowerCase())
     );
 
-    const score = Number(kiskMatch?.rollScorePercent ?? p.score ?? 60);
-    const rollBars = Math.max(1, Math.min(5, Number(kiskMatch?.rollBars || Math.round(score / 20))));
-    const headroom = Math.max(0, 100 - score);
-    const r = strictRarity(p.rarity);
-    const rFactor = r.key === 'heroic' ? 1.35 : r.key === 'unique' ? 1.0 : 0.72;
-    const isWeapon = Number(p.slotPos) === 1 || /main|weapon/i.test(String(p.slot || ''));
-    const slotFactor = isWeapon ? 1.6 : 1.0;
+    // Authoritative Soul Binding score: kisk rollScore > real PlayNC soulBindRate > report piece score
+    const realSbRate = Number(eqItem?.soulBindRate || 0);
+    const kiskScore = Number(kiskMatch?.rollScorePercent || 0);
+    const reportScore = Number(p.score || 0);
+    const score = Math.max(0, Math.min(100, Math.round(
+      kiskScore > 0 ? kiskScore : (realSbRate > 0 ? realSbRate : reportScore)
+    )));
+    const rollBars = kiskMatch?.rollBars > 0
+      ? Math.max(1, Math.min(5, Number(kiskMatch.rollBars)))
+      : (score >= 90 ? 5 : score >= 75 ? 4 : score >= 60 ? 3 : score >= 40 ? 2 : 1);
 
-    const bindGain = kiskMatch?.expectedCpGainBind ?? kiskMatch?.bindCpGain ?? kiskMatch?.bindGain ?? Math.round(headroom * 16 * rFactor * slotFactor);
-    const syncGain = kiskMatch?.expectedCpGainSync ?? kiskMatch?.syncCpGain ?? kiskMatch?.syncGain ?? Math.round(headroom * 21 * rFactor * slotFactor);
-    const resetGain = kiskMatch?.expectedCpGainReset ?? kiskMatch?.resetCpGain ?? kiskMatch?.resetGain ?? Math.round(headroom * 28 * rFactor * slotFactor);
-    const stoneGain = kiskMatch?.expectedCpGainPhilosopherStone ?? kiskMatch?.philosopherStoneCpGain ?? kiskMatch?.stoneGain ?? Math.round(headroom * 34 * rFactor * slotFactor);
+    // Never inflate CP gains when a piece is already maxed / 95%+ Soul Binding Rate
+    const isMaxed = score >= 95;
+    const rawHeadroom = Math.max(0, 100 - score);
+    const effHeadroom = isMaxed ? 0 : (score >= 85 ? rawHeadroom * 0.5 : rawHeadroom);
+    const r = strictRarity(eqItem?.rarity || p.rarity);
+    const rFactor = r.key === 'heroic' ? 1.35 : r.key === 'unique' ? 1.0 : 0.72;
+    const isWeapon = slotPos === 1 || /main|weapon|hauptwaffe/i.test(String(slotName));
+    const slotFactor = isWeapon ? 1.55 : 1.0;
+
+    const pickGain = (kVal, fallback) => {
+      if (kVal !== undefined && kVal !== null && Number.isFinite(Number(kVal))) {
+        return Math.max(0, Math.round(Number(kVal)));
+      }
+      return Math.max(0, Math.round(fallback));
+    };
+
+    const bindGain = pickGain(kiskMatch?.expectedCpGainBind ?? kiskMatch?.bindCpGain ?? kiskMatch?.bindGain, effHeadroom * 12 * rFactor * slotFactor);
+    const syncGain = pickGain(kiskMatch?.expectedCpGainSync ?? kiskMatch?.syncCpGain ?? kiskMatch?.syncGain, effHeadroom * 17 * rFactor * slotFactor);
+    const resetGain = pickGain(kiskMatch?.expectedCpGainReset ?? kiskMatch?.resetCpGain ?? kiskMatch?.resetGain, effHeadroom * 23 * rFactor * slotFactor);
+    const stoneGain = pickGain(kiskMatch?.expectedCpGainPhilosopherStone ?? kiskMatch?.philosopherStoneCpGain ?? kiskMatch?.stoneGain, effHeadroom * 29 * rFactor * slotFactor);
+
     const kiskLines = Array.isArray(kiskMatch?.soulImprintLines) ? kiskMatch.soulImprintLines : [];
     const avgLineProb = kiskLines.length > 0
       ? Math.round(kiskLines.reduce((s, ln) => s + Number(ln.rerollChancePercent || 0), 0) / kiskLines.length)
       : 0;
-    const upgradeProb = avgLineProb > 0 ? avgLineProb : (kiskMatch?.upgradeProbability ?? Math.max(8, Math.min(92, Math.round(headroom * 1.15))));
+    const upgradeProb = isMaxed && avgLineProb === 0 && !kiskMatch?.upgradeProbability
+      ? 0
+      : (avgLineProb > 0
+          ? avgLineProb
+          : (kiskMatch?.upgradeProbability !== undefined && kiskMatch?.upgradeProbability !== null
+              ? Math.max(0, Math.min(98, Math.round(Number(kiskMatch.upgradeProbability))))
+              : Math.max(5, Math.min(92, Math.round(effHeadroom * 1.1)))));
 
-    return {
+    rows.push({
       key: slotKey,
-      piece: p,
+      piece: {
+        ...p,
+        slot: slotName,
+        slotPos,
+        itemName,
+        rarity: eqItem?.rarity || p.rarity,
+        iconUrl: eqItem?.iconUrl || p.iconUrl || '',
+        enchantLevel: Number(eqItem?.enchantLevel ?? p.enchantLevel ?? 0),
+        exceedLevel: Number(eqItem?.exceedLevel ?? p.exceedLevel ?? 0),
+        itemLevel: Number(eqItem?.itemLevel ?? p.itemLevel ?? 0)
+      },
       eqItem,
-      eqIdx,
+      eqIdx: fullEqIdx,
       rollBars,
       score,
+      realSbRate,
+      isMaxed,
       bindGain,
       syncGain,
       resetGain,
@@ -7467,10 +7536,10 @@ function buildGearUpgradeRows(c, intel, ctx) {
       kiskSoulImprintLines: kiskLines,
       bestAction: kiskMatch?.bestAction || '',
       isKiskLive: Boolean(kiskMatch)
-    };
-  });
+    });
+  }
 
-  rows.sort((a, b) => b.stoneGain - a.stoneGain);
+  rows.sort((a, b) => (b.stoneGain - a.stoneGain) || (a.score - b.score));
   return { rows, isKiskLive: kiskUpgrades.length > 0 };
 }
 
@@ -7491,13 +7560,68 @@ function renderGearUpgradesPanel(c, intel, ctx) {
   const selected = rows.find((r) => r.key === ui.selectedUpgradeSlotKey) || rows[0];
   const selItem = selected.eqItem;
   const selRarity = strictRarity(selected.piece.rarity);
-  const subStats = Array.isArray(selected.kiskSoulImprintLines) && selected.kiskSoulImprintLines.length > 0
-    ? selected.kiskSoulImprintLines
-    : (Array.isArray(selItem?.subStats) && selItem.subStats.length > 0
-        ? selItem.subStats
-        : (Array.isArray(selected.piece.currentLines) ? selected.piece.currentLines.map((l) => ({ name: l, value: '', isAdded: false })) : []));
+
+  // 1. Real PlayNC Main Stats (base + exceed)
+  const mainStats = Array.isArray(selItem?.mainStats) ? selItem.mainStats : [];
+
+  // 2. Real PlayNC Sub-Stats / Soul Imprints (including purple special isAdded lines), enriched with kisk reroll % if present
+  const kiskLineMap = new Map();
+  for (const kl of (selected.kiskSoulImprintLines || [])) {
+    const kn = String(kl?.name || '').trim().toLowerCase();
+    if (kn) kiskLineMap.set(kn, kl);
+  }
+
+  let subStats = [];
+  if (Array.isArray(selItem?.subStats) && selItem.subStats.length > 0) {
+    subStats = selItem.subStats.map((s) => {
+      const kHit = kiskLineMap.get(String(s.name || '').trim().toLowerCase());
+      return {
+        name: s.name || '',
+        value: s.value || '',
+        isAdded: Boolean(s.isAdded),
+        rerollChancePercent: kHit?.rerollChancePercent ? Number(kHit.rerollChancePercent) : 0
+      };
+    });
+  } else if (Array.isArray(selItem?.bonusStats) && selItem.bonusStats.length > 0) {
+    subStats = selItem.bonusStats.map((line) => {
+      const sp = splitStatString(String(line || ''));
+      const kHit = kiskLineMap.get(String(sp.name || '').trim().toLowerCase());
+      return {
+        name: sp.name || String(line || ''),
+        value: sp.value || '',
+        isAdded: false,
+        rerollChancePercent: kHit?.rerollChancePercent ? Number(kHit.rerollChancePercent) : 0
+      };
+    });
+  } else if (Array.isArray(selected.kiskSoulImprintLines) && selected.kiskSoulImprintLines.length > 0) {
+    subStats = selected.kiskSoulImprintLines.map((s) => ({
+      name: s.name || '',
+      value: s.value || '',
+      isAdded: Boolean(s.isAdded),
+      rerollChancePercent: Number(s.rerollChancePercent || 0)
+    }));
+  } else if (Array.isArray(selected.piece.currentLines) && selected.piece.currentLines.length > 0) {
+    subStats = selected.piece.currentLines.map((line) => {
+      const sp = splitStatString(String(line || ''));
+      return { name: sp.name || String(line || ''), value: sp.value || '', isAdded: false, rerollChancePercent: 0 };
+    });
+  }
+
+  // 3. Real PlayNC Sub-Skills, Detailed Manastones & Theostone
   const subSkills = extractSubSkills(selItem);
+  const detailedStones = Array.isArray(selItem?.detailedManastones) && selItem.detailedManastones.length > 0
+    ? selItem.detailedManastones.map((st) => ({ name: st.name || '', value: st.value || '' }))
+    : (Array.isArray(selItem?.manastones) && selItem.manastones.length > 0
+        ? selItem.manastones.map((line) => {
+            const sp = splitStatString(String(line || ''));
+            return { name: sp.name || String(line || ''), value: sp.value || '' };
+          })
+        : []);
+  const theostoneName = String(selItem?.theostoneName || '').trim();
+  const theostoneDesc = String(selItem?.theostoneDesc || '').trim();
   const idealLines = Array.isArray(selected.piece.idealLines) ? selected.piece.idealLines : [];
+  const isAccSlot = isAccessorySlot(selected.piece.slot);
+  const selScoreTier = tierStyle(selected.score);
 
   return `
     <div class="card gear-upgrades-card" style="padding:12px 14px;">
@@ -7505,10 +7629,10 @@ function renderGearUpgradesPanel(c, intel, ctx) {
         <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
           <h4 style="font-size:0.86rem;margin:0;">✦ ${t('Gear-Upgrades & Soul Imprint', 'Gear Upgrades & Soul Imprint')}</h4>
           <span class="badge" style="font-size:0.61rem;padding:1px 6px;background:${isKiskLive ? 'rgba(56,189,248,0.16)' : 'rgba(148,163,184,0.14)'};color:${isKiskLive ? '#7dd3fc' : '#cbd5e1'};border:1px solid ${isKiskLive ? 'rgba(56,189,248,0.45)' : 'rgba(148,163,184,0.32)'};">
-            ${isKiskLive ? 'kisk.app Live' : t('Erwarteter CP-Gewinn', 'Expected CP Gain')}
+            ${isKiskLive ? 'kisk.app + PlayNC Live' : t('PlayNC Live Analyse', 'PlayNC Live Analysis')}
           </span>
         </div>
-        <span class="muted" style="font-size:0.69rem;">${t('Ohne Amulett, Gürtel & Runen · Slot anklicken für Soul Imprint', 'Excl. Amulet, Belt & Runes · Click slot for Soul Imprint')}</span>
+        <span class="muted" style="font-size:0.69rem;">${t('Ohne Amulett, Gürtel & Runen · Slot anklicken für Main-Stats, Soul Imprint & Steine', 'Excl. Amulet, Belt & Runes · Click slot for Main Stats, Soul Imprint & Stones')}</span>
       </div>
 
       <div class="gear-upgrades-layout">
@@ -7516,7 +7640,7 @@ function renderGearUpgradesPanel(c, intel, ctx) {
         <div style="display:flex;flex-direction:column;gap:2px;overflow-x:auto;">
           <div class="gear-upgrade-row" style="cursor:default;font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);border-bottom:1px solid rgba(148,163,184,0.16);border-radius:0;padding-bottom:5px;">
             <span>${t('Slot / Item', 'Slot / Item')}</span>
-            <span>${t('Roll', 'Roll')}</span>
+            <span>${t('Soulbind', 'Soulbind')}</span>
             <span style="text-align:right;">Bind</span>
             <span style="text-align:right;">Sync</span>
             <span style="text-align:right;">Reset</span>
@@ -7526,57 +7650,86 @@ function renderGearUpgradesPanel(c, intel, ctx) {
             const rr = strictRarity(row.piece.rarity);
             const isSel = row.key === selected.key;
             const slotLabel = translateGearStatName(row.piece.slot, isEn);
+            const rowTier = tierStyle(row.score);
             return `
               <div class="gear-upgrade-row${isSel ? ' is-selected' : ''}" data-select-upgrade-slot="${esc(row.key)}" role="button" tabindex="0">
                 <span style="display:flex;align-items:center;gap:6px;min-width:0;">
                   ${row.piece.iconUrl
                     ? `<img src="${esc(row.piece.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:20px;height:20px;border-radius:4px;border:1px solid ${rr.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
                     : `<span style="color:${rr.text};">◈</span>`}
-                  <span style="min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;color:${rr.text};" title="${esc(row.piece.itemName)}">
+                  <span style="min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;color:${rr.text};" title="${esc(`${row.piece.enchantLevel > 0 ? `+${row.piece.enchantLevel} ` : ''}${row.piece.itemName}`)}">
                     ${esc(slotLabel)}
                   </span>
                 </span>
-                <span>${renderRollQualityBars(row.rollBars)}</span>
-                <span class="mono" style="text-align:right;color:${row.bindGain > 0 ? '#93c5fd' : 'var(--text-muted)'};">+${fmtNum(ctx, row.bindGain)}</span>
-                <span class="mono" style="text-align:right;color:${row.syncGain > 0 ? '#7dd3fc' : 'var(--text-muted)'};">+${fmtNum(ctx, row.syncGain)}</span>
-                <span class="mono" style="text-align:right;color:${row.resetGain > 0 ? '#4ade80' : 'var(--text-muted)'};">+${fmtNum(ctx, row.resetGain)}</span>
-                <span class="mono" style="text-align:right;font-weight:800;color:${row.stoneGain > 0 ? '#fbbf24' : 'var(--text-muted)'};">+${fmtNum(ctx, row.stoneGain)}</span>
+                <span style="display:inline-flex;align-items:center;gap:5px;">
+                  ${renderRollQualityBars(row.rollBars)}
+                  <span class="mono" style="font-size:0.65rem;font-weight:800;color:${rowTier.color};">${row.score}%</span>
+                </span>
+                <span class="mono" style="text-align:right;color:${row.bindGain > 0 ? '#93c5fd' : 'var(--text-muted)'};">${row.bindGain > 0 ? `+${fmtNum(ctx, row.bindGain)}` : '✓'}</span>
+                <span class="mono" style="text-align:right;color:${row.syncGain > 0 ? '#7dd3fc' : 'var(--text-muted)'};">${row.syncGain > 0 ? `+${fmtNum(ctx, row.syncGain)}` : '✓'}</span>
+                <span class="mono" style="text-align:right;color:${row.resetGain > 0 ? '#4ade80' : 'var(--text-muted)'};">${row.resetGain > 0 ? `+${fmtNum(ctx, row.resetGain)}` : '✓'}</span>
+                <span class="mono" style="text-align:right;font-weight:800;color:${row.stoneGain > 0 ? '#fbbf24' : '#4ade80'};">${row.stoneGain > 0 ? `+${fmtNum(ctx, row.stoneGain)}` : 'Max'}</span>
               </div>`;
           }).join('')}
         </div>
 
-        <!-- Right: Clickable Soul Imprint Breakdown & Reroll Probabilities -->
-        <div class="panel" style="padding:10px 12px;border-color:${selRarity.border};background:rgba(9,13,24,0.82);display:flex;flex-direction:column;gap:8px;">
+        <!-- Right: Full Real PlayNC Main Stats, Soul Imprint Breakdown, Stones, Theostone & Reroll Analysis -->
+        <div class="panel" style="padding:10px 12px;border-color:${selRarity.border};background:rgba(9,13,24,0.84);display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;align-items:center;gap:8px;">
             ${selected.piece.iconUrl
-              ? `<img src="${esc(selected.piece.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:34px;height:34px;border-radius:7px;border:1.5px solid ${selRarity.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+              ? `<img src="${esc(selected.piece.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:36px;height:36px;border-radius:7px;border:1.5px solid ${selRarity.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
               : ''}
             <div style="min-width:0;flex:1;">
-              <div style="font-size:0.8rem;font-weight:800;color:${selRarity.text};line-height:1.2;word-break:break-word;">
+              <div style="font-size:0.81rem;font-weight:800;color:${selRarity.text};line-height:1.2;word-break:break-word;">
                 ${selected.piece.enchantLevel > 0 ? `+${selected.piece.enchantLevel} ` : ''}${esc(selected.piece.itemName)}
               </div>
-              <div style="font-size:0.68rem;color:var(--text-secondary);margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <div style="font-size:0.68rem;color:var(--text-secondary);margin-top:2px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                 <span>${esc(translateGearStatName(selected.piece.slot, isEn))}</span>
-                <span>·</span>
-                <span class="mono" style="color:#fbbf24;font-weight:700;">Soulbind ${selItem?.soulBindRate ? `${selItem.soulBindRate}%` : `${selected.score}%`}</span>
+                ${selected.piece.itemLevel > 0 ? `<span class="pill mono" style="font-size:0.62rem;padding:0 5px;color:#fbbf24;">iLvl ${selected.piece.itemLevel}</span>` : ''}
+                ${selected.piece.exceedLevel > 0 ? `<span class="pill mono" style="font-size:0.62rem;padding:0 5px;color:#7dd3fc;">♦+${selected.piece.exceedLevel}</span>` : ''}
+                <span class="mono" style="color:${selScoreTier.color};font-weight:800;">Soulbind ${selected.score}%</span>
                 ${renderRollQualityBars(selected.rollBars)}
               </div>
             </div>
           </div>
 
+          ${mainStats.length > 0 ? `
+            <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:6px;">
+              <div style="font-size:0.64rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#cbd5e1;margin-bottom:3px;">
+                ⚔ ${t('Basis- & Exceed-Werte (Main Stats)', 'Base & Exceed Main Stats')}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:2px;font-size:0.72rem;">
+                ${mainStats.map((ms) => `
+                  <div style="display:flex;justify-content:space-between;gap:8px;color:${ms.isExceed ? '#7dd3fc' : '#f1f5f9'};">
+                    <span>${ms.isExceed ? '♦ ' : ''}${esc(translateGearStatName(ms.name, isEn))}</span>
+                    <span class="mono" style="font-weight:700;">
+                      ${esc(ms.value || '')}${ms.extra ? ` <span style="color:#4ade80;">(+${esc(String(ms.extra).replace(/^\+/, ''))})</span>` : ''}
+                    </span>
+                  </div>`).join('')}
+              </div>
+            </div>` : ''}
+
           <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:6px;">
-            <div style="font-size:0.66rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;margin-bottom:4px;">
-              ✦ ${t('Aktuelle Soul Imprint Rolls', 'Current Soul Imprint Rolls')}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+              <span style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;">
+                ✦ ${t('Aktuelle Soul Imprint Rolls', 'Current Soul Imprint Rolls')}
+              </span>
+              ${subStats.length > 0 ? `<span class="mono muted" style="font-size:0.63rem;">${subStats.length} ${t('Zeilen', 'lines')}</span>` : ''}
             </div>
             ${subStats.length > 0
               ? `<div style="display:flex;flex-direction:column;gap:3px;font-size:0.73rem;">
                   ${subStats.map((s) => `
-                    <div style="display:flex;justify-content:space-between;gap:8px;color:${s.isAdded ? '#e9d5ff' : '#e2e8f0'};">
-                      <span>${s.isAdded ? '✦ ' : '• '}${esc(translateGearStatName(s.name, isEn))}</span>
-                      ${s.value ? `<span class="mono" style="font-weight:700;">${esc(s.value)}</span>` : ''}
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;color:${s.isAdded ? '#e9d5ff' : '#e2e8f0'};">
+                      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                        ${s.isAdded ? '<span style="color:#c084fc;font-weight:800;">✦ </span>' : '• '}${esc(translateGearStatName(s.name, isEn))}
+                      </span>
+                      <span class="mono" style="font-weight:700;flex-shrink:0;display:inline-flex;align-items:center;gap:5px;">
+                        ${s.value ? `<span style="color:${s.isAdded ? '#d8b4fe' : '#f8fafc'};">${esc(s.value)}</span>` : ''}
+                        ${s.rerollChancePercent > 0 ? `<span style="font-size:0.63rem;color:#94a3b8;">(${s.rerollChancePercent}%)</span>` : ''}
+                      </span>
                     </div>`).join('')}
                 </div>`
-              : `<div class="muted" style="font-size:0.72rem;">${t('Keine Sub-Stats erkannt.', 'No sub-stats detected.')}</div>`}
+              : `<div class="muted" style="font-size:0.72rem;">${t('Keine Soul-Imprint-Zeilen von PlayNC gemeldet.', 'No Soul Imprint lines reported by PlayNC.')}</div>`}
             ${subSkills.length > 0
               ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px;">
                   ${subSkills.map((sk) => `<span class="pill" style="font-size:0.66rem;color:#7dd3fc;border-color:rgba(56,189,248,0.45);">✦ ${esc(sk.skillName)} +${sk.bonusLevel}</span>`).join('')}
@@ -7584,29 +7737,52 @@ function renderGearUpgradesPanel(c, intel, ctx) {
               : ''}
           </div>
 
-          <!-- Reroll Probabilities -->
+          ${(detailedStones.length > 0 || theostoneName) ? `
+            <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:6px;">
+              <div style="font-size:0.64rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#4ade80;margin-bottom:4px;">
+                ${isAccSlot ? '◈' : '◆'} ${isAccSlot ? t('Seelensteine & Theostein', 'Soulstones & Theostone') : t('Manasteine & Theostein', 'Manastones & Theostone')}
+              </div>
+              ${detailedStones.length > 0 ? `
+                <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:${theostoneName ? '5px' : '0'};">
+                  ${detailedStones.map((st) => `
+                    <span class="pill mono" style="font-size:0.65rem;padding:1px 6px;border-color:rgba(74,222,128,0.34);color:#bbf7d0;">
+                      ${isAccSlot ? '◈' : '◆'} ${esc(translateGearStatName(st.name, isEn))}${st.value ? ` ${esc(st.value)}` : ''}
+                    </span>`).join('')}
+                </div>` : ''}
+              ${theostoneName ? `
+                <div class="panel" style="padding:5px 7px;border-color:rgba(56,189,248,0.38);background:rgba(14,116,144,0.12);font-size:0.7rem;" title="${esc(theostoneDesc)}">
+                  <div style="font-weight:700;color:#7dd3fc;">✦ ${esc(theostoneName)}</div>
+                  ${theostoneDesc ? `<div class="muted" style="font-size:0.64rem;margin-top:2px;line-height:1.3;">${esc(theostoneDesc)}</div>` : ''}
+                </div>` : ''}
+            </div>` : ''}
+
+          <!-- Reroll Probabilities / Optimal Status -->
           <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:6px;">
-            <div style="font-size:0.66rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#fbbf24;margin-bottom:5px;">
-              🎲 ${t('Reroll-Verbesserungschance', 'Reroll Upgrade Probabilities')}
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:5px;font-size:0.71rem;">
-              <div class="panel" style="padding:5px 7px;">
-                <div class="muted" style="font-size:0.64rem;">Bind</div>
-                <div class="mono" style="font-weight:800;color:#93c5fd;">+${fmtNum(ctx, selected.bindGain)} CP · ${Math.max(5, Math.round(selected.upgradeProb * 0.72))}%</div>
+            ${selected.isMaxed && selected.stoneGain === 0 ? `
+              <div style="padding:7px 9px;border-radius:7px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.42);color:#86efac;font-size:0.72rem;font-weight:700;">
+                ✓ ${t(`Optimal (${selected.score}% Soul Binding) — kein Reroll nötig.`, `Optimal (${selected.score}% Soul Binding) — no reroll needed.`)}
+              </div>` : `
+              <div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#fbbf24;margin-bottom:5px;">
+                🎲 ${t('Reroll-Verbesserungschance', 'Reroll Upgrade Probabilities')}
               </div>
-              <div class="panel" style="padding:5px 7px;">
-                <div class="muted" style="font-size:0.64rem;">Sync</div>
-                <div class="mono" style="font-weight:800;color:#7dd3fc;">+${fmtNum(ctx, selected.syncGain)} CP · ${Math.max(8, Math.round(selected.upgradeProb * 0.86))}%</div>
-              </div>
-              <div class="panel" style="padding:5px 7px;">
-                <div class="muted" style="font-size:0.64rem;">Reset</div>
-                <div class="mono" style="font-weight:800;color:#4ade80;">+${fmtNum(ctx, selected.resetGain)} CP · ${selected.upgradeProb}%</div>
-              </div>
-              <div class="panel" style="padding:5px 7px;">
-                <div class="muted" style="font-size:0.64rem;">Philosopher's Stone</div>
-                <div class="mono" style="font-weight:800;color:#fbbf24;">+${fmtNum(ctx, selected.stoneGain)} CP · ${Math.min(96, Math.round(selected.upgradeProb * 1.15))}%</div>
-              </div>
-            </div>
+              <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:5px;font-size:0.71rem;">
+                <div class="panel" style="padding:5px 7px;">
+                  <div class="muted" style="font-size:0.64rem;">Bind</div>
+                  <div class="mono" style="font-weight:800;color:#93c5fd;">+${fmtNum(ctx, selected.bindGain)} CP · ${Math.max(0, Math.round(selected.upgradeProb * 0.72))}%</div>
+                </div>
+                <div class="panel" style="padding:5px 7px;">
+                  <div class="muted" style="font-size:0.64rem;">Sync</div>
+                  <div class="mono" style="font-weight:800;color:#7dd3fc;">+${fmtNum(ctx, selected.syncGain)} CP · ${Math.max(0, Math.round(selected.upgradeProb * 0.86))}%</div>
+                </div>
+                <div class="panel" style="padding:5px 7px;">
+                  <div class="muted" style="font-size:0.64rem;">Reset</div>
+                  <div class="mono" style="font-weight:800;color:#4ade80;">+${fmtNum(ctx, selected.resetGain)} CP · ${selected.upgradeProb}%</div>
+                </div>
+                <div class="panel" style="padding:5px 7px;">
+                  <div class="muted" style="font-size:0.64rem;">Philosopher's Stone</div>
+                  <div class="mono" style="font-weight:800;color:#fbbf24;">+${fmtNum(ctx, selected.stoneGain)} CP · ${Math.min(96, Math.round(selected.upgradeProb * 1.15))}%</div>
+                </div>
+              </div>`}
           </div>
 
           ${idealLines.length > 0 ? `
@@ -10615,6 +10791,282 @@ function renderCompareTab(c, ctx) {
       return `<span class="a2-cmp-mini-chip ${cls}">${prefix} ${diff > 0 ? '+' : ''}${diff}${suffix}</span>`;
     };
 
+    // 6. Actionable Upgrade Checklist: Concrete Gaps Where B Beats A (and A Beats B if A is ahead)
+    const rarityRankOf = (rar) => ({ common: 1, rare: 2, special: 3, unique: 4, heroic: 5 }[strictRarity(rar).key] || 1);
+
+    const buildDirectionalGaps = (src, ref, srcEqMap, refEqMap, srcArc, refArc, srcArcSets, refArcSets, srcDaev, refDaev, isReverse) => {
+      // Gear Gaps
+      const gearGaps = [];
+      for (const slot of activeGearSlots) {
+        const iSrc = srcEqMap.get(slot.key) || null;
+        const iRef = refEqMap.get(slot.key) || null;
+        if (!iRef) continue;
+        const slotLabel = (slot.key === 'bracelet1' && hasBracelet2)
+          ? t(slot.labelDeMulti, slot.labelEnMulti)
+          : t(slot.labelDe, slot.labelEn);
+        const diffs = [];
+        let weight = 0;
+
+        if (!iSrc) {
+          diffs.push({ text: t('Slot leer → ausgerüstet', 'Empty → Equipped'), color: '#f87171' });
+          weight += 120;
+        } else {
+          const rSrc = strictRarity(iSrc.rarity);
+          const rRef = strictRarity(iRef.rarity);
+          if (rarityRankOf(iRef.rarity) > rarityRankOf(iSrc.rarity)) {
+            diffs.push({ text: `${rSrc.label} → ${rRef.label}`, color: rRef.text });
+            weight += 65;
+          }
+          const eSrc = Number(iSrc.enchantLevel || 0);
+          const eRef = Number(iRef.enchantLevel || 0);
+          if (eRef > eSrc) {
+            diffs.push({ text: `+${eSrc} → +${eRef}`, color: '#fbbf24' });
+            weight += (eRef - eSrc) * 14;
+          }
+          const xSrc = Number(iSrc.exceedLevel || 0);
+          const xRef = Number(iRef.exceedLevel || 0);
+          if (xRef > xSrc) {
+            diffs.push({ text: `♦${xSrc} → ♦${xRef}`, color: '#7dd3fc' });
+            weight += (xRef - xSrc) * 28;
+          }
+          const ilSrc = Number(iSrc.itemLevel || 0);
+          const ilRef = Number(iRef.itemLevel || 0);
+          if (ilRef > ilSrc) {
+            diffs.push({ text: `iLvl ${ilSrc} → ${ilRef} (+${ilRef - ilSrc})`, color: '#fde68a' });
+            weight += Math.min(60, (ilRef - ilSrc) * 1.2);
+          }
+          if (!isExcludedFromSoulBinding(iRef) && !iRef.isSyntheticWing) {
+            const sbSrc = Number(iSrc.soulBindRate || 0);
+            const sbRef = Number(iRef.soulBindRate || 0);
+            if (sbRef > 0 && sbRef - sbSrc >= 2) {
+              diffs.push({ text: `SB ${sbSrc}% → ${sbRef}% (+${sbRef - sbSrc}%)`, color: '#c084fc' });
+              weight += (sbRef - sbSrc) * 1.5;
+            }
+          }
+          if (!iRef.isSyntheticWing) {
+            const stSrc = countItemManastones(iSrc);
+            const stRef = countItemManastones(iRef);
+            if (stRef > stSrc) {
+              diffs.push({ text: `◆${stSrc} → ◆${stRef} (+${stRef - stSrc})`, color: '#4ade80' });
+              weight += (stRef - stSrc) * 16;
+            }
+          }
+        }
+
+        if (diffs.length > 0) {
+          gearGaps.push({
+            slotKey: slot.key,
+            slotLabel,
+            refItem: iRef,
+            srcItem: iSrc,
+            diffs,
+            weight
+          });
+        }
+      }
+      gearGaps.sort((x, y) => y.weight - x.weight);
+
+      // Daevanion Gaps
+      const daevGaps = [];
+      for (const lord of COMPARE_DAEVANION_LORDS) {
+        const oSrc = Number(srcDaev.get(lord.key)?.openNodeCount || 0);
+        const oRef = Number(refDaev.get(lord.key)?.openNodeCount || 0);
+        const maxRef = Number(refDaev.get(lord.key)?.totalNodeCount || 0);
+        if (oRef > oSrc) {
+          daevGaps.push({
+            lord: lord.label,
+            oSrc,
+            oRef,
+            diff: oRef - oSrc,
+            maxRef
+          });
+        }
+      }
+      daevGaps.sort((x, y) => y.diff - x.diff);
+
+      // Arcana Gaps (per 6 Tarot slots + Set Bonus count)
+      const arcanaGaps = [];
+      for (let i = 0; i < ARCANA_SLOT_ORDER.length; i++) {
+        const meta = ARCANA_SLOT_ORDER[i];
+        const aSrc = srcArc[i]?.item || null;
+        const aRef = refArc[i]?.item || null;
+        if (!aRef) continue;
+        const diffs = [];
+        if (!aSrc) {
+          diffs.push({ text: t('Leer → ausgerüstet', 'Empty → Equipped'), color: '#f87171' });
+        } else {
+          if (rarityRankOf(aRef.rarity) > rarityRankOf(aSrc.rarity)) {
+            const rSrc = strictRarity(aSrc.rarity);
+            const rRef = strictRarity(aRef.rarity);
+            diffs.push({ text: `${rSrc.label} → ${rRef.label}`, color: rRef.text });
+          }
+          const eSrc = Number(aSrc.enchantLevel || 0);
+          const eRef = Number(aRef.enchantLevel || 0);
+          if (eRef > eSrc) diffs.push({ text: `+${eSrc} → +${eRef}`, color: '#fbbf24' });
+          const xSrc = Number(aSrc.exceedLevel || 0);
+          const xRef = Number(aRef.exceedLevel || 0);
+          if (xRef > xSrc) diffs.push({ text: `♦${xSrc} → ♦${xRef}`, color: '#7dd3fc' });
+        }
+        if (diffs.length > 0) {
+          arcanaGaps.push({
+            slotLabel: t(meta.labelDe, meta.labelEn),
+            refItem: aRef,
+            diffs
+          });
+        }
+      }
+      const arcSetGaps = [];
+      const srcSetMap = new Map(srcArcSets.map((s) => [String(s.name || '').toLowerCase(), s.count]));
+      for (const sRef of refArcSets) {
+        const cntSrc = srcSetMap.get(String(sRef.name || '').toLowerCase()) || 0;
+        if (sRef.count > cntSrc) {
+          arcSetGaps.push({ name: sRef.name, cntSrc, cntRef: sRef.count });
+        }
+      }
+
+      // Stigma & Active Skill Gaps
+      const skillGaps = [];
+      const collectSkillGaps = (paired, isStigma) => {
+        for (const row of paired) {
+          const itemSrc = isReverse ? row.b : row.a;
+          const itemRef = isReverse ? row.a : row.b;
+          const lvSrc = Number(itemSrc?.skillLevel || 0);
+          const lvRef = Number(itemRef?.skillLevel || 0);
+          if (lvRef > lvSrc) {
+            skillGaps.push({
+              name: row.name || itemRef?.name || 'Skill',
+              iconUrl: row.iconUrl || itemRef?.iconUrl || '',
+              isStigma,
+              lvSrc,
+              lvRef,
+              diff: lvRef - lvSrc
+            });
+          }
+        }
+      };
+      collectSkillGaps(pairedStigmas, true);
+      collectSkillGaps(pairedActive, false);
+      skillGaps.sort((x, y) => (Number(y.isStigma) - Number(x.isStigma)) || (y.diff - x.diff) || (y.lvRef - x.lvRef));
+
+      const totalCount = gearGaps.length + daevGaps.length + arcanaGaps.length + arcSetGaps.length + skillGaps.length;
+      return { gearGaps, daevGaps, arcanaGaps, arcSetGaps, skillGaps, totalCount };
+    };
+
+    const gapsBOverA = buildDirectionalGaps(a, b, eqMapA, eqMapB, arcA, arcB, arcSetsA, arcSetsB, daevA, daevB, false);
+    const gapsAOverB = buildDirectionalGaps(b, a, eqMapB, eqMapA, arcB, arcA, arcSetsB, arcSetsA, daevB, daevA, true);
+
+    const renderUpgradeChecklistGrid = (g, targetName, refName, refCol) => `
+      <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:10px;" class="a2-cmp-gap-grid">
+        <!-- 1. Gear Gaps -->
+        <div class="panel" style="padding:10px 12px;border-color:rgba(251,191,36,0.28);background:rgba(9,13,24,0.72);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;">
+            <span style="font-size:0.78rem;font-weight:800;color:#fbbf24;">⚔ ${t('Ausrüstungs-Lücken', 'Gear Gaps')}</span>
+            <span class="pill mono" style="font-size:0.66rem;padding:1px 7px;">${g.gearGaps.length} ${t('Slots', 'slots')}</span>
+          </div>
+          ${g.gearGaps.length === 0
+            ? `<div style="font-size:0.74rem;color:#4ade80;">✓ ${t(`${targetName} ist bei allen Ausrüstungs-Slots gleichauf oder vorne.`, `${targetName} matches or leads across all equipment slots.`)}</div>`
+            : `<div style="display:flex;flex-direction:column;gap:5px;max-height:290px;overflow-y:auto;padding-right:2px;">
+                ${g.gearGaps.map((gg) => {
+                  const rr = strictRarity(gg.refItem.rarity);
+                  return `
+                    <div style="display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:7px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.16);">
+                      ${gg.refItem.iconUrl
+                        ? `<img src="${esc(gg.refItem.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:26px;height:26px;border-radius:5px;border:1px solid ${rr.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+                        : `<span style="width:26px;height:26px;border-radius:5px;border:1px solid ${rr.border};display:grid;place-items:center;color:${rr.text};flex-shrink:0;">◈</span>`}
+                      <div style="min-width:0;flex:1;">
+                        <div style="display:flex;align-items:center;gap:5px;font-size:0.73rem;">
+                          <strong style="color:#f8fafc;flex-shrink:0;">${esc(gg.slotLabel)}</strong>
+                          <span class="muted" style="font-size:0.67rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(gg.refItem.itemName)}">${esc(gg.refItem.itemName)}</span>
+                        </div>
+                        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;">
+                          ${gg.diffs.map((d) => `<span class="mono" style="font-size:0.65rem;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(2,6,23,0.72);border:1px solid ${d.color}55;color:${d.color};">${esc(d.text)}</span>`).join('')}
+                        </div>
+                      </div>
+                    </div>`;
+                }).join('')}
+              </div>`}
+        </div>
+
+        <!-- 2. Daevanion & Arcana Gaps -->
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div class="panel" style="padding:10px 12px;border-color:rgba(129,140,248,0.3);background:rgba(9,13,24,0.72);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;">
+              <span style="font-size:0.78rem;font-weight:800;color:#818cf8;">✦ ${t('Daevanion-Vorsprung', 'Daevanion Gaps')}</span>
+              <span class="pill mono" style="font-size:0.66rem;padding:1px 7px;">${g.daevGaps.length > 0 ? `+${g.daevGaps.reduce((s, d) => s + d.diff, 0)} Nodes` : '✓ 0'}</span>
+            </div>
+            ${g.daevGaps.length === 0
+              ? `<div style="font-size:0.74rem;color:#4ade80;">✓ ${t('Kein Daevanion-Rückstand auf den 7 Boards.', 'No Daevanion deficit across the 7 boards.')}</div>`
+              : `<div style="display:flex;flex-wrap:wrap;gap:5px;">
+                  ${g.daevGaps.map((dg) => `
+                    <span class="pill mono" style="font-size:0.69rem;padding:3px 8px;border-color:rgba(129,140,248,0.45);background:rgba(129,140,248,0.12);color:#e0e7ff;">
+                      <strong>${esc(dg.lord)}:</strong> ${dg.oSrc} → ${dg.oRef} <strong style="color:#7dd3fc;">(+${dg.diff})</strong>
+                    </span>`).join('')}
+                </div>`}
+          </div>
+
+          <div class="panel" style="padding:10px 12px;border-color:rgba(52,211,153,0.3);background:rgba(9,13,24,0.72);flex:1;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;">
+              <span style="font-size:0.78rem;font-weight:800;color:#34d399;">🃏 ${t('Arcana-Lücken', 'Arcana Gaps')}</span>
+              <span class="pill mono" style="font-size:0.66rem;padding:1px 7px;">${g.arcanaGaps.length + g.arcSetGaps.length}</span>
+            </div>
+            ${(g.arcanaGaps.length === 0 && g.arcSetGaps.length === 0)
+              ? `<div style="font-size:0.74rem;color:#4ade80;">✓ ${t('Keine Arcana-Rückstände bei Slots oder Set-Boni.', 'No Arcana slot or set bonus gaps.')}</div>`
+              : `<div style="display:flex;flex-direction:column;gap:4px;">
+                  ${g.arcSetGaps.map((sg) => `
+                    <div style="font-size:0.7rem;padding:3px 7px;border-radius:6px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.36);color:#fde68a;">
+                      ★ Set <strong>${esc(sg.name)}</strong>: <span class="mono">${sg.cntSrc}/6 → ${sg.cntRef}/6</span>
+                    </div>`).join('')}
+                  ${g.arcanaGaps.map((ag) => {
+                    const rr = strictRarity(ag.refItem.rarity);
+                    return `
+                      <div style="display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:6px;background:rgba(15,23,42,0.7);border:1px solid rgba(148,163,184,0.16);">
+                        ${ag.refItem.iconUrl
+                          ? `<img src="${esc(ag.refItem.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:22px;height:22px;border-radius:4px;border:1px solid ${rr.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+                          : `<span style="color:${rr.text};">🃏</span>`}
+                        <span style="font-size:0.71rem;font-weight:700;color:#f1f5f9;flex-shrink:0;">${esc(ag.slotLabel)}</span>
+                        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-left:auto;">
+                          ${ag.diffs.map((d) => `<span class="mono" style="font-size:0.64rem;font-weight:700;color:${d.color};">${esc(d.text)}</span>`).join('')}
+                        </div>
+                      </div>`;
+                  }).join('')}
+                </div>`}
+          </div>
+        </div>
+
+        <!-- 3. Stigma & Active Skill Gaps (Full Width) -->
+        <div class="panel" style="grid-column:1 / -1;padding:10px 12px;border-color:rgba(56,189,248,0.28);background:rgba(9,13,24,0.72);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;">
+            <span style="font-size:0.78rem;font-weight:800;color:#38bdf8;">✨ ${t('Stigma- & Skill-Level-Lücken', 'Stigma & Active Skill Level Gaps')}</span>
+            <span class="pill mono" style="font-size:0.66rem;padding:1px 7px;">${g.skillGaps.length} ${t('Skills höher bei', 'skills higher on')} ${esc(refName)}</span>
+          </div>
+          ${g.skillGaps.length === 0
+            ? `<div style="font-size:0.74rem;color:#4ade80;">✓ ${t(`${targetName} hat keine niedrigeren Stigma- oder Skill-Level als ${refName}.`, `${targetName} has no lower Stigma or Active Skill levels than ${refName}.`)}</div>`
+            : `<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));gap:5px;">
+                ${g.skillGaps.slice(0, 12).map((sk) => `
+                  <div style="display:flex;align-items:center;gap:7px;padding:4px 7px;border-radius:6px;background:rgba(15,23,42,0.72);border:1px solid ${sk.isStigma ? 'rgba(96,165,250,0.34)' : 'rgba(148,163,184,0.16)'};min-width:0;">
+                    ${sk.iconUrl
+                      ? `<img src="${esc(sk.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:20px;height:20px;border-radius:4px;border:1px solid rgba(148,163,184,0.35);object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+                      : `<span style="font-size:0.75rem;color:${sk.isStigma ? '#60a5fa' : '#38bdf8'};">✦</span>`}
+                    <span style="font-size:0.71rem;font-weight:600;color:#e2e8f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;" title="${esc(sk.name)}">
+                      ${sk.isStigma ? '<span style="color:#60a5fa;font-size:0.62rem;font-weight:800;margin-right:3px;">STIGMA</span>' : ''}${esc(sk.name)}
+                    </span>
+                    <span class="mono" style="font-size:0.67rem;font-weight:800;color:${refCol};flex-shrink:0;">
+                      Lv.${sk.lvSrc} → ${sk.lvRef} <span style="color:#4ade80;">(+${sk.diff})</span>
+                    </span>
+                  </div>`).join('')}
+              </div>`}
+        </div>
+      </div>
+    `;
+
+    const primaryIsA = gapsBOverA.totalCount > 0 || statsB.combatPower >= statsA.combatPower;
+    const primaryGaps = primaryIsA ? gapsBOverA : gapsAOverB;
+    const secondaryGaps = primaryIsA ? gapsAOverB : gapsBOverA;
+    const targetName = primaryIsA ? a.name : b.name;
+    const targetCol = primaryIsA ? colA : colB;
+    const refName = primaryIsA ? b.name : a.name;
+    const refCol = primaryIsA ? colB : colA;
+
     return `
       <!-- Character A vs Character B VS Banner -->
       <div class="a2-cmp-vs-banner">
@@ -10675,6 +11127,53 @@ function renderCompareTab(c, ctx) {
       </div>
 
       ${showSec('stats') ? `
+        <!-- ACTIONABLE UPGRADE CHECKLIST: WHAT THE OTHER PLAYER HAS OVER YOU -->
+        <div class="card a2-cmp-section-card" style="border-top:2px solid ${refCol};">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <div>
+              <h4 style="font-size:0.94rem;margin:0;">
+                🎯 ${t(
+                  `Was <span style="color:${refCol};">${esc(refName)}</span> gegenüber <span style="color:${targetCol};">${esc(targetName)}</span> voraus hat — Konkrete Upgrade-Checkliste`,
+                  `What <span style="color:${refCol};">${esc(refName)}</span> Has Over <span style="color:${targetCol};">${esc(targetName)}</span> — Concrete Upgrade Checklist`
+                )}
+              </h4>
+              <div class="muted" style="font-size:0.72rem;margin-top:2px;">
+                ${t(
+                  'Direkte, echte PlayNC-Unterschiede bei Ausrüstung, Daevanion, Arcanas & Skills — sofort sichtbar, was du gezielt verbessern kannst.',
+                  'Exact live PlayNC differences across Gear, Daevanion, Arcanas & Skills — showing concretely what to upgrade next.'
+                )}
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="badge mono" style="background:rgba(251,191,36,0.14);color:#fde68a;border:1px solid rgba(251,191,36,0.42);font-size:0.72rem;">
+                ${primaryGaps.totalCount} ${t('konkrete Punkte', 'actionable gaps')}
+              </span>
+            </div>
+          </div>
+
+          ${primaryGaps.totalCount === 0
+            ? `<div style="padding:12px 14px;border-radius:9px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.4);color:#86efac;font-size:0.8rem;font-weight:700;">
+                ✓ ${t(
+                  `Keine Rückstände gefunden — ${targetName} ist in allen verglichenen PlayNC-Bereichen mindestens gleichauf mit ${refName}!`,
+                  `No gaps detected — ${targetName} matches or leads ${refName} across all compared PlayNC categories!`
+                )}
+              </div>`
+            : renderUpgradeChecklistGrid(primaryGaps, targetName, refName, refCol)}
+
+          ${secondaryGaps.totalCount > 0 ? `
+            <details style="margin-top:10px;padding-top:9px;border-top:1px solid var(--border-subtle);">
+              <summary style="cursor:pointer;font-size:0.78rem;font-weight:700;color:${targetCol};user-select:none;">
+                ✦ ${t(
+                  `Umgekehrt: Wo ${esc(targetName)} vor ${esc(refName)} liegt (${secondaryGaps.totalCount} Punkte anzeigen)`,
+                  `Reverse View: Where ${esc(targetName)} Leads ${esc(refName)} (Show ${secondaryGaps.totalCount} advantages)`
+                )}
+              </summary>
+              <div style="margin-top:9px;">
+                ${renderUpgradeChecklistGrid(secondaryGaps, refName, targetName, targetCol)}
+              </div>
+            </details>` : ''}
+        </div>
+
         <!-- SECTION 1: CORE STATS & 9-CATEGORY CP BREAKDOWN -->
         <div class="card a2-cmp-section-card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
@@ -12602,6 +13101,7 @@ function bindEvents(container, ctx) {
         return;
       }
       if (tab === 'compare') {
+        if (ui.inspectedChar?.id) ui.compareDetails[ui.inspectedChar.id] = ui.inspectedChar;
         const idA = String(ui.compareIds[0] || ui.inspectedChar?.id || '');
         const idB = String(ui.compareIds[1] || (ui.openTabs.find((tb) => String(tb.id) !== idA)?.id || ''));
         if (idA) ui.compareIds[0] = idA;
@@ -12735,27 +13235,6 @@ function bindEvents(container, ctx) {
     } catch (err) {
       ctx.notify?.(err?.message || t('Konnte aktiven Charakter nicht setzen', 'Failed to set active character'), 'error');
     }
-  });
-
-  container.querySelector('[data-hero-compare]')?.addEventListener('click', () => {
-    const c = ui.inspectedChar;
-    if (!c) return;
-    ui.compareDetails[c.id] = c;
-    if (!ui.compareIds.includes(c.id)) {
-      if (ui.compareIds.length >= 2) ui.compareIds = [ui.compareIds[1], c.id];
-      else ui.compareIds.push(c.id);
-    }
-    if (ui.compareIds.length < 2 && ui.openTabs.length >= 2) {
-      const other = ui.openTabs.find((tb) => String(tb.id) !== String(c.id));
-      if (other) {
-        if (other.detail) ui.compareDetails[other.id] = other.detail;
-        ui.compareIds = [c.id, other.id];
-      }
-    }
-    ui.profileTab = 'compare';
-    draw(container, ctx);
-    if (ui.compareIds[0]) ensureCompareCharDetail(ui.compareIds[0], container, ctx);
-    if (ui.compareIds[1]) ensureCompareCharDetail(ui.compareIds[1], container, ctx);
   });
 
   container.querySelectorAll('[data-pin-char]').forEach((btn) => {

@@ -106,6 +106,7 @@ public sealed class OverlayWidgetStateDto
 public sealed class OverlaySettingsDto
 {
     public bool Enabled { get; set; } = true;
+    public bool OnlyShowInGame { get; set; } = true;
     // Play Mode (Locked / Click-Through) is default so 100% of clicks pass straight to Aion 2!
     public bool ClickThrough { get; set; } = true;
     public bool AlwaysOnTop { get; set; } = true;

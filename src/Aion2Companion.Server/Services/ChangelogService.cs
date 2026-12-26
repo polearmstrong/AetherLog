@@ -5,13 +5,13 @@ using System.Text.RegularExpressions;
 namespace Aion2Companion.Server.Services;
 
 /// <summary>
-/// Serves rich, accurate, bilingual (DE &amp; EN) AetherLog patch notes for v7.20.0 down to v7.9.0,
+/// Serves rich, accurate, bilingual (DE &amp; EN) AetherLog patch notes for v7.21.0 down to v7.9.0,
 /// optionally enriched with live GitHub Releases metadata from polearmstrong/AetherLog (15-min cache,
 /// graceful offline fallback).
 /// </summary>
 public sealed class ChangelogService : IDisposable
 {
-    public const string CurrentVersion = "7.20.0";
+    public const string CurrentVersion = "7.21.0";
     public const string GitHubOwner = "polearmstrong";
     public const string GitHubRepo = "AetherLog";
     private const string GitHubReleasesApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases?per_page=15";
@@ -279,6 +279,50 @@ public sealed class ChangelogService : IDisposable
     {
         return
         [
+            BuildReleaseDto(
+                version: "7.21.0",
+                tag: "v7.21.0",
+                releaseDate: "2026-04-15",
+                title: isEn
+                    ? "Game-Only Overlay Auto-Hide, Full HUD Audit, Richer Home Dashboard & Armory/Soul Binding Polish"
+                    : "Game-Only Overlay Auto-Hide, vollständiges HUD-Audit, optimiertes Home-Dashboard & Armory-/Soul-Binding-Feinschliff",
+                summary: isEn
+                    ? "Stability, immersion, and polish update: the in-game HUD overlay now automatically hides on Alt-Tab and reappears exclusively over Aion 2 with zero focus steal, backed by a full overlay widget audit, a balanced Home Dashboard with live combat stats & recent boss kills, live type-to-search Deep Compare pickers, and authentic PlayNC icons across Soul Binding & Checklists."
+                    : "Stabilitäts-, Immersions- und Feinschliff-Update: Das In-Game-HUD-Overlay blendet bei Alt-Tab automatisch aus und erscheint ausschließlich über Aion 2 ohne Fokus-Klau — begleitet von einem vollständigen Overlay-Widget-Audit, einem ausgewogenen Home-Dashboard mit Live-Kampfwerten & aktuellen Boss-Kills, Live-Suchfeldern im Armory-Tiefenvergleich und authentischen PlayNC-Icons in Soul Binding & Checklisten.",
+                releaseUrl: $"{GitHubReleasesPageUrl}/tag/v7.21.0",
+                source: "curated",
+                features: isEn
+                    ? [
+                        "Game-Only Overlay Auto-Hide (Alt-Tab Guard): the native HUD overlay automatically displays only while Aion 2 is in the foreground, hides immediately on Alt-Tab, and returns instantly when tabbing back into the game — with zero focus steal or flicker.",
+                        "Cleaner Home Dashboard: eliminated the empty space beside the User Card by adding live Core Combat Stats, Daevanion/Arcana progress, and recent Boss Kills with authentic PlayNC boss portraits.",
+                        "Armory Deep Compare Live Pickers: added instant type-to-search character pickers for both left and right sides of Deep Compare so you can compare any two characters without leaving the view.",
+                        "Exclusive Owner Badge: displays a dedicated Owner badge in Armory for Polearmstark (Lumiel · EU)."
+                    ]
+                    : [
+                        "Game-Only Overlay Auto-Hide (Alt-Tab-Schutz): Das In-Game-HUD-Overlay wird automatisch nur angezeigt, solange Aion 2 im Vordergrund aktiv ist, blendet bei Alt-Tab sofort aus und kehrt beim Zurückwechseln ins Spiel ohne Fokus-Klau oder Flackern sofort zurück.",
+                        "Aufgeräumtes Home-Dashboard: Der leere Bereich neben der Benutzerkarte wurde durch Live-Kernkampfwerte, Daevanion-/Arkana-Fortschritt und aktuelle Boss-Kills mit authentischen PlayNC-Boss-Porträts ersetzt.",
+                        "Armory-Tiefenvergleich mit Live-Suchfeldern: Beide Seiten im Deep Compare verfügen nun über direkte Type-to-Search-Charakterauswahl für sofortige Vergleiche.",
+                        "Exklusives Owner-Badge: Zeigt im Armory ein eigenes Owner-Badge für Polearmstark (Lumiel · EU)."
+                    ],
+                fixes: isEn
+                    ? [
+                        "Full Overlay Bug & Widget Audit: fixed widget bindings, live data updates, and visibility consistency across all HUD modules while keeping zero-FPS-drop performance.",
+                        "Removed the duplicate Compare button from the Armory header for a cleaner toolbar."
+                    ]
+                    : [
+                        "Vollständiges Overlay-Bug- & Widget-Audit: Widget-Bindungen, Live-Datenupdates und Sichtbarkeits-Konsistenz über alle HUD-Module hinweg korrigiert — bei konstanter Zero-FPS-Drop-Performance.",
+                        "Doppelten Vergleichen-Button aus dem Armory-Header entfernt."
+                    ],
+                uiAssets: isEn
+                    ? [
+                        "Authentic PlayNC item & slot icons rendered across the Soul Binding Piece Table and BiS recommendation cards.",
+                        "Authentic in-game checklist icons and PlayNC boss portraits integrated into the refreshed Home Dashboard."
+                    ]
+                    : [
+                        "Authentische PlayNC-Item- & Slot-Icons in der Soul-Binding-Ausrüstungstabelle und den BiS-Karten.",
+                        "Authentische In-Game-Checklisten-Icons und PlayNC-Boss-Porträts im überarbeiteten Home-Dashboard."
+                    ]),
+
             BuildReleaseDto(
                 version: "7.20.0",
                 tag: "v7.20.0",

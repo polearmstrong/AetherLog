@@ -46,7 +46,7 @@ public sealed class SetAutostartRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.20.0";
+    public const string AppVersion = "7.21.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;

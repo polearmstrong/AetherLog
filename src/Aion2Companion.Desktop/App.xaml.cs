@@ -626,6 +626,7 @@ public partial class App : WpfApplication
             };
             _overlayWindow.ClickThroughChanged += OnOverlayClickThroughChanged;
             _overlayWindow.OverlayEnabledChanged += OnOverlayEnabledChanged;
+            _overlayWindow.GameFocusHiddenChanged += OnOverlayGameFocusHiddenChanged;
             _overlayWindow.IsVisibleChanged += OnOverlayVisibilityChanged;
             _overlayWindow.Closed += OnOverlayWindowClosed;
         }
@@ -634,7 +635,7 @@ public partial class App : WpfApplication
             _overlayWindow.ShowInTaskbar = false;
         }
 
-        if (showImmediately && !_overlayWindow.IsVisible)
+        if (showImmediately && _overlayWindow.Visibility != Visibility.Visible)
         {
             _overlayWindow.Show();
         }
@@ -652,14 +653,14 @@ public partial class App : WpfApplication
         if (enabled)
         {
             var overlay = EnsureOverlayWindow(showImmediately: true);
-            if (!overlay.IsOverlayEnabled || !overlay.IsVisible)
+            if (!overlay.IsOverlayEnabled)
             {
                 overlay.SetOverlayEnabledExternal(true, persist: false);
             }
         }
         else if (_overlayWindow is not null)
         {
-            if (_overlayWindow.IsOverlayEnabled || _overlayWindow.IsVisible)
+            if (_overlayWindow.IsOverlayEnabled)
             {
                 _overlayWindow.SetOverlayEnabledExternal(false, persist: false);
             }
@@ -681,7 +682,7 @@ public partial class App : WpfApplication
     private void ToggleOverlayEditMode()
     {
         var overlay = EnsureOverlayWindow(showImmediately: true);
-        if (!overlay.IsOverlayEnabled || !overlay.IsVisible)
+        if (!overlay.IsOverlayEnabled)
         {
             overlay.SetOverlayEnabledExternal(true, persist: false);
         }
@@ -792,6 +793,7 @@ public partial class App : WpfApplication
         }
 
         bool targetEnabled = updated.Overlay.Enabled;
+        bool targetOnlyInGame = updated.Overlay.OnlyShowInGame;
         Dispatcher.BeginInvoke(() =>
         {
             if (Volatile.Read(ref _isShuttingDown) != 0)
@@ -801,10 +803,22 @@ public partial class App : WpfApplication
 
             if (_overlayWindow is not null)
             {
-                // Only touch the overlay window when Enabled actually transitioned — never poke it on widget drag/resize/settings saves
+                // Only touch the overlay window when Enabled or OnlyShowInGame actually transitioned — never poke it on widget drag/resize/settings saves
+                bool changedAny = false;
                 if (_overlayWindow.IsOverlayEnabled != targetEnabled)
                 {
                     _overlayWindow.SetOverlayEnabledExternal(targetEnabled, persist: false);
+                    changedAny = true;
+                }
+
+                if (_overlayWindow.OnlyShowInGameEnabled != targetOnlyInGame)
+                {
+                    _overlayWindow.SetOnlyShowInGameExternal(targetOnlyInGame);
+                    changedAny = true;
+                }
+
+                if (changedAny)
+                {
                     UpdateTrayMenuState();
                 }
             }
@@ -815,13 +829,23 @@ public partial class App : WpfApplication
                 {
                     overlay.SetOverlayEnabledExternal(true, persist: false);
                 }
+                if (overlay.OnlyShowInGameEnabled != targetOnlyInGame)
+                {
+                    overlay.SetOnlyShowInGameExternal(targetOnlyInGame);
+                }
                 UpdateTrayMenuState();
             }
         });
     }
 
+    private void OnOverlayGameFocusHiddenChanged(bool hiddenByGameFocus)
+    {
+        Dispatcher.BeginInvoke(UpdateTrayMenuState);
+    }
+
     private void OnOverlayVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        // Never treat temporary Game-Only Alt-Tab hide as user disabling the overlay
         Dispatcher.BeginInvoke(UpdateTrayMenuState);
     }
 
@@ -831,6 +855,7 @@ public partial class App : WpfApplication
         {
             _overlayWindow.ClickThroughChanged -= OnOverlayClickThroughChanged;
             _overlayWindow.OverlayEnabledChanged -= OnOverlayEnabledChanged;
+            _overlayWindow.GameFocusHiddenChanged -= OnOverlayGameFocusHiddenChanged;
             _overlayWindow.IsVisibleChanged -= OnOverlayVisibilityChanged;
             _overlayWindow.Closed -= OnOverlayWindowClosed;
             _overlayWindow = null;
@@ -854,7 +879,10 @@ public partial class App : WpfApplication
 
         bool desktopVisible = _desktopWindow?.IsVisible == true
             && _desktopWindow.WindowState != WindowState.Minimized;
-        bool overlayVisible = _overlayWindow?.IsVisible == true;
+        bool overlayEnabled = _overlayWindow is not null
+            ? _overlayWindow.IsOverlayEnabled
+            : (_serverHost?.Store.GetSettings().Overlay.Enabled ?? false);
+        bool hiddenByGameFocus = _overlayWindow?.IsHiddenByGameFocus == true;
         bool isLocked = _overlayWindow?.IsClickThrough
             ?? _serverHost?.Store.GetSettings().Overlay.ClickThrough
             ?? true;
@@ -866,15 +894,17 @@ public partial class App : WpfApplication
 
         if (_overlayEditMenuItem is not null)
         {
-            _overlayEditMenuItem.Checked = overlayVisible && (_overlayWindow?.IsEditModeOpen == true);
+            _overlayEditMenuItem.Checked = overlayEnabled && (_overlayWindow?.IsEditModeOpen == true);
         }
 
         if (_overlayVisibilityMenuItem is not null)
         {
-            _overlayVisibilityMenuItem.Text = overlayVisible
-                ? "Hide Overlay (Ctrl+Shift+O)"
+            _overlayVisibilityMenuItem.Text = overlayEnabled
+                ? (hiddenByGameFocus
+                    ? "Hide Overlay (Auto-Hidden · Waiting for Aion 2)"
+                    : "Hide Overlay (Ctrl+Shift+O)")
                 : "Show Overlay (Ctrl+Shift+O)";
-            _overlayVisibilityMenuItem.Checked = overlayVisible;
+            _overlayVisibilityMenuItem.Checked = overlayEnabled;
         }
 
         if (_overlayLockMenuItem is not null)
@@ -913,6 +943,7 @@ public partial class App : WpfApplication
                 _overlayWindow = null;
                 overlay.ClickThroughChanged -= OnOverlayClickThroughChanged;
                 overlay.OverlayEnabledChanged -= OnOverlayEnabledChanged;
+                overlay.GameFocusHiddenChanged -= OnOverlayGameFocusHiddenChanged;
                 overlay.IsVisibleChanged -= OnOverlayVisibilityChanged;
                 overlay.Closed -= OnOverlayWindowClosed;
                 try { overlay.Close(); } catch { }

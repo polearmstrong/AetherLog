@@ -249,7 +249,7 @@ const AUTO_HIDE_MODES = [
 
 function normalizeAutoHideMode(mode) {
   const m = String(mode || '').trim().toLowerCase();
-  return AUTO_HIDE_MODES.some((o) => o.value === m) ? m : 'fade';
+  return AUTO_HIDE_MODES.some((o) => o.value === m) ? m : 'minimized';
 }
 
 const ui = {
@@ -1201,8 +1201,11 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     case 'death-recap': {
-      const recap = Array.isArray(tel.damageTakenRecap) && tel.damageTakenRecap.length > 0
-        ? tel.damageTakenRecap.slice(0, maxItems)
+      const srcRecap = Array.isArray(tel.deathRecap) && tel.deathRecap.length > 0
+        ? tel.deathRecap
+        : (Array.isArray(tel.damageTakenRecap) && tel.damageTakenRecap.length > 0 ? tel.damageTakenRecap : null);
+      const recap = srcRecap
+        ? srcRecap.slice(0, maxItems)
         : [
             { timestamp: '-0.2s', sourceName: 'Ludra', skillName: 'Execution Cleave', amount: 24820, isCrit: true },
             { timestamp: '-1.4s', sourceName: 'Ludra', skillName: 'Abyssal Burn (DoT)', amount: 6410, isCrit: false },
@@ -1349,17 +1352,24 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     case 'buffs': {
-      const liveBuffs = (tel.activeBuffs || []).filter((b) => b.isSelfTarget).slice(0, maxItems);
+      const liveBuffs = (Array.isArray(tel.buffs) && tel.buffs.length > 0
+        ? tel.buffs
+        : (tel.activeBuffs || []).filter((b) => b.isSelf || b.isSelfTarget)
+      ).slice(0, maxItems);
       const list = liveBuffs.length > 0
-        ? liveBuffs.map((b, i) => ({
-            name: b.skillName,
-            iconUrl: b.iconUrl || b.skillIconUrl || '',
-            cd: `${Math.max(1, Math.round((b.durationMs || 12000) / 1000))}s`,
-            pct: clamp(Math.round(((b.durationMs || 12000) / 30000) * 100), 15, 100),
-            stacks: Number(b.stacks || 1),
-            color: ['#4ade80', '#38bdf8', '#f59e0b', '#a855f7'][i % 4],
-            vectorKind: ['arrowUp', 'bolt', 'shield', 'burst'][i % 4]
-          }))
+        ? liveBuffs.map((b, i) => {
+            const remS = Number(b.remainingSeconds || 0) > 0 ? Number(b.remainingSeconds) : Math.max(1, (b.durationMs || 12000) / 1000);
+            const totS = Math.max(remS, Number(b.durationSeconds || b.totalSeconds || (b.durationMs ? b.durationMs / 1000 : 30)));
+            return {
+              name: b.name || b.skillName || 'Buff',
+              iconUrl: b.iconUrl || b.skillIconUrl || '',
+              cd: `${remS >= 10 ? Math.round(remS) : remS.toFixed(1)}s`,
+              pct: clamp(Math.round((remS / Math.max(1, totS)) * 100), 15, 100),
+              stacks: Number(b.stacks || 1),
+              color: ['#4ade80', '#38bdf8', '#f59e0b', '#a855f7'][i % 4],
+              vectorKind: ['arrowUp', 'bolt', 'shield', 'burst'][i % 4]
+            };
+          })
         : [
             { name: 'Attack Up', cd: '18s', pct: 74, stacks: 3, color: '#f59e0b', vectorKind: 'sword' },
             { name: 'Combat Speed', cd: '11s', pct: 55, stacks: 1, color: '#38bdf8', vectorKind: 'bolt' },
@@ -1373,17 +1383,24 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     case 'debuffs': {
-      const liveDebuffs = (tel.activeDebuffs || []).filter((b) => b.isSelfTarget).slice(0, maxItems);
+      const liveDebuffs = (Array.isArray(tel.debuffs) && tel.debuffs.length > 0
+        ? tel.debuffs
+        : (tel.activeDebuffs || []).filter((b) => b.isSelf || b.isSelfTarget)
+      ).slice(0, maxItems);
       const list = liveDebuffs.length > 0
-        ? liveDebuffs.map((b, i) => ({
-            name: b.skillName,
-            iconUrl: b.iconUrl || b.skillIconUrl || '',
-            cd: `${Math.max(1, Math.round((b.durationMs || 8000) / 1000))}s`,
-            pct: clamp(Math.round(((b.durationMs || 8000) / 15000) * 100), 15, 100),
-            stacks: Number(b.stacks || 1),
-            color: ['#ef4444', '#fb923c', '#c084fc'][i % 3],
-            vectorKind: ['flame', 'skull', 'burst'][i % 3]
-          }))
+        ? liveDebuffs.map((b, i) => {
+            const remS = Number(b.remainingSeconds || 0) > 0 ? Number(b.remainingSeconds) : Math.max(1, (b.durationMs || 8000) / 1000);
+            const totS = Math.max(remS, Number(b.durationSeconds || b.totalSeconds || (b.durationMs ? b.durationMs / 1000 : 15)));
+            return {
+              name: b.name || b.skillName || 'Debuff',
+              iconUrl: b.iconUrl || b.skillIconUrl || '',
+              cd: `${remS >= 10 ? Math.round(remS) : remS.toFixed(1)}s`,
+              pct: clamp(Math.round((remS / Math.max(1, totS)) * 100), 15, 100),
+              stacks: Number(b.stacks || 1),
+              color: ['#ef4444', '#fb923c', '#c084fc'][i % 3],
+              vectorKind: ['flame', 'skull', 'burst'][i % 3]
+            };
+          })
         : [
             { name: 'Bleed', cd: '6.2s', pct: 52, stacks: 3, color: '#ef4444', vectorKind: 'flame' },
             { name: 'Weaken', cd: '12s', pct: 78, stacks: 1, color: '#a855f7', vectorKind: 'skull' },
@@ -1396,13 +1413,18 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     case 'party-debuffs': {
-      const livePartyDebuffs = (tel.activeDebuffs || []).filter((b) => !b.isSelfTarget);
+      const livePartyDebuffs = Array.isArray(tel.partyDebuffs) && tel.partyDebuffs.length > 0
+        ? tel.partyDebuffs
+        : (tel.activeDebuffs || []).filter((b) => !b.isSelf && !b.isSelfTarget);
       const rows = livePartyDebuffs.length > 0
-        ? livePartyDebuffs.slice(0, maxItems).map((b) => ({
-            text: `${b.skillName} (${b.targetName || 'Party'})`,
-            cd: `${Math.max(1, Math.round((b.durationMs || 9000) / 1000))}s`,
-            urgent: true
-          }))
+        ? livePartyDebuffs.slice(0, maxItems).map((b) => {
+            const remS = Number(b.remainingSeconds || 0) > 0 ? Number(b.remainingSeconds) : Math.max(1, (b.durationMs || 9000) / 1000);
+            return {
+              text: `${b.name || b.skillName} (${b.memberName || b.targetName || 'Party'})`,
+              cd: `${remS >= 10 ? Math.round(remS) : remS.toFixed(1)}s`,
+              urgent: b.dispellable !== false
+            };
+          })
         : [
             { text: 'Heal Block on 3 members', cd: '8.4s', urgent: true },
             { text: 'Eclipse Curse · Lyraen', cd: '11.2s', urgent: true },
@@ -1489,17 +1511,24 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     case 'target-buffs': {
-      const list = (tel.activeBuffs || []).filter((b) => !b.isSelfTarget).slice(0, maxItems);
+      const list = (Array.isArray(tel.targetBuffs) && tel.targetBuffs.length > 0
+        ? tel.targetBuffs
+        : (tel.activeBuffs || []).filter((b) => !b.isSelf && !b.isSelfTarget)
+      ).slice(0, maxItems);
       const items = list.length > 0
-        ? list.map((b, i) => ({
-            name: b.skillName,
-            iconUrl: b.iconUrl || b.skillIconUrl || '',
-            cd: `${Math.max(1, Math.round((b.durationMs || 10000) / 1000))}s`,
-            pct: clamp(Math.round(((b.durationMs || 10000) / 25000) * 100), 15, 100),
-            stacks: Number(b.stacks || 1),
-            color: i % 2 === 0 ? '#38bdf8' : '#facc15',
-            vectorKind: i % 2 === 0 ? 'shield' : 'burst'
-          }))
+        ? list.map((b, i) => {
+            const remS = Number(b.remainingSeconds || 0) > 0 ? Number(b.remainingSeconds) : Math.max(1, (b.durationMs || 10000) / 1000);
+            const totS = Math.max(remS, Number(b.durationSeconds || b.totalSeconds || (b.durationMs ? b.durationMs / 1000 : 25)));
+            return {
+              name: b.name || b.skillName || 'Buff',
+              iconUrl: b.iconUrl || b.skillIconUrl || '',
+              cd: `${remS >= 10 ? Math.round(remS) : remS.toFixed(1)}s`,
+              pct: clamp(Math.round((remS / Math.max(1, totS)) * 100), 15, 100),
+              stacks: Number(b.stacks || 1),
+              color: i % 2 === 0 ? '#38bdf8' : '#facc15',
+              vectorKind: i % 2 === 0 ? 'shield' : 'burst'
+            };
+          })
         : [
             { name: 'Iron Skin', cd: '14s', pct: 64, stacks: 1, color: '#38bdf8', vectorKind: 'shield' },
             { name: 'Enrage', cd: '22s', pct: 82, stacks: 2, color: '#f59e0b', vectorKind: 'burst' }
@@ -1511,17 +1540,24 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     case 'target-debuffs': {
-      const list = (tel.activeDebuffs || []).filter((b) => !b.isSelfTarget).slice(0, maxItems);
+      const list = (Array.isArray(tel.targetDebuffs) && tel.targetDebuffs.length > 0
+        ? tel.targetDebuffs
+        : (tel.activeDebuffs || []).filter((b) => !b.isSelf && !b.isSelfTarget)
+      ).slice(0, maxItems);
       const items = list.length > 0
-        ? list.map((b, i) => ({
-            name: b.skillName,
-            iconUrl: b.iconUrl || b.skillIconUrl || '',
-            cd: `${Math.max(1, Math.round((b.durationMs || 9000) / 1000))}s`,
-            pct: clamp(Math.round(((b.durationMs || 9000) / 16000) * 100), 15, 100),
-            stacks: Number(b.stacks || 1),
-            color: ['#ef4444', '#fb923c', '#38bdf8'][i % 3],
-            vectorKind: ['sword', 'flame', 'skull'][i % 3]
-          }))
+        ? list.map((b, i) => {
+            const remS = Number(b.remainingSeconds || 0) > 0 ? Number(b.remainingSeconds) : Math.max(1, (b.durationMs || 9000) / 1000);
+            const totS = Math.max(remS, Number(b.durationSeconds || b.totalSeconds || (b.durationMs ? b.durationMs / 1000 : 16)));
+            return {
+              name: b.name || b.skillName || 'Debuff',
+              iconUrl: b.iconUrl || b.skillIconUrl || '',
+              cd: `${remS >= 10 ? Math.round(remS) : remS.toFixed(1)}s`,
+              pct: clamp(Math.round((remS / Math.max(1, totS)) * 100), 15, 100),
+              stacks: Number(b.stacks || 1),
+              color: ['#ef4444', '#fb923c', '#38bdf8'][i % 3],
+              vectorKind: ['sword', 'flame', 'skull'][i % 3]
+            };
+          })
         : [
             { name: 'Armor Break', cd: '9.1s', pct: 68, stacks: 1, color: '#fb923c', vectorKind: 'sword' },
             { name: 'Bleed', cd: '6.4s', pct: 46, stacks: 3, color: '#ef4444', vectorKind: 'flame' },
@@ -1534,9 +1570,12 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     case 'target-health': {
+      const th = tel.targetHealth?.max > 0 || tel.targetHealth?.maxHp > 0 ? tel.targetHealth : null;
       const tg = (tel.targets || [])[0];
-      const tName = tg?.targetName || (snap.encounterName && snap.encounterName !== 'Bereit' && snap.encounterName !== 'Ready' ? snap.encounterName : 'Balaur Dreadguard');
-      const pct = snap.active && Number.isFinite(Number(snap.bossHpPercent)) ? Number(snap.bossHpPercent) : 58.6;
+      const tName = th?.name || tg?.targetName || (snap.encounterName && snap.encounterName !== 'Bereit' && snap.encounterName !== 'Ready' ? snap.encounterName : 'Balaur Dreadguard');
+      const pct = th && Number.isFinite(Number(th.percent))
+        ? clamp(Number(th.percent), 0, 100)
+        : (snap.active && Number.isFinite(Number(snap.bossHpPercent)) ? Number(snap.bossHpPercent) : 58.6);
       return `
         <div class="ql-widget-body ql-bar-strip" style="padding:6px 10px;justify-content:center;gap:4px;height:100%;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${fsPx(11.5)};">
@@ -1558,8 +1597,8 @@ function renderWidgetBody(w, def, s, preset, ctx) {
       const tName = tp?.name || arenaOpp?.opponentName || 'AegisVanguard';
       const tClass = tp?.className || arenaOpp?.opponentClass || 'Templar';
       const tCol = s.classColors?.[tClass] || DEFAULT_CLASS_COLORS[tClass] || '#38bdf8';
-      const tCp = tp?.combatPower > 0 ? fmtNum(ctx, tp.combatPower) : '3.4M';
-      const tGs = '1,605';
+      const tCp = tp?.combatPower > 0 ? fmtNum(ctx, tp.combatPower) : (tp ? '—' : '3.4M');
+      const tGs = tp?.gearScore > 0 ? Number(tp.gearScore).toLocaleString('en-US') : (tp ? '—' : '1,605');
       const tHpPct = Number.isFinite(Number(tp?.hpPercent)) ? clamp(Number(tp.hpPercent), 0, 100) : 78;
       return `
         <div class="ql-widget-body" style="padding:${pad};flex-direction:row;align-items:center;gap:9px;height:100%;background:linear-gradient(90deg,${tCol}18,transparent 65%);">
@@ -1938,8 +1977,16 @@ function renderWidgetBody(w, def, s, preset, ctx) {
     }
 
     case 'party-check': {
-      const members = (tel.partyMembers && tel.partyMembers.length > 0)
-        ? tel.partyMembers.map((m) => ({ name: m.name, className: m.className || 'Gladiator', ready: true, cp: '295K' }))
+      const liveParty = Array.isArray(tel.partyFrames) && tel.partyFrames.length > 0
+        ? tel.partyFrames
+        : (Array.isArray(tel.partyMembers) && tel.partyMembers.length > 0 ? tel.partyMembers : null);
+      const members = liveParty
+        ? liveParty.map((m) => ({
+            name: m.name,
+            className: m.className || 'Gladiator',
+            ready: m.isDead ? false : (m.isReady !== false),
+            cp: Number(m.combatPower) > 0 ? fmtNum(ctx, m.combatPower) : '—'
+          }))
         : [
             { name: meName, className: meClass, ready: true, cp: meCp > 0 ? fmtNum(ctx, meCp) : '—' },
             { name: 'Kaelor', className: 'Templar', ready: true, cp: '312K' },
@@ -2687,6 +2734,12 @@ function renderRightOverlaysTabHtml(s, widgets, ctx) {
         </select>
       </div>
 
+      <label class="switch" style="font-size:0.75rem;margin-top:2px;" title="${t('Zeigt das Overlay ausschließlich im Spiel Aion 2 an und blendet es beim Alt-Tab sofort aus', 'Only displays the overlay inside Aion 2 and hides it immediately on Alt-Tab')}">
+        <input type="checkbox" data-ov-bool="onlyShowInGame" ${ov.onlyShowInGame !== false ? 'checked' : ''} />
+        <span class="switch-track"></span>
+        <span>🎮 ${t('Nur im Spiel (Auto-Hide bei Alt-Tab)', 'Game-Only (Auto-Hide on Alt-Tab)')}</span>
+      </label>
+
       <label class="switch" style="font-size:0.75rem;margin-top:2px;">
         <input type="checkbox" data-ov-bool="showGameButton" ${showGameButton ? 'checked' : ''} />
         <span class="switch-track"></span>
@@ -2902,6 +2955,12 @@ function renderRightLayoutsTabHtml(s, ctx) {
       </div>
 
       <label class="switch" style="font-size:0.74rem;">
+        <input type="checkbox" data-ov-bool="onlyShowInGame" ${ov.onlyShowInGame !== false ? 'checked' : ''} />
+        <span class="switch-track"></span>
+        <span>🎮 ${t('Nur im Spiel (Auto-Hide bei Alt-Tab)', 'Game-Only (Auto-Hide on Alt-Tab)')}</span>
+      </label>
+
+      <label class="switch" style="font-size:0.74rem;">
         <input type="checkbox" data-ov-bool="alwaysOnTop" ${ov.alwaysOnTop !== false ? 'checked' : ''} />
         <span class="switch-track"></span>
         <span>${t('Immer im Vordergrund', 'Always On Top')}</span>
@@ -3022,6 +3081,11 @@ function renderFullLayoutsWorkspaceHtml(s, ctx) {
               </select>
             </div>
           </div>
+          <label class="switch" style="font-size:0.78rem;">
+            <input type="checkbox" data-ov-bool="onlyShowInGame" ${ov.onlyShowInGame !== false ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <span>🎮 ${t('Nur im Spiel (Auto-Hide bei Alt-Tab)', 'Game-Only (Auto-Hide on Alt-Tab)')}</span>
+          </label>
           <label class="switch" style="font-size:0.78rem;">
             <input type="checkbox" data-ov-bool="alwaysOnTop" ${ov.alwaysOnTop !== false ? 'checked' : ''} />
             <span class="switch-track"></span>
@@ -4116,13 +4180,13 @@ function wireEvents(container, ctx) {
     };
   });
 
-  // ALL OVERLAYS: Boolean toggles (Button over the game, Always On Top)
+  // ALL OVERLAYS: Boolean toggles (Game-Only, Button over the game, Always On Top)
   container.querySelectorAll('[data-ov-bool]').forEach((chk) => {
     chk.onchange = async () => {
       const key = chk.dataset.ovBool;
       const next = structuredClone(ctx.state.settings);
       next.overlay[key] = chk.checked;
-      if (key === 'alwaysOnTop') {
+      if (key === 'alwaysOnTop' || key === 'onlyShowInGame') {
         await ctx.saveSettings?.(next, { silent: true, rerender: false });
       } else {
         await pushOverlayWidgets(ctx, next);

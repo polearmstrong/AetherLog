@@ -59,7 +59,39 @@ public partial class MainWindow : Window
     }
 
     private static readonly ConcurrentDictionary<Color, SolidColorBrush> _frozenBrushCache = new();
+    private static readonly RadialGradientBrush FrozenRadarBgBrush = CreateFrozenRadarBgBrush();
     private static readonly FontFamily MonoFont = new("Consolas");
+    private static readonly HashSet<string> ExcludedForegroundProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AetherLog", "Aion2Companion", "Aion2Companion.Desktop", "Aion2Companion.Overlay",
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc",
+        "Discord", "DiscordPTB", "DiscordCanary",
+        "explorer", "Code", "devenv", "rider64",
+        "WindowsTerminal", "powershell", "pwsh", "cmd", "conhost",
+        "SearchHost", "ShellExperienceHost", "StartMenuExperienceHost",
+        "Taskmgr", "ApplicationFrameHost", "LockApp", "ScreenClippingHost"
+    };
+    private static readonly string[] ExcludedForegroundTitleTokens =
+    [
+        "AetherLog", "Companion", "Chrome", "Edge", "Firefox", "Discord",
+        "Visual Studio", "PowerShell", "Terminal"
+    ];
+
+    private static RadialGradientBrush CreateFrozenRadarBgBrush()
+    {
+        var brush = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.5, 0.5),
+            Center = new Point(0.5, 0.5),
+            RadiusX = 0.65,
+            RadiusY = 0.65
+        };
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xCC, 0x0E, 0x1D, 0x35), 0.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xE0, 0x08, 0x0F, 0x1E), 0.65));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xEE, 0x04, 0x07, 0x12), 1.0));
+        brush.Freeze();
+        return brush;
+    }
     private static readonly Regex PlaceholderEntityNameRegex = new(
         @"^(Cleric|Templar|Gladiator|Assassin|Ranger|Sorcerer|Spiritmaster|Chanter|Brawler|Player|Enemy|Unknown|Summon)\s*#\d+$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -103,11 +135,63 @@ public partial class MainWindow : Window
         });
     }
 
+    private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    private const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
+    private const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
+    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    private const int SW_HIDE = 0;
+    private const int SW_SHOWNOACTIVATE = 4;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private static readonly IntPtr HWND_TOPMOST = new(-1);
+
+    private delegate void WinEventDelegate(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
+
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        IntPtr hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd,
+        IntPtr hWndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint uFlags);
 
     private static bool IsOwnProcessInForeground()
     {
@@ -121,15 +205,114 @@ public partial class MainWindow : Window
         return pid == (uint)Environment.ProcessId;
     }
 
+    private IntPtr _cachedFgHwnd;
+    private uint _cachedFgPid;
+    private long _cachedFgTickMs;
+    private bool _cachedFgIsAion2;
+
+    private bool IsAion2ForegroundWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !Win32Interop.IsWindow(hwnd) || Win32Interop.IsIconic(hwnd))
+        {
+            return false;
+        }
+
+        _ = GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId)
+        {
+            return false;
+        }
+
+        long nowMs = Environment.TickCount64;
+        if (hwnd == _cachedFgHwnd && pid == _cachedFgPid && (nowMs - _cachedFgTickMs) < 1000)
+        {
+            return _cachedFgIsAion2;
+        }
+
+        bool isAion2 = false;
+        bool explicitlyExcluded = false;
+
+        try
+        {
+            if (pid <= int.MaxValue)
+            {
+                using var proc = Process.GetProcessById((int)pid);
+                string procName = proc.ProcessName ?? "";
+                if (!string.IsNullOrWhiteSpace(procName))
+                {
+                    if (ExcludedForegroundProcesses.Contains(procName)
+                        || procName.Contains("AetherLog", StringComparison.OrdinalIgnoreCase)
+                        || procName.Contains("Aion2Companion", StringComparison.OrdinalIgnoreCase))
+                    {
+                        explicitlyExcluded = true;
+                    }
+                    else if (procName.Contains("Aion2", StringComparison.OrdinalIgnoreCase)
+                        || procName.Contains("ProjectA2", StringComparison.OrdinalIgnoreCase))
+                    {
+                        isAion2 = true;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Access denied on elevated/anti-cheat game process or transient exit; fall back to window title below
+        }
+
+        if (!isAion2 && !explicitlyExcluded)
+        {
+            try
+            {
+                var sb = new StringBuilder(256);
+                int len = GetWindowText(hwnd, sb, sb.Capacity);
+                if (len > 0)
+                {
+                    string title = sb.ToString().Trim();
+                    bool excludedTitle = false;
+                    foreach (var token in ExcludedForegroundTitleTokens)
+                    {
+                        if (title.Contains(token, StringComparison.OrdinalIgnoreCase))
+                        {
+                            excludedTitle = true;
+                            break;
+                        }
+                    }
+
+                    if (!excludedTitle
+                        && (title.Contains("AION 2", StringComparison.OrdinalIgnoreCase)
+                            || title.Contains("AION2", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        isAion2 = true;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore transient window title errors
+            }
+        }
+
+        _cachedFgHwnd = hwnd;
+        _cachedFgPid = pid;
+        _cachedFgTickMs = nowMs;
+        _cachedFgIsAion2 = isAion2;
+        return isAion2;
+    }
+
     private readonly OverlayClient _client;
     private readonly OverlayIconLoader _iconLoader;
     private readonly GameStateDetector _gameStateDetector;
     private readonly DispatcherTimer _tickTimer;
+    private readonly DispatcherTimer _gameFocusFallbackTimer;
     private readonly DispatcherTimer _timerPopupAnimTimer;
     private readonly DispatcherTimer _settingsSaveDebounceTimer;
     private readonly DispatcherTimer _widgetSaveDebounceTimer;
     private readonly DispatcherTimer _iconRefreshDebounceTimer;
     private readonly DispatcherTimer _hotkeyToastTimer;
+    private WinEventDelegate? _winEventDelegate;
+    private IntPtr _foregroundWinEventHook;
+    private IntPtr _minimizeWinEventHook;
+    private bool _hiddenByGameFocus;
     private readonly bool _enableStandaloneTray;
     private readonly Dictionary<string, ToggleButton> _widgetToggleButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _stylePresetButtons = new(StringComparer.OrdinalIgnoreCase);
@@ -252,7 +435,9 @@ public partial class MainWindow : Window
     private DateTime _unlockedEditModeAtUtc = DateTime.MinValue;
 
     public bool IsClickThrough => _isClickThrough;
-    public bool IsOverlayEnabled => _settings.Overlay?.Enabled ?? true;
+    public bool IsOverlayEnabled => !_isOverlayDisabledByUser && (_settings.Overlay?.Enabled ?? true);
+    public bool OnlyShowInGameEnabled => _settings.Overlay?.OnlyShowInGame ?? true;
+    public bool IsHiddenByGameFocus => _hiddenByGameFocus;
     public bool IsEditModeOpen => !_isClickThrough && _isSettingsDrawerOpen;
     public string ActiveLockHotkeyLabel { get; private set; } = "Alt+E / Ctrl+Shift+L";
     public string ActiveVisibilityHotkeyLabel { get; private set; } = "Ctrl+Shift+O / Alt+Shift+O";
@@ -260,6 +445,7 @@ public partial class MainWindow : Window
 
     public event Action<bool>? ClickThroughChanged;
     public event Action<bool>? OverlayEnabledChanged;
+    public event Action<bool>? GameFocusHiddenChanged;
 
     public MainWindow() : this(null, true)
     {
@@ -309,6 +495,12 @@ public partial class MainWindow : Window
                 RenderTimeSensitiveWidgets();
             }
         };
+
+        _gameFocusFallbackTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _gameFocusFallbackTimer.Tick += (_, _) => EvaluateGameFocusVisibility();
 
         _timerPopupAnimTimer = new DispatcherTimer
         {
@@ -426,6 +618,30 @@ public partial class MainWindow : Window
         ApplyOverlayEnabledState(enabled, persist);
     }
 
+    public void SetOnlyShowInGameExternal(bool enabled)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetOnlyShowInGameExternal(enabled));
+            return;
+        }
+
+        var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        if (ov.OnlyShowInGame == enabled)
+        {
+            return;
+        }
+
+        ov.OnlyShowInGame = enabled;
+        SyncDrawerControlsFromSettings();
+        EvaluateGameFocusVisibility(force: true);
+    }
+
     public void ToggleVisibilityExternal()
     {
         if (_isClosed)
@@ -492,6 +708,16 @@ public partial class MainWindow : Window
             if (hwnd != IntPtr.Zero)
             {
                 Win32Interop.SetClickThrough(hwnd, true, force: true);
+                if (Win32Interop.IsWindowVisible(hwnd))
+                {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+
+            if (_hiddenByGameFocus)
+            {
+                _hiddenByGameFocus = false;
+                GameFocusHiddenChanged?.Invoke(false);
             }
 
             HideGamePill();
@@ -504,23 +730,35 @@ public partial class MainWindow : Window
                 Show();
             }
 
-            FitWindowToGameOrMonitor();
             bool desiredTopmost = ov.AlwaysOnTop;
             if (Topmost != desiredTopmost)
             {
                 Topmost = desiredTopmost;
             }
 
-            var hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd != IntPtr.Zero)
+            EvaluateGameFocusVisibility(force: true);
+            if (!_hiddenByGameFocus)
             {
-                Win32Interop.SetClickThrough(hwnd, _isClickThrough, force: true);
-            }
+                FitWindowToGameOrMonitor();
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    Win32Interop.SetClickThrough(hwnd, _isClickThrough, force: true);
+                    if (!Win32Interop.IsWindowVisible(hwnd))
+                    {
+                        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    }
+                    if (desiredTopmost)
+                    {
+                        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
+                }
 
-            ApplyClickThroughState(_isClickThrough, raiseEvent: false, renderWidgets: true);
-            UpdateGamePillVisibility();
-            UpdateAutoHideVisualState(animate: false);
-            SyncTimerPopupHostVisibility();
+                ApplyClickThroughState(_isClickThrough, raiseEvent: false, renderWidgets: true);
+                UpdateGamePillVisibility();
+                UpdateAutoHideVisualState(animate: false);
+                SyncTimerPopupHostVisibility();
+            }
         }
 
         UpdateTrayMenuLabels();
@@ -571,6 +809,19 @@ public partial class MainWindow : Window
         // Immediately enforce Play Mode click-through + WS_EX_TOOLWINDOW (no taskbar button!)
         ApplyClickThroughState(_isClickThrough, raiseEvent: false);
 
+        // Install instant, zero-lag Win32 foreground & minimize event hooks for Game-Only visibility
+        InstallForegroundWinEventHooks();
+
+        // If Game-Only is active and Aion 2 is NOT focused at startup, hide the HWND immediately (zero startup flash!)
+        if ((_settings.Overlay?.OnlyShowInGame ?? true) && !IsAion2ForegroundWindow(GetForegroundWindow()))
+        {
+            _hiddenByGameFocus = true;
+            if (hwnd != IntPtr.Zero && Win32Interop.IsWindowVisible(hwnd))
+            {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+
         if (_enableStandaloneTray)
         {
             InitializeStandaloneTrayIcon();
@@ -601,13 +852,18 @@ public partial class MainWindow : Window
         _gameStateDetector.Start();
         _currentGameUiState = _gameStateDetector.CurrentState;
         UpdateGameStatePill(_currentGameUiState);
-        UpdateGamePillVisibility();
 
         // Single clean reveal after layout, styles & initial widgets are fully ready (zero startup strobe!)
         _initialRenderReady = true;
-        UpdateAutoHideVisualState(animate: true);
+        EvaluateGameFocusVisibility(force: true);
+        if (!_hiddenByGameFocus)
+        {
+            UpdateGamePillVisibility();
+            UpdateAutoHideVisualState(animate: true);
+        }
 
         _tickTimer.Start();
+        _gameFocusFallbackTimer.Start();
         _client.Start();
     }
 
@@ -637,7 +893,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_isClosed || _isDragging || _resizingHost is not null || _isDraggingTimerPopup || _isResizingTimerPopup)
+        if (_isClosed || _hiddenByGameFocus || _isDragging || _resizingHost is not null || _isDraggingTimerPopup || _isResizingTimerPopup)
         {
             return;
         }
@@ -672,12 +928,15 @@ public partial class MainWindow : Window
     {
         _isClosed = true;
         _tickTimer.Stop();
+        _gameFocusFallbackTimer.Stop();
         _timerPopupAnimTimer.Stop();
         _settingsSaveDebounceTimer.Stop();
         _widgetSaveDebounceTimer.Stop();
         _iconRefreshDebounceTimer.Stop();
         _hotkeyToastTimer.Stop();
         _pendingDebouncedWidgetSave = null;
+
+        UninstallForegroundWinEventHooks();
 
         _gameStateDetector.StateChanged -= OnGameUiStateChanged;
         _gameStateDetector.GameBoundsChanged -= OnGameBoundsChanged;
@@ -1348,6 +1607,7 @@ public partial class MainWindow : Window
             && !string.Equals(_latestSnapshot.Mode, "simulator", StringComparison.OrdinalIgnoreCase);
 
         bool shouldShow = !_isOverlayDisabledByUser
+            && !_hiddenByGameFocus
             && (_settings.Overlay?.Enabled ?? true)
             && (_settings.Overlay?.ShowGameButton ?? true)
             && Visibility == Visibility.Visible
@@ -1460,7 +1720,7 @@ public partial class MainWindow : Window
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = _trayBadgeIcon,
-            Text = "AetherLog v7.20 HUD (Alt+E für Controls)",
+            Text = "AetherLog v7.21 HUD (Alt+E für Controls)",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -1477,7 +1737,7 @@ public partial class MainWindow : Window
         }
 
         string controlsLabel = string.IsNullOrWhiteSpace(_registeredControlsHotkey) ? "Alt+E" : _registeredControlsHotkey;
-        string trayTip = $"AetherLog v7.20 HUD ({controlsLabel} für Controls)";
+        string trayTip = $"AetherLog v7.21 HUD ({controlsLabel} für Controls)";
         _trayIcon.Text = trayTip.Length <= 63 ? trayTip : trayTip[..63];
 
         if (_trayControlsItem is not null)
@@ -1562,6 +1822,205 @@ public partial class MainWindow : Window
         return (icon, hIcon);
     }
 
+    // ==================== STRICT GAME-ONLY FOREGROUND HOOK & AUTO-HIDE (v7.21) ====================
+
+    private void InstallForegroundWinEventHooks()
+    {
+        if (_foregroundWinEventHook != IntPtr.Zero || _minimizeWinEventHook != IntPtr.Zero)
+        {
+            return;
+        }
+
+        // Keep delegate rooted in an instance field for the entire lifetime of MainWindow so GC NEVER collects it!
+        _winEventDelegate = OnWinEventCallback;
+        _foregroundWinEventHook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            IntPtr.Zero,
+            _winEventDelegate,
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT);
+        _minimizeWinEventHook = SetWinEventHook(
+            EVENT_SYSTEM_MINIMIZESTART,
+            EVENT_SYSTEM_MINIMIZEEND,
+            IntPtr.Zero,
+            _winEventDelegate,
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT);
+    }
+
+    private void UninstallForegroundWinEventHooks()
+    {
+        if (_foregroundWinEventHook != IntPtr.Zero)
+        {
+            UnhookWinEvent(_foregroundWinEventHook);
+            _foregroundWinEventHook = IntPtr.Zero;
+        }
+
+        if (_minimizeWinEventHook != IntPtr.Zero)
+        {
+            UnhookWinEvent(_minimizeWinEventHook);
+            _minimizeWinEventHook = IntPtr.Zero;
+        }
+
+        _winEventDelegate = null;
+    }
+
+    private void OnWinEventCallback(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        // Invalidate short-lived foreground cache so Alt-Tab & minimize transitions evaluate with 0ms lag
+        _cachedFgTickMs = 0;
+
+        IntPtr targetHwnd = eventType == EVENT_SYSTEM_FOREGROUND && hwnd != IntPtr.Zero
+            ? hwnd
+            : GetForegroundWindow();
+
+        if (Dispatcher.CheckAccess())
+        {
+            EvaluateGameFocusVisibility(targetHwnd);
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(() => EvaluateGameFocusVisibility(targetHwnd), DispatcherPriority.Send);
+        }
+    }
+
+    private void EvaluateGameFocusVisibility(IntPtr? eventHwnd = null, bool force = false)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        var ov = _settings.Overlay ?? new OverlaySettingsDto();
+        var hwnd = new WindowInteropHelper(this).Handle;
+
+        if (_isOverlayDisabledByUser || !ov.Enabled)
+        {
+            if (_hiddenByGameFocus)
+            {
+                _hiddenByGameFocus = false;
+                GameFocusHiddenChanged?.Invoke(false);
+            }
+            if (hwnd != IntPtr.Zero && Win32Interop.IsWindowVisible(hwnd))
+            {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+            return;
+        }
+
+        bool onlyShowInGame = ov.OnlyShowInGame;
+        bool isEditMode = !_isClickThrough || _isSettingsDrawerOpen;
+        bool isLiveSimActive = string.Equals(_latestSnapshot.Mode, "simulator", StringComparison.OrdinalIgnoreCase)
+            && _latestSnapshot.Active;
+
+        IntPtr fgHwnd = eventHwnd is { } explicitHwnd && explicitHwnd != IntPtr.Zero
+            ? explicitHwnd
+            : GetForegroundWindow();
+
+        bool isOwnForeground = IsOwnProcessInForeground();
+        bool isGameForeground = IsAion2ForegroundWindow(fgHwnd);
+
+        // Allow visibility when: Game-Only is OFF, OR Edit Mode is open, OR Aion 2 is focused, OR Live-Sim preview while AetherLog is focused
+        bool shouldAllowVisible = !onlyShowInGame
+            || isEditMode
+            || isGameForeground
+            || (isLiveSimActive && isOwnForeground);
+
+        bool shouldHideForFocus = !shouldAllowVisible;
+        bool stateChanged = shouldHideForFocus != _hiddenByGameFocus;
+
+        if (shouldHideForFocus)
+        {
+            _hiddenByGameFocus = true;
+
+            // Temporarily hide without touching ov.Enabled or persisting Enabled=false!
+            OverlayCanvas.BeginAnimation(UIElement.OpacityProperty, null);
+            if (OverlayCanvas.Visibility != Visibility.Collapsed)
+            {
+                OverlayCanvas.Visibility = Visibility.Collapsed;
+            }
+            OverlayCanvas.Opacity = 0.0;
+            _lastAppliedCanvasVisibility = Visibility.Collapsed;
+            _lastAppliedCanvasOpacity = 0.0;
+
+            if (TimerPopupContainer.Visibility != Visibility.Collapsed)
+            {
+                TimerPopupContainer.Visibility = Visibility.Collapsed;
+            }
+            if (TimerPopupToastHost.Visibility != Visibility.Collapsed)
+            {
+                TimerPopupToastHost.Visibility = Visibility.Collapsed;
+            }
+            _timerPopupAnimTimer.Stop();
+            HideGamePill();
+
+            if (hwnd != IntPtr.Zero && Win32Interop.IsWindowVisible(hwnd))
+            {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+
+            if (stateChanged)
+            {
+                GameFocusHiddenChanged?.Invoke(true);
+            }
+            return;
+        }
+
+        // Tabbed back into Aion 2 (or Edit Mode / Game-Only OFF): show instantly with zero focus steal & zero flicker!
+        if (stateChanged || force || (hwnd != IntPtr.Zero && !Win32Interop.IsWindowVisible(hwnd)))
+        {
+            _hiddenByGameFocus = false;
+            RootHostGrid.IsHitTestVisible = true;
+
+            if (Visibility != Visibility.Visible)
+            {
+                Show();
+            }
+
+            if (hwnd != IntPtr.Zero)
+            {
+                Win32Interop.SetClickThrough(hwnd, _isClickThrough, force: true);
+                if (!Win32Interop.IsWindowVisible(hwnd))
+                {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
+                if (ov.AlwaysOnTop)
+                {
+                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+
+            if (_initialRenderReady)
+            {
+                FitWindowToGameOrMonitor();
+                UpdateAutoHideVisualState(animate: false);
+                UpdateGamePillVisibility();
+                SyncTimerPopupHostVisibility();
+                RenderAllEnabledWidgets(force: true);
+            }
+
+            if (stateChanged)
+            {
+                GameFocusHiddenChanged?.Invoke(false);
+            }
+        }
+    }
+
     // ==================== GAME UI AUTO-HIDE / AUTO-FADE ====================
 
     private static bool HasSignificantPhysicalBoundsDelta(PhysicalRect a, PhysicalRect b, int thresholdPx)
@@ -1637,7 +2096,7 @@ public partial class MainWindow : Window
         }
 
         var ov = _settings.Overlay ?? new OverlaySettingsDto();
-        if (_isOverlayDisabledByUser || !ov.Enabled || Visibility != Visibility.Visible)
+        if (_isOverlayDisabledByUser || _hiddenByGameFocus || !ov.Enabled || Visibility != Visibility.Visible)
         {
             if (OverlayCanvas.Visibility != Visibility.Collapsed)
             {
@@ -3197,6 +3656,7 @@ public partial class MainWindow : Window
             case "clock":
                 EnsureDivider();
                 AddBoolOpt("use24Hour", "24-Hour Format", true);
+                AddBoolOpt("showSeconds", "Show Seconds", true);
                 AddBoolOpt("showUtc", "Show UTC Time", true);
                 break;
             case "ping":
@@ -3280,6 +3740,7 @@ public partial class MainWindow : Window
             bool prevInCombat = _lastSnapshotWasInCombat;
             _lastSnapshotWasInCombat = latest.InCombat;
             bool modeChanged = !string.Equals(_latestSnapshot.Mode, latest.Mode, StringComparison.OrdinalIgnoreCase);
+            bool activeChanged = _latestSnapshot.Active != latest.Active;
             bool bossHoldChanged = _latestSnapshot.BossKilledHold != latest.BossKilledHold;
 
             // Automatically snap back to LIVE when a fresh boss pull starts (InCombat false -> true)
@@ -3290,15 +3751,17 @@ public partial class MainWindow : Window
 
             _latestSnapshot = latest;
 
+            if (modeChanged || activeChanged)
+            {
+                EvaluateGameFocusVisibility();
+                UpdateAutoHideVisualState(animate: false);
+            }
+
             // Per-widget signature + 200ms throttle inside RenderWidget prevents flicker without dropping events
             RenderCombatAndHealthWidgets();
             if (bossHoldChanged)
             {
                 RenderWidgetIfEnabled("damage-meter", force: true);
-            }
-            if (modeChanged)
-            {
-                UpdateAutoHideVisualState(animate: false);
             }
         }, DispatcherPriority.Background);
     }
@@ -3861,6 +4324,7 @@ public partial class MainWindow : Window
             incoming.Overlay.ShowHpsColumn = cur.ShowHpsColumn;
             incoming.Overlay.ShowClassBadge = cur.ShowClassBadge;
             incoming.Overlay.AutoHideMode = cur.AutoHideMode;
+            incoming.Overlay.OnlyShowInGame = cur.OnlyShowInGame;
             incoming.Overlay.ActiveLayoutId = cur.ActiveLayoutId;
             incoming.Overlay.UpdateRateMs = cur.UpdateRateMs;
             incoming.Overlay.SnapToGrid = cur.SnapToGrid;
@@ -4157,9 +4621,11 @@ public partial class MainWindow : Window
         {
             _unlockedEditModeAtUtc = DateTime.UtcNow;
             SetSettingsDrawerOpen(true);
+            EvaluateGameFocusVisibility(force: true);
             Activate();
         }
 
+        EvaluateGameFocusVisibility();
         UpdateAutoHideVisualState(animate: false);
         PersistSettingsAndWidgetsIfSynced();
     }
@@ -4778,6 +5244,7 @@ public partial class MainWindow : Window
         }
 
         var ov = _settings.Overlay ?? (_settings.Overlay = new OverlaySettingsDto());
+        ov.OnlyShowInGame = OnlyShowInGameToggle.IsChecked == true;
         ov.SnapToGrid = SnapToGridToggle.IsChecked == true;
         ov.ShowGameButton = ShowGameButtonToggle.IsChecked == true;
 
@@ -4785,6 +5252,7 @@ public partial class MainWindow : Window
             ? Visibility.Visible
             : Visibility.Collapsed;
 
+        EvaluateGameFocusVisibility(force: true);
         UpdateGamePillVisibility();
         _localEditGraceUntilUtc = DateTime.UtcNow.AddSeconds(3);
         PersistSettingsAndWidgetsIfSynced();
@@ -5030,6 +5498,7 @@ public partial class MainWindow : Window
             VoiceVolumeSlider.Value = voiceVol;
             VoiceVolumeValueText.Text = $"{(int)Math.Round(voiceVol * 100)}%";
 
+            OnlyShowInGameToggle.IsChecked = ov.OnlyShowInGame;
             SnapToGridToggle.IsChecked = ov.SnapToGrid;
             ShowGameButtonToggle.IsChecked = ov.ShowGameButton;
 
@@ -5223,6 +5692,7 @@ public partial class MainWindow : Window
 
         SyncAllWidgetHostContainers(applyPositionAndSize);
 
+        EvaluateGameFocusVisibility();
         UpdateGamePillVisibility();
         UpdateAutoHideVisualState(animate: false);
         SyncDrawerControlsFromSettings();
@@ -5263,6 +5733,7 @@ public partial class MainWindow : Window
 
     private bool IsCanvasHiddenForRender =>
         !_initialRenderReady
+        || _hiddenByGameFocus
         || Visibility != Visibility.Visible
         || OverlayCanvas.Visibility != Visibility.Visible
         || OverlayCanvas.Opacity < 0.02;
@@ -5564,15 +6035,27 @@ public partial class MainWindow : Window
         return list;
     }
 
-    private AbyssLootOverlayDto? GetFreshLiveLootPopup()
+    private static int RarityRank(string? rarity) => (rarity ?? "").Trim().ToLowerInvariant() switch
+    {
+        "common" or "normal" => 1,
+        "rare" or "superior" => 2,
+        "special" or "fabled" => 3,
+        "unique" or "eternal" => 4,
+        "heroic" or "mythic" or "legendary" => 5,
+        _ => 2
+    };
+
+    private AbyssLootOverlayDto? GetFreshLiveLootPopup(string? minRarity = null)
     {
         var nowUtc = DateTime.UtcNow;
+        int minRank = string.IsNullOrWhiteSpace(minRarity) ? 1 : RarityRank(minRarity);
         AbyssLootOverlayDto? best = null;
         DateTime bestTs = DateTime.MinValue;
 
         void Consider(AbyssLootOverlayDto candidate)
         {
             if (string.IsNullOrWhiteSpace(candidate.ItemName)) return;
+            if (RarityRank(candidate.Rarity) < minRank) return;
             if (!TryParseUtcTimestamp(candidate.TimestampUtc, out var tsUtc)) return;
 
             double ageSeconds = (nowUtc - tsUtc).TotalSeconds;
@@ -6112,7 +6595,12 @@ public partial class MainWindow : Window
             {
                 var nowUtc = DateTime.UtcNow;
                 bool favOnly = state.GetOptionBool("favoritesOnly", ov.ShowFavoriteTimersOnly);
+                bool showFieldBosses = state.GetOptionBool("showFieldBosses", true);
                 var filtered = GetFactionFilteredTimers();
+                if (!showFieldBosses)
+                {
+                    filtered = filtered.Where(t => TimerScheduleCalculator.ClassifyPopupKind(t.Category) != TimerPopupKind.FieldBoss).ToList();
+                }
                 int configuredMax = Math.Clamp(state.MaxItems > 0 ? state.MaxItems : 6, 1, 10);
                 sb.Append(nowUtc.ToString("HHmmss", CultureInfo.InvariantCulture)).Append('|');
                 foreach (var occ in TimerScheduleCalculator.GetUpcoming(filtered, nowUtc, take: configuredMax, favoritesOnly: favOnly))
@@ -6135,7 +6623,7 @@ public partial class MainWindow : Window
             }
             case "loot-popup":
             {
-                var fresh = GetFreshLiveLootPopup();
+                var fresh = GetFreshLiveLootPopup(state.GetOptionString("minRarity", "Rare"));
                 if (fresh is not null)
                 {
                     sb.Append(fresh.ItemName).Append(':').Append(fresh.Quantity).Append(':').Append(fresh.Rarity).Append(':').Append(fresh.EstimatedKinah).Append(':').Append(fresh.TimestampUtc);
@@ -6244,7 +6732,9 @@ public partial class MainWindow : Window
         }
 
         bool showKeybinds = state.GetOptionBool("showKeybinds", true);
-        bool showCooldownNumbers = state.GetOptionBool("showCooldownNumbers", true);
+        bool showCooldownNumbers = state.Options is not null && state.Options.ContainsKey("showCooldowns")
+            ? state.GetOptionBool("showCooldowns", true)
+            : state.GetOptionBool("showCooldownNumbers", true);
         int configuredSlots = Math.Clamp(state.GetOptionInt("slotCount", state.MaxItems > 0 ? state.MaxItems : 6), 2, 12);
 
         double availableH = Math.Clamp(state.H - (showHdr ? 32 : 12), 34, 140);
@@ -6670,9 +7160,12 @@ public partial class MainWindow : Window
             }
             else
             {
+                bool showBossHpOpt = state.Options is not null && state.Options.ContainsKey("showBossBar")
+                    ? state.GetOptionBool("showBossBar", true)
+                    : state.GetOptionBool("showBossHp", true);
                 bool showBossHp = !isNarrow
                     && !viewingHistory
-                    && state.GetOptionBool("showBossHp", true)
+                    && showBossHpOpt
                     && (_latestSnapshot.BossMaxHp > 0 || (_latestSnapshot.InCombat && _latestSnapshot.BossHpPercent < 99.95));
 
                 if (showBossHp)
@@ -6844,7 +7337,14 @@ public partial class MainWindow : Window
 
         double maxDps = Math.Max(1.0, combatants[0].Dps);
         string barStyle = (state.GetOptionString("barStyle", ov.BarStyle ?? _activeTheme.BarStyle ?? "gradient")).ToLowerInvariant();
-        var partyLookup = partyMembers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+        var partyLookup = new Dictionary<string, TelemetryPartyMemberDto>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pm in partyMembers)
+        {
+            if (!string.IsNullOrWhiteSpace(pm.Name))
+            {
+                partyLookup[pm.Name] = pm;
+            }
+        }
 
         for (int i = 0; i < combatants.Count; i++)
         {
@@ -7217,7 +7717,9 @@ public partial class MainWindow : Window
 
         bool critOnly = state.GetOptionBool("critOnly", false);
         bool showSkillName = state.GetOptionBool("showSkillName", true);
-        bool showMultiBadge = state.GetOptionBool("showMultiHitBadge", true);
+        bool showMultiBadge = state.Options is not null && state.Options.ContainsKey("showMultiHit")
+            ? state.GetOptionBool("showMultiHit", true)
+            : state.GetOptionBool("showMultiHitBadge", true);
         int minDamage = Math.Max(0, state.GetOptionInt("minDamage", 0));
 
         int visibleRows = ComputeVisibleRows(state.H, state.ShowHeader, headerReserve: 46, rowHeight: Math.Max(24, critFont + 11), maxConfigured: 8);
@@ -7645,13 +8147,30 @@ public partial class MainWindow : Window
             root.Children.Add(MakeWidgetHeader(zone.ToUpperInvariant(), isNarrow ? "" : badge, abyss is not null ? Color.FromRgb(0x4A, 0xDE, 0x80) : Color.FromRgb(0x38, 0xBD, 0xF8), hdrFont, iconKind: "sword"));
         }
 
+        bool showApPerHour = state.GetOptionBool("showApPerHour", true);
+        bool showArenaStatus = state.GetOptionBool("showArenaStatus", true);
+
+        long apPerHour = 0;
+        if (showApPerHour && ap > 0 && abyss is not null)
+        {
+            string startedRaw = !string.IsNullOrWhiteSpace(abyss.StartedUtc) ? abyss.StartedUtc : abyss.StartedAtUtc;
+            if (TryParseUtcTimestamp(startedRaw, out var startedUtc))
+            {
+                double elapsedSec = (DateTime.UtcNow - startedUtc).TotalSeconds;
+                if (elapsedSec >= 30.0)
+                {
+                    apPerHour = (long)Math.Round((ap / elapsedSec) * 3600.0);
+                }
+            }
+        }
+
         var kpi = new UniformGrid { Columns = isNarrow ? 2 : 3, Margin = new Thickness(0, 2, 0, 4) };
         kpi.Children.Add(MakeKpiTile(isNarrow ? "K/D" : "KILLS", isNarrow ? $"{kills}/{deaths}" : kills.ToString(CultureInfo.InvariantCulture), Color.FromRgb(0x4A, 0xDE, 0x80), bodyFont));
         if (!isNarrow)
         {
             kpi.Children.Add(MakeKpiTile("DEATHS", deaths.ToString(CultureInfo.InvariantCulture), Color.FromRgb(0xFB, 0x71, 0x85), bodyFont));
         }
-        kpi.Children.Add(MakeKpiTile("AP", $"+{FormatNumber(ap)}", Color.FromRgb(0x38, 0xBD, 0xF8), bodyFont));
+        kpi.Children.Add(MakeKpiTile(apPerHour > 0 ? "AP/H" : "AP", apPerHour > 0 ? FormatNumber(apPerHour) : $"+{FormatNumber(ap)}", Color.FromRgb(0x38, 0xBD, 0xF8), bodyFont));
         root.Children.Add(kpi);
 
         if (state.H >= 112)
@@ -7667,7 +8186,7 @@ public partial class MainWindow : Window
                 oppRow2.Children.Add(oppPill);
             }
 
-            if (!isNarrow)
+            if (!isNarrow && showArenaStatus)
             {
                 int wins = _latestPvp.ArenaMatches.Count(m => string.Equals(m.Result, "win", StringComparison.OrdinalIgnoreCase));
                 int losses = _latestPvp.ArenaMatches.Count(m => string.Equals(m.Result, "loss", StringComparison.OrdinalIgnoreCase));
@@ -7906,10 +8425,13 @@ public partial class MainWindow : Window
             ? Math.Clamp(boss.Percent, 0, 100)
             : max > 0 ? Math.Clamp((double)cur / max * 100.0, 0, 100) : 68.4;
 
+        bool showExactHp = state.GetOptionBool("showExactHp", true);
+        bool showPhaseMarkers = state.GetOptionBool("showPhaseMarkers", true);
+
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         var valTb = new TextBlock
         {
-            Text = (!isNarrow && max > 0) ? $"{FormatNumber(cur)} / {FormatNumber(max)} ({pct:0.0}%)" : $"{pct:0.0}%",
+            Text = (!isNarrow && showExactHp && max > 0) ? $"{FormatNumber(cur)} / {FormatNumber(max)} ({pct:0.0}%)" : $"{pct:0.0}%",
             Foreground = GetFrozenBrush(Color.FromRgb(0xFD, 0xA4, 0xAF)),
             FontFamily = MonoFont,
             FontSize = pctFont,
@@ -7940,32 +8462,35 @@ public partial class MainWindow : Window
         double barH = Math.Clamp(state.H - 36, 11, 22);
         var barWrap = new Grid { Height = barH };
         barWrap.Children.Add(MakeProgressBar(pct / 100.0, barH, Color.FromRgb(0xDC, 0x26, 0x26), Color.FromRgb(0xFB, 0x71, 0x85)));
-        var tickGrid = new UniformGrid { Columns = 4, IsHitTestVisible = false };
-        string[] phaseMarks = ["25%", "50%", "75%", ""];
-        for (int i = 0; i < 4; i++)
+        if (showPhaseMarkers)
         {
-            var cell = new Border
+            var tickGrid = new UniformGrid { Columns = 4, IsHitTestVisible = false };
+            string[] phaseMarks = ["25%", "50%", "75%", ""];
+            for (int i = 0; i < 4; i++)
             {
-                BorderBrush = i < 3 ? GetFrozenBrush(Color.FromArgb(0x88, 0x05, 0x08, 0x12)) : Brushes.Transparent,
-                BorderThickness = new Thickness(0, 0, i < 3 ? 1.5 : 0, 0)
-            };
-            if (i < 3 && barH >= 15 && !isNarrow)
-            {
-                cell.Child = new TextBlock
+                var cell = new Border
                 {
-                    Text = phaseMarks[i],
-                    Foreground = GetFrozenBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
-                    FontFamily = MonoFont,
-                    FontSize = 8.0,
-                    FontWeight = FontWeights.Bold,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 3, 0)
+                    BorderBrush = i < 3 ? GetFrozenBrush(Color.FromArgb(0x88, 0x05, 0x08, 0x12)) : Brushes.Transparent,
+                    BorderThickness = new Thickness(0, 0, i < 3 ? 1.5 : 0, 0)
                 };
+                if (i < 3 && barH >= 15 && !isNarrow)
+                {
+                    cell.Child = new TextBlock
+                    {
+                        Text = phaseMarks[i],
+                        Foreground = GetFrozenBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+                        FontFamily = MonoFont,
+                        FontSize = 8.0,
+                        FontWeight = FontWeights.Bold,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 3, 0)
+                    };
+                }
+                tickGrid.Children.Add(cell);
             }
-            tickGrid.Children.Add(cell);
+            barWrap.Children.Add(tickGrid);
         }
-        barWrap.Children.Add(tickGrid);
         root.Children.Add(barWrap);
         return root;
     }
@@ -8430,12 +8955,19 @@ public partial class MainWindow : Window
             };
         }
 
+        bool showCp = state.GetOptionBool("showCp", true);
+        bool showGs = state.GetOptionBool("showGs", true);
+        bool showClassIcon = state.GetOptionBool("showClassIcon", true);
+
         var clsColor = ResolveClassColor(tp.ClassName);
         var root = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
-        var icon = MakeClassIconElement(tp.ClassName, tp.ClassIconUrl, isNarrow ? 28 : 34, clsColor);
-        icon.Margin = new Thickness(0, 0, 7, 0);
-        DockPanel.SetDock(icon, Dock.Left);
-        root.Children.Add(icon);
+        if (showClassIcon)
+        {
+            var icon = MakeClassIconElement(tp.ClassName, tp.ClassIconUrl, isNarrow ? 28 : 34, clsColor);
+            icon.Margin = new Thickness(0, 0, 7, 0);
+            DockPanel.SetDock(icon, Dock.Left);
+            root.Children.Add(icon);
+        }
 
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var row1 = new DockPanel();
@@ -8466,13 +8998,19 @@ public partial class MainWindow : Window
             });
         }
 
-        var badges = new StackPanel { Orientation = Orientation.Horizontal };
-        badges.Children.Add(MakeMiniBadge($"CP {FormatNumber(tp.CombatPower)}", Color.FromRgb(0xA7, 0x8B, 0xFA), Math.Min(12.5, subFont)));
-        if (!isNarrow && tp.GearScore > 0)
+        if (showCp || (showGs && !isNarrow && tp.GearScore > 0))
         {
-            badges.Children.Add(MakeMiniBadge($"GS {tp.GearScore:N0}", Color.FromRgb(0x38, 0xBD, 0xF8), Math.Min(12.5, subFont)));
+            var badges = new StackPanel { Orientation = Orientation.Horizontal };
+            if (showCp)
+            {
+                badges.Children.Add(MakeMiniBadge($"CP {FormatNumber(tp.CombatPower)}", Color.FromRgb(0xA7, 0x8B, 0xFA), Math.Min(12.5, subFont)));
+            }
+            if (showGs && !isNarrow && tp.GearScore > 0)
+            {
+                badges.Children.Add(MakeMiniBadge($"GS {tp.GearScore:N0}", Color.FromRgb(0x38, 0xBD, 0xF8), Math.Min(12.5, subFont)));
+            }
+            info.Children.Add(badges);
         }
-        info.Children.Add(badges);
         root.Children.Add(info);
         return root;
     }
@@ -8586,6 +9124,14 @@ public partial class MainWindow : Window
 
         var filteredTimers = GetFactionFilteredTimers();
         bool favOnly = state.GetOptionBool("favoritesOnly", ov.ShowFavoriteTimersOnly);
+        bool showFieldBosses = state.GetOptionBool("showFieldBosses", true);
+        bool showZone = state.GetOptionBool("showZone", true);
+        if (!showFieldBosses)
+        {
+            filteredTimers = filteredTimers
+                .Where(t => TimerScheduleCalculator.ClassifyPopupKind(t.Category) != TimerPopupKind.FieldBoss)
+                .ToList();
+        }
         bool hasFav = filteredTimers.Any(t => t.Favorite);
         string title = (favOnly && hasFav)
             ? (isEn ? "FAV TIMERS ★" : "FAV-TIMER ★")
@@ -8659,9 +9205,15 @@ public partial class MainWindow : Window
             DockPanel.SetDock(rightCluster, Dock.Right);
             dp.Children.Add(rightCluster);
 
+            string timerDisplayName = (occ.Timer.Favorite ? "★ " : "") + occ.Timer.Name;
+            if (showZone && !isNarrow && state.W >= 320 && !string.IsNullOrWhiteSpace(occ.Timer.Zone))
+            {
+                timerDisplayName += $" · {occ.Timer.Zone}";
+            }
+
             dp.Children.Add(new TextBlock
             {
-                Text = (occ.Timer.Favorite ? "★ " : "") + occ.Timer.Name,
+                Text = timerDisplayName,
                 Foreground = GetFrozenBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
                 FontSize = bodyFont,
                 FontWeight = FontWeights.SemiBold,
@@ -8768,49 +9320,52 @@ public partial class MainWindow : Window
         dp.Children.Add(cubeWrap);
 
         // Right: Golden Key Vector Badge (Keys Remaining)
-        var keyBadge = new Border
+        if (state.GetOptionBool("showKeyCount", true))
         {
-            Background = OverlayVisuals.CreateFrozenLinearGradient(
-                Color.FromArgb(0x36, 0xF5, 0x9E, 0x0B),
-                Color.FromArgb(0x18, 0x78, 0x35, 0x0F),
-                90),
-            BorderBrush = GetFrozenBrush(Color.FromArgb(0xBB, 0xFB, 0xBF, 0x24)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(6, 4, 6, 4),
-            Margin = new Thickness(6, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var keyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var keyRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var keyIcon = OverlayVisuals.BuildKeyEmblem(15);
-        keyIcon.Margin = new Thickness(0, 0, 3, 0);
-        keyRow.Children.Add(keyIcon);
-        keyRow.Children.Add(new TextBlock
-        {
-            Text = keys > 0 ? keys.ToString(CultureInfo.InvariantCulture) : "--",
-            Foreground = GetFrozenBrush(keys > 0 ? Color.FromRgb(0xFE, 0xF0, 0x8A) : Color.FromRgb(0x94, 0xA3, 0xB8)),
-            FontFamily = MonoFont,
-            FontSize = Math.Clamp(bodyFont + 1, 11.5, 16.0),
-            FontWeight = FontWeights.Bold,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        keyStack.Children.Add(keyRow);
-        if (!isNarrow && state.H >= 74)
-        {
-            keyStack.Children.Add(new TextBlock
+            var keyBadge = new Border
             {
-                Text = isEn ? "KEYS" : "KEYS",
-                Foreground = GetFrozenBrush(goldKey),
+                Background = OverlayVisuals.CreateFrozenLinearGradient(
+                    Color.FromArgb(0x36, 0xF5, 0x9E, 0x0B),
+                    Color.FromArgb(0x18, 0x78, 0x35, 0x0F),
+                    90),
+                BorderBrush = GetFrozenBrush(Color.FromArgb(0xBB, 0xFB, 0xBF, 0x24)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 4, 6, 4),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var keyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var keyRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var keyIcon = OverlayVisuals.BuildKeyEmblem(15);
+            keyIcon.Margin = new Thickness(0, 0, 3, 0);
+            keyRow.Children.Add(keyIcon);
+            keyRow.Children.Add(new TextBlock
+            {
+                Text = keys > 0 ? keys.ToString(CultureInfo.InvariantCulture) : "--",
+                Foreground = GetFrozenBrush(keys > 0 ? Color.FromRgb(0xFE, 0xF0, 0x8A) : Color.FromRgb(0x94, 0xA3, 0xB8)),
                 FontFamily = MonoFont,
-                FontSize = 7.5,
+                FontSize = Math.Clamp(bodyFont + 1, 11.5, 16.0),
                 FontWeight = FontWeights.Bold,
-                HorizontalAlignment = HorizontalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center
             });
+            keyStack.Children.Add(keyRow);
+            if (!isNarrow && state.H >= 74)
+            {
+                keyStack.Children.Add(new TextBlock
+                {
+                    Text = isEn ? "KEYS" : "KEYS",
+                    Foreground = GetFrozenBrush(goldKey),
+                    FontFamily = MonoFont,
+                    FontSize = 7.5,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+            }
+            keyBadge.Child = keyStack;
+            DockPanel.SetDock(keyBadge, Dock.Right);
+            dp.Children.Add(keyBadge);
         }
-        keyBadge.Child = keyStack;
-        DockPanel.SetDock(keyBadge, Dock.Right);
-        dp.Children.Add(keyBadge);
 
         // Center: Header + Signal Strength Bars + Zone/Status + Proximity Distance Gauge
         var center = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -8888,8 +9443,10 @@ public partial class MainWindow : Window
         double mainFont = ReadableFont(state, 11.5, 10.5, 16.5);
         double subFont = ReadableFont(state, 10.5, 10.5, 14.5);
 
-        // STRICT 10-SECOND FRESHNESS FILTER: yesterday's Abyss loot NEVER stays permanently stuck on screen!
-        var loot = GetFreshLiveLootPopup();
+        // STRICT 10-SECOND FRESHNESS + MIN-RARITY FILTER: yesterday's Abyss loot NEVER stays permanently stuck on screen!
+        string minRarity = state.GetOptionString("minRarity", "Rare");
+        bool showKinah = state.GetOptionBool("showKinah", true);
+        var loot = GetFreshLiveLootPopup(minRarity);
 
         if (loot is null && editPreview)
         {
@@ -8930,21 +9487,24 @@ public partial class MainWindow : Window
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var top = new DockPanel();
 
-        var priceWrap = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
-        var coinIcon = OverlayVisuals.BuildVectorBadgeIcon("coin", 12, Color.FromRgb(0xFB, 0xBF, 0x24));
-        coinIcon.Margin = new Thickness(0, 0, 3, 0);
-        priceWrap.Children.Add(coinIcon);
-        priceWrap.Children.Add(new TextBlock
+        if (showKinah)
         {
-            Text = $"~{FormatNumber(loot.EstimatedKinah * Math.Max(1, loot.Quantity))}",
-            Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
-            FontFamily = MonoFont,
-            FontSize = subFont,
-            FontWeight = FontWeights.Bold,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        DockPanel.SetDock(priceWrap, Dock.Right);
-        top.Children.Add(priceWrap);
+            var priceWrap = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            var coinIcon = OverlayVisuals.BuildVectorBadgeIcon("coin", 12, Color.FromRgb(0xFB, 0xBF, 0x24));
+            coinIcon.Margin = new Thickness(0, 0, 3, 0);
+            priceWrap.Children.Add(coinIcon);
+            priceWrap.Children.Add(new TextBlock
+            {
+                Text = $"~{FormatNumber(loot.EstimatedKinah * Math.Max(1, loot.Quantity))}",
+                Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+                FontFamily = MonoFont,
+                FontSize = subFont,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            DockPanel.SetDock(priceWrap, Dock.Right);
+            top.Children.Add(priceWrap);
+        }
 
         top.Children.Add(new TextBlock
         {
@@ -9006,9 +9566,14 @@ public partial class MainWindow : Window
             sessionAp = _latestTelemetry.PvpSummary!.ApGained;
         }
 
-        string rightTotal = sessionAp > 0 && state.W >= 250
-            ? $"{FormatNumber(totalKinah)} K · +{FormatNumber(sessionAp)} AP"
-            : $"{FormatNumber(totalKinah)} K";
+        bool showKinah = state.GetOptionBool("showKinah", true);
+        bool showRarityBadge = state.GetOptionBool("showRarityBadge", true);
+
+        string rightTotal = !showKinah
+            ? (sessionAp > 0 ? $"+{FormatNumber(sessionAp)} AP" : $"{allLoot.Count}")
+            : (sessionAp > 0 && state.W >= 250
+                ? $"{FormatNumber(totalKinah)} K · +{FormatNumber(sessionAp)} AP"
+                : $"{FormatNumber(totalKinah)} K");
 
         if (state.ShowHeader)
         {
@@ -9024,23 +9589,29 @@ public partial class MainWindow : Window
         foreach (var it in items.Take(visibleRows))
         {
             var dp = new DockPanel { Margin = new Thickness(0, 1.5, 0, 1.5) };
-            var slot = OverlayVisuals.BuildRarityItemSlot(TryGetCachedIcon(it.IconUrl), it.Rarity, 20);
-            var slotWrap = new Border { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Child = slot };
-            DockPanel.SetDock(slotWrap, Dock.Left);
-            dp.Children.Add(slotWrap);
-
-            var valTb = new TextBlock
+            if (showRarityBadge)
             {
-                Text = $"{FormatNumber(it.EstimatedKinah * Math.Max(1, it.Quantity))} K",
-                Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
-                FontFamily = MonoFont,
-                FontSize = bodyFont,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(6, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            DockPanel.SetDock(valTb, Dock.Right);
-            dp.Children.Add(valTb);
+                var slot = OverlayVisuals.BuildRarityItemSlot(TryGetCachedIcon(it.IconUrl), it.Rarity, 20);
+                var slotWrap = new Border { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Child = slot };
+                DockPanel.SetDock(slotWrap, Dock.Left);
+                dp.Children.Add(slotWrap);
+            }
+
+            if (showKinah)
+            {
+                var valTb = new TextBlock
+                {
+                    Text = $"{FormatNumber(it.EstimatedKinah * Math.Max(1, it.Quantity))} K",
+                    Foreground = GetFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+                    FontFamily = MonoFont,
+                    FontSize = bodyFont,
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(6, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                DockPanel.SetDock(valTb, Dock.Right);
+                dp.Children.Add(valTb);
+            }
 
             dp.Children.Add(new TextBlock
             {
@@ -9137,23 +9708,12 @@ public partial class MainWindow : Window
         double cy = radarH / 2.0;
         double minDim = Math.Min(radarW, radarH);
 
-        // Deep radial dark-abyss gradient background
-        var radialBg = new RadialGradientBrush
-        {
-            GradientOrigin = new Point(0.5, 0.5),
-            Center = new Point(0.5, 0.5),
-            RadiusX = 0.65,
-            RadiusY = 0.65
-        };
-        radialBg.GradientStops.Add(new GradientStop(Color.FromArgb(0xCC, 0x0E, 0x1D, 0x35), 0.0));
-        radialBg.GradientStops.Add(new GradientStop(Color.FromArgb(0xE0, 0x08, 0x0F, 0x1E), 0.65));
-        radialBg.GradientStops.Add(new GradientStop(Color.FromArgb(0xEE, 0x04, 0x07, 0x12), 1.0));
-
+        // Cached frozen radial dark-abyss gradient background (zero per-frame brush allocation!)
         var radarCanvas = new Canvas
         {
             Width = radarW,
             Height = radarH,
-            Background = radialBg,
+            Background = FrozenRadarBgBrush,
             ClipToBounds = true
         };
 
@@ -9371,13 +9931,17 @@ public partial class MainWindow : Window
         double mainFont = ReadableFont(state, 13.0, 10.5, 18.0);
         double subFont = ReadableFont(state, 10.5, 10.5, 14.5);
         bool use24h = state.GetOptionBool("use24Hour", true);
+        bool showSeconds = state.GetOptionBool("showSeconds", true);
         bool showUtc = state.GetOptionBool("showUtc", true);
         var now = DateTime.Now;
         var utc = DateTime.UtcNow;
+        string timeFormat = use24h
+            ? (showSeconds ? "HH:mm:ss" : "HH:mm")
+            : (showSeconds ? "hh:mm:ss tt" : "hh:mm tt");
         var sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         sp.Children.Add(new TextBlock
         {
-            Text = now.ToString(use24h ? "HH:mm:ss" : "hh:mm:ss tt", CultureInfo.InvariantCulture),
+            Text = now.ToString(timeFormat, CultureInfo.InvariantCulture),
             Foreground = Brushes.White,
             FontFamily = MonoFont,
             FontSize = mainFont,
@@ -9529,14 +10093,18 @@ public partial class MainWindow : Window
         double mainFont = ReadableFont(state, 13.0, 10.5, 18.0);
         double subFont = ReadableFont(state, 10.5, 10.5, 14.0);
         int pingMs = ResolveEffectivePingMs();
-        int warnMs = state.GetOptionInt("warnMs", 90);
-        int critMs = Math.Max(warnMs + 10, state.GetOptionInt("critMs", 150));
+        int warnMs = state.Options is not null && state.Options.ContainsKey("warnThresholdMs")
+            ? state.GetOptionInt("warnThresholdMs", 70)
+            : state.GetOptionInt("warnMs", 70);
+        int critMs = Math.Max(warnMs + 10, state.Options is not null && state.Options.ContainsKey("critThresholdMs")
+            ? state.GetOptionInt("critThresholdMs", 130)
+            : state.GetOptionInt("critMs", 130));
         bool showBars = state.GetOptionBool("showBars", true);
         bool showRegion = state.GetOptionBool("showRegion", true);
         Color pingColor = pingMs switch
         {
             <= 0 => Color.FromRgb(0x94, 0xA3, 0xB8),
-            <= 55 => Color.FromRgb(0x4A, 0xDE, 0x80),
+            var p when p <= Math.Max(20, warnMs * 0.72) => Color.FromRgb(0x4A, 0xDE, 0x80),
             var p when p <= warnMs => Color.FromRgb(0xFA, 0xCC, 0x15),
             var p when p <= critMs => Color.FromRgb(0xFB, 0x92, 0x3C),
             _ => Color.FromRgb(0xF4, 0x3F, 0x5E)
@@ -9544,9 +10112,9 @@ public partial class MainWindow : Window
         int activeBars = pingMs switch
         {
             <= 0 => 1,
-            <= 45 => 4,
-            <= 85 => 3,
-            <= 130 => 2,
+            var p when p <= Math.Max(20, warnMs * 0.72) => 4,
+            var p when p <= warnMs => 3,
+            var p when p <= critMs => 2,
             _ => 1
         };
 
@@ -9671,27 +10239,34 @@ public partial class MainWindow : Window
 
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
+        bool showPing = state.GetOptionBool("showPing", true);
+        bool showServer = state.GetOptionBool("showServer", true);
+        bool showCpGs = state.GetOptionBool("showCpGs", true);
+
         // Row 1: Character Name · Lv.XX · SRV · vs OPP · Ping
         var top = new DockPanel();
-        Color pingColor = pingMs <= 0
-            ? Color.FromRgb(0x94, 0xA3, 0xB8)
-            : pingMs <= 55
-                ? Color.FromRgb(0x4A, 0xDE, 0x80)
-                : pingMs <= 105
-                    ? Color.FromRgb(0xFA, 0xCC, 0x15)
-                    : Color.FromRgb(0xF4, 0x3F, 0x5E);
-        var pingTb = new TextBlock
+        if (showPing)
         {
-            Text = pingMs > 0 ? $"{pingMs} ms" : "-- ms",
-            Foreground = GetFrozenBrush(pingColor),
-            FontFamily = MonoFont,
-            FontSize = subFont,
-            FontWeight = FontWeights.Bold,
-            Margin = new Thickness(6, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        DockPanel.SetDock(pingTb, Dock.Right);
-        top.Children.Add(pingTb);
+            Color pingColor = pingMs <= 0
+                ? Color.FromRgb(0x94, 0xA3, 0xB8)
+                : pingMs <= 55
+                    ? Color.FromRgb(0x4A, 0xDE, 0x80)
+                    : pingMs <= 105
+                        ? Color.FromRgb(0xFA, 0xCC, 0x15)
+                        : Color.FromRgb(0xF4, 0x3F, 0x5E);
+            var pingTb = new TextBlock
+            {
+                Text = pingMs > 0 ? $"{pingMs} ms" : "-- ms",
+                Foreground = GetFrozenBrush(pingColor),
+                FontFamily = MonoFont,
+                FontSize = subFont,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(pingTb, Dock.Right);
+            top.Children.Add(pingTb);
+        }
 
         var identity = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
         var rightTags = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -9713,7 +10288,7 @@ public partial class MainWindow : Window
             rightTags.Children.Add(new Border { Width = 5 });
         }
 
-        if (!isNarrow)
+        if (!isNarrow && showServer)
         {
             if (!string.IsNullOrWhiteSpace(rawServer))
             {
@@ -9745,12 +10320,18 @@ public partial class MainWindow : Window
         {
             subRow.Children.Add(MakeMiniBadge(cls, clsColor, Math.Min(12.0, subFont)));
         }
-        subRow.Children.Add(MakeMiniBadge($"CP {(cp > 0 ? FormatNumber(cp) : "--")}", Color.FromRgb(0xA7, 0x8B, 0xFA), Math.Min(12.0, subFont)));
-        if (state.W >= 230)
+        if (showCpGs)
         {
-            subRow.Children.Add(MakeMiniBadge($"GS {(gs > 0 ? gs.ToString("N0", CultureInfo.InvariantCulture) : "--")}", Color.FromRgb(0x38, 0xBD, 0xF8), Math.Min(12.0, subFont)));
+            subRow.Children.Add(MakeMiniBadge($"CP {(cp > 0 ? FormatNumber(cp) : "--")}", Color.FromRgb(0xA7, 0x8B, 0xFA), Math.Min(12.0, subFont)));
+            if (state.W >= 230)
+            {
+                subRow.Children.Add(MakeMiniBadge($"GS {(gs > 0 ? gs.ToString("N0", CultureInfo.InvariantCulture) : "--")}", Color.FromRgb(0x38, 0xBD, 0xF8), Math.Min(12.0, subFont)));
+            }
         }
-        info.Children.Add(subRow);
+        if (subRow.Children.Count > 0)
+        {
+            info.Children.Add(subRow);
+        }
 
         root.Children.Add(info);
         return root;
@@ -10190,17 +10771,23 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                // Strictly honor per-timer AlertEnabled (and Favorite for Field/World Bosses)
+                // Strictly honor per-timer AlertEnabled, Favorite for Field/World Bosses, and Fav-Only for Events
                 var matchingTimer = _timers.FirstOrDefault(t =>
                     (!string.IsNullOrWhiteSpace(payload.Id) && string.Equals(t.Id, payload.Id, StringComparison.OrdinalIgnoreCase)) ||
                     (!string.IsNullOrWhiteSpace(payload.DisplayTitle) && string.Equals(t.Name, payload.DisplayTitle, StringComparison.OrdinalIgnoreCase)));
+                bool isBossTimer = kind is TimerPopupKind.FieldBoss or TimerPopupKind.WorldBoss;
+                bool favOnly = ov.ShowFavoriteTimersOnly && _timers.Any(t => t.Favorite);
                 if (matchingTimer is not null)
                 {
-                    bool isBossTimer = kind is TimerPopupKind.FieldBoss or TimerPopupKind.WorldBoss;
-                    if (!matchingTimer.AlertEnabled || (isBossTimer && !matchingTimer.Favorite))
+                    if (!matchingTimer.AlertEnabled || ((isBossTimer || favOnly) && !matchingTimer.Favorite))
                     {
                         return;
                     }
+                }
+                else if (isBossTimer && _timers.Count > 0)
+                {
+                    // Unknown boss payload not present as a favorited timer -> suppress
+                    return;
                 }
             }
 
@@ -10465,7 +11052,8 @@ public partial class MainWindow : Window
                 if (matchingTimer is not null)
                 {
                     bool isBossEntry = entry.Kind is TimerPopupKind.FieldBoss or TimerPopupKind.WorldBoss;
-                    if (!matchingTimer.AlertEnabled || (isBossEntry && !matchingTimer.Favorite))
+                    bool favOnlyNow = ov.ShowFavoriteTimersOnly && _timers.Any(t => t.Favorite);
+                    if (!matchingTimer.AlertEnabled || ((isBossEntry || favOnlyNow) && !matchingTimer.Favorite))
                     {
                         timerTurnedOff = true;
                     }
@@ -10617,7 +11205,6 @@ public partial class MainWindow : Window
             double fillRatio = Math.Clamp(1.0 - (remaining / totalLead), 0.04, 1.0);
             entry.ProgressFillCol.Width = new GridLength(fillRatio, GridUnitType.Star);
             entry.ProgressEmptyCol.Width = new GridLength(Math.Max(0.0001, 1.0 - fillRatio), GridUnitType.Star);
-            entry.ProgressFillBorder.Background = OverlayVisuals.CreateFrozenLinearGradient(primary, bright, 0);
         }
     }
 
@@ -10869,6 +11456,7 @@ public partial class MainWindow : Window
             OverlayVisuals.WithAlpha(bright, 0x44),
             Color.FromArgb(0x00, 0x07, 0x0B, 0x16),
             90);
+        entry.ProgressFillBorder.Background = OverlayVisuals.CreateFrozenLinearGradient(primary, bright, 0);
     }
 
     private static (Color Primary, Color Bright, string BadgeLabel, Color BgTint) GetTimerPopupPalette(TimerPopupKind kind) => kind switch
@@ -11186,13 +11774,16 @@ public partial class MainWindow : Window
     {
         var ov = _settings.Overlay ?? new OverlaySettingsDto();
         bool isEditMode = !_isClickThrough;
+        bool hasVisibleLivePopups = _activeTimerPopups.Any(p => p.IsTest || ov.TimerPopupEnabled);
+        bool showEditPreview = isEditMode && ov.TimerPopupEnabled;
         bool allowed = !_isClosed
             && _initialRenderReady
             && !_isOverlayDisabledByUser
+            && !_hiddenByGameFocus
             && ov.Enabled
             && Visibility == Visibility.Visible
             && OverlayCanvas.Visibility == Visibility.Visible
-            && (_activeTimerPopups.Count > 0 || isEditMode);
+            && (hasVisibleLivePopups || showEditPreview);
 
         var targetContainerVis = allowed ? Visibility.Visible : Visibility.Collapsed;
         if (TimerPopupContainer.Visibility != targetContainerVis)
