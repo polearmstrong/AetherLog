@@ -29,8 +29,26 @@ public class PlayNcArmoryService
 
     private sealed record PingSmoothingState(int LastStableMs, int ConsecutiveSpikes, DateTime UpdatedUtc);
 
+    private static long _foregroundBusyUntilTickMs;
+    public static long ForegroundBusyUntilTickMs => Volatile.Read(ref _foregroundBusyUntilTickMs);
+
+    public static void SignalForegroundArmoryBusy(int ms = 12_000)
+    {
+        if (ms <= 0) return;
+        var target = Environment.TickCount64 + ms;
+        while (true)
+        {
+            var current = Volatile.Read(ref _foregroundBusyUntilTickMs);
+            if (current >= target)
+                return;
+            if (Interlocked.CompareExchange(ref _foregroundBusyUntilTickMs, target, current) == current)
+                return;
+        }
+    }
+
     private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, List<ServerStatusDto> Data)> _serverCache = new();
     private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, Dictionary<int, string> Data)> _pcDataCache = new();
+    private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, ArmorySearchResponse Data)> _searchCache = new();
     private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, CharacterDetailDto Data)> _characterCache = new();
     private readonly ConcurrentDictionary<string, Task<ArmoryCharacterResponse>> _inFlightCharacters = new();
     private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, DaevanionBoardDetailDto Data)> _daevanionCache = new();
@@ -61,6 +79,48 @@ public class PlayNcArmoryService
 
     public IReadOnlyList<CharacterDetailDto> GetCachedCharacters() =>
         _characterCache.Values.Select(v => v.Data).ToList();
+
+    public CharacterDetailDto? FindCachedCharacter(string? region, string? server, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        var cleanName = name.Trim();
+        var normRegion = string.IsNullOrWhiteSpace(region) ? "" : NormalizeRegion(region);
+        var normServer = NormalizeServerName(server);
+        var now = DateTime.UtcNow;
+
+        CharacterDetailDto? bestMatch = null;
+        int bestScore = -1;
+
+        foreach (var kv in _characterCache)
+        {
+            var data = kv.Value.Data;
+            if (data is null || !string.Equals(data.Name?.Trim(), cleanName, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!string.IsNullOrWhiteSpace(normRegion) &&
+                !string.Equals(NormalizeRegion(data.Region), normRegion, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!string.IsNullOrWhiteSpace(normServer) &&
+                !string.IsNullOrWhiteSpace(data.Server) &&
+                !string.Equals(NormalizeServerName(data.Server), normServer, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            int score = 0;
+            if (kv.Value.ExpiresUtc > now) score += 8;
+            if (kv.Key.EndsWith(":True", StringComparison.Ordinal)) score += 4;
+            if (data.Equipment.Count > 0) score += 2;
+            if (data.CombatPower > 0) score += 1;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestMatch = data;
+            }
+        }
+
+        return bestMatch;
+    }
 
     public PlayNcArmoryService(ConfigStore store, SoulResonanceService? resonance = null)
     {
@@ -96,6 +156,7 @@ public class PlayNcArmoryService
     public void ClearLanguageCaches()
     {
         _characterCache.Clear();
+        _searchCache.Clear();
         _daevanionCache.Clear();
         _pcDataCache.Clear();
         _serverCache.Clear();
@@ -1789,7 +1850,10 @@ public class PlayNcArmoryService
         bool? liveParam,
         CancellationToken ct,
         string? lang = null)
-        => SearchAsync(keyword, region, serverId, liveParam, ct, lang);
+    {
+        SignalForegroundArmoryBusy(12_000);
+        return SearchAsync(keyword, region, serverId, liveParam, ct, lang);
+    }
 
     public async Task<ArmorySearchResponse> SearchAsync(
         string? keyword,
@@ -1799,6 +1863,7 @@ public class PlayNcArmoryService
         CancellationToken ct,
         string? lang = null)
     {
+        SignalForegroundArmoryBusy(12_000);
         var settings = _store.GetSettings();
         var useLive = liveParam ?? (settings.ArmoryEndpoints?.PreferLiveApi ?? true);
         var route = ResolveRoute(region, lang);
@@ -1827,6 +1892,12 @@ public class PlayNcArmoryService
                     : "Enter a character name to query the official PlayNC Aion 2 Armory live.",
                 Results = new List<CharacterSummaryDto>()
             };
+        }
+
+        var searchCacheKey = $"{route.Region}:{route.LangParam}:{srv.ToLowerInvariant()}:{kw.ToLowerInvariant()}";
+        if (_searchCache.TryGetValue(searchCacheKey, out var cachedSearch) && cachedSearch.ExpiresUtc > DateTime.UtcNow)
+        {
+            return cachedSearch.Data;
         }
 
         try
@@ -1884,7 +1955,7 @@ public class PlayNcArmoryService
                     .ToList();
             }
 
-            return new ArmorySearchResponse
+            var searchResponse = new ArmorySearchResponse
             {
                 Source = "plaync",
                 Warning = results.Count == 0
@@ -1894,6 +1965,9 @@ public class PlayNcArmoryService
                     : null,
                 Results = results
             };
+            PruneExpiredCachesIfNeeded();
+            _searchCache[searchCacheKey] = (DateTime.UtcNow.AddSeconds(90), searchResponse);
+            return searchResponse;
         }
         catch (TaskCanceledException)
         {
@@ -2036,6 +2110,7 @@ public class PlayNcArmoryService
         var response = await _http.GetAsync(targetUrl, ct);
         for (int attempt = 0; attempt < backoffs.Length && response.StatusCode == HttpStatusCode.TooManyRequests; attempt++)
         {
+            SignalForegroundArmoryBusy(25_000);
             var retryDelayMs = backoffs[attempt];
             if (response.Headers.RetryAfter?.Delta is { } delta && delta.TotalMilliseconds > 0)
                 retryDelayMs = Math.Clamp((int)delta.TotalMilliseconds, 300, 4000);
@@ -2091,6 +2166,7 @@ public class PlayNcArmoryService
         string? lang = null,
         string? fallbackName = null)
     {
+        SignalForegroundArmoryBusy(12_000);
         var settings = _store.GetSettings();
         var useLive = liveParam ?? (settings.ArmoryEndpoints?.PreferLiveApi ?? true);
         var route = ResolveRoute(region, lang);
@@ -2206,7 +2282,8 @@ public class PlayNcArmoryService
         HttpStatusCode StatusCode,
         CharacterDetailDto? Detail,
         string EncCid,
-        string? EquipJson);
+        string? EquipJson,
+        int? RetryAfterMs = null);
 
     private async Task<CharacterInfoEquipAttempt> FetchInfoAndEquipOnceAsync(
         string unescapedId,
@@ -2275,7 +2352,11 @@ public class PlayNcArmoryService
                 }
             }
 
-            return new CharacterInfoEquipAttempt(infoResp.StatusCode, detail, encCid, equipJson);
+            int? retryAfterMs = infoResp.Headers.RetryAfter?.Delta is { } delta && delta.TotalMilliseconds > 0
+                ? (int)delta.TotalMilliseconds
+                : null;
+
+            return new CharacterInfoEquipAttempt(infoResp.StatusCode, detail, encCid, equipJson, retryAfterMs);
         }
     }
 
@@ -2468,6 +2549,19 @@ public class PlayNcArmoryService
             var attempt = await FetchInfoAndEquipOnceAsync(normalizedId, route, serverId, cdnBase, ct);
             string? resolvedFastKey = null;
             string? resolvedDeepKey = null;
+
+            // On HTTP 429: immediately silence all background scanners for 25s and perform 1 automatic smart retry (1.2s–3.0s)
+            if (attempt.Detail is null && attempt.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                SignalForegroundArmoryBusy(25_000);
+                var smartRetryDelayMs = Math.Clamp(attempt.RetryAfterMs ?? 1600, 1200, 3000);
+                await Task.Delay(smartRetryDelayMs, ct);
+                attempt = await FetchInfoAndEquipOnceAsync(normalizedId, route, serverId, cdnBase, ct);
+                if (attempt.Detail is null && attempt.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    SignalForegroundArmoryBusy(25_000);
+                }
+            }
 
             // Automatic 404 / empty-profile recovery: discover fresh real PlayNC characterId + serverId via search and retry ONCE!
             if (attempt.Detail is null && attempt.StatusCode != HttpStatusCode.TooManyRequests)
@@ -3126,6 +3220,7 @@ public class PlayNcArmoryService
 
         try
         {
+            SignalForegroundArmoryBusy(8_000);
             var encCid = Uri.EscapeDataString(unescapedId);
             var q = new List<string>
             {
@@ -3650,7 +3745,7 @@ public class PlayNcArmoryService
                 }
             }
 
-            // Parse petwing (pet, wing & wingSkin)
+            // Parse petwing (pet, ACTUALLY EQUIPPED wing, and cosmetic wingSkin)
             if (root.TryGetProperty("petwing", out var pwObj) && pwObj.ValueKind == JsonValueKind.Object)
             {
                 var petWing = new CharacterPetWingDto();
@@ -3668,13 +3763,8 @@ public class PlayNcArmoryService
                     }
                 }
 
-                JsonElement wingObj = default;
-                if (pwObj.TryGetProperty("wing", out var w1) && w1.ValueKind == JsonValueKind.Object)
-                    wingObj = w1;
-                else if (pwObj.TryGetProperty("wingSkin", out var w2) && w2.ValueKind == JsonValueKind.Object)
-                    wingObj = w2;
-
-                if (wingObj.ValueKind == JsonValueKind.Object)
+                // STRICT: populate PetWing.Wing* ONLY from the ACTUALLY EQUIPPED wing (petwing.wing), NEVER from wingSkin!
+                if (pwObj.TryGetProperty("wing", out var wingObj) && wingObj.ValueKind == JsonValueKind.Object)
                 {
                     var wName = GetStr(wingObj, "name");
                     if (!string.IsNullOrWhiteSpace(wName))
@@ -3686,7 +3776,23 @@ public class PlayNcArmoryService
                     }
                 }
 
-                // Include equipped Wing Skin in detail.Skins when present on petwing.wingSkin
+                // Fallback only to an actual equipped Wing item in equipmentList (still never cosmetic wingSkin!)
+                if (string.IsNullOrWhiteSpace(petWing.WingName))
+                {
+                    var equippedWingItem = detail.Equipment.FirstOrDefault(e =>
+                        !string.IsNullOrWhiteSpace(e.ItemName) &&
+                        (e.Slot.Equals("Wing", StringComparison.OrdinalIgnoreCase) ||
+                         e.Slot.Equals("Wings", StringComparison.OrdinalIgnoreCase)));
+                    if (equippedWingItem is not null)
+                    {
+                        petWing.WingName = equippedWingItem.ItemName;
+                        petWing.WingGrade = equippedWingItem.Rarity;
+                        petWing.WingIconUrl = equippedWingItem.IconUrl;
+                        hasAny = true;
+                    }
+                }
+
+                // Include equipped cosmetic Wing Skin ONLY in detail.Skins (never in PetWing)
                 if (pwObj.TryGetProperty("wingSkin", out var wingSkinEl) && wingSkinEl.ValueKind == JsonValueKind.Object)
                 {
                     var wsName = GetStr(wingSkinEl, "name");
@@ -4523,6 +4629,14 @@ public class PlayNcArmoryService
             {
                 if (kv.Value.ExpiresUtc <= now)
                     _characterCache.TryRemove(kv.Key, out _);
+            }
+        }
+        if (_searchCache.Count > 128)
+        {
+            foreach (var kv in _searchCache)
+            {
+                if (kv.Value.ExpiresUtc <= now)
+                    _searchCache.TryRemove(kv.Key, out _);
             }
         }
         if (_daevanionCache.Count > 128)

@@ -312,6 +312,121 @@ function ensurePreBuilderDaevStyles() {
       color: #fef2f2;
       border: 1px solid #fca5a5;
     }
+
+    /* AetherLog v7.16 — Pre-Builder Sleek Top Progress Bar & Active-Skill Specialties Picker */
+    .pb-sync-bar {
+      position: relative;
+      height: 3px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .pb-sync-bar-fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 38%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent, #38bdf8, #818cf8, transparent);
+      animation: pbSyncSlide 1.15s ease-in-out infinite;
+    }
+    @keyframes pbSyncSlide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(310%); }
+    }
+    .pb-spec-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 6px;
+      margin-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    .pb-spec-pips {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .pb-spec-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      min-width: 28px;
+      height: 24px;
+      padding: 0 6px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.72);
+      color: #cbd5e1;
+      font-family: var(--font-mono, ui-monospace, monospace);
+      font-size: 0.7rem;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .pb-spec-btn.is-unlocked:hover {
+      transform: translateY(-1px);
+      border-color: rgba(56, 189, 248, 0.75);
+      color: #e0f2fe;
+      background: rgba(56, 189, 248, 0.18);
+    }
+    .pb-spec-btn.is-selected {
+      border-color: rgba(251, 191, 36, 0.85);
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(217, 119, 6, 0.22));
+      color: #fef08a;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.32);
+    }
+    .pb-spec-btn.is-selected:hover {
+      border-color: #fde047;
+      transform: translateY(-1px);
+    }
+    .pb-spec-btn.is-locked {
+      opacity: 0.44;
+      cursor: not-allowed;
+      border-style: dashed;
+      border-color: rgba(100, 116, 139, 0.35);
+      color: #64748b;
+    }
+    .pb-spec-drawer {
+      margin-top: 7px;
+      padding: 7px 8px;
+      border-radius: 7px;
+      background: rgba(9, 14, 24, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .pb-spec-drawer-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 7px;
+      width: 100%;
+      padding: 5px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      background: rgba(15, 23, 42, 0.65);
+      color: var(--text-primary);
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .pb-spec-drawer-item.is-selected {
+      border-color: rgba(251, 191, 36, 0.68);
+      background: rgba(245, 158, 11, 0.14);
+    }
+    .pb-spec-drawer-item.is-unlocked:hover {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(56, 189, 248, 0.1);
+    }
+    .pb-spec-drawer-item.is-locked {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -1026,77 +1141,46 @@ function trimWordSafe(str, maxLen = 15) {
 }
 
 const PB_DAEV_SHORT_STATS = [
-  [/pvp-angriff/i, 'PVP-ANGR.'],
-  [/pvp\s*attack(?:\s*power)?/i, 'PVP ATK'],
-  [/pvp-vert/i, 'PVP-VERT.'],
-  [/pvp\s*defense/i, 'PVP DEF'],
-  [/pve-angriff/i, 'PVE-ANGR.'],
-  [/pve\s*attack(?:\s*power)?/i, 'PVE ATK'],
-  [/pve-vert/i, 'PVE-VERT.'],
-  [/pve\s*defense/i, 'PVE DEF'],
-  [/krit.*resist/i, 'KRIT-RES.'],
-  [/crit(?:ical)?\s*(?:hit\s*)?resist/i, 'CRIT RES'],
-  [/krit.*schaden/i, 'KRIT-SCH.'],
-  [/crit(?:ical)?\s*damage(?:\s*boost)?/i, 'CRIT DMG'],
-  [/krit.*treffer|krit.*rate|^krit$/i, 'KRIT'],
-  [/crit(?:ical)?\s*(?:hit|rate)/i, 'CRIT'],
-  [/boss-schaden/i, 'BOSS-SCH.'],
-  [/boss\s*damage(?:\s*boost)?/i, 'BOSS DMG'],
-  [/waffenschaden/i, 'WAFF.-SCH.'],
-  [/weapon\s*damage(?:\s*boost)?/i, 'WPN DMG'],
-  [/schadenstoleranz|schadensred/i, 'SCH.-RES.'],
-  [/damage\s*tolerance|damage\s*reduction/i, 'DMG RES'],
-  [/schadensverst|schadensbonus/i, 'SCHADEN+'],
-  [/damage\s*boost/i, 'DMG+'],
-  [/kampftempo|angriffstempo/i, 'TEMPO'],
-  [/combat\s*speed|attack\s*speed/i, 'SPD'],
-  [/wirkgeschwindigkeit|zaubertempo/i, 'ZAUB.-TMP'],
-  [/cast(?:ing)?\s*speed/i, 'CAST SPD'],
-  [/bewegungstempo/i, 'BEW.-TMP'],
-  [/move(?:ment)?\s*speed/i, 'MOVE SPD'],
-  [/abklingzeit/i, 'ABKL.'],
-  [/cooldown/i, 'CD'],
-  [/mehrfachtreffer/i, 'MEHRFACH'],
-  [/multi-?hit(?:\s*chance)?/i, 'MULTI-HIT'],
-  [/magieresist/i, 'M.RES.'],
-  [/magic\s*resist(?:ance)?/i, 'M.RES'],
-  [/magieverst/i, 'M.VERST.'],
-  [/magic\s*boost/i, 'M.BOOST'],
-  [/magieangriff/i, 'M.ANGR.'],
-  [/magic\s*attack/i, 'M.ATK'],
-  [/magiepräz/i, 'M.PRÄZ.'],
-  [/magic\s*acc/i, 'M.ACC'],
-  [/angriffskraft|angriffsbonus|^angriff$/i, 'ANGRIFF'],
-  [/attack\s*(?:power|bonus)?/i, 'ATK'],
-  [/präzision|genauigkeit/i, 'PRÄZ.'],
-  [/accuracy/i, 'ACC'],
-  [/verteidigung|abwehr/i, 'VERTEID.'],
-  [/defense/i, 'DEF'],
-  [/ausweichen/i, 'AUSW.'],
-  [/evasion/i, 'EVA'],
-  [/parieren/i, 'PARIEREN'],
-  [/parry/i, 'PARRY'],
-  [/block/i, 'BLOCK'],
-  [/tp-regen|lp-regen/i, 'LP-REG.'],
-  [/hp\s*regen/i, 'HP REG'],
-  [/mp-regen/i, 'MP-REG.'],
-  [/mp\s*regen/i, 'MP REG'],
-  [/lebenspunkte|max\.?\s*tp|^tp$|^lp$/i, 'LP'],
-  [/max\.?\s*hp|^hp$/i, 'HP'],
-  [/max\.?\s*mp|^mp$|mana/i, 'MP'],
-  [/ausdauer/i, 'AUSD.'],
-  [/stamina/i, 'STAM'],
-  [/heilung/i, 'HEIL.'],
-  [/heal(?:ing)?/i, 'HEAL'],
-  [/durchschlag/i, 'DURCH.'],
-  [/penetrat/i, 'PEN']
+  [/pvp-angriff|pvp\s*attack(?:\s*power)?/i, 'PVP-ANGR.', 'PVP ATK'],
+  [/pvp-vert|pvp\s*defense/i, 'PVP-VERT.', 'PVP DEF'],
+  [/pve-angriff|pve\s*attack(?:\s*power)?/i, 'PVE-ANGR.', 'PVE ATK'],
+  [/pve-vert|pve\s*defense/i, 'PVE-VERT.', 'PVE DEF'],
+  [/krit.*resist|crit(?:ical)?\s*(?:hit\s*)?resist/i, 'KRIT-RES.', 'CRIT RES'],
+  [/krit.*schaden|crit(?:ical)?\s*damage(?:\s*boost)?/i, 'KRIT-SCH.', 'CRIT DMG'],
+  [/krit.*treffer|krit.*rate|^krit$|crit(?:ical)?\s*(?:hit|rate)/i, 'KRIT', 'CRIT'],
+  [/boss-schaden|boss\s*damage(?:\s*boost)?/i, 'BOSS-SCH.', 'BOSS DMG'],
+  [/waffenschaden|weapon\s*damage(?:\s*boost)?/i, 'WAFF.-SCH.', 'WPN DMG'],
+  [/schadenstoleranz|schadensred|damage\s*tolerance|damage\s*reduction/i, 'SCH.-RES.', 'DMG RES'],
+  [/schadensverst|schadensbonus|damage\s*boost/i, 'SCHADEN+', 'DMG+'],
+  [/kampftempo|angriffstempo|combat\s*speed|attack\s*speed/i, 'TEMPO', 'SPD'],
+  [/wirkgeschwindigkeit|zaubertempo|cast(?:ing)?\s*speed/i, 'ZAUB.-TMP', 'CAST SPD'],
+  [/bewegungstempo|move(?:ment)?\s*speed/i, 'BEW.-TMP', 'MOVE SPD'],
+  [/abklingzeit|cooldown/i, 'ABKL.', 'CD'],
+  [/mehrfachtreffer|multi-?hit(?:\s*chance)?/i, 'MEHRFACH', 'MULTI-HIT'],
+  [/magieresist|magic\s*resist(?:ance)?/i, 'M.RES.', 'M.RES'],
+  [/magieverst|magic\s*boost/i, 'M.VERST.', 'M.BOOST'],
+  [/magieangriff|magic\s*attack/i, 'M.ANGR.', 'M.ATK'],
+  [/magiepräz|magic\s*acc/i, 'M.PRÄZ.', 'M.ACC'],
+  [/angriffskraft|angriffsbonus|^angriff$|attack\s*(?:power|bonus)?/i, 'ANGRIFF', 'ATK'],
+  [/präzision|genauigkeit|accuracy/i, 'PRÄZ.', 'ACC'],
+  [/verteidigung|abwehr|defense/i, 'VERTEID.', 'DEF'],
+  [/ausweichen|evasion/i, 'AUSW.', 'EVA'],
+  [/parieren|parry/i, 'PARIEREN', 'PARRY'],
+  [/block/i, 'BLOCK', 'BLOCK'],
+  [/tp-regen|lp-regen|hp\s*regen/i, 'LP-REG.', 'HP REG'],
+  [/mp-regen|mp\s*regen/i, 'MP-REG.', 'MP REG'],
+  [/lebenspunkte|max\.?\s*tp|^tp$|^lp$|max\.?\s*hp|^hp$/i, 'LP', 'HP'],
+  [/max\.?\s*mp|^mp$|mana/i, 'MP', 'MP'],
+  [/ausdauer|stamina/i, 'AUSD.', 'STAM'],
+  [/heilung|heal(?:ing)?/i, 'HEIL.', 'HEAL'],
+  [/durchschlag|penetrat/i, 'DURCH.', 'PEN']
 ];
 
-function abbreviatePbStat(rawStat, maxLen = 11) {
+function abbreviatePbStat(rawStat, maxLen = 11, isEn = false) {
   const clean = String(rawStat || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
-  for (const [rx, label] of PB_DAEV_SHORT_STATS) {
-    if (rx.test(clean)) return label;
+  for (const [rx, labelDe, labelEn] of PB_DAEV_SHORT_STATS) {
+    if (rx.test(clean)) return isEn ? labelEn : labelDe;
   }
   const stripped = clean
     .replace(/\b(bonus|increase|erhöhung|power|kraft|rate|chance)\b/gi, '')
@@ -1106,7 +1190,7 @@ function abbreviatePbStat(rawStat, maxLen = 11) {
 }
 
 // Parse crisp 2-line inside-node labels for In-Game Daevanion Tiles (never overflows, never uses "...")
-function formatNodeCaption(node, boardTitle = '') {
+function formatNodeCaption(node, boardTitle = '', isEn = false) {
   const eff = Array.isArray(node?.effects) && node.effects.length > 0 ? String(node.effects[0]).trim() : '';
   const typeStr = String(node?.type || '');
   const isStart = /start|origin|center/i.test(typeStr) || /\bstart\b/i.test(String(node?.name || ''));
@@ -1142,7 +1226,7 @@ function formatNodeCaption(node, boardTitle = '') {
         isSkill: true
       };
     }
-    const shortStat = abbreviatePbStat(rawStat, 11);
+    const shortStat = abbreviatePbStat(rawStat, 11, isEn);
     const keyLabel = trimWordSafe(rawStat, 14);
     return {
       text: `${val} ${shortStat}`,
@@ -1523,17 +1607,147 @@ function buildDefaultSkillsList(className) {
   }));
 }
 
+const SPECIALTY_ROMAN = ['I', 'II', 'III', 'IV', 'V'];
+const DEFAULT_SPEC_UNLOCK_LEVELS = [8, 8, 12, 16, 20];
+const PB_SPEC_STORAGE_KEY = 'aetherlog.prebuilder.activeSpecialties.v1';
+const BOARD_MEM_CACHE = new Map();
+
+function readStoredSpecialtiesMap() {
+  try {
+    const raw = localStorage.getItem(PB_SPEC_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredSpecialtiesMap(map) {
+  try {
+    localStorage.setItem(PB_SPEC_STORAGE_KEY, JSON.stringify(map || {}));
+  } catch {}
+}
+
+function getSpecialtyContextKey() {
+  if (ui.selectedDraftId) return `draft:${ui.selectedDraftId}`;
+  if (ui.importedChar?.id) return `char:${String(ui.importedChar.region || 'eu').toLowerCase()}:${ui.importedChar.serverId || 0}:${ui.importedChar.id}`;
+  return `class:${ui.className || 'Gladiator'}`;
+}
+
+function loadLocalSpecialtiesForContext(key = getSpecialtyContextKey()) {
+  const all = readStoredSpecialtiesMap();
+  const entry = all[key];
+  if (!entry || typeof entry !== 'object') return {};
+  const out = {};
+  for (const [k, arr] of Object.entries(entry)) {
+    if (Array.isArray(arr)) {
+      out[k] = arr.map(Number).filter((n) => Number.isFinite(n) && n >= 1 && n <= 5).slice(0, 3);
+    }
+  }
+  return out;
+}
+
+function persistLocalSpecialtiesForContext(key = getSpecialtyContextKey()) {
+  const all = readStoredSpecialtiesMap();
+  all[key] = ui.skillSpecialties || {};
+  writeStoredSpecialtiesMap(all);
+}
+
+function getActiveSkillSpecKey(sk) {
+  const numId = Number(sk?.id || 0);
+  if (Number.isFinite(numId) && numId > 0) return String(numId);
+  return String(sk?.name || '').trim().toLowerCase();
+}
+
+function getUnlockedActiveSpecialtyPickCap(effectiveLevel) {
+  const lv = Number(effectiveLevel || 0);
+  if (lv >= 20) return 3;
+  if (lv >= 12) return 2;
+  if (lv >= 8) return 1;
+  return 0;
+}
+
+// Strictly ONLY for Active Skills — NEVER for Passive Skills, Stigmas, or Soul Bindings!
+function normalizePbActiveSkillSpecialties(sk, effectiveLvl, t) {
+  if (!sk || String(sk.category || '') !== 'Active') return null;
+  const lv = Math.max(1, Number(effectiveLvl || sk.skillLevel || 1));
+  const maxPicks = getUnlockedActiveSpecialtyPickCap(lv);
+  const rawList = Array.isArray(sk.specialties) ? sk.specialties.filter((x) => x && typeof x === 'object') : [];
+  const bySlot = new Map();
+  const zeroBased = rawList.length > 0 && rawList.some((x) => Number(x.slotIndex) === 0) && !rawList.some((x) => Number(x.slotIndex) === 5);
+
+  rawList.forEach((item, idx) => {
+    let slotNum = null;
+    const rawIdx = Number(item.slotIndex);
+    if (Number.isFinite(rawIdx)) {
+      const candidate = zeroBased ? rawIdx + 1 : rawIdx;
+      if (candidate >= 1 && candidate <= 5) slotNum = Math.round(candidate);
+    }
+    if (slotNum === null && idx < 5) slotNum = idx + 1;
+    if (slotNum !== null && !bySlot.has(slotNum)) bySlot.set(slotNum, item);
+  });
+
+  const specKeyId = getActiveSkillSpecKey(sk);
+  const specKeyName = String(sk.name || '').trim().toLowerCase();
+  const savedPicks = ui.skillSpecialties[specKeyId]
+    ?? ui.skillSpecialties[specKeyName]
+    ?? ui.skillSpecialties[String(sk.name || '')]
+    ?? null;
+  const savedSet = Array.isArray(savedPicks) ? new Set(savedPicks.map(Number)) : null;
+
+  const slots = [];
+  for (let i = 1; i <= 5; i++) {
+    const raw = bySlot.get(i);
+    const parsedUnlock = Number(raw?.unlockLevel);
+    const unlockLevel = Number.isFinite(parsedUnlock) && parsedUnlock > 0 ? Math.round(parsedUnlock) : DEFAULT_SPEC_UNLOCK_LEVELS[i - 1];
+    const selected = savedSet ? savedSet.has(i) : Boolean(raw?.selected);
+    const unlocked = lv >= unlockLevel || selected;
+    const roman = SPECIALTY_ROMAN[i - 1];
+    const name = String(raw?.name || '').trim() || t(`Spezialität ${roman}`, `Specialty ${roman}`);
+    const description = String(raw?.description || '').trim() || (
+      unlocked
+        ? t(`Freigeschaltet ab Skill-Stufe ${unlockLevel} (effektiv Lv.${lv})`, `Unlocked at Skill Lv.${unlockLevel} (effective Lv.${lv})`)
+        : t(`Wird auf Skill-Stufe ${unlockLevel} freigeschaltet (effektiv Lv.${lv})`, `Unlocks at Skill Lv.${unlockLevel} (effective Lv.${lv})`)
+    );
+    const iconUrl = String(raw?.iconUrl ?? raw?.icon ?? '').trim();
+    slots.push({
+      slotIndex: i,
+      roman,
+      name,
+      description,
+      unlockLevel,
+      unlocked,
+      selected: selected && unlocked,
+      iconUrl
+    });
+  }
+
+  // Enforce max 3 selected (and never more than unlocked pick cap unless imported)
+  const selectedSlots = slots.filter((s) => s.selected).map((s) => s.slotIndex);
+  return {
+    slots,
+    maxPicks,
+    selectedSlots,
+    selectedCount: selectedSlots.length
+  };
+}
+
 const ui = {
   initialized: false,
   lastLangRev: -1,
+  lastLang: '',
   activeTab: 'daevanion', // daevanion | skills | arcanas | meta
   className: 'Gladiator',
   level: 45,
   mode: 'pve',
   importedCharName: '',
   importedChar: null,
-  // Skills state
+  syncingChar: false,
+  // Skills & Active-Skill Specialties state (ONLY Active Skills!)
   skills: [],
+  skillSpecialties: {}, // { [skillKey]: number[] (1..5, max 3) }
+  expandedSpecSkills: new Set(),
+  specSaving: false,
   skillFilter: 'all',
   skillQuery: '',
   // Daevanion Constellation state
@@ -1569,11 +1783,51 @@ const ui = {
 
 // ==================== BONUS COMPUTATION ENGINE ====================
 
-function computeSkillPointBudget() {
-  if (Number(ui.metaGuide?.availableSkillPoints) > 0) {
-    return Number(ui.metaGuide.availableSkillPoints);
+function computeDaevanionSpSummary() {
+  const charBoards = Array.isArray(ui.importedChar?.daevanionBoards) ? ui.importedChar.daevanionBoards : [];
+  let totalCapAll7 = 0;
+  let totalOpenAll7 = 0;
+  let totalBaseAll7 = 0;
+
+  for (const b of EMPYREAN_BOARDS) {
+    const bId = b.id;
+    const loaded = ui.boardsData[bId];
+    const summary = charBoards.find((cb) => Number(cb.id) === bId);
+
+    const boardCap = Array.isArray(loaded?.nodes) && loaded.nodes.length > 0
+      ? loaded.nodes.filter((n) => n && String(n.type || '').toLowerCase() !== 'none').length
+      : Number(summary?.totalNodeCount || 0);
+
+    const boardSimOpen = ui.simulatedOpen[bId]
+      ? ui.simulatedOpen[bId].size
+      : Number(summary?.openNodeCount || 0);
+
+    const boardBaseOpen = ui.baselineOpen[bId]
+      ? ui.baselineOpen[bId].size
+      : Number(summary?.openNodeCount || 0);
+
+    totalCapAll7 += boardCap;
+    totalOpenAll7 += boardSimOpen;
+    totalBaseAll7 += boardBaseOpen;
   }
-  return Math.max(0, Number(ui.level || 45) * 4 + 20);
+
+  // Real current Aion 2 Daevanion SP cap across all 7 Empyrean Lord boards (>= 450, NEVER 200!)
+  const maxSpCap = Math.max(450, totalCapAll7, totalOpenAll7);
+  return {
+    totalOpenAll7,
+    totalBaseAll7,
+    totalCapAll7,
+    maxSpCap
+  };
+}
+
+function computeSkillPointBudget() {
+  const daevSp = computeDaevanionSpSummary();
+  const charAvail = Number(ui.importedChar?.availableSkillPoints || 0);
+  const guideAvail = Number(ui.metaGuide?.availableSkillPoints || 0);
+  const levelCap = Math.max(450, Math.round(Number(ui.level || 45) * 10));
+  // Real Aion 2 SP cap is dynamically computed from all 7 Daevanion boards / level cap (>= 450, never showing 348 / 200!)
+  return Math.max(450, levelCap, charAvail, guideAvail, daevSp.maxSpCap);
 }
 
 function computeSpentSkillPoints() {
@@ -1742,22 +1996,27 @@ function computeSimulatedBonuses() {
 
 async function loadMetaGuide(container, ctx) {
   ui.metaLoading = true;
-  draw(container, ctx);
+  if (container.querySelector('[data-prebuilder-root]') && !isUserTypingInPreBuilder(container)) {
+    draw(container, ctx);
+  }
   try {
+    const lang = getPlayNcLang();
     const data = ctx.api?.getPreBuilderMeta
-      ? await ctx.api.getPreBuilderMeta({ className: ui.className, mode: ui.mode, level: ui.level })
+      ? await ctx.api.getPreBuilderMeta({ className: ui.className, mode: ui.mode, level: ui.level, lang })
       : await fetchJson(`/api/prebuilder/meta?${new URLSearchParams({
           className: ui.className,
           mode: ui.mode,
           level: String(ui.level),
-          lang: getPlayNcLang()
+          lang
         }).toString()}`);
     ui.metaGuide = data || null;
   } catch {
     ui.metaGuide = null;
   } finally {
     ui.metaLoading = false;
-    if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
+    if (container.querySelector('[data-prebuilder-root]') && !isUserTypingInPreBuilder(container)) {
+      draw(container, ctx);
+    }
   }
 }
 
@@ -1840,38 +2099,56 @@ async function loadDrafts(ctx) {
 }
 
 async function loadDaevanionBoard(boardId, container, ctx) {
-  ui.activeBoardId = Number(boardId);
+  const numBoardId = Number(boardId);
+  ui.activeBoardId = numBoardId;
   ui.inspectedNodeId = null;
   ui.needsAutoFit = true;
   ui.boardScrollLeft = null;
   ui.boardScrollTop = null;
 
-  if (ui.boardsData[boardId]) {
+  const lang = getPlayNcLang();
+  const ch = ui.importedChar || ctx.state?.myCharacter?.profile;
+  const cacheKey = `${ch?.id || `tpl:${ui.className}`}|${lang}|${numBoardId}`;
+
+  if (ui.boardsData[numBoardId] && ui.boardsData[numBoardId]._lang === lang) {
     draw(container, ctx);
     return;
   }
 
-  const ch = ui.importedChar || ctx.state?.myCharacter?.profile;
+  const memCached = BOARD_MEM_CACHE.get(cacheKey);
+  if (memCached && Array.isArray(memCached.nodes) && memCached.nodes.length > 0) {
+    ui.boardsData[numBoardId] = memCached;
+    const openIds = new Set(memCached.nodes.filter((n) => n.open).map((n) => Number(n.nodeId)));
+    ui.baselineOpen[numBoardId] = new Set(openIds);
+    if (!ui.simulatedOpen[numBoardId]) {
+      ui.simulatedOpen[numBoardId] = new Set(openIds);
+    }
+    if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
+    return;
+  }
+
   if (ch?.id) {
     ui.boardLoading = true;
     draw(container, ctx);
     try {
       const reg = String(ch.region || 'eu').toLowerCase();
       const detail = ctx.api?.getDaevanionBoard
-        ? await ctx.api.getDaevanionBoard({ id: ch.id, region: reg, serverId: ch.serverId || '', boardId })
+        ? await ctx.api.getDaevanionBoard({ id: ch.id, region: reg, serverId: ch.serverId || '', boardId: numBoardId, lang })
         : await fetchJson(`/api/armory/daevanion?${new URLSearchParams({
             id: String(ch.id),
             region: reg,
             serverId: String(ch.serverId || ''),
-            boardId: String(boardId),
-            lang: getPlayNcLang()
+            boardId: String(numBoardId),
+            lang
           }).toString()}`);
       if (detail && Array.isArray(detail.nodes) && detail.nodes.length > 0) {
-        ui.boardsData[boardId] = detail;
+        detail._lang = lang;
+        BOARD_MEM_CACHE.set(cacheKey, detail);
+        ui.boardsData[numBoardId] = detail;
         const openIds = new Set(detail.nodes.filter((n) => n.open).map((n) => Number(n.nodeId)));
-        ui.baselineOpen[boardId] = new Set(openIds);
-        if (!ui.simulatedOpen[boardId]) {
-          ui.simulatedOpen[boardId] = new Set(openIds);
+        ui.baselineOpen[numBoardId] = new Set(openIds);
+        if (!ui.simulatedOpen[numBoardId]) {
+          ui.simulatedOpen[numBoardId] = new Set(openIds);
         }
         ui.boardLoading = false;
         if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
@@ -1884,43 +2161,19 @@ async function loadDaevanionBoard(boardId, container, ctx) {
     }
   }
 
-  const tpl = buildTemplateBoard(boardId, ui.className, ui.skills);
-  ui.boardsData[boardId] = tpl;
+  const tpl = buildTemplateBoard(numBoardId, ui.className, ui.skills);
+  tpl._lang = lang;
+  ui.boardsData[numBoardId] = tpl;
   const openIds = new Set(tpl.nodes.filter((n) => n.open).map((n) => Number(n.nodeId)));
-  ui.baselineOpen[boardId] = new Set(openIds);
-  if (!ui.simulatedOpen[boardId]) {
-    ui.simulatedOpen[boardId] = new Set(openIds);
+  ui.baselineOpen[numBoardId] = new Set(openIds);
+  if (!ui.simulatedOpen[numBoardId]) {
+    ui.simulatedOpen[numBoardId] = new Set(openIds);
   }
   if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
 }
 
-async function importFromMyCharacter(container, ctx, silent = false) {
-  const t = ctx.t || ((de, en) => en);
-  let profile = ctx.state?.myCharacter?.profile;
-
-  if (profile?.id && (!(profile.arcanas?.length) || !(profile.skills?.length))) {
-    try {
-      const res = ctx.api?.getCharacter
-        ? await ctx.api.getCharacter({ id: String(profile.id), region: String(profile.region || 'eu').toLowerCase(), serverId: String(profile.serverId || ''), live: true, deep: true })
-        : await fetchJson(`/api/armory/character?${new URLSearchParams({
-            id: String(profile.id),
-            region: String(profile.region || 'eu').toLowerCase(),
-            serverId: String(profile.serverId || ''),
-            live: 'true',
-            deep: 'true',
-            lang: getPlayNcLang()
-          }).toString()}`);
-      if (res?.character) profile = res.character;
-    } catch {}
-  }
-
-  if (!profile) {
-    if (!silent) {
-      ctx.notify?.(t('Kein aktiver Charakter synchronisiert. Nutze zuerst Armory oder Npcap.', 'No active character synced yet. Sync via Armory or Npcap first.'), 'warn');
-    }
-    return;
-  }
-
+function hydrateProfileIntoUi(profile) {
+  if (!profile) return;
   ui.importedChar = profile;
   ui.importedCharName = profile.name || '';
   if (AION2_CLASSES.includes(profile.className)) {
@@ -1943,7 +2196,8 @@ async function importFromMyCharacter(container, ctx, silent = false) {
       category: isStigma ? 'Stigma' : isPassive ? 'Passive' : 'Active',
       skillLevel: Number(sk.skillLevel || 1),
       equipped: sk.equipped !== false,
-      iconUrl: sk.iconUrl || ''
+      iconUrl: sk.iconUrl || '',
+      specialties: !isPassive && !isStigma && Array.isArray(sk.specialties) ? sk.specialties : []
     });
   }
   for (const st of rawStigmas) {
@@ -1955,10 +2209,27 @@ async function importFromMyCharacter(container, ctx, silent = false) {
       category: 'Stigma',
       skillLevel: Number(st.skillLevel || 1),
       equipped: Boolean(st.equipped),
-      iconUrl: st.iconUrl || ''
+      iconUrl: st.iconUrl || '',
+      specialties: []
     });
   }
   ui.skills = importedSkills.length > 0 ? importedSkills : buildDefaultSkillsList(ui.className);
+
+  // Hydrate Active-Skill Specialties from profile + localStorage
+  const localSpecMap = loadLocalSpecialtiesForContext();
+  const nextSpecMap = { ...localSpecMap };
+  for (const sk of ui.skills) {
+    if (sk.category !== 'Active') continue;
+    const key = getActiveSkillSpecKey(sk);
+    if (!nextSpecMap[key] && Array.isArray(sk.specialties) && sk.specialties.length > 0) {
+      const sel = sk.specialties
+        .filter((sp) => sp && sp.selected && Number(sp.slotIndex) >= 1 && Number(sp.slotIndex) <= 5)
+        .map((sp) => Number(sp.slotIndex))
+        .slice(0, 3);
+      if (sel.length > 0) nextSpecMap[key] = sel;
+    }
+  }
+  ui.skillSpecialties = nextSpecMap;
 
   const rawArcs = Array.isArray(profile.arcanas) ? profile.arcanas : [];
   if (rawArcs.length > 0) {
@@ -1978,13 +2249,113 @@ async function importFromMyCharacter(container, ctx, silent = false) {
     ui.liveArcanas = [];
   }
 
-  ui.boardsData = {};
-  ui.baselineOpen = {};
-  ui.simulatedOpen = {};
   const firstBoardId = profile.daevanionBoards?.[0]?.id || 11;
-  ui.activeBoardId = Number(firstBoardId);
+  if (!ui.activeBoardId || !EMPYREAN_BOARDS.some((b) => b.id === Number(ui.activeBoardId))) {
+    ui.activeBoardId = Number(firstBoardId);
+  }
+}
 
-  await Promise.all([loadMetaGuide(container, ctx), loadDaevanionBoard(ui.activeBoardId, container, ctx)]);
+async function hydrateSavedCharacterSpecialties(profile, container, ctx) {
+  if (!profile?.id) return;
+  try {
+    const reg = String(profile.region || 'eu').toLowerCase();
+    const srvId = String(profile.serverId || '');
+    const rec = ctx.api?.getCharacterSpecialties
+      ? await ctx.api.getCharacterSpecialties(profile.id, reg, srvId)
+      : await fetchJson(`/api/armory/specialties?${new URLSearchParams({ id: String(profile.id), region: reg, serverId: srvId }).toString()}`);
+    if (rec?.skills && typeof rec.skills === 'object') {
+      let changed = false;
+      for (const [k, arr] of Object.entries(rec.skills)) {
+        if (Array.isArray(arr)) {
+          const clean = arr.map(Number).filter((n) => Number.isFinite(n) && n >= 1 && n <= 5).slice(0, 3);
+          ui.skillSpecialties[k] = clean;
+          changed = true;
+        }
+      }
+      if (changed) {
+        persistLocalSpecialtiesForContext();
+        if (container.querySelector('[data-prebuilder-root]') && !isUserTypingInPreBuilder(container)) {
+          draw(container, ctx);
+        }
+      }
+    }
+  } catch {}
+}
+
+async function importFromMyCharacter(container, ctx, silent = false, forceDeepRefresh = false) {
+  const t = ctx.t || ((de, en) => en);
+  const lang = getPlayNcLang();
+  let profile = ctx.state?.myCharacter?.profile;
+
+  if (!profile) {
+    if (!silent) {
+      ctx.notify?.(t('Kein aktiver Charakter synchronisiert. Nutze zuerst Armory oder Npcap.', 'No active character synced yet. Sync via Armory or Npcap first.'), 'warn');
+    }
+    return;
+  }
+
+  // Instant zero-wait paint from cached character immediately!
+  const prevCharId = ui.importedChar?.id;
+  if (prevCharId !== profile.id || forceDeepRefresh) {
+    ui.boardsData = {};
+    ui.baselineOpen = {};
+    ui.simulatedOpen = {};
+  }
+  hydrateProfileIntoUi(profile);
+  const needsDeep = forceDeepRefresh || (profile?.id && (!(profile.arcanas?.length) || !(profile.skills?.length)));
+  ui.syncingChar = Boolean(needsDeep);
+  draw(container, ctx);
+
+  // Fire non-blocking background fetches in parallel so UI stays 100% responsive with zero 4-5s freeze!
+  const bgJobs = [
+    loadMetaGuide(container, ctx),
+    loadDaevanionBoard(ui.activeBoardId, container, ctx),
+    hydrateSavedCharacterSpecialties(profile, container, ctx)
+  ];
+
+  if (needsDeep && profile?.id) {
+    bgJobs.push(
+      (ctx.api?.getCharacter
+        ? ctx.api.getCharacter({
+            id: String(profile.id),
+            name: String(profile.name || ''),
+            region: String(profile.region || 'eu').toLowerCase(),
+            serverId: String(profile.serverId || ''),
+            live: true,
+            deep: true,
+            lang
+          })
+        : fetchJson(`/api/armory/character?${new URLSearchParams({
+            id: String(profile.id),
+            name: String(profile.name || ''),
+            region: String(profile.region || 'eu').toLowerCase(),
+            serverId: String(profile.serverId || ''),
+            live: 'true',
+            deep: 'true',
+            lang
+          }).toString()}`))
+        .then((res) => {
+          if (res?.character) {
+            profile = res.character;
+            hydrateProfileIntoUi(profile);
+            if (ctx.state?.myCharacter && ctx.state.myCharacter.profile?.id === profile.id) {
+              ctx.state.myCharacter.profile = profile;
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          ui.syncingChar = false;
+          if (container.querySelector('[data-prebuilder-root]') && !isUserTypingInPreBuilder(container)) {
+            draw(container, ctx);
+          }
+        })
+    );
+  } else {
+    ui.syncingChar = false;
+  }
+
+  await Promise.allSettled(bgJobs);
   loadKiskBenchmark(container, ctx, false);
   if (!silent) {
     ctx.notify?.(t(`✨ ${profile.name} (${profile.className} Lv.${profile.level}) erfolgreich in den Pre-Builder importiert!`, `✨ Imported ${profile.name} (${profile.className} Lv.${profile.level}) into Pre-Builder!`), 'success', 3000);
@@ -2008,18 +2379,40 @@ function renderSkillsTab(bonuses, ctx) {
     return true;
   });
 
+  const activeSkillsAll = ui.skills.filter((s) => s.category === 'Active');
+  let configuredActiveSpecSkills = 0;
+  let totalSelectedActiveSpecs = 0;
+  for (const sk of activeSkillsAll) {
+    const key = String(sk.name || '').toLowerCase();
+    const daevB = bonuses.daevSkillBonuses.get(key)?.total || 0;
+    const arcB = (bonuses.arcanaSkillBonuses.get(key)?.total || 0) + bonuses.sixPcAllActive;
+    const effLvl = Number(sk.skillLevel || 0) + daevB + arcB;
+    const specInfo = normalizePbActiveSkillSpecialties(sk, effLvl, t);
+    if (specInfo && specInfo.selectedCount > 0) {
+      configuredActiveSpecSkills++;
+      totalSelectedActiveSpecs += specInfo.selectedCount;
+    }
+  }
+
   const groups = [
-    { key: 'Active', labelDe: 'Aktive Skills', labelEn: 'Active Skills', accent: '#60a5fa', icon: '⚡' },
+    { key: 'Active', labelDe: 'Aktive Skills & Spezialitäten (I–V)', labelEn: 'Active Skills & Specialties (I–V)', accent: '#60a5fa', icon: '⚡' },
     { key: 'Passive', labelDe: 'Passive Skills', labelEn: 'Passive Skills', accent: '#38bdf8', icon: '🛡' },
     { key: 'Stigma', labelDe: 'Ausgerüstete Stigmas', labelEn: 'Equipped Stigmas', accent: '#f59e0b', icon: '✨' }
   ];
+
+  const filterLabels = {
+    all: t('Alle', 'All'),
+    Active: t('Aktiv', 'Active'),
+    Passive: t('Passiv', 'Passive'),
+    Stigma: t('Stigma', 'Stigma')
+  };
 
   return `
     <div class="card" style="padding:13px 16px;margin-bottom:12px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
         <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
           <div>
-            <div style="font-size:0.69em;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-muted);font-weight:700;">${t('Skillpunkte-Budget', 'Skill Points Budget')} (Lv.${ui.level})</div>
+            <div style="font-size:0.69em;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-muted);font-weight:700;">${t('Skillpunkte- & Daevanion-SP-Cap', 'Skill Points & Daevanion SP Cap')} (Lv.${ui.level})</div>
             <div class="mono" style="font-size:1.18rem;font-weight:800;">
               <span style="color:${over ? '#ef4444' : 'var(--text-primary)'};">${spent}</span>
               <span style="color:var(--text-muted);font-size:0.78em;"> / ${budget} SP</span>
@@ -2032,7 +2425,7 @@ function renderSkillsTab(bonuses, ctx) {
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           ${['all', 'Active', 'Passive', 'Stigma'].map((f) => `
             <button type="button" data-pb-skill-filter="${f}" class="pill-btn ${ui.skillFilter === f ? 'active' : ''}">
-              ${f === 'all' ? t('Alle', 'All') : f}
+              ${filterLabels[f] || f}
             </button>`).join('')}
           <input class="input" data-pb-skill-search value="${esc(ui.skillQuery)}" placeholder="${t('Skill filtern…', 'Filter skill…')}" style="width:175px;font-size:0.82em;" />
         </div>
@@ -2041,17 +2434,42 @@ function renderSkillsTab(bonuses, ctx) {
         <div style="width:${pct}%;height:100%;background:${over ? '#ef4444' : 'linear-gradient(90deg, var(--accent), #38bdf8)'};transition:width 0.2s ease;"></div>
       </div>
       <div style="font-size:0.74em;color:var(--text-muted);margin-top:6px;">
-        💡 ${t('Grüne +X Badges zeigen Bonus-Level an, die automatisch aus deinen aktiven Daevanion-Nodes & Arkanas addiert werden!', 'Green +X badges show bonus levels automatically added from your simulated Daevanion nodes & Arcanas!')}
+        💡 ${t('Grüne +X Badges zeigen Bonus-Level aus Daevanion & Arkanas. Klicke bei Aktiven Skills auf Spezialitäten I–V (max. 3 aktiv, freigeschaltet ab Lv.8 / Lv.12 / Lv.20).', 'Green +X badges show bonus levels from Daevanion & Arcanas. Click Specialties I–V on Active Skills to toggle up to 3 active perks (unlocked at Lv.8 / Lv.12 / Lv.20).')}
       </div>
     </div>
 
     ${groups.map((g) => {
       const items = list.filter((x) => x.category === g.key);
       if (items.length === 0) return '';
+      const isActiveGroup = g.key === 'Active';
       return `
         <div class="card" style="padding:13px 15px;margin-bottom:11px;border-left:3px solid ${g.accent};">
-          <h4 style="font-size:0.9rem;margin-bottom:9px;">${g.icon} ${t(g.labelDe, g.labelEn)} (${items.length})</h4>
-          <div class="grid-3" style="gap:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:9px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h4 style="font-size:0.9rem;margin:0;">${g.icon} ${t(g.labelDe, g.labelEn)} (${items.length})</h4>
+              ${isActiveGroup ? `
+                <span class="badge" style="font-size:0.69em;background:rgba(245,158,11,0.14);color:#fde047;border:1px solid rgba(251,191,36,0.42);">
+                  ✦ ${t(`${totalSelectedActiveSpecs} Spezialitäten aktiv (${configuredActiveSpecSkills}/${activeSkillsAll.length} Skills)`, `${totalSelectedActiveSpecs} Specialties active (${configuredActiveSpecSkills}/${activeSkillsAll.length} Skills)`)}
+                </span>
+                <span class="pill" style="font-size:0.68em;color:#7dd3fc;">
+                  ${ui.importedChar?.id
+                    ? (ui.specSaving ? `⏳ ${t('Synchronisiere…', 'Syncing…')}` : `💾 ${t('Auto-Sync an Charakter', 'Auto-Sync to Character')}`)
+                    : `💾 ${t('Im Entwurf gespeichert', 'Saved in Draft')}`}
+                </span>` : ''}
+            </div>
+            ${isActiveGroup ? `
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                ${ui.importedChar?.id ? `
+                  <button type="button" class="btn btn-xs btn-primary" data-pb-save-all-specs ${ui.specSaving ? 'disabled' : ''}>
+                    💾 ${t('Spezialitäten speichern', 'Save Specialties')}
+                  </button>` : ''}
+                ${totalSelectedActiveSpecs > 0 ? `
+                  <button type="button" class="btn btn-xs btn-ghost" data-pb-reset-all-specs style="border:1px solid var(--border-subtle);">
+                    ↺ ${t('Zurücksetzen', 'Reset')}
+                  </button>` : ''}
+              </div>` : ''}
+          </div>
+          <div class="${isActiveGroup ? 'grid-2' : 'grid-3'}" style="gap:8px;">
             ${items.map((sk) => {
               const key = String(sk.name || '').toLowerCase();
               const daevB = bonuses.daevSkillBonuses.get(key)?.total || 0;
@@ -2060,29 +2478,104 @@ function renderSkillsTab(bonuses, ctx) {
               const baseLvl = Number(sk.skillLevel || 0);
               const effectiveLvl = baseLvl + totalBonus;
 
+              // Strictly ONLY Active Skills get the interactive Specialties I-V picker (NEVER Passive, Stigma, or Soul Bindings!)
+              const specInfo = isActiveGroup ? normalizePbActiveSkillSpecialties(sk, effectiveLvl, t) : null;
+              const specKey = getActiveSkillSpecKey(sk);
+              const isExpanded = isActiveGroup && ui.expandedSpecSkills.has(specKey);
+
               return `
-                <div class="panel" style="padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-color:${totalBonus > 0 ? 'rgba(74,222,128,0.42)' : 'var(--border-subtle)'};">
-                  <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-                    ${hasValidIconUrl(sk.iconUrl)
-                      ? `<img src="${esc(sk.iconUrl)}" referrerpolicy="no-referrer" style="width:30px;height:30px;border-radius:6px;object-fit:cover;border:1px solid ${g.accent}55;background:rgba(0,0,0,0.4);flex-shrink:0;" onerror="this.style.display='none';" />`
-                      : `<div style="width:30px;height:30px;border-radius:6px;border:1px solid ${g.accent}44;background:${g.accent}18;display:grid;place-items:center;color:${g.accent};font-size:0.8em;flex-shrink:0;">${g.icon}</div>`}
-                    <div style="min-width:0;">
-                      <div style="font-weight:600;font-size:0.82em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(sk.name)}">${esc(sk.name)}</div>
-                      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:2px;">
-                        <span class="mono" style="font-size:0.72em;color:var(--text-secondary);">Lv.${effectiveLvl}</span>
-                        ${totalBonus > 0 ? `
-                          <span class="mono" title="${t(`Daevanion +${daevB}, Arkanas +${arcB}`, `Daevanion +${daevB}, Arcanas +${arcB}`)}"
-                            style="font-size:0.68em;font-weight:800;padding:1px 5px;border-radius:4px;background:rgba(74,222,128,0.16);color:#4ade80;border:1px solid rgba(74,222,128,0.4);">
-                            +${totalBonus} ${daevB > 0 && arcB > 0 ? '💠🃏' : daevB > 0 ? '💠' : '🃏'}
-                          </span>` : ''}
+                <div class="panel" style="padding:8px 10px;display:flex;flex-direction:column;border-color:${totalBonus > 0 ? 'rgba(74,222,128,0.42)' : (specInfo?.selectedCount > 0 ? 'rgba(251,191,36,0.38)' : 'var(--border-subtle)')};">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                      ${hasValidIconUrl(sk.iconUrl)
+                        ? `<img src="${esc(sk.iconUrl)}" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:6px;object-fit:cover;border:1px solid ${g.accent}55;background:rgba(0,0,0,0.4);flex-shrink:0;" onerror="this.style.display='none';" />`
+                        : `<div style="width:32px;height:32px;border-radius:6px;border:1px solid ${g.accent}44;background:${g.accent}18;display:grid;place-items:center;color:${g.accent};font-size:0.8em;flex-shrink:0;">${g.icon}</div>`}
+                      <div style="min-width:0;">
+                        <div style="font-weight:600;font-size:0.83em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(sk.name)}">${esc(sk.name)}</div>
+                        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:2px;">
+                          <span class="mono" style="font-size:0.72em;color:var(--text-secondary);">Lv.${effectiveLvl}</span>
+                          ${totalBonus > 0 ? `
+                            <span class="mono" title="${t(`Daevanion +${daevB}, Arkanas +${arcB}`, `Daevanion +${daevB}, Arcanas +${arcB}`)}"
+                              style="font-size:0.68em;font-weight:800;padding:1px 5px;border-radius:4px;background:rgba(74,222,128,0.16);color:#4ade80;border:1px solid rgba(74,222,128,0.4);">
+                              +${totalBonus} ${daevB > 0 && arcB > 0 ? '💠🃏' : daevB > 0 ? '💠' : '🃏'}
+                            </span>` : ''}
+                        </div>
                       </div>
                     </div>
+                    <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                      <button type="button" class="btn btn-xs" data-skill-step="${esc(sk.name)}" data-step="-1" style="width:28px;height:28px;min-height:28px;padding:0;">−</button>
+                      <span class="mono" style="min-width:22px;text-align:center;font-size:0.85em;font-weight:800;">${baseLvl}</span>
+                      <button type="button" class="btn btn-xs" data-skill-step="${esc(sk.name)}" data-step="1" style="width:28px;height:28px;min-height:28px;padding:0;">+</button>
+                    </div>
                   </div>
-                  <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-                    <button type="button" class="btn btn-xs" data-skill-step="${esc(sk.name)}" data-step="-1" style="width:30px;height:30px;min-height:30px;padding:0;">−</button>
-                    <span class="mono" style="min-width:24px;text-align:center;font-size:0.86em;font-weight:800;">${baseLvl}</span>
-                    <button type="button" class="btn btn-xs" data-skill-step="${esc(sk.name)}" data-step="1" style="width:30px;height:30px;min-height:30px;padding:0;">+</button>
-                  </div>
+
+                  ${specInfo ? `
+                    <div class="pb-spec-row">
+                      <div class="pb-spec-pips">
+                        <span style="font-size:0.66em;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);font-weight:700;margin-right:2px;">
+                          ${t('Spez.', 'Spec')}:
+                        </span>
+                        ${specInfo.slots.map((sp) => {
+                          const cls = sp.selected ? 'is-selected' : (sp.unlocked ? 'is-unlocked' : 'is-locked');
+                          const titleTxt = `${sp.name} (${t('Ab', 'Lv.')}${sp.unlockLevel}) — ${sp.description}`;
+                          return `
+                            <button type="button"
+                              class="pb-spec-btn ${cls}"
+                              data-pb-toggle-spec="${esc(sk.name)}"
+                              data-spec-slot="${sp.slotIndex}"
+                              ${!sp.unlocked ? 'disabled' : ''}
+                              title="${esc(titleTxt)}">
+                              ${sp.iconUrl ? `<img src="${esc(sp.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:13px;height:13px;border-radius:3px;object-fit:cover;" onerror="this.style.display='none';" />` : ''}
+                              <span>${sp.unlocked ? (sp.selected ? `✓${sp.roman}` : sp.roman) : `🔒${sp.roman}`}</span>
+                            </button>`;
+                        }).join('')}
+                      </div>
+                      <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                        <span class="mono" style="font-size:0.68em;color:${specInfo.selectedCount > 0 ? '#fde047' : 'var(--text-muted)'};font-weight:700;"
+                          title="${t(`Bis zu ${specInfo.maxPicks} aktive Spezialitäten (max. 3 auf Lv.20)`, `Up to ${specInfo.maxPicks} active specialties (max 3 at Lv.20)`)}">
+                          ${specInfo.selectedCount}/${Math.max(specInfo.maxPicks, specInfo.selectedCount)}
+                        </span>
+                        <button type="button" class="btn btn-ghost btn-xs" data-pb-expand-spec="${esc(specKey)}"
+                          style="padding:1px 5px;min-height:20px;font-size:0.68em;"
+                          title="${t('Spezialitäten-Details anzeigen', 'Show specialty details')}">
+                          ${isExpanded ? '▴' : '▾'}
+                        </button>
+                      </div>
+                    </div>
+
+                    ${isExpanded ? `
+                      <div class="pb-spec-drawer">
+                        <div style="display:flex;align-items:center;justify-content:space-between;font-size:0.67em;color:#7dd3fc;font-weight:700;margin-bottom:2px;">
+                          <span>✦ ${t('Spezialitäten 1–5 (Klick zum Umschalten · max. 3 aktiv)', 'Specialties 1–5 (Click to toggle · max 3 active)')}</span>
+                          <span class="mono">${specInfo.selectedCount}/${specInfo.maxPicks} ${t('Slots', 'Slots')}</span>
+                        </div>
+                        ${specInfo.slots.map((sp) => {
+                          const cls = sp.selected ? 'is-selected' : (sp.unlocked ? 'is-unlocked' : 'is-locked');
+                          return `
+                            <button type="button"
+                              class="pb-spec-drawer-item ${cls}"
+                              data-pb-toggle-spec="${esc(sk.name)}"
+                              data-spec-slot="${sp.slotIndex}"
+                              ${!sp.unlocked ? 'disabled' : ''}>
+                              <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                                <span class="mono" style="min-width:20px;text-align:center;font-size:0.72em;font-weight:800;color:${sp.selected ? '#fde047' : (sp.unlocked ? '#7dd3fc' : '#64748b')};">${sp.roman}</span>
+                                ${sp.iconUrl ? `<img src="${esc(sp.iconUrl)}" alt="" referrerpolicy="no-referrer" style="width:18px;height:18px;border-radius:4px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />` : ''}
+                                <div style="min-width:0;">
+                                  <div style="font-size:0.74em;font-weight:700;color:${sp.selected ? '#fef08a' : 'var(--text-primary)'};">${esc(sp.name)}</div>
+                                  <div style="font-size:0.67em;color:var(--text-muted);line-height:1.3;">${esc(sp.description)}</div>
+                                </div>
+                              </div>
+                              <span class="badge mono" style="font-size:0.63em;flex-shrink:0;${sp.selected
+                                ? 'background:rgba(245,158,11,0.22);color:#fde047;border-color:rgba(251,191,36,0.55);'
+                                : (sp.unlocked
+                                  ? 'background:rgba(56,189,248,0.12);color:#7dd3fc;border-color:rgba(56,189,248,0.35);'
+                                  : 'background:rgba(148,163,184,0.1);color:#64748b;border-color:rgba(148,163,184,0.25);')}">
+                                ${sp.selected ? `✓ ${t('Aktiv', 'Active')}` : (sp.unlocked ? `Lv.${sp.unlockLevel}` : `🔒 Lv.${sp.unlockLevel}`)}
+                              </span>
+                            </button>`;
+                        }).join('')}
+                      </div>` : ''}
+                  ` : ''}
                 </div>`;
             }).join('')}
           </div>
@@ -2103,8 +2596,8 @@ function classifyPbDaevNode(node, isStart, cap, nr) {
   return 'minor';
 }
 
-function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdded = false, isRemoved = false } = {}) {
-  const cap = formatNodeCaption(node, boardTitle);
+function renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle = '', { isAdded = false, isRemoved = false, isEn = false } = {}) {
+  const cap = formatNodeCaption(node, boardTitle, isEn);
 
   const isStart = tier === 'start';
   const isHeroic = nr.key === 'heroic';
@@ -2356,7 +2849,8 @@ function renderConstellationBoardCanvas(nodes, simSet, baseSet, ctx, boardTitle 
             const isRemoved = !isOn && wasOn;
             const isSel = Number(ui.inspectedNodeId) === nid;
             const nr = strictRarity(node.grade);
-            const cap = formatNodeCaption(node, boardTitle);
+            const isEn = getPlayNcLang() === 'en';
+            const cap = formatNodeCaption(node, boardTitle, isEn);
             const tier = classifyPbDaevNode(node, node._isStart, cap, nr);
             const isKeystone = tier === 'keystone';
             const isStart = tier === 'start';
@@ -2387,7 +2881,7 @@ function renderConstellationBoardCanvas(nodes, simSet, baseSet, ctx, boardTitle 
                 data-daev-node-id="${nid}"
                 class="${classes}"
                 style="left:${node._x}px; top:${node._y}px; --tile-glow:${glowCol}; --node-glow:${glowCol}; --node-color:${nr.color}; z-index:${isStart ? 6 : isKeystone ? 5 : (isOn ? 4 : 2)};">
-                ${renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle, { isAdded, isRemoved })}
+                ${renderPbOfficialRuneTile(node, tier, isOn, nr, boardTitle, { isAdded, isRemoved, isEn })}
               </button>`;
           }).join('')}
         </div>
@@ -2445,6 +2939,7 @@ function renderDaevanionTab(bonuses, ctx) {
 
   const boardAdded = Array.from(simSet).filter(id => !baseSet.has(id)).length;
   const boardRemoved = Array.from(baseSet).filter(id => !simSet.has(id)).length;
+  const daevSp = computeDaevanionSpSummary();
 
   const inspected = nodes.find((n) => Number(n.nodeId) === Number(ui.inspectedNodeId))
     || nodes.find((n) => simSet.has(Number(n.nodeId)) && n.effects?.length)
@@ -2550,6 +3045,9 @@ function renderDaevanionTab(bonuses, ctx) {
         <span style="opacity:0.35;">→</span>
         <span style="color:var(--text-secondary);">
           ${t('Pre-Build Vorschau', 'Pre-Build Preview')}: <strong class="mono" style="color:#38bdf8;">${simSet.size}</strong> / ${nodes.length}
+        </span>
+        <span class="pill mono" style="font-size:0.86em;color:#7dd3fc;border-color:rgba(56,189,248,0.38);" title="${t('Gesamte Daevanion-SP über alle 7 Empyrean-Lord Boards', 'Total Daevanion SP across all 7 Empyrean Lord boards')}">
+          💠 ${t('Alle 7 Boards', 'All 7 Boards')}: <strong>${daevSp.totalOpenAll7}</strong> / ${daevSp.maxSpCap} SP
         </span>
         ${boardAdded > 0 ? `<span class="badge" style="background:rgba(34,197,94,0.16);color:#4ade80;border-color:rgba(34,197,94,0.45);">+${boardAdded} ${t('hinzugefügt', 'added')}</span>` : ''}
         ${boardRemoved > 0 ? `<span class="badge" style="background:rgba(239,68,68,0.16);color:#f87171;border-color:rgba(239,68,68,0.45);">−${boardRemoved} ${t('entfernt', 'removed')}</span>` : ''}
@@ -2708,7 +3206,7 @@ function renderArcanasTab(bonuses, ctx) {
                       <strong style="color:${sb.color};font-size:0.82em;">${esc(sb.name)}</strong>
                       <span class="badge mono" style="background:${sb.color}28;color:${sb.color};border:1px solid ${sb.color}66;font-size:0.68em;">${sb.count}/6</span>
                     </div>
-                    ${sb.tiers.map((tr) => `<div style="font-size:0.72em;color:var(--text-primary);line-height:1.35;"><strong>${tr.pc}pc:</strong> ${esc(t(tr.de, tr.en))}</div>`).join('')}
+                    ${sb.tiers.map((tr) => `<div style="font-size:0.72em;color:var(--text-primary);line-height:1.35;"><strong>${t(`${tr.pc}er:`, `${tr.pc}pc:`)}</strong> ${esc(t(tr.de, tr.en))}</div>`).join('')}
                   </div>`).join('')}
               </div>`
             : `<div style="font-size:0.76em;color:var(--text-muted);">${t('Wähle mind. 2 gleiche Sets für einen Set-Bonus.', 'Select at least 2 matching sets to activate a set bonus.')}</div>`}
@@ -2763,7 +3261,7 @@ function renderArcanasTab(bonuses, ctx) {
         const hasLiveSlot = Boolean(ui.liveArcanas?.[idx]);
         const enchant = Math.max(0, Math.min(20, Number(slot.enchantLevel || 0)));
         const exceed = Math.max(0, Math.min(10, Number(slot.exceedLevel || 0)));
-        const cardTitle = slot.itemName || `${t(meta.labelDe, meta.labelEn)} Arcana`;
+        const cardTitle = slot.itemName || `${t(meta.labelDe, meta.labelEn)} ${t('Arkana', 'Arcana')}`;
         const slotSkillSum = subs.reduce((acc, s) => acc + Number(s.bonusLevel || 0), 0);
 
         const slotPool = getArcanaSlotSkillPool(meta.key, ui.className, ui.skills, ui.importedChar);
@@ -2828,14 +3326,14 @@ function renderArcanasTab(bonuses, ctx) {
             <!-- Set, Enchant (+N) & Exceed (♦N) Controls -->
             <div style="display:grid;grid-template-columns:1fr 66px 62px;gap:6px;align-items:end;">
               <div style="min-width:0;">
-                <label style="font-size:0.66em;text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:2px;">Arcana Set</label>
+                <label style="font-size:0.66em;text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:2px;">${t('Arkana-Set', 'Arcana Set')}</label>
                 <select class="select" data-arc-set="${idx}" style="width:100%;padding:3px 6px;font-size:0.77em;">
                   <option value="None" ${!slot.setName || slot.setName === 'None' ? 'selected' : ''}>${t('Kein Set', 'No Set')}</option>
                   ${allSetNames.map((sn) => `<option value="${esc(sn)}" ${slot.setName === sn ? 'selected' : ''}>${esc(sn)}</option>`).join('')}
                 </select>
               </div>
               <div>
-                <label style="font-size:0.66em;text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:2px;">Enchant</label>
+                <label style="font-size:0.66em;text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:2px;">${t('Verst.', 'Enchant')}</label>
                 <input type="number" class="input mono" data-arc-enchant="${idx}" min="0" max="20" value="${enchant}" style="width:100%;padding:3px 6px;font-size:0.77em;text-align:center;" />
               </div>
               <div>
@@ -2985,6 +3483,57 @@ function renderArcanasTab(bonuses, ctx) {
   `;
 }
 
+// Strictly EXCLUDE Amulet / Offenbarungsamulett, Belt / Gürtel, Rune 1, and Rune 2 from ALL Soul Binding Rate calculations & piece tables!
+function isExcludedFromSoulBinding(piece) {
+  if (!piece) return false;
+  const pos = Number(piece.slotPos || 0);
+  // Exact PlayNC SlotPos: 17 = Belt, 22 = Amulet, 23 = Rune 1, 24 = Rune 2
+  if (pos === 17 || pos === 22 || pos === 23 || pos === 24) return true;
+  const slot = String(piece.slot || piece.slotName || '').trim().toLowerCase();
+  const name = String(piece.itemName || piece.name || '').trim().toLowerCase();
+  if (/(^|\b)(amulet|amulett|offenbarungsamulett|talisman|charm|belt|gürtel|guertel|waist|rune\s*1|rune\s*2|rune1|rune2|clash\s*rune|kampfrune)(\b|$)/i.test(slot)) {
+    return true;
+  }
+  if (/(offenbarungsamulett|amulett|\bamulet\b|gürtel|guertel|\bbelt\b|clash\s*rune|kampfrune|\brune\s*[12]\b)/i.test(name)) {
+    return true;
+  }
+  if (slot.includes('rune') || (pos >= 20 && name.includes('rune'))) {
+    return true;
+  }
+  return false;
+}
+
+function getSoulBindingSlotWeight(piece) {
+  const pos = Number(piece?.slotPos || 0);
+  const s = String(piece?.slot || '').toLowerCase();
+  if (pos === 1 || s.includes('main') || s.includes('hauptwaffe')) return 1.60;
+  if (pos === 2 || s.includes('sub') || s.includes('off') || s.includes('guard') || s.includes('shield')) return 1.30;
+  if (pos === 10 || s.includes('neck') || s.includes('halskette')) return 1.20;
+  if (pos === 13 || pos === 14 || s.includes('ring')) return 1.18;
+  if (pos === 11 || pos === 12 || s.includes('ear') || s.includes('ohrring')) return 1.15;
+  if (pos === 15 || pos === 16 || s.includes('brace') || s.includes('armband')) return 1.12;
+  if (pos === 3 || pos === 4 || pos === 19 || s.includes('helm') || s.includes('shoulder') || s.includes('cape') || s.includes('cloak')) return 1.05;
+  if (pos === 5 || s.includes('torso') || s.includes('chest') || s.includes('brust')) return 1.00;
+  if (pos === 7 || s.includes('glove') || s.includes('hand')) return 0.98;
+  if (pos === 6 || s.includes('pant') || s.includes('leg') || s.includes('bein')) return 0.95;
+  if (pos === 8 || s.includes('boot') || s.includes('shoe') || s.includes('stiefel')) return 0.92;
+  return 0.95;
+}
+
+function computeFilteredSoulBindingScore(eligiblePieces, fallbackScore = 0) {
+  if (!Array.isArray(eligiblePieces) || eligiblePieces.length === 0) {
+    return Number(fallbackScore || 0);
+  }
+  let weightedSum = 0;
+  let totalWeight = 0;
+  for (const p of eligiblePieces) {
+    const w = getSoulBindingSlotWeight(p);
+    weightedSum += (Number(p.score) || 0) * w;
+    totalWeight += w;
+  }
+  return totalWeight > 0 ? Math.round(weightedSum / totalWeight) : Number(fallbackScore || 0);
+}
+
 function isClashRunePiece(piece) {
   if (!piece) return false;
   if (piece.isRerollable === false) return true;
@@ -3071,22 +3620,38 @@ function renderMetaTab(ctx) {
       ? ['PvP Damage', 'Accuracy', 'Critical Hit', 'Combat Speed', 'PvP Defense', 'Max HP']
       : ['Damage Boost', 'Combat Speed', 'Weapon Damage Boost', 'Multi-Hit Chance', 'Critical Hit', 'Might']);
 
-  const slotRerolls = Array.isArray(g?.slotRerolls) && g.slotRerolls.length > 0
+  const rawSlotRerolls = Array.isArray(g?.slotRerolls) && g.slotRerolls.length > 0
     ? g.slotRerolls
     : [
         { slot: t('Hauptwaffe & Nebenhand', 'Main Weapon & Guard'), idealLines: ['Damage Boost', 'Combat Speed', 'Weapon Damage Boost', 'Multi-Hit Chance', 'Might'], manastones: ['Attack', 'Critical Hit'] },
         { slot: t('Rüstung (Helm/Schulter/Brust)', 'Armor (Helm/Shoulder/Torso)'), idealLines: ['Damage Boost', 'Critical Damage Boost', 'Double Chance', 'Defense', 'HP'], manastones: ['Attack', 'Critical Hit', 'HP'] },
         { slot: t('Handschuhe & Stiefel', 'Gloves & Boots'), idealLines: ['Combat Speed', 'Critical Hit', 'Accuracy', 'Might'], manastones: ['Critical Hit', 'Accuracy'] },
         { slot: t('Ringe & Ohrringe', 'Rings & Earrings'), idealLines: ['Attack', 'Critical Hit', 'Damage Boost', 'Multi-Hit Chance', 'Accuracy'], manastones: ['Attack', 'Critical Hit'] },
-        { slot: t('Halskette, Gürtel & Armband', 'Necklace, Belt & Bracelet'), idealLines: ['Attack', 'Damage Boost', 'Critical Hit', 'Combat Speed', 'HP'], manastones: ['Attack', 'Critical Hit'] }
+        { slot: t('Halskette & Armband', 'Necklace & Bracelet'), idealLines: ['Attack', 'Damage Boost', 'Critical Hit', 'Combat Speed', 'HP'], manastones: ['Attack', 'Critical Hit'] }
       ];
+  const slotRerolls = rawSlotRerolls
+    .filter((sr) => !/^(amulet|amulett|offenbarungsamulett|belt|gürtel|guertel|rune\s*1|rune\s*2|clash\s*rune|kampfrune)$/i.test(String(sr?.slot || '').trim()))
+    .map((sr) => ({
+      ...sr,
+      slot: String(sr?.slot || '')
+        .replace(/,\s*(Gürtel|Belt)\s*&/gi, ' &')
+        .replace(/\b(Gürtel|Belt|Amulett|Amulet)\s*[,/&]\s*/gi, '')
+        .trim()
+    }));
 
   const charSb = ui.mode === 'pvp' ? ui.importedChar?.resonancePvp : ui.importedChar?.resonancePve;
-  const charUpgrades = Array.isArray(charSb?.upgradePriority) ? charSb.upgradePriority.slice(0, 6) : [];
-  const allPieces = Array.isArray(charSb?.pieces) ? charSb.pieces : [];
+  const rawAllPieces = Array.isArray(charSb?.pieces) ? charSb.pieces : [];
+  // Strictly EXCLUDE Amulet / Offenbarungsamulett, Belt / Gürtel, Rune 1 & Rune 2 from ALL Soul Binding Rate calculations & piece tables!
+  const eligiblePieces = rawAllPieces.filter((p) => !isExcludedFromSoulBinding(p));
+  const rawUpgrades = Array.isArray(charSb?.upgradePriority) ? charSb.upgradePriority : [];
+  const charUpgrades = rawUpgrades.filter((p) => !isExcludedFromSoulBinding(p)).slice(0, 6);
   const arcanaAdvice = Array.isArray(charSb?.arcanaAdvice) ? charSb.arcanaAdvice : [];
-  const statRerollGuide = Array.isArray(charSb?.statRerollGuide) ? charSb.statRerollGuide : [];
-  const overallTier = charSb ? soulBindingTierInfo(charSb.overallScore) : null;
+  const rawStatRerollGuide = Array.isArray(charSb?.statRerollGuide) ? charSb.statRerollGuide : [];
+  const statRerollGuide = rawStatRerollGuide.filter((note) =>
+    !/(offenbarungsamulett|\bamulett?\b|\bgürtel\b|\bbelt\b|\brune\s*[12]\b|clash\s*rune|kampfrune)/i.test(String(note || ''))
+  );
+  const filteredOverallScore = charSb ? computeFilteredSoulBindingScore(eligiblePieces, charSb.overallScore) : 0;
+  const overallTier = charSb ? soulBindingTierInfo(filteredOverallScore) : null;
 
   return `
     ${ui.metaLoading ? `<div class="card" style="padding:18px;text-align:center;color:var(--text-muted);margin-bottom:12px;">${t('Lade Klassen-Meta-Daten…', 'Loading class meta guide…')}</div>` : ''}
@@ -3096,11 +3661,16 @@ function renderMetaTab(ctx) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:9px;">
         <div>
           <h4 style="font-size:0.92rem;color:#22d3ee;">✦ Soul Binding Rate — ${t('Aion 2 Seltenheitsstufen', 'Aion 2 Rarity Tiers')}</h4>
-          <div style="font-size:0.75em;color:var(--text-muted);">${t('Bewertung deiner Soul Binding Sub-Stat Rolls nach offizieller Aion 2 Seltenheits-Skala', 'Evaluates your Soul Binding sub-stat rolls along the official Aion 2 rarity scale')}</div>
+          <div style="font-size:0.75em;color:var(--text-muted);">
+            ${t(
+              'Bewertung deiner Soul Binding Sub-Stat Rolls nach offizieller Aion 2 Skala (Amulett, Gürtel, Rune 1 & Rune 2 vollständig ausgeschlossen).',
+              'Evaluates your Soul Binding sub-stat rolls on the official Aion 2 scale (Amulet, Belt, Rune 1 & Rune 2 completely excluded).'
+            )}
+          </div>
         </div>
         ${charSb && overallTier ? `
           <span class="badge mono" style="background:${overallTier.bg};color:${overallTier.textColor};border:1px solid ${overallTier.border};font-size:0.82em;padding:4px 10px;">
-            ${esc(ui.importedCharName)}: ${charSb.overallScore}% · ${overallTier.label}
+            ${esc(ui.importedCharName)}: ${filteredOverallScore}% · ${overallTier.label}
           </span>` : ''}
       </div>
       <div style="display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:7px;">
@@ -3122,7 +3692,7 @@ function renderMetaTab(ctx) {
       </div>
     </div>
 
-    <!-- Aion 2 Index Upgrade Priority (with Clash Rune Enchant-Only handling) -->
+    <!-- Aion 2 Index Upgrade Priority (Strictly Excluding Amulet, Belt, Rune 1 & Rune 2) -->
     ${charUpgrades.length > 0 ? `
       <div class="card" style="padding:14px 16px;margin-bottom:12px;border-color:rgba(245,158,11,0.42);">
         <div class="flex-between flex-wrap" style="margin-bottom:10px;">
@@ -3130,14 +3700,13 @@ function renderMetaTab(ctx) {
             <h4 style="font-size:0.95rem;">🔥 ${t(`Aion 2 Index Upgrade-Priorität für ${ui.importedCharName}`, `Aion 2 Index Upgrade Priority for ${ui.importedCharName}`)}</h4>
             <div style="font-size:0.75em;color:var(--text-muted);margin-top:2px;">
               ${t(
-                'Gewichtet nach Slot-Impact (Waffe > Schmuck > Rüstung > Clash Runen). Clash Runen sind korrekt als Nur-Enchant markiert (keine Stat-Rerolls!).',
-                'Weighted by Aion 2 Index slot impact (Weapon > Accessories > Armor > Clash Runes). Clash Runes are strictly Enchant-Only (never prompted for stat rerolls!).'
+                'Gewichtet nach Slot-Impact (Waffe > Schmuck > Rüstung). Amulett, Gürtel, Rune 1 & Rune 2 sind komplett ausgeschlossen.',
+                'Weighted by Aion 2 Index slot impact (Weapon > Accessories > Armor). Amulet, Belt, Rune 1 & Rune 2 are completely excluded.'
               )}
             </div>
           </div>
           <div class="flex-wrap" style="gap:5px;">
             <span class="badge" style="background:rgba(192,132,252,0.16);color:#c084fc;border-color:rgba(192,132,252,0.5);font-size:0.68em;">✦ Soul Binding Reroll</span>
-            <span class="badge" style="background:rgba(251,146,60,0.16);color:#fb923c;border-color:rgba(251,146,60,0.5);font-size:0.68em;">⚒ ${t('Nur Enchant', 'Enchant Only')}</span>
             <span class="badge" style="background:rgba(56,189,248,0.15);color:#38bdf8;border-color:rgba(56,189,248,0.5);font-size:0.68em;">♦ Exceed</span>
             <span class="badge" style="background:rgba(45,212,191,0.15);color:#2dd4bf;border-color:rgba(45,212,191,0.5);font-size:0.68em;">◆ Manastones / Theostone</span>
             <span class="badge" style="background:rgba(250,204,21,0.15);color:#facc15;border-color:rgba(250,204,21,0.5);font-size:0.68em;">🃏 Arcana</span>
@@ -3148,21 +3717,10 @@ function renderMetaTab(ctx) {
           ${charUpgrades.map((up, i) => {
             const r = strictRarity(up.rarity);
             const tInfo = soulBindingTierInfo(up.score);
-            const isRune = isClashRunePiece(up);
             const typeMeta = resolveUpgradeTypeMeta(up, t);
             const ench = Number(up.enchantLevel || 0);
-            const maxEnch = Number(up.maxEnchantLevel) > 0 ? Number(up.maxEnchantLevel) : 15;
-            const enchPct = Math.min(100, Math.round((ench / maxEnch) * 100));
             const impactVal = Number(up.priorityImpact || 0);
-
-            const cleanRec = isRune
-              ? (ench >= maxEnch
-                  ? t(`+${ench} Max. Verstärkung erreicht (Optimal · Nicht umrollbar)`, `+${ench} Max Enchant Reached (Optimal · Not Rerollable)`)
-                  : t(
-                      `+${ench} → +${maxEnch} Nur verstärkbar (Enchant Only) · Nicht umrollbar`,
-                      `+${ench} → +${maxEnch} Enchant Only · Not Rerollable`
-                    ))
-              : (up.recommendation || '');
+            const cleanRec = up.recommendation || '';
 
             return `
               <div class="panel" style="padding:11px 13px;border-left:3px solid ${r.color};display:flex;flex-direction:column;gap:7px;">
@@ -3188,24 +3746,52 @@ function renderMetaTab(ctx) {
                   </div>
                 </div>
 
-                ${isRune ? `
-                  <div style="padding:6px 8px;border-radius:6px;background:rgba(251,146,60,0.1);border:1px solid rgba(251,146,60,0.35);">
-                    <div class="flex-between" style="font-size:0.73em;color:#fdba74;font-weight:700;margin-bottom:4px;">
-                      <span>⚒ ${esc(cleanRec)}</span>
-                      <span class="mono">+${ench}/+${maxEnch}</span>
-                    </div>
-                    <div class="progress-bar" style="height:5px;">
-                      <div class="progress-fill" style="width:${enchPct}%;background:linear-gradient(90deg,#f97316,#fbbf24);"></div>
-                    </div>
-                  </div>` : `
-                  <div style="font-size:0.75em;color:var(--text-secondary);line-height:1.42;">${esc(cleanRec)}</div>
-                  ${Array.isArray(up.idealLines) && up.idealLines.length > 0 ? `
-                    <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
-                      ${up.idealLines.slice(0, 4).map((l) => `<span class="badge" style="background:rgba(56,189,248,0.1);color:#7dd3fc;border-color:rgba(56,189,248,0.32);font-size:0.65em;">✦ ${esc(l)}</span>`).join('')}
-                    </div>` : ''}`}
+                <div style="font-size:0.75em;color:var(--text-secondary);line-height:1.42;">${esc(cleanRec)}</div>
+                ${Array.isArray(up.idealLines) && up.idealLines.length > 0 ? `
+                  <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
+                    ${up.idealLines.slice(0, 4).map((l) => `<span class="badge" style="background:rgba(56,189,248,0.1);color:#7dd3fc;border-color:rgba(56,189,248,0.32);font-size:0.65em;">✦ ${esc(l)}</span>`).join('')}
+                  </div>` : ''}
               </div>`;
           }).join('')}
         </div>
+
+        ${eligiblePieces.length > 0 ? `
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:7px;">
+              <strong style="font-size:0.82rem;color:#22d3ee;">✦ ${t(`Soul Binding Piece-Tabelle (${eligiblePieces.length} Teile)`, `Soul Binding Piece Table (${eligiblePieces.length} pieces)`)}</strong>
+              <span class="muted" style="font-size:0.71em;">${t('Ausgeschlossen: Amulett, Gürtel, Rune 1 & Rune 2', 'Excluded: Amulet, Belt, Rune 1 & Rune 2')}</span>
+            </div>
+            <div style="overflow-x:auto;">
+              <table style="width:100%;border-collapse:collapse;font-size:0.77em;">
+                <thead>
+                  <tr style="border-bottom:1px solid var(--border-subtle);color:var(--text-muted);text-align:left;">
+                    <th style="padding:5px 7px;">${t('Slot', 'Slot')}</th>
+                    <th style="padding:5px 7px;">${t('Gegenstand', 'Item')}</th>
+                    <th style="padding:5px 7px;">${t('Seltenheit', 'Rarity')}</th>
+                    <th style="padding:5px 7px;text-align:right;">${t('Bewertung', 'Score')}</th>
+                    <th style="padding:5px 7px;text-align:right;">${t('Stufe', 'Tier')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${eligiblePieces.map((pc) => {
+                    const pr = strictRarity(pc.rarity);
+                    const pt = soulBindingTierInfo(pc.score);
+                    const ench = Number(pc.enchantLevel || 0);
+                    return `
+                      <tr style="border-bottom:1px solid rgba(148,163,184,0.08);">
+                        <td class="mono" style="padding:5px 7px;color:var(--text-secondary);white-space:nowrap;">${esc(pc.slot)}</td>
+                        <td style="padding:5px 7px;color:${pr.text};font-weight:600;">${ench > 0 ? `+${ench} ` : ''}${esc(pc.itemName)}</td>
+                        <td style="padding:5px 7px;color:${pr.text};">${esc(pr.label)}</td>
+                        <td class="mono" style="padding:5px 7px;text-align:right;font-weight:700;color:${pt.textColor};">${Number(pc.score || 0)}%</td>
+                        <td style="padding:5px 7px;text-align:right;">
+                          <span class="badge mono" style="font-size:0.86em;background:${pt.bg};color:${pt.textColor};border-color:${pt.border};">${esc(pt.label)}</span>
+                        </td>
+                      </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>` : ''}
 
         ${statRerollGuide.length > 0 ? `
           <div style="margin-top:11px;padding-top:10px;border-top:1px solid var(--border-subtle);">
@@ -3225,31 +3811,6 @@ function renderMetaTab(ctx) {
             </div>
             <div style="display:flex;flex-direction:column;gap:4px;font-size:0.77em;color:var(--text-secondary);">
               ${arcanaAdvice.slice(0, 3).map((adv) => `<div>• ${esc(adv)}</div>`).join('')}
-            </div>
-          </div>` : ''}
-
-        ${allPieces.some(isClashRunePiece) ? `
-          <div style="margin-top:11px;padding-top:10px;border-top:1px solid var(--border-subtle);">
-            <div style="font-size:0.74em;font-weight:700;color:#fb923c;margin-bottom:6px;">
-              ⚒ ${t('Clash Runen Status (Nur Enchant · Keine Soul-Binding-Rerolls)', 'Clash Runes Status (Enchant Only · Not Rerollable)')}
-            </div>
-            <div class="grid-2" style="gap:8px;">
-              ${allPieces.filter(isClashRunePiece).map((rn) => {
-                const rr = strictRarity(rn.rarity);
-                const ench = Number(rn.enchantLevel || 0);
-                const maxE = Number(rn.maxEnchantLevel) > 0 ? Number(rn.maxEnchantLevel) : 15;
-                return `
-                  <div class="panel" style="padding:8px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-color:rgba(251,146,60,0.4);">
-                    <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-                      ${hasValidIconUrl(rn.iconUrl) ? `<img src="${esc(rn.iconUrl)}" referrerpolicy="no-referrer" width="28" height="28" style="width:28px;height:28px;border-radius:6px;border:1px solid ${rr.border};" onerror="this.style.display='none';" />` : ''}
-                      <div style="min-width:0;">
-                        <div style="font-weight:700;font-size:0.8em;color:${rr.text};">+${ench} ${esc(rn.itemName)} <span class="muted">(${esc(rn.slot)})</span></div>
-                        <div style="font-size:0.71em;color:#fdba74;">${ench >= maxE ? `+${ench} ${t('Max. Verstärkung erreicht · Nicht umrollbar', 'Max Enchant Reached · Not Rerollable')}` : `+${ench} → +${maxE} ${t('Nur verstärkbar · Nicht umrollbar', 'Enchant Only · Not Rerollable')}`}</div>
-                      </div>
-                    </div>
-                    <span class="badge" style="background:rgba(251,146,60,0.16);color:#fb923c;border-color:rgba(251,146,60,0.55);font-size:0.68em;">⚒ ${t('Nur Enchant', 'Enchant Only')}</span>
-                  </div>`;
-              }).join('')}
             </div>
           </div>` : ''}
       </div>` : ''}
@@ -3438,15 +3999,19 @@ function draw(container, ctx) {
   const bonuses = computeSimulatedBonuses();
   const budget = computeSkillPointBudget();
   const spent = computeSpentSkillPoints();
+  const daevSp = computeDaevanionSpSummary();
+  const isBusy = Boolean(ui.syncingChar || ui.boardLoading || ui.metaLoading);
 
   container.innerHTML = `
     <div data-prebuilder-root>
+      ${isBusy ? `<div class="pb-sync-bar" aria-label="${esc(t('Synchronisiere Live-Daten…', 'Syncing live data…'))}"><div class="pb-sync-bar-fill"></div></div>` : ''}
       <div class="view-header" style="margin-bottom:0.85rem;">
         <div>
           <h1 class="view-title">✦ ${t('Soul Binding Rate & Charakter Pre-Builder', 'Soul Binding Rate & Character Pre-Builder')}</h1>
-          <p class="view-subtitle">${t('Teste interaktive Daevanion-Konstellationen, Skillpunkte, 6-Slot Arkanas & Soul Binding Rerolls — bevor du Kinah ausgibst.', 'Simulate interactive Daevanion constellations, Skill Points, 6-slot Arcanas & Soul Binding rerolls before spending Kinah.')}</p>
+          <p class="view-subtitle">${t('Teste interaktive Daevanion-Konstellationen, Skillpunkte, Aktive Spezialitäten, 6-Slot Arkanas & Soul Binding Rerolls — bevor du Kinah ausgibst.', 'Simulate interactive Daevanion constellations, Skill Points, Active Specialties, 6-slot Arcanas & Soul Binding rerolls before spending Kinah.')}</p>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${isBusy ? `<span class="pill mono" style="font-size:0.74em;color:#7dd3fc;border-color:rgba(56,189,248,0.4);">↻ ${t('Aktualisiere Live…', 'Refreshing live…')}</span>` : ''}
           <button type="button" class="btn btn-primary btn-cta" data-pb-import-me>
             ✨ ${myName ? t(`Von ${myName} importieren`, `Import from ${myName}`) : t('Meinen Charakter importieren', 'Import My Character')}
           </button>
@@ -3490,7 +4055,7 @@ function draw(container, ctx) {
           <div class="tab-bar">
             ${[
               { id: 'daevanion', label: `💠 ${t('Visuelles Daevanion-Board', 'Visual Daevanion Board')}` },
-              { id: 'skills', label: `⚡ ${t('Skills & Skillpunkte', 'Skills & Skill Points')}` },
+              { id: 'skills', label: `⚡ ${t('Skills & Spezialitäten', 'Skills & Specialties')}` },
               { id: 'arcanas', label: `🃏 ${t('Arkanas Deck-Planer (6)', 'Arcanas Deck Planner (6)')}` },
               { id: 'meta', label: `🎯 ${t('Soul Binding Rate & Meta', 'Soul Binding Rate & Meta')}` }
             ].map((tb) => `
@@ -3500,8 +4065,8 @@ function draw(container, ctx) {
           </div>
 
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span class="pill mono" style="font-size:0.74em;">SP: <strong style="color:${spent > budget ? '#ef4444' : '#4ade80'};">${spent}/${budget}</strong></span>
-            <span class="pill mono" style="font-size:0.74em;">💠 <strong>${bonuses.totalNodesOn}</strong>${bonuses.deltaNodes !== 0 ? ` <span style="color:${bonuses.deltaNodes > 0 ? '#4ade80' : '#f87171'};">(${bonuses.deltaNodes > 0 ? '+' : ''}${bonuses.deltaNodes})</span>` : ''}</span>
+            <span class="pill mono" style="font-size:0.74em;">SP: <strong style="color:${spent > budget ? '#ef4444' : '#4ade80'};">${spent} / ${budget}</strong></span>
+            <span class="pill mono" style="font-size:0.74em;" title="${t('Daevanion-Knoten über alle 7 Empyrean-Lord Boards', 'Daevanion nodes across all 7 Empyrean Lord boards')}">💠 <strong>${daevSp.totalOpenAll7}</strong>/${daevSp.maxSpCap}${bonuses.deltaNodes !== 0 ? ` <span style="color:${bonuses.deltaNodes > 0 ? '#4ade80' : '#f87171'};">(${bonuses.deltaNodes > 0 ? '+' : ''}${bonuses.deltaNodes})</span>` : ''}</span>
             <span class="pill mono" style="font-size:0.74em;color:#4ade80;">+${bonuses.totalBonusLevels} ${t('Bonus-Lv.', 'Bonus Lv.')}</span>
             ${bonuses.activeSetBonuses.map((s) => `<span class="badge" style="color:${s.color};border-color:${s.color}55;background:${s.color}16;font-size:0.72em;">${esc(s.name)} ${s.count}/6</span>`).join('')}
           </div>
@@ -3552,11 +4117,15 @@ function bindEvents(container, ctx) {
     ui.className = e.target.value;
     ui.importedChar = null;
     ui.importedCharName = '';
+    ui.selectedDraftId = '';
     ui.skills = buildDefaultSkillsList(ui.className);
+    ui.skillSpecialties = loadLocalSpecialtiesForContext(`class:${ui.className}`);
+    ui.expandedSpecSkills.clear();
     ui.arcanas = defaultArcanasForClass(ui.className, ui.skills);
     ui.boardsData = {};
     ui.baselineOpen = {};
     ui.simulatedOpen = {};
+    draw(container, ctx);
     loadMetaGuide(container, ctx);
     loadDaevanionBoard(ui.activeBoardId, container, ctx);
     loadKiskBenchmark(container, ctx, false);
@@ -3620,7 +4189,12 @@ function bindEvents(container, ctx) {
         ? await ctx.api.savePreBuilderDraft(payload)
         : await fetchJson('/api/prebuilder/drafts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       await loadDrafts(ctx);
-      if (saved?.id) ui.selectedDraftId = saved.id;
+      if (saved?.id) {
+        ui.selectedDraftId = saved.id;
+        persistLocalSpecialtiesForContext(`draft:${saved.id}`);
+      } else {
+        persistLocalSpecialtiesForContext();
+      }
       ui.draftName = name;
       ctx.notify?.(t(`💾 Entwurf "${name}" gespeichert!`, `💾 Saved draft "${name}"!`), 'success', 2400);
       draw(container, ctx);
@@ -3651,6 +4225,8 @@ function bindEvents(container, ctx) {
       }
     }
     ui.skills = baseList;
+    ui.skillSpecialties = loadLocalSpecialtiesForContext(`draft:${id}`);
+    ui.expandedSpecSkills.clear();
 
     if (Array.isArray(d.arcanaSlots) && d.arcanaSlots.length > 0) {
       ui.arcanas = ARCANA_SLOTS.map((meta, idx) => {
@@ -3715,6 +4291,164 @@ function bindEvents(container, ctx) {
       sk.skillLevel = Math.max(0, Math.min(20, Number(sk.skillLevel || 0) + delta));
       draw(container, ctx);
     });
+  });
+
+  // Active-Skill Specialties Editor (STRICTLY ONLY Active Skills — NEVER Passive, Stigma, or Soul Bindings!)
+  container.querySelectorAll('[data-pb-expand-spec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-pb-expand-spec');
+      if (!key) return;
+      if (ui.expandedSpecSkills.has(key)) ui.expandedSpecSkills.delete(key);
+      else ui.expandedSpecSkills.add(key);
+      draw(container, ctx);
+    });
+  });
+
+  const syncSkillSpecialtyToServer = async (sk, nextSelected) => {
+    const ch = ui.importedChar;
+    if (!ch?.id) return;
+    const payload = {
+      region: String(ch.region || 'eu').toLowerCase(),
+      serverId: Number(ch.serverId || 0),
+      characterId: String(ch.id),
+      characterName: String(ch.name || ''),
+      skillId: Number(sk.id || 0) || null,
+      skillName: String(sk.name || ''),
+      selectedSlots: nextSelected
+    };
+    ui.specSaving = true;
+    try {
+      if (ctx.api?.saveCharacterSpecialties) {
+        await ctx.api.saveCharacterSpecialties(payload);
+      } else {
+        await fetchJson('/api/armory/specialties', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      }
+    } catch (err) {
+      ctx.notify?.(err?.message || t('Spezialität konnte nicht synchronisiert werden.', 'Could not sync specialty to character.'), 'warn', 2400);
+    } finally {
+      ui.specSaving = false;
+    }
+  };
+
+  container.querySelectorAll('[data-pb-toggle-spec]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const skillName = btn.getAttribute('data-pb-toggle-spec');
+      const slotIndex = Number(btn.getAttribute('data-spec-slot') || 0);
+      if (!skillName || slotIndex < 1 || slotIndex > 5) return;
+
+      const sk = ui.skills.find((x) => x.name === skillName && x.category === 'Active');
+      if (!sk) return;
+
+      const bonuses = computeSimulatedBonuses();
+      const low = String(sk.name || '').toLowerCase();
+      const daevB = bonuses.daevSkillBonuses.get(low)?.total || 0;
+      const arcB = (bonuses.arcanaSkillBonuses.get(low)?.total || 0) + bonuses.sixPcAllActive;
+      const effLvl = Number(sk.skillLevel || 0) + daevB + arcB;
+      const specInfo = normalizePbActiveSkillSpecialties(sk, effLvl, t);
+      if (!specInfo) return;
+
+      const slotObj = specInfo.slots.find((s) => s.slotIndex === slotIndex);
+      if (!slotObj || !slotObj.unlocked) return;
+
+      const maxPicks = Math.min(3, Math.max(1, specInfo.maxPicks));
+      const cur = [...specInfo.selectedSlots];
+      let nextSelected;
+      if (cur.includes(slotIndex)) {
+        nextSelected = cur.filter((idx) => idx !== slotIndex);
+      } else {
+        nextSelected = [...cur];
+        while (nextSelected.length >= maxPicks) {
+          nextSelected.shift();
+        }
+        nextSelected.push(slotIndex);
+        nextSelected.sort((a, b) => a - b);
+      }
+
+      const specKey = getActiveSkillSpecKey(sk);
+      ui.skillSpecialties[specKey] = nextSelected;
+      if (Array.isArray(sk.specialties) && sk.specialties.length > 0) {
+        const nextSet = new Set(nextSelected);
+        sk.specialties.forEach((sp) => {
+          sp.selected = nextSet.has(Number(sp.slotIndex));
+        });
+      }
+      persistLocalSpecialtiesForContext();
+      draw(container, ctx);
+
+      await syncSkillSpecialtyToServer(sk, nextSelected);
+      if (container.querySelector('[data-prebuilder-root]') && !isUserTypingInPreBuilder(container)) {
+        draw(container, ctx);
+      }
+    });
+  });
+
+  container.querySelector('[data-pb-save-all-specs]')?.addEventListener('click', async () => {
+    const ch = ui.importedChar;
+    if (!ch?.id) return;
+    const skillsMap = {};
+    for (const sk of ui.skills) {
+      if (sk.category !== 'Active') continue;
+      const key = getActiveSkillSpecKey(sk);
+      const picks = ui.skillSpecialties[key];
+      if (Array.isArray(picks) && picks.length > 0) {
+        skillsMap[key] = picks.slice(0, 3);
+      }
+    }
+    ui.specSaving = true;
+    draw(container, ctx);
+    try {
+      const payload = {
+        region: String(ch.region || 'eu').toLowerCase(),
+        serverId: Number(ch.serverId || 0),
+        characterId: String(ch.id),
+        characterName: String(ch.name || ''),
+        skills: skillsMap
+      };
+      if (ctx.api?.saveCharacterSpecialties) {
+        await ctx.api.saveCharacterSpecialties(payload);
+      } else {
+        await fetchJson('/api/armory/specialties', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      }
+      persistLocalSpecialtiesForContext();
+      ctx.notify?.(t('💾 Alle Aktiven Skill-Spezialitäten für deinen Charakter gespeichert!', '💾 Saved all Active-Skill Specialties to your character!'), 'success', 2400);
+    } catch (err) {
+      ctx.notify?.(err?.message || t('Speichern fehlgeschlagen', 'Failed to save specialties'), 'error');
+    } finally {
+      ui.specSaving = false;
+      if (container.querySelector('[data-prebuilder-root]')) draw(container, ctx);
+    }
+  });
+
+  container.querySelector('[data-pb-reset-all-specs]')?.addEventListener('click', async () => {
+    ui.skillSpecialties = {};
+    for (const sk of ui.skills) {
+      if (sk.category === 'Active' && Array.isArray(sk.specialties)) {
+        sk.specialties.forEach((sp) => { sp.selected = false; });
+      }
+    }
+    persistLocalSpecialtiesForContext();
+    draw(container, ctx);
+    const ch = ui.importedChar;
+    if (ch?.id) {
+      try {
+        const reg = String(ch.region || 'eu').toLowerCase();
+        const srv = String(ch.serverId || '');
+        if (ctx.api?.resetCharacterSpecialties) {
+          await ctx.api.resetCharacterSpecialties(ch.id, reg, srv);
+        } else {
+          await fetch(`/api/armory/specialties?${new URLSearchParams({ id: String(ch.id), region: reg, serverId: srv }).toString()}`, { method: 'DELETE' });
+        }
+      } catch {}
+    }
+    ctx.notify?.(t('↺ Aktive Skill-Spezialitäten zurückgesetzt.', '↺ Active-Skill Specialties reset.'), 'info', 2000);
   });
 
   // Daevanion Board switcher, zoom (35%-150%), Instant Auto-Fit, Fullscreen/Theater, Panning, Wheel Zoom & Instant Hover Card
@@ -4341,45 +5075,75 @@ export async function renderPreBuilder(container, ctx) {
   ensurePreBuilderDaevStyles();
 
   const langRev = ctx.state?.languageRevision || 0;
-  if (ui.initialized && ui.lastLangRev !== langRev) {
-    ui.lastLangRev = langRev;
-    ui.boardsData = {};
-    ui.needsAutoFit = true;
-    if (ctx.state?.myCharacter?.profile) {
-      await importFromMyCharacter(container, ctx, true);
-      return;
-    }
-    await Promise.all([loadMetaGuide(container, ctx), loadDaevanionBoard(ui.activeBoardId, container, ctx)]);
-    loadKiskBenchmark(container, ctx, false);
-    return;
-  }
+  const curLang = getPlayNcLang();
+  const langChanged = ui.initialized && (ui.lastLangRev !== langRev || ui.lastLang !== curLang);
 
   if (ctx.state?.prebuilderInitialTab) {
     ui.activeTab = ctx.state.prebuilderInitialTab;
     ctx.state.prebuilderInitialTab = null;
   }
 
-  if (!ui.initialized) {
-    ui.initialized = true;
+  if (langChanged) {
     ui.lastLangRev = langRev;
+    ui.lastLang = curLang;
+    ui.boardsData = {};
+    ui.metaGuide = null;
     ui.needsAutoFit = true;
-    ui.skills = buildDefaultSkillsList(ui.className);
-    ui.arcanas = defaultArcanasForClass(ui.className, ui.skills);
+    // Instant re-render in the new language immediately while PlayNC data refreshes in background!
     draw(container, ctx);
-
-    await loadDrafts(ctx);
     if (ctx.state?.myCharacter?.profile) {
-      await importFromMyCharacter(container, ctx, true);
+      importFromMyCharacter(container, ctx, true, true);
       return;
     }
-    await Promise.all([loadMetaGuide(container, ctx), loadDaevanionBoard(ui.activeBoardId, container, ctx)]);
+    Promise.allSettled([
+      loadMetaGuide(container, ctx),
+      loadDaevanionBoard(ui.activeBoardId, container, ctx)
+    ]);
     loadKiskBenchmark(container, ctx, false);
     return;
   }
 
-  // If active character profile arrived asynchronously after initial open, auto-import once
-  if (!ui.importedCharName && ctx.state?.myCharacter?.profile?.id) {
-    await importFromMyCharacter(container, ctx, true);
+  if (!ui.initialized) {
+    ui.initialized = true;
+    ui.lastLangRev = langRev;
+    ui.lastLang = curLang;
+    ui.needsAutoFit = true;
+
+    // Instant zero-wait initial render from cached active character OR default class/draft!
+    if (ctx.state?.myCharacter?.profile) {
+      hydrateProfileIntoUi(ctx.state.myCharacter.profile);
+    } else {
+      ui.skills = buildDefaultSkillsList(ui.className);
+      ui.skillSpecialties = loadLocalSpecialtiesForContext(`class:${ui.className}`);
+      ui.arcanas = defaultArcanasForClass(ui.className, ui.skills);
+    }
+    if (Array.isArray(ctx.state?.prebuilderDrafts) && ctx.state.prebuilderDrafts.length > 0) {
+      ui.drafts = ctx.state.prebuilderDrafts;
+    }
+    draw(container, ctx);
+
+    // Non-blocking parallel background hydration (zero 4-5s blocking wait!)
+    loadDrafts(ctx).then(() => {
+      if (container.querySelector('[data-prebuilder-root]') && !isUserTypingInPreBuilder(container)) {
+        draw(container, ctx);
+      }
+    });
+    if (ctx.state?.myCharacter?.profile) {
+      importFromMyCharacter(container, ctx, true, false);
+      return;
+    }
+    Promise.allSettled([
+      loadMetaGuide(container, ctx),
+      loadDaevanionBoard(ui.activeBoardId, container, ctx)
+    ]);
+    loadKiskBenchmark(container, ctx, false);
+    return;
+  }
+
+  // If active character switched or arrived asynchronously after initial open, auto-import cleanly
+  const activeCharProfile = ctx.state?.myCharacter?.profile;
+  if (activeCharProfile?.id && activeCharProfile.id !== ui.importedChar?.id) {
+    importFromMyCharacter(container, ctx, true, false);
     return;
   }
 

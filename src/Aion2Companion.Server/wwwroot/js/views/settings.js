@@ -1,10 +1,11 @@
-// AetherLog v7.15 — Streamlined Compact Settings Studio (Themes, Class Colors, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
+// AetherLog v7.16 — Streamlined Compact Settings Studio (Themes, Optional Atmospheres, Class Colors, Windows Autostart & UAC Admin Status, Natural Neural Voice FIFO Queue & Volume, Npcap, PlayNC API, kisk.app API, Patcher/Updater, Widgets, Profile Export/Import)
 
 import {
   AION2_CLASSES,
   DEFAULT_CLASS_COLORS,
   NEURAL_VOICES,
   THEME_PRESETS,
+  ATMOSPHERE_PRESETS,
   LAYOUT_PRESETS,
   applyTheme,
   applyPresetToSettings,
@@ -33,13 +34,14 @@ const REGIONS = [
 const QUICK_ACCENTS = ['#8b5cf6', '#f59e0b', '#ef4444', '#06b6d4', '#22c55e', '#ec4899', '#38bdf8', '#e4e4e7'];
 
 function renderDesignTab(s, ctx) {
+  const activeAtmosphere = s.atmosphere || 'clean';
   return `
     <div class="stack gap-md">
       <section class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">${ctx.t('Farbthema & Atmosphäre', 'Color Theme & Atmosphere')}</h2>
-            <p class="card-subtitle">${ctx.t('5 kuratierte Aion 2 Themes — alle Werte werden live angewendet.', '5 curated Aion 2 themes — every change updates live.')}</p>
+            <h2 class="card-title">${ctx.t('Farbthema (5 Themes)', 'Color Theme (5 Themes)')}</h2>
+            <p class="card-subtitle">${ctx.t('Alle 5 kuratierten Aion 2 Farbthemen — Änderungen werden live angewendet.', 'All 5 curated Aion 2 color themes — every change updates live.')}</p>
           </div>
         </div>
 
@@ -56,7 +58,27 @@ function renderDesignTab(s, ctx) {
 
       <section class="card">
         <div class="card-header">
-          <h2 class="card-title">${ctx.t('Akzentfarbe, Skalierung, Dichte & Sprache', 'Accent Color, Scaling, Density & Language')}</h2>
+          <div>
+            <h2 class="card-title">✨ ${ctx.t('Hintergrund-Atmosphäre (Optional)', 'Background Atmosphere (Optional)')}</h2>
+            <p class="card-subtitle">${ctx.t('Dezente, kombinierbare Hintergrund-Texturen für jedes Farbthema — Armory & Karten bleiben jederzeit glasklar lesbar.', 'Ultra-subtle layered atmospheres combinable with any color theme — Armory & cards remain 100% crisp.')}</p>
+          </div>
+          <span class="badge badge-accent mono" style="font-size:0.7rem;">${escapeHtml(activeAtmosphere)}</span>
+        </div>
+
+        <div class="atmosphere-cards-grid">
+          ${ATMOSPHERE_PRESETS.map(at => `
+            <button type="button" class="theme-card atmosphere-card ${activeAtmosphere === at.id ? 'active' : ''}" data-action="pick-atmosphere" data-atmosphere-id="${at.id}">
+              <div class="theme-swatch atmosphere-swatch atmosphere-swatch--${at.id}" style="background:${at.swatchBg};"></div>
+              <div style="font-weight:700;font-size:0.84rem;">${ctx.t(at.nameDe, at.nameEn)}</div>
+              <div class="muted" style="font-size:0.71rem;margin-top:2px;">${ctx.t(at.descDe, at.descEn)}</div>
+            </button>
+          `).join('')}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">${ctx.t('Akzentfarbe, UI-Skalierung, Dichte & Sprache', 'Accent Color, Interface Scale, Density & Language')}</h2>
         </div>
 
         <div class="grid-2">
@@ -95,10 +117,11 @@ function renderDesignTab(s, ctx) {
 
           <div class="form-group">
             <label class="form-label">
-              <span>${ctx.t('Schriftgröße (Font Scale)', 'Font Scale')}</span>
+              <span>${ctx.t('UI-Skalierung (Interface Scale)', 'Interface Scale')}</span>
               <span class="mono" id="font-scale-val">${Math.round((Number(s.fontScale) || 1) * 100)}%</span>
             </label>
             <input type="range" id="inp-font-scale" min="0.85" max="1.25" step="0.02" value="${Number(s.fontScale) || 1}" />
+            <div class="muted" style="font-size:0.7rem;">${ctx.t('Skaliert die gesamte Benutzeroberfläche proportional (85% – 125%).', 'Scales the entire interface proportionally (85% – 125%).')}</div>
           </div>
 
           <div class="form-group">
@@ -147,9 +170,40 @@ function renderAlertsNpcapApiTab(s, ctx) {
   const voiceVol = getEffectiveVoiceVolume(s.voiceVolume);
   const voiceVolPct = Math.round(voiceVol * 100);
   const volIcon = voiceVolPct === 0 ? '🔇' : voiceVolPct < 50 ? '🔉' : '🔊';
+  const isAdminRunning = Boolean(health.isAdmin);
+  const startWithWindowsOn = Boolean(s.startWithWindows);
 
   return `
     <div class="stack gap-md">
+      <section class="card stack">
+        <div class="card-header" style="margin-bottom:0;">
+          <div>
+            <h2 class="card-title">🛡 ${ctx.t('Windows Autostart & Administrator-Modus', 'Windows Autostart & Administrator Mode')}</h2>
+            <p class="card-subtitle">${ctx.t('Automatischer Start mit Windows sowie dauerhafte Administrator-Rechte für Npcap & globale In-Game Hotkeys.', 'Automatic launch with Windows plus persistent Administrator privileges for Npcap & global in-game hotkeys.')}</p>
+          </div>
+          ${isAdminRunning
+            ? `<span class="badge badge-live" id="admin-status-badge" style="font-size:0.74rem;padding:0.24rem 0.65rem;">🛡 ${ctx.t('Admin-Modus aktiv (UAC Manifest)', 'Admin Mode Active (UAC Manifest)')}</span>`
+            : `<div class="flex gap-sm" style="align-items:center;">
+                 <span class="badge badge-sim" id="admin-status-badge" style="font-size:0.74rem;">⚠ ${ctx.t('Standard-Benutzer (Kein Admin)', 'Standard User (Non-Admin)')}</span>
+                 <button type="button" class="btn btn-xs btn-warning" data-action="elevate-admin">🛡 ${ctx.t('Als Admin neu starten', 'Restart as Admin')}</button>
+               </div>`}
+        </div>
+
+        <label class="switch panel" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;border-color:rgba(var(--accent-rgb),0.34);">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <input type="checkbox" id="inp-start-with-windows" ${startWithWindowsOn ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <div>
+              <div style="font-weight:700;font-size:0.85rem;">🚀 ${ctx.t('Mit Windows starten', 'Start with Windows')}</div>
+              <div class="muted" style="font-size:0.73rem;">${ctx.t('Startet AetherLog automatisch nach der Windows-Anmeldung (HKCU Run Registry).', 'Automatically launches AetherLog when you sign in to Windows (HKCU Run registry).')}</div>
+            </div>
+          </div>
+          <span class="badge ${startWithWindowsOn ? 'badge-live' : 'badge-idle'}" id="start-with-windows-badge" style="font-size:0.7rem;flex-shrink:0;">
+            ${startWithWindowsOn ? ctx.t('Aktiv', 'On') : ctx.t('Aus', 'Off')}
+          </span>
+        </label>
+      </section>
+
       <section class="card stack">
         <div class="card-header" style="margin-bottom:0;">
           <div>
@@ -424,7 +478,7 @@ function renderWidgetsTab(s, ctx) {
 function renderProfileTab(ctx) {
   const s = ctx.state.settings || {};
   const u = ctx.state.updateStatus || {};
-  const curVer = u.currentVersion || ctx.state?.health?.version || '7.15.0';
+  const curVer = u.currentVersion || ctx.state?.health?.version || '7.16.0';
   const latestVer = u.latestVersion || curVer;
   const st = u.state || 'idle';
   const isBusy = st === 'checking' || st === 'downloading' || st === 'installing';
@@ -641,6 +695,83 @@ function bindSettingsEvents(container, ctx) {
       await ctx.saveSettings(next, { silent: true, rerender: false });
       renderSettings(container, ctx);
     });
+  });
+
+  // Optional Subtle Background Atmosphere
+  container.querySelectorAll('[data-action="pick-atmosphere"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const next = structuredClone(ctx.state.settings);
+      next.atmosphere = btn.dataset.atmosphereId || 'clean';
+      applyTheme(next);
+      await ctx.saveSettings(next, { silent: true, rerender: false });
+      renderSettings(container, ctx);
+    });
+  });
+
+  // Windows Autostart Toggle & UAC Admin Elevation
+  const autostartChk = container.querySelector('#inp-start-with-windows');
+  if (autostartChk) {
+    // Hydrate live registry status from backend on tab open (non-blocking)
+    if (typeof ctx.api?.getAutostart === 'function') {
+      ctx.api.getAutostart().then((res) => {
+        if (!res || typeof res !== 'object') return;
+        const liveEnabled = Boolean(res.enabled);
+        if (ctx.state?.settings) ctx.state.settings.startWithWindows = liveEnabled;
+        if (container.contains(autostartChk)) {
+          autostartChk.checked = liveEnabled;
+          const badge = container.querySelector('#start-with-windows-badge');
+          if (badge) {
+            badge.className = `badge ${liveEnabled ? 'badge-live' : 'badge-idle'}`;
+            badge.textContent = liveEnabled ? ctx.t('Aktiv', 'On') : ctx.t('Aus', 'Off');
+          }
+        }
+        if (res.isAdmin !== undefined && ctx.state?.health) {
+          ctx.state.health.isAdmin = Boolean(res.isAdmin);
+        }
+      }).catch(() => {});
+    }
+
+    autostartChk.addEventListener('change', async (e) => {
+      const enabled = Boolean(e.target.checked);
+      autostartChk.disabled = true;
+      const badge = container.querySelector('#start-with-windows-badge');
+      try {
+        const res = await ctx.api.setAutostart(enabled);
+        const actual = res?.enabled !== undefined ? Boolean(res.enabled) : enabled;
+        const next = structuredClone(ctx.state.settings);
+        next.startWithWindows = actual;
+        autostartChk.checked = actual;
+        if (badge) {
+          badge.className = `badge ${actual ? 'badge-live' : 'badge-idle'}`;
+          badge.textContent = actual ? ctx.t('Aktiv', 'On') : ctx.t('Aus', 'Off');
+        }
+        await ctx.saveSettings(next, { silent: true, rerender: false });
+        ctx.notify(
+          actual
+            ? ctx.t('🚀 Windows Autostart aktiviert', '🚀 Start with Windows enabled')
+            : ctx.t('Windows Autostart deaktiviert', 'Start with Windows disabled'),
+          'success',
+          2600
+        );
+      } catch (err) {
+        autostartChk.checked = !enabled;
+        ctx.notify(
+          ctx.t(`Windows Autostart konnte nicht geändert werden: ${err?.message || err}`, `Failed to update Windows autostart: ${err?.message || err}`),
+          'error'
+        );
+      } finally {
+        autostartChk.disabled = false;
+      }
+    });
+  }
+
+  container.querySelector('[data-action="elevate-admin"]')?.addEventListener('click', async () => {
+    try {
+      await ctx.api.elevateAdmin();
+      ctx.notify(ctx.t('🛡 Starte AetherLog mit Administrator-Rechten neu…', '🛡 Restarting AetherLog with Administrator privileges…'), 'info', 3600);
+    } catch (err) {
+      ctx.notify(err?.message || String(err), 'error');
+    }
   });
 
   const accentInp = container.querySelector('#inp-accent-color');
@@ -915,6 +1046,10 @@ function bindSettingsEvents(container, ctx) {
     }
     setLiveVoiceVolume(next.voiceVolume);
     next.autoStartNpcap = Boolean(container.querySelector('#inp-autostart-npcap')?.checked);
+    const startWinEl = container.querySelector('#inp-start-with-windows');
+    if (startWinEl) {
+      next.startWithWindows = Boolean(startWinEl.checked);
+    }
     const autoScanLegionEl = container.querySelector('#inp-autoscan-legion-armory');
     if (autoScanLegionEl) {
       next.autoScanLegionOnArmory = Boolean(autoScanLegionEl.checked);
@@ -1048,7 +1183,7 @@ function bindSettingsEvents(container, ctx) {
       } else if (res?.state === 'error') {
         ctx.notify(res.error || res.lastError || ctx.t('Update-Prüfung fehlgeschlagen', 'Update check failed'), 'error');
       } else {
-        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.15.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.15.0'} is up to date.`), 'success');
+        ctx.notify(ctx.t(`AetherLog v${res?.currentVersion || '7.16.0'} ist auf dem neuesten Stand.`, `AetherLog v${res?.currentVersion || '7.16.0'} is up to date.`), 'success');
       }
     } catch (err) {
       ctx.notify(err?.message || String(err), 'error');

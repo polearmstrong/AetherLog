@@ -1,4 +1,4 @@
-// Calm, Compact AetherLog v7.6 Overview Dashboard (Live Auto-Tracked Shop, Odyle Energy & Daily/Weekly Limits)
+// Calm, Compact AetherLog v7.16 Overview Dashboard (Interactive User Card + Live Telemetry + Compact Bottom Shop/Odyle Limits)
 
 import {
   LAYOUT_PRESETS,
@@ -10,13 +10,230 @@ import {
   getPlayNcLang,
   escapeHtml
 } from '../state.js';
+import {
+  mountArmory3dViewer,
+  unmountArmory3dViewer
+} from '../components/armory3dViewer.js';
 
 let activeChecklistCharId = null;
 let activeShopFilter = 'all'; // 'all' | 'open' | 'energy' | 'nightmare' | 'abyss' | 'shugo' | 'supply'
 let showManualShopAdjust = false; // Pure Live Auto-Track by default (no +/- clutter!)
+let shopDrawerCollapsed = false;
 let shopAutoFetchPending = false;
 let shopAutoRetryTimer = null;
 const pendingShopItemIds = new Set();
+const DASH_DEEP_CHAR_CACHE = new Map();
+const DASH_DEEP_INFLIGHT = new Set();
+let dashUserCardController = null;
+
+function ensureDashboardCompactStyles() {
+  if (typeof document === 'undefined' || document.getElementById('aetherlog-dashboard-v716-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'aetherlog-dashboard-v716-styles';
+  style.textContent = `
+    /* AetherLog v7.16 — Home Dashboard User Card Hero & Ultra-Compact Bottom Shop/Odyle Limits */
+    .dash-hero-grid {
+      display: grid;
+      grid-template-columns: minmax(300px, 385px) minmax(0, 1fr);
+      gap: 0.9rem;
+      align-items: stretch;
+      margin-bottom: 0.95rem;
+    }
+    @media (max-width: 980px) {
+      .dash-hero-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+    .dash-usercard-host {
+      min-width: 0;
+    }
+    .dash-usercard-host .armory-studio-stage {
+      position: static !important;
+      top: auto !important;
+    }
+    .dash-usercard-host .armory-studio-viewport {
+      min-height: 318px;
+    }
+    .dash-usercard-host .armory-studio-center {
+      min-height: 312px;
+      padding: 28px 8px 18px;
+    }
+    .dash-hero-telemetry {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.72rem;
+      padding: 0.95rem 1.05rem;
+    }
+    .dash-kpi-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 0.55rem;
+    }
+    .dash-kpi-tile {
+      padding: 0.62rem 0.78rem;
+      border-radius: var(--radius-sm, 8px);
+      background: rgba(9, 13, 22, 0.58);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 0.16rem;
+    }
+    .dash-kpi-tile-label {
+      font-size: 0.67rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+    .dash-kpi-tile-val {
+      font-family: var(--font-mono, ui-monospace, monospace);
+      font-size: 1.18rem;
+      font-weight: 800;
+      line-height: 1.15;
+    }
+
+    /* Compact Bottom Shop, Odyle Energy & Limits Overview */
+    .dash-shop-bottom-section {
+      margin-top: 0.9rem;
+    }
+    .dash-shop-summary-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      padding: 5px 8px;
+      border-radius: var(--radius-sm, 8px);
+      background: rgba(9, 13, 22, 0.5);
+      border: 1px solid var(--border-subtle);
+      margin-bottom: 0.45rem;
+    }
+    .dash-shop-filter-strip {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      margin-bottom: 0.45rem;
+    }
+    .dash-shop-filter-strip .pill-btn {
+      padding: 3px 8px;
+      font-size: 0.71rem;
+      min-height: 24px;
+    }
+    .dash-shop-cat-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin: 6px 0 4px;
+      padding: 0 2px;
+      font-size: 0.74rem;
+    }
+    .dash-shop-compact-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+      gap: 6px;
+    }
+    .dash-shop-slim-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: rgba(11, 16, 28, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .dash-shop-slim-row:hover {
+      border-color: rgba(56, 189, 248, 0.36);
+      background: rgba(15, 22, 38, 0.84);
+    }
+    .dash-shop-slim-row.is-done {
+      border-color: rgba(34, 197, 94, 0.28);
+      background: rgba(12, 30, 24, 0.48);
+    }
+    .dash-shop-slim-row.is-server {
+      border-left: 2px solid rgba(245, 158, 11, 0.55);
+    }
+    .dash-shop-slim-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+    }
+    .dash-shop-slim-name {
+      font-weight: 700;
+      font-size: 0.76rem;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      flex: 1;
+    }
+    .dash-shop-slim-bar {
+      width: 100%;
+      height: 3px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      overflow: hidden;
+    }
+    .dash-shop-slim-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      font-size: 0.66rem;
+      color: var(--text-muted);
+    }
+    .dash-shop-micro-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 21px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 4px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(20, 28, 44, 0.9);
+      color: #e2e8f0;
+      font-family: var(--font-mono, ui-monospace, monospace);
+      font-size: 0.68rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .dash-shop-micro-btn:hover:not(:disabled) {
+      border-color: rgba(56, 189, 248, 0.65);
+      color: #ffffff;
+    }
+    .dash-shop-micro-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+// Strictly exclude Amulet / Offenbarungsamulett, Belt / Gürtel, Rune 1 & Rune 2 from Dashboard Soul Binding Rate badge
+function isExcludedFromSoulBindingDash(piece) {
+  if (!piece) return false;
+  const pos = Number(piece.slotPos || 0);
+  if (pos === 17 || pos === 22 || pos === 23 || pos === 24) return true;
+  const slot = String(piece.slot || piece.slotName || '').trim().toLowerCase();
+  const name = String(piece.itemName || piece.name || '').trim().toLowerCase();
+  return /(amulet|amulett|offenbarungsamulett|belt|gürtel|guertel|waist|rune\s*1|rune\s*2|rune1|rune2|clash\s*rune|kampfrune)/i.test(slot)
+    || /(offenbarungsamulett|amulett|\bamulet\b|gürtel|guertel|\bbelt\b|clash\s*rune|kampfrune|\brune\s*[12]\b)/i.test(name);
+}
+
+function computeFilteredDashSbScore(sbObj) {
+  if (!sbObj) return null;
+  const pieces = Array.isArray(sbObj.pieces) ? sbObj.pieces : [];
+  const eligible = pieces.filter((p) => !isExcludedFromSoulBindingDash(p));
+  if (eligible.length === 0) return Number(sbObj.overallScore || 0);
+  const sum = eligible.reduce((acc, p) => acc + (Number(p.score) || 0), 0);
+  return Math.round(sum / eligible.length);
+}
 
 const LEGACY_PLACEHOLDER_BUILD_NAMES = new Set([
   'aether storm sanctuary burn',
@@ -239,7 +456,6 @@ function renderActiveCharacterCard(ctx) {
   const me = ctx.state.myCharacter;
   const p = me?.profile;
   const detected = Boolean(me?.detected && me?.name);
-  // Always resolve PlayNC's authoritative profile.className before cached/packet me.className
   const clsName = p?.className || me?.className || '';
   const col = ctx.classColor(clsName || 'Gladiator');
 
@@ -269,60 +485,181 @@ function renderActiveCharacterCard(ctx) {
 
   const cp = me.combatPower || p?.combatPower || 0;
   const ilvl = p?.itemLevel || 0;
-  const lvl = p?.level || 0;
   const legion = p?.legion || '';
   const srv = normalizeServerName(me.serverName || p?.server || '');
   const reg = String(me.region || p?.region || 'eu').toUpperCase();
+  const faction = p?.faction || p?.race || '';
   const sbPve = p?.resonancePve;
-  const sbTier = sbPve ? soulBindingTierInfo(Number.isFinite(Number(sbPve.overallScore)) ? Number(sbPve.overallScore) : sbPve.tier) : null;
+  const filteredSbScore = sbPve ? computeFilteredDashSbScore(sbPve) : null;
+  const sbTier = filteredSbScore !== null ? soulBindingTierInfo(filteredSbScore) : null;
+  const roster = Array.isArray(ctx.state.roster) ? ctx.state.roster : [];
+  const activeLower = String(me.name || '').trim().toLowerCase();
 
-  const avatar = p?.profileImageUrl
-    ? `<img src="${escapeHtml(p.profileImageUrl)}" alt="" style="width:54px;height:54px;border-radius:10px;object-fit:cover;border:1.5px solid ${col};flex-shrink:0;" />`
-    : `<div style="width:54px;height:54px;border-radius:10px;background:${col}22;border:1.5px solid ${col};display:grid;place-items:center;flex-shrink:0;">${renderClassIcon(clsName || 'Gladiator', 36)}</div>`;
-
+  // Unified Home Hero: Embedded Interactive User Card (Name & Class shown ONCE on User Card!) + Single KPI Telemetry Panel (CP shown ONCE!)
   return `
-    <section class="hero-profile-banner">
-      <div class="flex-between flex-wrap" style="gap:0.85rem;">
-        <div class="flex gap-md" style="min-width:0;">
-          ${avatar}
-          <div style="min-width:0;">
-            <div class="flex gap-sm flex-wrap" style="margin-bottom:0.2rem;">
-              <strong style="font-size:1.08rem; letter-spacing:-0.01em;">${escapeHtml(me.name)}</strong>
-              ${clsName ? `<span class="badge" style="border-color:${col}; color:${col}; gap:5px;">${renderClassIcon(clsName, 16)} ${escapeHtml(clsName)}</span>` : ''}
-              ${lvl ? `<span class="pill">Lv.${lvl}</span>` : ''}
+    <section class="dash-hero-grid" data-dash-active-char="${escapeHtml(p?.id || me.name)}">
+      <div class="dash-usercard-host" data-dash-usercard-host></div>
+
+      <div class="card dash-hero-telemetry" style="border-top:2px solid ${col};">
+        <div>
+          <div class="flex-between flex-wrap" style="gap:0.5rem; margin-bottom:0.65rem;">
+            <div class="flex gap-sm flex-wrap" style="align-items:center;">
+              <span class="badge" style="color:${me.armorySynced ? '#4ade80' : '#7dd3fc'}; border-color:${me.armorySynced ? 'rgba(34,197,94,0.42)' : 'rgba(56,189,248,0.4)'}; background:${me.armorySynced ? 'rgba(34,197,94,0.12)' : 'rgba(56,189,248,0.12)'};">
+                ${me.armorySynced ? ctx.t('🟢 PlayNC Live Sync', '🟢 PlayNC Live Sync') : ctx.t('✨ In-Game erkannt', '✨ Detected In-Game')}
+              </span>
               ${srv ? `<span class="pill">🌐 ${escapeHtml(reg)} · ${escapeHtml(srv)}</span>` : ''}
+              ${faction ? `<span class="badge ${String(faction).toLowerCase().includes('asmo') ? 'badge-asmodian' : 'badge-elyos'}">${escapeHtml(faction)}</span>` : ''}
               ${legion ? `<button type="button" class="legion-badge-btn is-compact" data-action="open-my-legion" title="${ctx.t('Legions-Roster öffnen', 'Open Legion Roster')}"><span class="legion-badge-sword">⚔</span><span>${escapeHtml(legion)}</span><span class="legion-badge-arrow">↗</span></button>` : ''}
             </div>
-            <div class="flex gap-sm flex-wrap muted" style="font-size:0.75rem;">
-              <span>${me.armorySynced ? ctx.t('🟢 PlayNC Live Sync', '🟢 PlayNC Live Sync') : ctx.t('✨ In-Game erkannt', '✨ Detected In-Game')}</span>
-              ${sbPve && sbTier ? `
-                <span class="badge" style="color:${sbTier.textColor}; border-color:${sbTier.border}; background:${sbTier.bg};">
-                  ✦ Soul Binding Rate <strong class="mono">${sbPve.overallScore}%</strong> · ${escapeHtml(sbTier.label)}
-                </span>
-              ` : ''}
+            <div class="flex gap-sm" style="align-items:center;">
+              <button type="button" class="btn btn-xs" data-action="refresh-me" title="${ctx.t('Live von PlayNC aktualisieren', 'Refresh live from PlayNC')}">↻ ${ctx.t('Aktualisieren', 'Refresh')}</button>
+              <button type="button" class="btn btn-xs btn-primary" data-action="inspect-me">${ctx.t('Armory →', 'Armory →')}</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-action="goto-prebuilder" style="border:1px solid var(--border-subtle);">✦ ${ctx.t('Pre-Builder', 'Pre-Builder')}</button>
             </div>
+          </div>
+
+          <div class="dash-kpi-row">
+            <div class="dash-kpi-tile" style="border-color:rgba(var(--accent-rgb),0.4);">
+              <span class="dash-kpi-tile-label">${ctx.t('Combat Power', 'Combat Power')}</span>
+              <span class="dash-kpi-tile-val" style="color:var(--accent);">${ctx.formatNumber(cp)}</span>
+            </div>
+            ${ilvl > 0 ? `
+              <div class="dash-kpi-tile">
+                <span class="dash-kpi-tile-label">${ctx.t('Item Level', 'Item Level')}</span>
+                <span class="dash-kpi-tile-val" style="color:#fbbf24;">${ctx.formatNumber(ilvl)}</span>
+              </div>
+            ` : ''}
+            ${sbTier !== null ? `
+              <div class="dash-kpi-tile" style="border-color:${sbTier.border}; background:${sbTier.bg};">
+                <span class="dash-kpi-tile-label">${ctx.t('Soul Binding Rate', 'Soul Binding Rate')}</span>
+                <span class="dash-kpi-tile-val" style="color:${sbTier.textColor};">${filteredSbScore}% <span style="font-size:0.62em;font-weight:700;">${escapeHtml(sbTier.label)}</span></span>
+              </div>
+            ` : ''}
           </div>
         </div>
 
-        <div class="flex gap-sm flex-wrap" style="align-items:stretch;">
-          <div class="stat-kpi">
-            <span class="stat-kpi-label">${ctx.t('Combat Power', 'Combat Power')}</span>
-            <span class="stat-kpi-value" style="color:var(--accent);">${ctx.formatNumber(cp)}</span>
-          </div>
-          ${ilvl > 0 ? `
-            <div class="stat-kpi">
-              <span class="stat-kpi-label">${ctx.t('Item Level', 'Item Level')}</span>
-              <span class="stat-kpi-value">${ctx.formatNumber(ilvl)}</span>
+        ${roster.length > 1 ? `
+          <div style="padding-top:0.55rem; border-top:1px solid var(--border-subtle);">
+            <div class="muted" style="font-size:0.68rem; text-transform:uppercase; letter-spacing:0.05em; font-weight:700; margin-bottom:0.35rem;">
+              ${ctx.t('Aktiven Charakter wechseln', 'Switch Active Character')}
             </div>
-          ` : ''}
-          <div class="flex gap-sm" style="align-items:center; margin-left:0.2rem;">
-            <button class="btn btn-sm" data-action="refresh-me" title="${ctx.t('Live von PlayNC aktualisieren', 'Refresh live from PlayNC')}">↻ ${ctx.t('Aktualisieren', 'Refresh')}</button>
-            <button class="btn btn-sm btn-primary" data-action="inspect-me">${ctx.t('Armory →', 'Armory →')}</button>
+            <div class="flex gap-sm flex-wrap" style="gap:0.35rem;">
+              ${roster.slice(0, 6).map((ch) => {
+                const isCur = String(ch.name || '').trim().toLowerCase() === activeLower;
+                const cCls = resolveAuthoritativeClassName(ch, ctx);
+                return `
+                  <button type="button"
+                    class="pill-btn ${isCur ? 'active' : ''}"
+                    data-action="dash-switch-char"
+                    data-char-name="${escapeHtml(ch.name)}"
+                    data-char-id="${escapeHtml(ch.id || '')}"
+                    data-server-id="${escapeHtml(ch.serverId || '')}"
+                    data-region="${escapeHtml(ch.region || '')}"
+                    style="padding:3px 8px; font-size:0.73rem; gap:5px; display:inline-flex; align-items:center;">
+                    ${renderClassIcon(cCls || 'Gladiator', 14)}
+                    <span>${escapeHtml(ch.name)}</span>
+                  </button>`;
+              }).join('')}
+            </div>
           </div>
-        </div>
+        ` : `
+          <div class="muted" style="font-size:0.72rem; padding-top:0.45rem; border-top:1px solid var(--border-subtle);">
+            ✦ ${ctx.t('Klicke einen Ausrüstungs-Slot auf deiner User Card, um direkt in die Armory zu springen.', 'Click any equipment slot on your User Card to jump straight into the Armory.')}
+          </div>
+        `}
       </div>
     </section>
   `;
+}
+
+function mountDashboardUserCard(container, ctx) {
+  const hostEl = container?.querySelector('[data-dash-usercard-host]');
+  if (!hostEl) {
+    if (dashUserCardController) {
+      try { dashUserCardController.destroy(); } catch {}
+      dashUserCardController = null;
+    }
+    return;
+  }
+
+  const me = ctx.state.myCharacter;
+  if (!me?.detected || !me?.name) return;
+
+  const p = me.profile || {};
+  const lang = getPlayNcLang();
+  const charKey = `${p.id || me.name}|${lang}`;
+  const cachedDeep = DASH_DEEP_CHAR_CACHE.get(charKey);
+  const src = cachedDeep || p;
+
+  const charDetail = {
+    ...src,
+    id: src.id || p.id || me.id || me.name,
+    name: src.name || p.name || me.name,
+    className: src.className || p.className || me.className || 'Gladiator',
+    level: Number(src.level || p.level || 45),
+    faction: src.faction || src.race || p.faction || p.race || '',
+    combatPower: Number(src.combatPower || me.combatPower || p.combatPower || 0),
+    itemLevel: Number(src.itemLevel || p.itemLevel || 0),
+    profileImageUrl: src.profileImageUrl || p.profileImageUrl || '',
+    equipment: Array.isArray(src.equipment) ? src.equipment : [],
+    skins: Array.isArray(src.skins) ? src.skins : [],
+    petWing: src.petWing || p.petWing || null
+  };
+
+  try { unmountArmory3dViewer(hostEl); } catch {}
+  dashUserCardController = mountArmory3dViewer(hostEl, charDetail, {
+    t: ctx.t,
+    classColor: ctx.classColor(charDetail.className),
+    fmtNum: (n) => ctx.formatNumber(n),
+    compact: true,
+    onSelectEquipment: () => {
+      if (charDetail.id) {
+        ctx.navigate('armory', {
+          characterId: charDetail.id,
+          serverId: me.serverId || p.serverId || '',
+          region: me.region || p.region || undefined
+        });
+      } else {
+        ctx.navigate('armory');
+      }
+    },
+    onOpenWeaponTooltip: () => {
+      ctx.navigate('armory', {
+        characterId: charDetail.id || undefined,
+        serverId: me.serverId || p.serverId || '',
+        region: me.region || p.region || undefined
+      });
+    }
+  });
+
+  // If the profile doesn't yet have equipment loaded for the paperdoll, hydrate once silently in background
+  if (p.id && charDetail.equipment.length === 0 && !DASH_DEEP_INFLIGHT.has(charKey) && typeof ctx.api?.getCharacter === 'function') {
+    DASH_DEEP_INFLIGHT.add(charKey);
+    ctx.api.getCharacter({
+      id: String(p.id),
+      name: String(me.name || p.name || ''),
+      region: String(me.region || p.region || 'eu').toLowerCase(),
+      serverId: String(me.serverId || p.serverId || ''),
+      live: true,
+      deep: true,
+      lang
+    })
+      .then((res) => {
+        if (res?.character) {
+          DASH_DEEP_CHAR_CACHE.set(charKey, res.character);
+          if (ctx.state?.myCharacter?.profile?.id === res.character.id) {
+            ctx.state.myCharacter.profile = res.character;
+          }
+          if (ctx.state.activeView === 'dashboard' && hostEl.isConnected) {
+            mountDashboardUserCard(container, ctx);
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        DASH_DEEP_INFLIGHT.delete(charKey);
+      });
+  }
 }
 
 function renderDpsWidgetBody(snap, ctx) {
@@ -650,75 +987,68 @@ function renderShopItemCard(item, catMeta, ctx) {
   const pct = Math.min(100, Math.max(0, Math.round((item.current / Math.max(1, item.max)) * 100)));
   const isBusy = pendingShopItemIds.has(item.id);
   const barColor = item.completed ? '#22c55e' : (catMeta?.color || 'var(--accent)');
-  const cadenceBadge = item.cadence === 'daily'
-    ? `<span class="badge" style="font-size:0.65rem; padding:0.08rem 0.42rem; color:#7dd3fc; border-color:rgba(56,189,248,0.42); background:rgba(56,189,248,0.12);">${ctx.t('Daily', 'Daily')}</span>`
-    : `<span class="badge" style="font-size:0.65rem; padding:0.08rem 0.42rem; color:#c4b5fd; border-color:rgba(139,92,246,0.42); background:rgba(139,92,246,0.12);">${ctx.t('Weekly', 'Weekly')}</span>`;
-  const scopeBadge = item.scope === 'server'
-    ? `<span class="badge" style="font-size:0.65rem; padding:0.08rem 0.42rem; color:#fde68a; border-color:rgba(245,158,11,0.45); background:rgba(245,158,11,0.12);" title="${ctx.t('Serverweit geteiltes Limit', 'Server-wide shared limit')}">🌐 ${ctx.t('Server', 'Server')}</span>`
-    : `<span class="badge" style="font-size:0.65rem; padding:0.08rem 0.42rem; color:var(--text-secondary); border-color:var(--border-subtle); background:rgba(148,163,184,0.08);" title="${ctx.t('Charakterspezifisches Limit', 'Character-specific limit')}">👤 ${ctx.t('Char', 'Char')}</span>`;
+  const cadenceTag = item.cadence === 'daily'
+    ? `<span style="font-size:0.61rem;font-weight:800;color:#7dd3fc;" title="${ctx.t('Täglich', 'Daily')}">D</span>`
+    : `<span style="font-size:0.61rem;font-weight:800;color:#c4b5fd;" title="${ctx.t('Wöchentlich', 'Weekly')}">W</span>`;
+  const scopeTag = item.scope === 'server'
+    ? `<span style="font-size:0.63rem;" title="${ctx.t('Serverweit geteiltes Limit', 'Server-wide shared limit')}">🌐</span>`
+    : `<span style="font-size:0.63rem;opacity:0.75;" title="${ctx.t('Charakterspezifisches Limit', 'Character-specific limit')}">👤</span>`;
 
-  const remainingText = item.completed
-    ? `<span style="color:#4ade80; font-weight:700;">✓ ${ctx.t('Erledigt', 'Done')}</span>`
-    : `<span style="color:${barColor}; font-weight:700;">${ctx.t(`${item.remaining} übrig`, `${item.remaining} left`)}</span>`;
+  const tooltipLines = [
+    item.name,
+    item.shopName ? `${ctx.t('Shop', 'Shop')}: ${item.shopName}` : '',
+    item.currency ? `${ctx.t('Währung', 'Currency')}: ${item.currency}` : '',
+    item.notes || ''
+  ].filter(Boolean).join(' · ');
+
+  const subMeta = [item.shopName, item.currency].filter(Boolean).join(' · ');
 
   return `
-    <article class="shop-item-card ${item.completed ? 'is-done' : ''} ${item.scope === 'server' ? 'is-server' : ''}" data-shop-item-id="${escapeHtml(item.id)}">
-      <div class="shop-item-head">
-        <div style="min-width:0;">
-          <div class="shop-item-name" style="font-weight:700; font-size:0.84rem; line-height:1.25; ${item.completed ? 'text-decoration:line-through; color:var(--text-muted);' : 'color:var(--text-primary);'}">
-            ${escapeHtml(item.name)}
-          </div>
-          <div class="shop-item-meta" style="margin-top:0.28rem;">
-            ${item.shopName ? `<span class="pill" style="padding:0.06rem 0.44rem; font-size:0.67rem;">🏪 ${escapeHtml(item.shopName)}</span>` : ''}
-            ${item.currency ? `<span class="pill" style="padding:0.06rem 0.44rem; font-size:0.67rem; color:#fcd34d; border-color:rgba(245,158,11,0.34);">🪙 ${escapeHtml(item.currency)}</span>` : ''}
-          </div>
-        </div>
-        <div class="flex gap-sm" style="gap:0.25rem; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
-          ${scopeBadge}
-          ${cadenceBadge}
-        </div>
-      </div>
-
-      ${item.notes ? `<div class="muted" style="font-size:0.71rem; line-height:1.32;">${escapeHtml(item.notes)}</div>` : ''}
-
-      <div>
-        <div class="flex-between" style="font-size:0.73rem; margin-bottom:0.26rem;">
-          <span class="mono" style="font-weight:700; color:${item.completed ? '#4ade80' : 'var(--text-primary)'};">${item.current} / ${item.max}</span>
-          <span style="font-size:0.72rem;">${remainingText}</span>
-        </div>
-        <div class="shop-progress-bar">
-          <div class="progress-fill" style="width:${pct}%; background:${barColor};"></div>
-        </div>
-      </div>
-
-      <div class="shop-item-footer">
-        ${showManualShopAdjust ? `
-          <span class="muted" style="font-size:0.69rem;">
-            ${ctx.t('Manuelle Korrektur', 'Manual adjust')}
+    <article class="dash-shop-slim-row ${item.completed ? 'is-done' : ''} ${item.scope === 'server' ? 'is-server' : ''}" data-shop-item-id="${escapeHtml(item.id)}" title="${escapeHtml(tooltipLines)}">
+      <div class="dash-shop-slim-top">
+        <span class="dash-shop-slim-name" style="${item.completed ? 'text-decoration:line-through; color:var(--text-muted);' : 'color:var(--text-primary);'}">
+          ${escapeHtml(item.name)}
+        </span>
+        <div class="flex" style="gap:4px; align-items:center; flex-shrink:0;">
+          ${scopeTag}
+          ${cadenceTag}
+          <span class="mono" style="font-size:0.72rem; font-weight:800; color:${item.completed ? '#4ade80' : barColor};">
+            ${item.current}/${item.max}
           </span>
-          <div class="flex gap-sm" style="gap:0.35rem;">
-            <button type="button" class="shop-step-btn" data-shop-action="dec" data-item-id="${escapeHtml(item.id)}"
+        </div>
+      </div>
+
+      <div class="dash-shop-slim-bar">
+        <div class="progress-fill" style="width:${pct}%; background:${barColor}; height:100%;"></div>
+      </div>
+
+      <div class="dash-shop-slim-foot">
+        ${showManualShopAdjust ? `
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:110px;">
+            ${escapeHtml(subMeta || ctx.t('Korrektur', 'Adjust'))}
+          </span>
+          <div class="flex" style="gap:3px; flex-shrink:0;">
+            <button type="button" class="dash-shop-micro-btn" data-shop-action="dec" data-item-id="${escapeHtml(item.id)}"
               ${item.current <= 0 || isBusy ? 'disabled' : ''}
               title="${ctx.t('Um 1 verringern', 'Decrease by 1')}">−</button>
-            <button type="button" class="shop-step-btn is-plus" data-shop-action="inc" data-item-id="${escapeHtml(item.id)}"
+            <button type="button" class="dash-shop-micro-btn" data-shop-action="inc" data-item-id="${escapeHtml(item.id)}"
               ${item.current >= item.max || isBusy ? 'disabled' : ''}
               title="${ctx.t('Um 1 erhöhen', 'Increase by 1')}">+</button>
-            <button type="button" class="shop-step-btn is-max ${item.completed ? 'is-done' : ''}" data-shop-action="${item.completed ? 'zero' : 'max'}" data-item-id="${escapeHtml(item.id)}"
+            <button type="button" class="dash-shop-micro-btn" data-shop-action="${item.completed ? 'zero' : 'max'}" data-item-id="${escapeHtml(item.id)}"
               ${isBusy ? 'disabled' : ''}
-              title="${item.completed ? ctx.t('Auf 0 zurücksetzen', 'Reset item to 0') : ctx.t('Als komplett erledigt markieren (Max)', 'Mark fully completed (Max)')}">
-              ${item.completed ? ctx.t('↺ 0', '↺ 0') : ctx.t('✓ Max', '✓ Max')}
+              style="${item.completed ? 'color:#fca5a5;' : 'color:#4ade80;'}"
+              title="${item.completed ? ctx.t('Auf 0 zurücksetzen', 'Reset item to 0') : ctx.t('Als erledigt markieren (Max)', 'Mark completed (Max)')}">
+              ${item.completed ? '↺0' : '✓'}
             </button>
           </div>
         ` : `
-          <span class="badge" style="font-size:0.65rem; padding:0.12rem 0.48rem; ${item.autoTracked
-            ? 'color:#4ade80; border-color:rgba(34,197,94,0.42); background:rgba(34,197,94,0.12);'
-            : 'color:#7dd3fc; border-color:rgba(56,189,248,0.32); background:rgba(56,189,248,0.08);'}">
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;">
             ${item.autoTracked
-              ? `🟢 ${ctx.t('Live aus Aion 2 erfasst', 'Auto-tracked from Aion 2')}${item.lastAutoTrackedUtc ? ` · ${new Date(item.lastAutoTrackedUtc).toLocaleTimeString(ctx.state.settings?.language === 'en' ? 'en-US' : 'de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}`
-              : `⚡ ${ctx.t('Auto-Tracking aktiv (Npcap Live)', 'Auto-tracking active (Npcap Live)')}`}
+              ? `<span style="color:#4ade80;font-weight:700;">● ${ctx.t('Live', 'Live')}</span>`
+              : `<span style="color:#7dd3fc;">⚡ ${ctx.t('Auto', 'Auto')}</span>`}${subMeta ? ` · ${escapeHtml(subMeta)}` : ''}
           </span>
-          <span class="muted" style="font-size:0.68rem;">
-            ${item.completed ? ctx.t('Limit erreicht', 'Limit reached') : ctx.t('Erfasst Käufe & Clears automatisch', 'Tracks buys & clears automatically')}
+          <span class="mono" style="flex-shrink:0; font-weight:700; color:${item.completed ? '#4ade80' : 'var(--text-secondary)'};">
+            ${item.completed ? `✓ ${ctx.t('Fertig', 'Done')}` : ctx.t(`${item.remaining} offen`, `${item.remaining} left`)}
           </span>
         `}
       </div>
@@ -733,15 +1063,15 @@ function renderShopTrackerWidgetBody(ctx) {
     const isRestarting = status === 'restarting';
     const isLoading = status === 'loading' || shopAutoFetchPending;
     return `
-      <div class="empty-state" style="padding:1.15rem;">
-        <div style="margin-bottom:0.5rem;">
+      <div class="flex-between flex-wrap" style="gap:0.5rem; padding:0.45rem 0.25rem; font-size:0.78rem;">
+        <span class="muted">
           ${isRestarting
             ? ctx.t('AetherLog Backend startet gerade neu — Shop- & Odyle-Übersicht ist gleich bereit…', 'AetherLog backend is starting/restarting — Shop & Odyle overview will be ready shortly…')
             : isLoading
               ? ctx.t('Lade Shop-, Odyle-Energie & Limit-Übersicht…', 'Loading Shop, Odyle Energy & Limits overview…')
               : ctx.t('Shop-, Odyle-Energie & Limit-Übersicht bereit zum Laden.', 'Shop, Odyle Energy & Limits overview ready to load.')}
-        </div>
-        <button type="button" class="btn btn-sm btn-primary" data-action="shop-refresh" ${isLoading ? 'disabled' : ''}>
+        </span>
+        <button type="button" class="btn btn-xs btn-primary" data-action="shop-refresh" ${isLoading ? 'disabled' : ''}>
           ${isLoading ? `⏳ ${ctx.t('Lädt…', 'Loading…')}` : `↻ ${ctx.t('Jetzt laden', 'Load Now')}`}
         </button>
       </div>
@@ -765,7 +1095,7 @@ function renderShopTrackerWidgetBody(ctx) {
 
   const filterPills = [
     { id: 'all', label: ctx.t('Alle', 'All'), count: data.totalCount },
-    { id: 'open', label: ctx.t('Nur Offen', 'Open Only'), count: data.openCount },
+    { id: 'open', label: ctx.t('Offen', 'Open'), count: data.openCount },
     ...SHOP_CATEGORIES.map(c => ({
       id: c.id,
       label: `${c.icon} ${ctx.t(c.shortDe, c.shortEn)}`,
@@ -792,66 +1122,68 @@ function renderShopTrackerWidgetBody(ctx) {
     : 'color:#fde68a; border-color:rgba(245,158,11,0.42); background:rgba(245,158,11,0.12);';
 
   return `
-    <div class="shop-tracker-header" style="padding:0.54rem 0.72rem; border-radius:var(--radius-sm); background:rgba(9,13,22,0.52); border:1px solid var(--border-subtle);">
-      <div class="flex gap-sm flex-wrap" style="align-items:center;">
-        <span class="pill" style="font-weight:700; color:var(--text-primary);">
+    <div class="dash-shop-summary-bar">
+      <div class="flex gap-sm flex-wrap" style="align-items:center; gap:0.4rem;">
+        <span class="pill" style="font-size:0.72rem; padding:2px 7px; font-weight:700; color:var(--text-primary);">
           👤 ${escapeHtml(data.characterName)}${data.serverName ? ` <span class="muted" style="font-weight:500;">· ${escapeHtml(data.serverName)}</span>` : ''}
         </span>
-        <span class="badge" style="${summaryTone} font-weight:700;">
+        <span class="badge" style="${summaryTone} font-size:0.7rem; padding:2px 7px; font-weight:700;">
           ${ctx.t(`${data.openCount} offen / ${data.doneCount} erledigt`, `${data.openCount} open / ${data.doneCount} done`)}
         </span>
       </div>
-      <div class="flex gap-sm flex-wrap" style="align-items:center; font-size:0.73rem;">
-        <span class="pill mono" title="${ctx.t('Täglicher Global-Reset um 07:00 UTC', 'Daily Global reset at 07:00 UTC')}">
-          ☀ Daily (07:00 UTC) · <strong data-shop-reset-daily style="color:#7dd3fc;">${formatCountdown(dailySec)}</strong>
+      <div class="flex gap-sm flex-wrap" style="align-items:center; gap:0.35rem; font-size:0.7rem;">
+        <span class="pill mono" style="padding:2px 7px;" title="${ctx.t('Täglicher Global-Reset um 07:00 UTC', 'Daily Global reset at 07:00 UTC')}">
+          ☀ ${ctx.t('Daily', 'Daily')} · <strong data-shop-reset-daily style="color:#7dd3fc;">${formatCountdown(dailySec)}</strong>
         </span>
-        <span class="pill mono" title="${ctx.t('Wöchentlicher Global-Reset jeden Mittwoch um 07:00 UTC', 'Weekly Global reset every Wednesday at 07:00 UTC')}">
-          📅 Weekly (${ctx.t('Mi', 'Wed')} 07:00 UTC) · <strong data-shop-reset-weekly style="color:#c4b5fd;">${formatCountdown(weeklySec)}</strong>
+        <span class="pill mono" style="padding:2px 7px;" title="${ctx.t('Wöchentlicher Global-Reset jeden Mittwoch um 07:00 UTC', 'Weekly Global reset every Wednesday at 07:00 UTC')}">
+          📅 ${ctx.t('Weekly', 'Weekly')} (${ctx.t('Mi', 'Wed')}) · <strong data-shop-reset-weekly style="color:#c4b5fd;">${formatCountdown(weeklySec)}</strong>
         </span>
       </div>
     </div>
 
-    <div class="shop-tracker-filters">
-      ${filterPills.map(fp => {
-        const isActive = activeShopFilter === fp.id;
-        const badgeText = fp.total !== undefined
-          ? `${fp.count}/${fp.total}`
-          : String(fp.count);
-        return `
-          <button type="button" class="pill-btn ${isActive ? 'active' : ''}" data-shop-filter="${escapeHtml(fp.id)}">
-            <span>${escapeHtml(fp.label)}</span>
-            <span class="mono" style="opacity:0.82; font-size:0.7rem;">(${badgeText})</span>
-          </button>
-        `;
-      }).join('')}
-    </div>
-
-    ${groupedSections.length === 0 ? `
-      <div class="empty-state" style="padding:1.15rem;">
-        ${activeShopFilter === 'open'
-          ? `🎉 ${ctx.t('Alle Shop-, Odyle-Energie & Daily/Weekly Limits sind erledigt!', 'All Shop, Odyle Energy & Daily/Weekly limits are completed!')}`
-          : ctx.t('Keine Einträge in dieser Kategorie vorhanden.', 'No items in this category.')}
-      </div>
-    ` : `
-      <div class="stack" style="gap:0.2rem;">
-        ${groupedSections.map(({ cat, items }) => {
-          const stats = catCounts[cat.id] || { done: 0, total: items.length };
+    ${shopDrawerCollapsed ? '' : `
+      <div class="dash-shop-filter-strip">
+        ${filterPills.map(fp => {
+          const isActive = activeShopFilter === fp.id;
+          const badgeText = fp.total !== undefined
+            ? `${fp.count}/${fp.total}`
+            : String(fp.count);
           return `
-            <div class="shop-category-section">
-              <div class="flex-between" style="padding:0 0.15rem;">
-                <div class="flex gap-sm" style="align-items:center;">
-                  <span style="font-size:0.92rem;">${cat.icon}</span>
-                  <strong style="font-size:0.82rem; letter-spacing:0.01em; color:${cat.color};">${ctx.t(cat.labelDe, cat.labelEn)}</strong>
-                </div>
-                <span class="mono muted" style="font-size:0.72rem;">${stats.done}/${stats.total} ${ctx.t('erledigt', 'done')}</span>
-              </div>
-              <div class="shop-tracker-grid">
-                ${items.map(it => renderShopItemCard(it, cat, ctx)).join('')}
-              </div>
-            </div>
+            <button type="button" class="pill-btn ${isActive ? 'active' : ''}" data-shop-filter="${escapeHtml(fp.id)}">
+              <span>${escapeHtml(fp.label)}</span>
+              <span class="mono" style="opacity:0.8; font-size:0.68rem;">(${badgeText})</span>
+            </button>
           `;
         }).join('')}
       </div>
+
+      ${groupedSections.length === 0 ? `
+        <div class="empty-state" style="padding:0.7rem; font-size:0.78rem;">
+          ${activeShopFilter === 'open'
+            ? `🎉 ${ctx.t('Alle Shop-, Odyle-Energie & Daily/Weekly Limits sind erledigt!', 'All Shop, Odyle Energy & Daily/Weekly limits are completed!')}`
+            : ctx.t('Keine Einträge in dieser Kategorie vorhanden.', 'No items in this category.')}
+        </div>
+      ` : `
+        <div>
+          ${groupedSections.map(({ cat, items }) => {
+            const stats = catCounts[cat.id] || { done: 0, total: items.length };
+            return `
+              <div style="margin-bottom:4px;">
+                <div class="dash-shop-cat-heading">
+                  <div class="flex" style="gap:5px; align-items:center;">
+                    <span>${cat.icon}</span>
+                    <strong style="color:${cat.color};">${ctx.t(cat.labelDe, cat.labelEn)}</strong>
+                  </div>
+                  <span class="mono muted" style="font-size:0.69rem;">${stats.done}/${stats.total} ${ctx.t('erledigt', 'done')}</span>
+                </div>
+                <div class="dash-shop-compact-grid">
+                  ${items.map(it => renderShopItemCard(it, cat, ctx)).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `}
     `}
   `;
 }
@@ -891,6 +1223,9 @@ function renderWidgetHeaderAction(w, ctx) {
             <button type="button" class="btn btn-xs btn-ghost" data-action="shop-reset-weekly" title="${ctx.t('Weekly-Limits zurücksetzen', 'Reset weekly limits')}">↺ Weekly</button>
           ` : ''}
           <button type="button" class="btn btn-xs btn-ghost" data-action="shop-refresh" title="${ctx.t('Shop-Übersicht aktualisieren', 'Refresh shop overview')}">↻</button>
+          <button type="button" class="btn btn-xs btn-ghost" data-action="shop-toggle-collapse" title="${shopDrawerCollapsed ? ctx.t('Kategorien aufklappen', 'Expand categories') : ctx.t('Kompakt einklappen', 'Collapse to summary bar')}">
+            ${shopDrawerCollapsed ? `▾ ${ctx.t('Aufklappen', 'Expand')}` : `▴ ${ctx.t('Kompakt', 'Compact')}`}
+          </button>
         </div>
       `;
     case 'dps-live': {
@@ -920,9 +1255,13 @@ function renderWidgetHeaderAction(w, ctx) {
 }
 
 export function renderDashboard(container, ctx) {
+  ensureDashboardCompactStyles();
   const editMode = Boolean(ctx.state.dashboardEditMode);
   const ordered = getOrderedWidgets(ctx.state.settings);
-  const visible = editMode ? ordered : ordered.filter(w => w.enabled);
+  const visibleAll = editMode ? ordered : ordered.filter(w => w.enabled);
+  // Always separate Shop/Odyle Limits so it renders cleanly at the VERY BOTTOM of Home Dashboard!
+  const mainWidgets = visibleAll.filter(w => w.id !== 'shop-tracker');
+  const shopWidget = visibleAll.find(w => w.id === 'shop-tracker') || null;
   const activePreset = ctx.state.settings?.activePreset || 'all-in-one';
 
   container.innerHTML = `
@@ -930,14 +1269,14 @@ export function renderDashboard(container, ctx) {
       <div>
         <h1 class="view-title">${ctx.t('Dashboard', 'Dashboard')}</h1>
         <p class="view-subtitle">
-          ${ctx.t('Kompakte Aion 2 Übersicht — alle wichtigen Live-Daten auf einen Blick.', 'Compact Aion 2 overview — essential live telemetry at a glance.')}
+          ${ctx.t('Kompakte Aion 2 Übersicht — User Card, Live-Telemetrie & tägliche Limits auf einen Blick.', 'Compact Aion 2 overview — User Card, live telemetry & daily limits at a glance.')}
         </p>
       </div>
       <div class="flex-wrap">
-        <select class="topbar-select" data-action="select-preset" aria-label="Layout Preset">
+        <select class="topbar-select" data-action="select-preset" aria-label="${ctx.t('Layout-Vorlage', 'Layout Preset')}">
           ${Object.values(LAYOUT_PRESETS).map(p => `
             <option value="${p.id}" ${activePreset === p.id ? 'selected' : ''}>
-              Preset: ${ctx.t(p.labelDe, p.labelEn)}
+              ${ctx.t('Vorlage', 'Preset')}: ${ctx.t(p.labelDe, p.labelEn)}
             </option>
           `).join('')}
         </select>
@@ -960,18 +1299,18 @@ export function renderDashboard(container, ctx) {
     ${renderActiveCharacterCard(ctx)}
 
     <div class="widget-grid">
-      ${visible.length === 0 ? `
+      ${mainWidgets.length === 0 && !shopWidget ? `
         <div class="empty-state span-2">
           <div style="margin-bottom:0.5rem;">${ctx.t('Alle Widgets sind ausgeblendet.', 'All widgets are hidden.')}</div>
           <button class="btn btn-sm btn-primary" data-action="toggle-edit-layout">${ctx.t('Widgets einblenden', 'Show Widgets')}</button>
         </div>
-      ` : visible.map((w, idx) => `
+      ` : mainWidgets.map((w, idx) => `
         <section class="card widget-card ${w.span === 2 ? 'span-2' : 'span-1'} ${editMode ? 'edit-mode' : ''} ${!w.enabled ? 'widget-disabled' : ''}" data-widget-id="${escapeHtml(w.id)}">
           ${editMode ? `
             <div class="widget-edit-bar">
               <div class="flex gap-sm">
                 <button class="btn btn-xs" data-action="move-widget" data-id="${escapeHtml(w.id)}" data-dir="-1" ${idx === 0 ? 'disabled' : ''}>◀</button>
-                <button class="btn btn-xs" data-action="move-widget" data-id="${escapeHtml(w.id)}" data-dir="1" ${idx === visible.length - 1 ? 'disabled' : ''}>▶</button>
+                <button class="btn btn-xs" data-action="move-widget" data-id="${escapeHtml(w.id)}" data-dir="1" ${idx === mainWidgets.length - 1 ? 'disabled' : ''}>▶</button>
                 <button class="btn btn-xs" data-action="toggle-span" data-id="${escapeHtml(w.id)}">${w.span === 2 ? '2→1' : '1→2'}</button>
               </div>
               <button class="btn btn-xs ${w.enabled ? 'btn-success' : 'btn-danger'}" data-action="toggle-enabled" data-id="${escapeHtml(w.id)}">
@@ -989,8 +1328,29 @@ export function renderDashboard(container, ctx) {
         </section>
       `).join('')}
     </div>
+
+    ${shopWidget ? `
+      <section class="card widget-card dash-shop-bottom-section ${editMode ? 'edit-mode' : ''} ${!shopWidget.enabled ? 'widget-disabled' : ''}" data-widget-id="shop-tracker" style="padding:0.75rem 0.9rem;">
+        ${editMode ? `
+          <div class="widget-edit-bar">
+            <span class="muted" style="font-size:0.72rem;">${ctx.t('Kompakter Footer-Bereich (unten fixiert)', 'Compact Footer Section (pinned to bottom)')}</span>
+            <button class="btn btn-xs ${shopWidget.enabled ? 'btn-success' : 'btn-danger'}" data-action="toggle-enabled" data-id="shop-tracker">
+              ${shopWidget.enabled ? ctx.t('An', 'On') : ctx.t('Aus', 'Off')}
+            </button>
+          </div>
+        ` : ''}
+
+        <div class="card-header" style="margin-bottom:0.35rem;">
+          <h2 class="card-title" style="font-size:0.9rem;">🏪 ${escapeHtml(widgetTitle(shopWidget, ctx))}</h2>
+          ${renderWidgetHeaderAction(shopWidget, ctx)}
+        </div>
+
+        ${renderWidgetContent(shopWidget, ctx)}
+      </section>
+    ` : ''}
   `;
 
+  mountDashboardUserCard(container, ctx);
   bindDashboardEvents(container, ctx);
 
   // If shopTracker wasn't loaded yet (e.g. cold startup race or brief restart), fetch once smoothly in place
@@ -1205,6 +1565,28 @@ function bindDashboardEvents(container, ctx) {
     ctx.refreshMyCharacter?.();
   });
 
+  container.querySelectorAll('[data-action="dash-switch-char"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const charName = btn.dataset.charName || '';
+      const charId = btn.dataset.charId || '';
+      const serverId = btn.dataset.serverId ? Number(btn.dataset.serverId) : undefined;
+      const region = btn.dataset.region || undefined;
+      if (!charName && !charId) return;
+      try {
+        if (typeof ctx.switchActiveCharacter === 'function') {
+          await ctx.switchActiveCharacter({ id: charId || undefined, name: charName, serverId, region });
+        } else if (typeof ctx.api?.switchMe === 'function') {
+          const updated = await ctx.api.switchMe({ id: charId || undefined, name: charName, serverId, region, lang: getPlayNcLang() });
+          if (updated) ctx.state.myCharacter = updated;
+          await ctx.refreshAll?.();
+        }
+        renderDashboard(container, ctx);
+      } catch (err) {
+        ctx.notify?.(err?.message || ctx.t('Charakterwechsel fehlgeschlagen', 'Failed to switch character'), 'error');
+      }
+    });
+  });
+
   container.querySelector('form[data-action="quick-bind-me"]')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = e.currentTarget.querySelector('input[name="charName"]');
@@ -1249,12 +1631,15 @@ function bindDashboardEvents(container, ctx) {
       const dir = Number(btn.dataset.dir);
       const next = structuredClone(ctx.state.settings);
       const ordered = getOrderedWidgets(next);
-      const idx = ordered.findIndex(w => w.id === id);
+      const mainList = ordered.filter(w => w.id !== 'shop-tracker');
+      const shopEntry = ordered.find(w => w.id === 'shop-tracker');
+      const idx = mainList.findIndex(w => w.id === id);
       const swapIdx = idx + dir;
-      if (idx < 0 || swapIdx < 0 || swapIdx >= ordered.length) return;
-      [ordered[idx], ordered[swapIdx]] = [ordered[swapIdx], ordered[idx]];
-      ordered.forEach((w, i) => { w.order = i; });
-      next.dashboardWidgets = ordered;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= mainList.length) return;
+      [mainList[idx], mainList[swapIdx]] = [mainList[swapIdx], mainList[idx]];
+      const merged = shopEntry ? [...mainList, shopEntry] : mainList;
+      merged.forEach((w, i) => { w.order = i; });
+      next.dashboardWidgets = merged;
       await ctx.saveSettings(next, { silent: true, rerender: false });
       renderDashboard(container, ctx);
     });
@@ -1329,6 +1714,12 @@ function bindDashboardEvents(container, ctx) {
 
   container.querySelector('[data-widget-id="shop-tracker"] .card-header [data-action="shop-toggle-manual"]')?.addEventListener('click', () => {
     showManualShopAdjust = !showManualShopAdjust;
+    if (showManualShopAdjust && shopDrawerCollapsed) shopDrawerCollapsed = false;
+    renderDashboard(container, ctx);
+  });
+
+  container.querySelector('[data-widget-id="shop-tracker"] .card-header [data-action="shop-toggle-collapse"]')?.addEventListener('click', () => {
+    shopDrawerCollapsed = !shopDrawerCollapsed;
     renderDashboard(container, ctx);
   });
 

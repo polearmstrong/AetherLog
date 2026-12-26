@@ -1,4 +1,4 @@
-// AetherLog v7.15 Main Application Bootstrap & Coordinator
+// AetherLog v7.16 Main Application Bootstrap & Coordinator
 
 import { api } from './api.js';
 import {
@@ -34,6 +34,7 @@ import { renderPvp, cleanupPvp, updatePvpLive, onPvpAbyssLootEvent } from './vie
 import { renderTimers, tickTimers, syncTimersVoiceVolume } from './views/timers.js';
 import { renderChecklists, updateChecklistsLive, tickChecklistTimers } from './views/checklists.js';
 import { renderOverlayEditor, cleanupOverlayEditor, isOverlayEditorInteracting } from './views/overlayEditor.js';
+import { renderDatabase } from './views/database.js';
 import { renderSettings } from './views/settings.js';
 
 const viewRoot = document.getElementById('view-root');
@@ -44,6 +45,10 @@ const isDesktopClient = Boolean(window.chrome?.webview);
 
 let isRefreshingMe = false;
 let isSwitchingLang = false;
+let manualLoadingCount = 0;
+let apiLoadingCount = 0;
+let loadingBarHideTimer = null;
+let lastPrewarmKey = '';
 let cmdkOpen = false;
 let cmdkQuery = '';
 let charPopoverOpen = false;
@@ -53,6 +58,89 @@ let patcherChecking = false;
 let lastNonZeroQuickVolPct = 85;
 let quickVolSaveTimer = null;
 let isDraggingQuickVol = false;
+
+function syncGlobalLoadingChrome() {
+  const total = Math.max(0, apiLoadingCount + manualLoadingCount);
+  state.loadingCount = total;
+  const bar = document.getElementById('global-loading-bar');
+  const refreshBtn = document.getElementById('btn-global-refresh');
+  if (total > 0) {
+    if (loadingBarHideTimer) {
+      clearTimeout(loadingBarHideTimer);
+      loadingBarHideTimer = null;
+    }
+    bar?.classList.add('is-loading');
+    refreshBtn?.classList.add('spinning');
+  } else {
+    if (loadingBarHideTimer) clearTimeout(loadingBarHideTimer);
+    loadingBarHideTimer = setTimeout(() => {
+      loadingBarHideTimer = null;
+      if (apiLoadingCount + manualLoadingCount === 0) {
+        bar?.classList.remove('is-loading');
+        if (!isRefreshingMe) refreshBtn?.classList.remove('spinning');
+      }
+    }, 180);
+  }
+}
+
+function setGlobalLoading(active) {
+  manualLoadingCount = Math.max(0, manualLoadingCount + (active ? 1 : -1));
+  syncGlobalLoadingChrome();
+}
+
+async function prewarmActiveArmoryCharacter(langOverride) {
+  const me = state.myCharacter;
+  if (!me) return null;
+  const id = String(me?.profile?.id || me?.id || '').trim();
+  const name = String(me?.name || me?.profile?.name || '').trim();
+  if (!id && !name) return null;
+
+  const region = me?.region || me?.profile?.region || state.settings?.defaultRegion || 'eu';
+  const serverId = me?.serverId || me?.profile?.serverId || '';
+  const lang = langOverride || getPlayNcLang();
+  const cacheKey = `${id || name}|${region}|${serverId}|${lang}`.toLowerCase();
+
+  if (
+    state.prewarmedArmory?.key === cacheKey &&
+    Date.now() - (state.prewarmedArmory.fetchedAtMs || 0) < 90_000
+  ) {
+    return state.prewarmedArmory.character;
+  }
+  if (lastPrewarmKey === cacheKey) return state.prewarmedArmory?.character || null;
+  lastPrewarmKey = cacheKey;
+
+  try {
+    const detail = await api.getCharacter({
+      id,
+      name,
+      region,
+      serverId,
+      live: true,
+      deep: true,
+      lang,
+      silentLoading: true
+    });
+    if (detail) {
+      state.prewarmedArmory = {
+        key: cacheKey,
+        id: detail.id || id,
+        name: detail.name || name,
+        region,
+        serverId: detail.serverId || serverId,
+        lang,
+        character: detail,
+        fetchedAtMs: Date.now()
+      };
+      try {
+        window.dispatchEvent(new CustomEvent('aetherlog:armory-prewarmed', { detail: state.prewarmedArmory }));
+      } catch {}
+    }
+    return detail;
+  } catch {
+    if (lastPrewarmKey === cacheKey) lastPrewarmKey = '';
+    return null;
+  }
+}
 
 function resolveAuthoritativeClassName(charObj, fallbackMe) {
   if (!charObj) return '';
@@ -687,22 +775,43 @@ async function saveSettings(nextSettings, { silent = false, rerender = false } =
 async function handleLanguageSwitchReload(lang) {
   if (isSwitchingLang) return;
   isSwitchingLang = true;
+  setGlobalLoading(true);
   const playNcLang = lang === 'en' ? 'en-US' : 'de-DE';
 
   try {
-    // Clear cached character & localized datasets immediately so no stale language strings remain
+    // Clear ALL language-sensitive caches immediately so zero stale language strings remain
     state.myCharacter = null;
     state.shopTracker = null;
+    state.prewarmedArmory = null;
+    state.databaseCategories = null;
+    lastPrewarmKey = '';
     state.languageRevision = (state.languageRevision || 0) + 1;
     syncShellChrome();
 
-    // Refresh character from PlayNC in target language (try /api/character/refresh first, fallback /api/me/refresh)
-    await Promise.allSettled([
+    try {
+      window.dispatchEvent(new CustomEvent('aetherlog:language-changed', { detail: { lang, playNcLang } }));
+    } catch {}
+
+    // Immediately re-render current view so static chrome & labels flip instantaneously
+    renderActiveView();
+
+    // Refresh character from PlayNC + localized Wiki categories in target language
+    const tasks = [
       api.refreshCharacter(playNcLang).catch(() => api.refreshMe(playNcLang))
-    ]);
+    ];
+    if (state.activeView === 'database') {
+      tasks.push(
+        api.getDatabaseCategories(playNcLang)
+          .then((cats) => { if (cats) state.databaseCategories = cats; })
+          .catch(() => {})
+      );
+    }
+    await Promise.allSettled(tasks);
 
     await refreshAll({ langOverride: playNcLang });
+    void prewarmActiveArmoryCharacter(playNcLang);
   } finally {
+    setGlobalLoading(false);
     isSwitchingLang = false;
   }
 }
@@ -936,6 +1045,7 @@ const VALID_VIEWS = [
   'checklists',
   'servers',
   'overlayEditor',
+  'database',
   'settings'
 ];
 
@@ -947,9 +1057,10 @@ function navigate(view, opts = {}) {
     navKey = 'prebuilder';
   } else if (view === 'overlayLayouts') {
     normalized = 'overlayEditor';
-    navKey = 'overlayLayouts';
+    navKey = 'overlayEditor';
     state.overlayEditorInitialTab = 'layouts';
   } else if (view === 'overlayEditor') {
+    navKey = 'overlayEditor';
     state.overlayEditorInitialTab = opts?.tab || 'editor';
   }
 
@@ -1001,8 +1112,9 @@ function renderCmdk() {
   const q = cmdkQuery.trim().toLowerCase();
   const navEntries = [
     { view: 'dashboard', icon: '❖', title: t('Home / Dashboard', 'Home / Dashboard'), group: t('Übersicht', 'Overview') },
-    { view: 'overlayEditor', icon: '🪟', title: t('Overlay-Editor', 'Overlay Editor'), group: t('Übersicht', 'Overview') },
-    { view: 'overlayLayouts', icon: '⧉', title: t('Overlay-Layouts', 'Overlay Layouts'), group: t('Übersicht', 'Overview') },
+    { view: 'overlayEditor', icon: '🪟', title: t('Overlay & Layouts', 'Overlay & Layouts'), group: t('Übersicht', 'Overview') },
+    { view: 'overlayLayouts', icon: '⧉', title: t('Overlay-Layouts & Codes', 'Overlay Layouts & Codes'), group: t('Übersicht', 'Overview') },
+    { view: 'database', icon: '📚', title: t('Aion 2 Wiki & DB', 'Aion 2 Wiki & DB'), group: t('Übersicht', 'Overview') },
     { view: 'dps', icon: '⚔', title: 'Live DPS & Logs', group: t('Im Spiel', 'In Game') },
     { view: 'pvp', icon: '🔥', title: 'PvP & Abyss', group: t('Im Spiel', 'In Game') },
     { view: 'timers', icon: '⏱', title: t('Event- & Boss-Timer', 'Event & Boss Timers'), group: t('Im Spiel', 'In Game') },
@@ -1150,6 +1262,8 @@ const ctx = {
   computeNextOccurrence,
   playAlertChime,
   syncChrome: syncShellChrome,
+  setLoading: setGlobalLoading,
+  prewarmActiveArmoryCharacter,
   startGuidedTour,
   openPatcherModal
 };
@@ -1184,6 +1298,9 @@ function renderActiveView() {
         break;
       case 'overlayEditor':
         renderOverlayEditor(viewRoot, ctx);
+        break;
+      case 'database':
+        renderDatabase(viewRoot, ctx);
         break;
       case 'settings':
         renderSettings(viewRoot, ctx);
@@ -1554,6 +1671,12 @@ function bindShellEvents() {
   window.addEventListener('aetherlog:voice-volume', () => {
     syncQuickVoiceVolumeChrome();
   });
+
+  // Listen to global API loading activity for sleek top progress bar + spinning refresh feedback
+  window.addEventListener('aetherlog:loading', (ev) => {
+    apiLoadingCount = Math.max(0, Number(ev?.detail?.count) || 0);
+    syncGlobalLoadingChrome();
+  });
 }
 
 let updateBannerDismissedTag = '';
@@ -1629,7 +1752,7 @@ function syncUpdaterButtonChrome() {
   if (!btn || !iconEl || !labelEl || !badgeEl) return;
 
   const u = state.updateStatus;
-  const curVer = u?.currentVersion || state.health?.version || '7.15.0';
+  const curVer = u?.currentVersion || state.health?.version || '7.16.0';
   const shortVer = curVer.split('.').slice(0, 2).join('.');
   const hasUpdate = Boolean(u?.updateAvailable);
   const st = u?.state || 'idle';
@@ -1695,7 +1818,7 @@ function renderPatcherModal() {
   root.setAttribute('aria-hidden', 'false');
 
   const u = state.updateStatus || {};
-  const curVer = u.currentVersion || state.health?.version || '7.15.0';
+  const curVer = u.currentVersion || state.health?.version || '7.16.0';
   const latestVer = u.latestVersion || curVer;
   const latestTag = u.releaseTag || `v${latestVer}`;
   const isAdminClient = Boolean(state.health?.isAdminClient);
@@ -2185,7 +2308,7 @@ function startGuidedTour({ skipAsk = false } = {}) {
 }
 
 function syncEditionAndVersionChrome() {
-  const ver = state.health?.version || '7.15.0';
+  const ver = state.health?.version || '7.16.0';
   const shortVer = ver.split('.').slice(0, 2).join('.');
   const isAdminClient = Boolean(state.health?.isAdminClient);
   const sub = document.getElementById('sidebar-version-sub');
@@ -2209,6 +2332,11 @@ async function boot() {
 
   await refreshAll();
   syncEditionAndVersionChrome();
+
+  // Global Speed Optimization: silently pre-warm active character Armory right after boot (<50ms Armory open!)
+  setTimeout(() => {
+    void prewarmActiveArmoryCharacter();
+  }, 450);
 
   // First-Run Onboarding Prompt (shown once until user starts or skips the tour)
   if (state.settings && state.settings.onboardingCompleted === false) {
@@ -2299,6 +2427,8 @@ async function boot() {
           'success',
           4600
         );
+        lastPrewarmKey = '';
+        void prewarmActiveArmoryCharacter();
         renderActiveView();
       } else if (state.activeView === 'timers' || state.activeView === 'servers' || state.activeView === 'dashboard') {
         renderActiveView();

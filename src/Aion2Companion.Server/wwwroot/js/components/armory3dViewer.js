@@ -1,7 +1,7 @@
-// AetherLog — QuestLog-Inspired Dressing Room Character Studio
+// AetherLog — Interactive User Card Showcase
 // Pure browser ES module driven 100% by real PlayNC API character assets (HD Portrait, Gear, Skins, Wings & Pet).
-// Features selectable Studio/Abyss/Sanctum lighting presets, interactive 3D studio depth tilt & specular sheen,
-// flanking Paperdoll equipment overlay with In-Game item hover tooltips & smooth Equipment-list highlight scroll.
+// Features selectable Studio/Abyss/Sanctum lighting presets, interactive 3D depth tilt & specular sheen,
+// individual clickable flanking Paperdoll slots (zero stacking/collapsing), In-Game hover tooltips, and Clean Portrait toggle.
 
 import { rarityInfo, renderClassIcon } from '../state.js';
 
@@ -81,8 +81,8 @@ function rgbCss(rgb, alpha = 1) {
   return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
 }
 
-// Exact Aion 2 Dressing Room Paperdoll rarity colors:
-// Heroic Red #ef4444, Unique Gold #f59e0b, Special Blue #38bdf8, Rare Green #22c55e, Common Slate #94a3b8
+// Official Aion 2 rarity colors:
+// Heroic Red #ef4444, Unique Gold #f59e0b, Special Cyan #38bdf8, Rare Green/Blue #22c55e, Common Slate #94a3b8
 function slotRarityMeta(rawRarity) {
   const raw = String(rawRarity || 'Common').trim().toLowerCase();
   if (raw === 'heroic' || raw === 'epic' || raw === 'mythic') {
@@ -91,8 +91,8 @@ function slotRarityMeta(rawRarity) {
       label: 'Heroic',
       hex: '#ef4444',
       text: '#f87171',
-      border: 'rgba(239, 68, 68, 0.78)',
-      bg: 'rgba(239, 68, 68, 0.15)',
+      border: 'rgba(239, 68, 68, 0.82)',
+      bg: 'rgba(239, 68, 68, 0.16)',
       glow: 'rgba(239, 68, 68, 0.34)',
       headerGrad: 'linear-gradient(135deg, rgba(185,28,28,0.92), rgba(69,10,10,0.96))',
       rank: 4
@@ -104,7 +104,7 @@ function slotRarityMeta(rawRarity) {
       label: 'Unique',
       hex: '#f59e0b',
       text: '#fbbf24',
-      border: 'rgba(245, 158, 11, 0.78)',
+      border: 'rgba(245, 158, 11, 0.8)',
       bg: 'rgba(245, 158, 11, 0.15)',
       glow: 'rgba(245, 158, 11, 0.32)',
       headerGrad: 'linear-gradient(135deg, rgba(180,83,9,0.92), rgba(69,26,3,0.96))',
@@ -117,7 +117,7 @@ function slotRarityMeta(rawRarity) {
       label: 'Special',
       hex: '#38bdf8',
       text: '#7dd3fc',
-      border: 'rgba(56, 189, 248, 0.72)',
+      border: 'rgba(56, 189, 248, 0.74)',
       bg: 'rgba(56, 189, 248, 0.14)',
       glow: 'rgba(56, 189, 248, 0.28)',
       headerGrad: 'linear-gradient(135deg, rgba(3,105,161,0.92), rgba(8,47,73,0.96))',
@@ -165,10 +165,14 @@ function normalizeClassKey(rawClass) {
   return 'Gladiator';
 }
 
-function ensureDressingRoomStyles() {
-  if (typeof document === 'undefined' || document.getElementById('armory-dressing-room-styles')) return;
+function ensureUserCardStyles() {
+  if (typeof document === 'undefined') return;
+  const legacy = document.getElementById('armory-dressing-room-styles');
+  if (legacy) legacy.remove();
+  if (document.getElementById('armory-user-card-styles')) return;
+
   const style = document.createElement('style');
-  style.id = 'armory-dressing-room-styles';
+  style.id = 'armory-user-card-styles';
   style.textContent = `
     .armory-studio-stage {
       position: sticky;
@@ -188,7 +192,7 @@ function ensureDressingRoomStyles() {
       justify-content: space-between;
       gap: 6px;
       flex-wrap: wrap;
-      padding: 7px 9px;
+      padding: 6px 9px;
       background: rgba(11, 14, 22, 0.94);
       border-bottom: 1px solid rgba(148, 163, 184, 0.14);
       z-index: 4;
@@ -206,13 +210,13 @@ function ensureDressingRoomStyles() {
       justify-content: center;
       gap: 3px;
       padding: 3px 7px;
-      min-height: 24px;
+      min-height: 23px;
       border-radius: 6px;
       border: 1px solid rgba(148, 163, 184, 0.2);
       background: rgba(20, 25, 38, 0.88);
       color: #94a3b8;
       font-family: var(--font-sans, system-ui, sans-serif);
-      font-size: 0.68rem;
+      font-size: 0.67rem;
       font-weight: 600;
       line-height: 1;
       cursor: pointer;
@@ -231,7 +235,7 @@ function ensureDressingRoomStyles() {
     }
     .armory-studio-viewport {
       position: relative;
-      min-height: 374px;
+      min-height: 368px;
       display: flex;
       flex-direction: column;
       justify-content: center;
@@ -253,9 +257,9 @@ function ensureDressingRoomStyles() {
     }
     .armory-studio-hud-top {
       position: absolute;
-      top: 8px;
-      left: 10px;
-      right: 10px;
+      top: 7px;
+      left: 9px;
+      right: 9px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -267,14 +271,14 @@ function ensureDressingRoomStyles() {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
       font-size: 0.62rem;
       font-weight: 700;
       letter-spacing: 0.03em;
-      background: rgba(9, 12, 20, 0.72);
-      border: 1px solid rgba(148, 163, 184, 0.24);
-      color: #cbd5e1;
+      background: rgba(9, 12, 20, 0.76);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      color: #e2e8f0;
       backdrop-filter: blur(6px);
       white-space: nowrap;
     }
@@ -282,11 +286,11 @@ function ensureDressingRoomStyles() {
       position: relative;
       z-index: 2;
       display: grid;
-      grid-template-columns: 48px minmax(0, 1fr) 48px;
+      grid-template-columns: auto minmax(170px, 1fr) auto;
       align-items: center;
       gap: 8px;
-      padding: 34px 10px 24px;
-      min-height: 368px;
+      padding: 32px 8px 24px;
+      min-height: 360px;
       width: 100%;
       box-sizing: border-box;
       perspective: 920px;
@@ -294,65 +298,58 @@ function ensureDressingRoomStyles() {
     }
     .armory-studio-stage .armory-studio-center.is-clean-portrait {
       grid-template-columns: minmax(0, 1fr);
-      padding: 34px 18px 26px;
+      padding: 32px 18px 26px;
     }
     .armory-studio-stage .armory-studio-center.is-clean-portrait .armory-paperdoll-col {
       display: none;
     }
     .armory-studio-stage .armory-paperdoll-col {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-      z-index: 3;
-    }
-    .armory-studio-stage .armory-paperdoll-col.is-right {
+      display: grid;
+      grid-template-columns: repeat(2, 36px);
+      align-content: center;
+      justify-items: center;
       gap: 5px;
+      z-index: 3;
     }
     .armory-studio-stage .armory-paperdoll-slot {
       position: relative;
-      width: 44px;
-      height: 44px;
+      width: 36px;
+      height: 36px;
       padding: 0;
-      border-radius: 9px;
+      border-radius: 8px;
       border: 1.5px solid rgba(148, 163, 184, 0.26);
-      background: rgba(11, 15, 24, 0.84);
+      background: rgba(11, 15, 24, 0.86);
       display: flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
       transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 10px rgba(0, 0, 0, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 10px rgba(0, 0, 0, 0.44);
       overflow: visible;
-    }
-    .armory-studio-stage .armory-paperdoll-col.is-right .armory-paperdoll-slot {
-      width: 40px;
-      height: 40px;
-      border-radius: 8px;
     }
     .armory-studio-stage .armory-paperdoll-slot:hover,
     .armory-studio-stage .armory-paperdoll-slot:focus-visible {
-      transform: translateY(-1px) scale(1.07);
-      z-index: 6;
+      transform: translateY(-1px) scale(1.1);
+      z-index: 8;
       outline: none;
     }
     .armory-studio-stage .armory-paperdoll-slot.is-empty {
       border-style: dashed;
       border-color: rgba(148, 163, 184, 0.2);
-      background: rgba(10, 13, 22, 0.48);
+      background: rgba(10, 13, 22, 0.46);
       cursor: default;
-      opacity: 0.62;
+      opacity: 0.56;
     }
     .armory-studio-stage .armory-paperdoll-slot.is-empty:hover {
       transform: none;
     }
     .armory-studio-stage .armory-paperdoll-slot.is-selected {
-      box-shadow: 0 0 0 2px #f8fafc, 0 0 16px rgba(56, 189, 248, 0.65) !important;
+      box-shadow: 0 0 0 2px #f8fafc, 0 0 16px rgba(56, 189, 248, 0.72) !important;
     }
     .armory-paperdoll-icon-wrap {
       width: 100%;
       height: 100%;
-      border-radius: 7px;
+      border-radius: 6px;
       overflow: hidden;
       display: grid;
       place-items: center;
@@ -365,7 +362,7 @@ function ensureDressingRoomStyles() {
       display: block;
     }
     .armory-paperdoll-glyph {
-      font-size: 0.95rem;
+      font-size: 0.85rem;
       line-height: 1;
       opacity: 0.72;
       pointer-events: none;
@@ -374,17 +371,17 @@ function ensureDressingRoomStyles() {
       position: absolute;
       top: -5px;
       right: -5px;
-      padding: 1px 4px;
-      border-radius: 5px;
-      background: rgba(6, 9, 17, 0.94);
-      border: 1px solid rgba(251, 191, 36, 0.62);
+      padding: 0 3px;
+      border-radius: 4px;
+      background: rgba(6, 9, 17, 0.95);
+      border: 1px solid rgba(251, 191, 36, 0.68);
       color: #fde68a;
       font-family: var(--font-mono, ui-monospace, monospace);
-      font-size: 0.57rem;
+      font-size: 0.53rem;
       font-weight: 800;
-      line-height: 1.15;
+      line-height: 1.2;
       pointer-events: none;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.7);
     }
     .armory-paperdoll-subbadge {
       position: absolute;
@@ -392,28 +389,13 @@ function ensureDressingRoomStyles() {
       left: -4px;
       padding: 0 3px;
       border-radius: 4px;
-      background: rgba(7, 11, 20, 0.92);
-      border: 1px solid rgba(56, 189, 248, 0.6);
+      background: rgba(7, 11, 20, 0.94);
+      border: 1px solid rgba(56, 189, 248, 0.65);
       color: #7dd3fc;
       font-family: var(--font-mono, ui-monospace, monospace);
-      font-size: 0.54rem;
+      font-size: 0.5rem;
       font-weight: 800;
-      line-height: 1.25;
-      pointer-events: none;
-    }
-    .armory-paperdoll-count {
-      position: absolute;
-      bottom: -4px;
-      right: -4px;
-      padding: 0 3px;
-      border-radius: 4px;
-      background: rgba(15, 23, 42, 0.94);
-      border: 1px solid rgba(148, 163, 184, 0.45);
-      color: #e2e8f0;
-      font-family: var(--font-mono, ui-monospace, monospace);
-      font-size: 0.54rem;
-      font-weight: 700;
-      line-height: 1.25;
+      line-height: 1.2;
       pointer-events: none;
     }
     .armory-studio-showcase {
@@ -429,7 +411,7 @@ function ensureDressingRoomStyles() {
     .armory-studio-card-3d {
       position: relative;
       width: 100%;
-      max-width: 224px;
+      max-width: 236px;
       aspect-ratio: 3 / 4;
       transform-style: preserve-3d;
       will-change: transform;
@@ -438,7 +420,7 @@ function ensureDressingRoomStyles() {
       justify-content: center;
     }
     .armory-studio-stage .armory-studio-center.is-clean-portrait .armory-studio-card-3d {
-      max-width: 272px;
+      max-width: 288px;
     }
     .armory-studio-halo {
       position: absolute;
@@ -458,10 +440,10 @@ function ensureDressingRoomStyles() {
       justify-content: space-between;
       border-radius: 16px;
       overflow: hidden;
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.16);
       box-shadow:
-        0 20px 38px rgba(0, 0, 0, 0.62),
-        0 0 28px rgba(0, 0, 0, 0.35),
+        0 20px 38px rgba(0, 0, 0, 0.64),
+        0 0 28px rgba(0, 0, 0, 0.36),
         inset 0 1px 0 rgba(255, 255, 255, 0.16);
       background: #10131c;
       transform: translateZ(8px);
@@ -499,27 +481,30 @@ function ensureDressingRoomStyles() {
       text-align: center;
       box-sizing: border-box;
     }
+    /* Larger, bolder full-width Bottom Nameplate inside the Portrait Frame */
     .armory-studio-portrait-nameplate {
       position: relative;
       z-index: 2;
       flex-shrink: 0;
+      width: 100%;
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 7px 10px;
-      background: linear-gradient(180deg, rgba(11, 15, 25, 0.94) 0%, rgba(6, 9, 17, 0.99) 100%);
-      border-top: 1px solid rgba(255, 255, 255, 0.11);
+      gap: 10px;
+      padding: 9px 12px;
+      background: linear-gradient(180deg, rgba(12, 16, 28, 0.95) 0%, rgba(5, 8, 16, 0.99) 100%);
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
       box-sizing: border-box;
     }
     .armory-studio-portrait-nameplate-icon {
-      width: 28px;
-      height: 28px;
-      border-radius: 7px;
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
       display: grid;
       place-items: center;
       flex-shrink: 0;
-      background: rgba(15, 23, 42, 0.9);
-      border: 1px solid rgba(148, 163, 184, 0.32);
+      background: rgba(15, 23, 42, 0.92);
+      border: 1.5px solid rgba(148, 163, 184, 0.36);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
       overflow: hidden;
     }
     .armory-studio-portrait-nameplate-meta {
@@ -527,23 +512,24 @@ function ensureDressingRoomStyles() {
       flex: 1;
       display: flex;
       flex-direction: column;
-      gap: 1px;
+      gap: 2px;
       text-align: left;
     }
     .armory-studio-portrait-name {
-      font-size: 0.77rem;
+      font-size: 1.05rem;
       font-weight: 800;
-      line-height: 1.18;
+      letter-spacing: -0.015em;
+      line-height: 1.15;
       color: #f8fafc;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
     }
     .armory-studio-portrait-sub {
-      font-size: 0.64rem;
-      font-weight: 600;
-      line-height: 1.18;
+      font-size: 0.76rem;
+      font-weight: 700;
+      line-height: 1.2;
       color: #cbd5e1;
       white-space: nowrap;
       overflow: hidden;
@@ -566,7 +552,7 @@ function ensureDressingRoomStyles() {
     }
     .armory-studio-floor-shadow {
       width: 78%;
-      height: 18px;
+      height: 16px;
       margin-top: -4px;
       border-radius: 50%;
       pointer-events: none;
@@ -575,12 +561,12 @@ function ensureDressingRoomStyles() {
     }
     .armory-studio-hint {
       position: absolute;
-      bottom: 6px;
+      bottom: 5px;
       left: 0;
       right: 0;
       text-align: center;
-      font-size: 0.61rem;
-      color: rgba(148, 163, 184, 0.72);
+      font-size: 0.6rem;
+      color: rgba(148, 163, 184, 0.7);
       pointer-events: none;
       z-index: 3;
       letter-spacing: 0.02em;
@@ -588,19 +574,20 @@ function ensureDressingRoomStyles() {
     .armory-studio-pedestal {
       position: relative;
       z-index: 3;
-      padding: 10px 11px 11px;
+      padding: 8px 10px;
       background: linear-gradient(180deg, rgba(11, 14, 22, 0.96) 0%, rgba(7, 10, 17, 0.99) 100%);
       border-top: 1px solid rgba(148, 163, 184, 0.15);
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 6px;
     }
     .armory-studio-ped-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 7px;
       min-width: 0;
+      flex-wrap: wrap;
     }
     .armory-studio-mode-toggle {
       display: inline-flex;
@@ -608,16 +595,16 @@ function ensureDressingRoomStyles() {
       padding: 2px;
       border-radius: 7px;
       background: rgba(15, 23, 42, 0.9);
-      border: 1px solid rgba(148, 163, 184, 0.2);
+      border: 1px solid rgba(148, 163, 184, 0.22);
       flex-shrink: 0;
     }
     .armory-studio-mode-btn {
-      padding: 2px 7px;
+      padding: 3px 8px;
       border: none;
       border-radius: 5px;
       background: transparent;
       color: #94a3b8;
-      font-size: 0.63rem;
+      font-size: 0.64rem;
       font-weight: 700;
       cursor: pointer;
       transition: background 0.14s ease, color 0.14s ease;
@@ -627,7 +614,7 @@ function ensureDressingRoomStyles() {
       color: #e2e8f0;
     }
     .armory-studio-mode-btn.active {
-      background: rgba(56, 189, 248, 0.2);
+      background: rgba(56, 189, 248, 0.22);
       color: #e0f2fe;
     }
     .armory-studio-chips {
@@ -646,9 +633,9 @@ function ensureDressingRoomStyles() {
       background: rgba(15, 20, 32, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.24);
       color: #e2e8f0;
-      font-size: 0.65rem;
+      font-size: 0.64rem;
       font-weight: 600;
-      max-width: 100%;
+      max-width: 190px;
       min-width: 0;
       cursor: pointer;
       transition: border-color 0.14s ease, background 0.14s ease;
@@ -759,11 +746,21 @@ function ensureDressingRoomStyles() {
         top: 0;
       }
     }
+    @media (max-width: 520px) {
+      .armory-studio-stage .armory-paperdoll-col {
+        grid-template-columns: repeat(2, 31px);
+        gap: 4px;
+      }
+      .armory-studio-stage .armory-paperdoll-slot {
+        width: 31px;
+        height: 31px;
+      }
+    }
   `;
   document.head.appendChild(style);
 }
 
-// ==================== EQUIPMENT & PAPERDOLL MAPPING ====================
+// ==================== INDIVIDUAL EQUIPMENT & PAPERDOLL MAPPING (ZERO STACKING) ====================
 
 function getSkinsList(character) {
   if (Array.isArray(character?.skins) && character.skins.length > 0) return character.skins;
@@ -789,207 +786,128 @@ function buildPaperdollSlots(character, t) {
   const skins = getSkinsList(character);
   const used = new Set();
 
-  const pickOne = (posList, rx, excludeRx = null) => {
-    // 1. Exact slotPos match first
+  // Two-pass deterministic assignment so exact PlayNC slotPos ALWAYS wins before regex fallback,
+  // and paired accessories (Earring 1/2, Ring 1/2, Bracelet 1/2, Rune 1/2) NEVER collapse into a single slot!
+  const slotDefs = [
+    // Left flanking side (Armor & Guard — 2 cols × 5 rows = 10 individual slots)
+    { side: 'left', key: 'helm', posList: [3], rx: /helm|head|hat|kopf/i, label: t('Helm', 'Helmet'), glyph: '⛑', skinPos: [1, 3], skinRx: /helm|head|hat|kopf/i },
+    { side: 'left', key: 'shoulders', posList: [4], rx: /shoulder|pauldron|schulter/i, label: t('Schultern', 'Pauldrons'), glyph: '🛡', skinPos: [2, 4], skinRx: /shoulder|pauldron|schulter/i },
+    { side: 'left', key: 'chest', posList: [5], rx: /torso|chest|top|brust|armor|breastplate|cuirass|robe/i, label: t('Brust', 'Chest'), glyph: '❖', skinPos: [3, 5], skinRx: /torso|chest|top|armor|costume|outfit|brust/i },
+    { side: 'left', key: 'gloves', posList: [7], rx: /glove|hand|gauntlet|handschuh/i, label: t('Handschuhe', 'Gloves'), glyph: '🧤', skinPos: [5, 7], skinRx: /glove|hand|gauntlet/i },
+    { side: 'left', key: 'legs', posList: [6], rx: /pant|leg|greave|hose|bein/i, label: t('Beine', 'Legs'), glyph: '👖', skinPos: [4, 6], skinRx: /pant|leg|greave/i },
+    { side: 'left', key: 'boots', posList: [8], rx: /boot|shoe|feet|stiefel|schuh/i, label: t('Stiefel', 'Boots'), glyph: '🥾', skinPos: [6, 8], skinRx: /boot|shoe|feet/i },
+    { side: 'left', key: 'cloak', posList: [19], rx: /cape|cloak|umhang/i, label: t('Umhang', 'Cloak'), glyph: '🧣', skinPos: [7, 19], skinRx: /cape|cloak|umhang/i },
+    { side: 'left', key: 'belt', posList: [17], rx: /belt|gürtel|guertel|waist/i, label: t('Gürtel', 'Belt'), glyph: '◈', skinPos: [], skinRx: null },
+    { side: 'left', key: 'amulet', posList: [22], rx: /amulet|amulett|talisman|charm|offenbarung|revelation/i, label: t('Amulett', 'Amulet'), glyph: '✧', skinPos: [], skinRx: null },
+
+    // Right flanking side (Weapons, Wings & Individual Accessories — 2 cols × 6 rows = 12 individual slots)
+    { side: 'right', key: 'mainHand', posList: [1], rx: /main|weapon|waffe|right/i, excludeRx: /sub|off|shield|guard|nebenhand|schild/i, label: t('Hauptwaffe', 'Main Weapon'), glyph: '⚔', skinPos: [10, 11, 12, 13, 14, 15], skinRx: /main|weapon|sword|polearm|bow|staff|mace|dagger|orb|tome|waffe/i },
+    { side: 'right', key: 'offHand', posList: [2], rx: /sub|off|shield|guard|nebenhand|schild/i, label: t('Nebenhand / Schild', 'Offhand / Guard'), glyph: '⛨', skinPos: [16, 17, 18, 19], skinRx: /sub|off|shield|guard/i },
+    // Wings slot inserted right after offHand
+    { side: 'right', key: 'necklace', posList: [10], rx: /neck|halskette/i, label: t('Halskette', 'Necklace'), glyph: '📿', skinPos: [], skinRx: null },
+    { side: 'right', key: 'earring1', posList: [11], rx: /earring\s*1|ohrring\s*1|ear|ohrring/i, label: t('Ohrring 1', 'Earring 1'), glyph: '✦', skinPos: [], skinRx: null },
+    { side: 'right', key: 'earring2', posList: [12], rx: /earring\s*2|ohrring\s*2|ear|ohrring/i, label: t('Ohrring 2', 'Earring 2'), glyph: '✦', skinPos: [], skinRx: null },
+    { side: 'right', key: 'ring1', posList: [13], rx: /ring\s*1|ring/i, label: t('Ring 1', 'Ring 1'), glyph: '💍', skinPos: [], skinRx: null },
+    { side: 'right', key: 'ring2', posList: [14], rx: /ring\s*2|ring/i, label: t('Ring 2', 'Ring 2'), glyph: '💍', skinPos: [], skinRx: null },
+    { side: 'right', key: 'bracelet1', posList: [15], rx: /bracelet\s*1|armband\s*1|brace|armband/i, label: t('Armband 1', 'Bracelet 1'), glyph: '◯', skinPos: [], skinRx: null },
+    { side: 'right', key: 'bracelet2', posList: [16], rx: /bracelet\s*2|armband\s*2|brace|armband/i, label: t('Armband 2', 'Bracelet 2'), glyph: '◯', skinPos: [], skinRx: null },
+    { side: 'right', key: 'rune1', posList: [23], rx: /rune\s*1|kampfrune\s*1|rune/i, label: t('Rune 1', 'Rune 1'), glyph: 'ᛟ', skinPos: [], skinRx: null },
+    { side: 'right', key: 'rune2', posList: [24], rx: /rune\s*2|kampfrune\s*2|rune/i, label: t('Rune 2', 'Rune 2'), glyph: 'ᛟ', skinPos: [], skinRx: null }
+  ];
+
+  const matchedByKey = new Map();
+
+  // Pass 1: Strict PlayNC slotPos match
+  for (const def of slotDefs) {
     for (let i = 0; i < eq.length; i++) {
       if (used.has(i) || !eq[i]) continue;
       const pos = Number(eq[i].slotPos || 0);
-      if (pos > 0 && posList.includes(pos)) {
+      if (pos > 0 && def.posList.includes(pos)) {
         used.add(i);
-        return { item: eq[i], idx: i };
+        matchedByKey.set(def.key, { item: eq[i], idx: i });
+        break;
       }
-    }
-    // 2. Fallback slot text match
-    for (let i = 0; i < eq.length; i++) {
-      if (used.has(i) || !eq[i]) continue;
-      const s = `${eq[i].slot || ''} ${eq[i].weaponType || ''}`;
-      if (excludeRx && excludeRx.test(s)) continue;
-      if (rx && rx.test(s)) {
-        used.add(i);
-        return { item: eq[i], idx: i };
-      }
-    }
-    return null;
-  };
-
-  const pickMany = (posList, rx) => {
-    const found = [];
-    for (let i = 0; i < eq.length; i++) {
-      if (used.has(i) || !eq[i]) continue;
-      const pos = Number(eq[i].slotPos || 0);
-      const s = `${eq[i].slot || ''} ${eq[i].weaponType || ''}`;
-      if ((pos > 0 && posList.includes(pos)) || (rx && rx.test(s))) {
-        used.add(i);
-        found.push({ item: eq[i], idx: i });
-      }
-    }
-    // Sort highest rarity / itemLevel first so the best piece leads the slot icon
-    found.sort((a, b) => {
-      const ra = slotRarityMeta(a.item?.rarity).rank;
-      const rb = slotRarityMeta(b.item?.rarity).rank;
-      if (rb !== ra) return rb - ra;
-      return Number(b.item?.itemLevel || 0) - Number(a.item?.itemLevel || 0);
-    });
-    return found;
-  };
-
-  const helm = pickOne([3], /helm|head|hat|kopf/i);
-  const shoulders = pickOne([4], /shoulder|pauldron|schulter/i);
-  const chest = pickOne([5], /torso|chest|top|brust|armor|breastplate|cuirass|robe/i);
-  const gloves = pickOne([7], /glove|hand|gauntlet|handschuh/i);
-  const legs = pickOne([6], /pant|leg|greave|hose|bein/i);
-  const boots = pickOne([8], /boot|shoe|feet|stiefel|schuh/i);
-
-  const mainHand = pickOne([1], /main|weapon|waffe|right/i, /sub|off|shield|guard|nebenhand|schild/i);
-  let offHand = pickOne([2], /sub|off|shield|guard|nebenhand|schild/i);
-  let offHandIsCape = false;
-  if (!offHand) {
-    const cape = pickOne([19], /cape|cloak|umhang/i);
-    if (cape) {
-      offHand = cape;
-      offHandIsCape = true;
     }
   }
 
-  const necklace = pickOne([10], /neck|halskette/i);
-  const earrings = pickMany([11, 12], /ear|ohrring/i);
-  const ringsBelt = pickMany([13, 14, 17, 15, 16, 22], /ring|belt|gürtel|waist|bracelet|armband|amulet|talisman/i);
+  // Pass 2: Regex fallback for any remaining unassigned equipment pieces
+  for (const def of slotDefs) {
+    if (matchedByKey.has(def.key)) continue;
+    for (let i = 0; i < eq.length; i++) {
+      if (used.has(i) || !eq[i]) continue;
+      const text = `${eq[i].slot || ''} ${eq[i].weaponType || ''} ${eq[i].itemName || ''}`;
+      if (def.excludeRx && def.excludeRx.test(text)) continue;
+      if (def.rx && def.rx.test(text)) {
+        used.add(i);
+        matchedByKey.set(def.key, { item: eq[i], idx: i });
+        break;
+      }
+    }
+  }
 
   const pw = character?.petWing || null;
   const wingSkin = findMatchingSkin(skins, [99], /wing|flügel/i);
-  const hasWings = Boolean(pw?.wingName || pw?.wingIconUrl || wingSkin);
+  // STRICT: Read ACTUAL equipped wing from character.petWing.wingName FIRST (never replace with unequipped skin!)
+  const actualWingName = String(pw?.wingName || '').trim();
+  const hasActualWing = Boolean(actualWingName || pw?.wingIconUrl);
+  const wingObj = hasActualWing
+    ? {
+        name: actualWingName || t('Daeva-Flügel', 'Daeva Wings'),
+        grade: pw?.wingGrade || 'Unique',
+        iconUrl: String(pw?.wingIconUrl || '').trim(),
+        skinName: wingSkin?.name && wingSkin.name.toLowerCase() !== actualWingName.toLowerCase() ? wingSkin.name : ''
+      }
+    : null;
+
   const hasPet = Boolean(pw?.petName || pw?.petIconUrl);
+  const petObj = hasPet
+    ? {
+        name: String(pw?.petName || t('Begleiter', 'Pet')).trim(),
+        level: Number(pw?.petLevel || 0),
+        iconUrl: String(pw?.petIconUrl || '').trim()
+      }
+    : null;
+
+  const toGearSlot = (def) => ({
+    key: def.key,
+    label: def.label,
+    glyph: def.glyph,
+    kind: 'gear',
+    primary: matchedByKey.get(def.key) || null,
+    skin: def.skinRx || def.skinPos.length > 0 ? findMatchingSkin(skins, def.skinPos, def.skinRx) : null
+  });
 
   const leftSlots = [
-    {
-      key: 'helm',
-      label: t('Helm', 'Helm'),
-      glyph: '⛑',
-      kind: 'gear',
-      primary: helm,
-      extras: [],
-      skin: findMatchingSkin(skins, [3], /helm|head|hat|kopf/i)
-    },
-    {
-      key: 'shoulders',
-      label: t('Schultern', 'Shoulders'),
-      glyph: '🛡',
-      kind: 'gear',
-      primary: shoulders,
-      extras: [],
-      skin: findMatchingSkin(skins, [4], /shoulder|pauldron|schulter/i)
-    },
-    {
-      key: 'chest',
-      label: t('Brust / Rüstung', 'Chest / Armor'),
-      glyph: '❖',
-      kind: 'gear',
-      primary: chest,
-      extras: [],
-      skin: findMatchingSkin(skins, [5], /torso|chest|top|armor|costume|outfit|brust/i)
-    },
-    {
-      key: 'gloves',
-      label: t('Handschuhe', 'Gloves'),
-      glyph: '🧤',
-      kind: 'gear',
-      primary: gloves,
-      extras: [],
-      skin: findMatchingSkin(skins, [7], /glove|hand|gauntlet/i)
-    },
-    {
-      key: 'legs',
-      label: t('Beine', 'Legs'),
-      glyph: '👖',
-      kind: 'gear',
-      primary: legs,
-      extras: [],
-      skin: findMatchingSkin(skins, [6], /pant|leg|greave/i)
-    },
-    {
-      key: 'boots',
-      label: t('Stiefel', 'Boots'),
-      glyph: '🥾',
-      kind: 'gear',
-      primary: boots,
-      extras: [],
-      skin: findMatchingSkin(skins, [8], /boot|shoe|feet/i)
-    }
-  ];
-
-  const rightSlots = [
-    {
-      key: 'mainHand',
-      label: t('Hauptwaffe', 'Main-Hand'),
-      glyph: '⚔',
-      kind: 'gear',
-      primary: mainHand,
-      extras: [],
-      skin: findMatchingSkin(skins, [1], /main|weapon|waffe/i)
-    },
-    {
-      key: 'offHand',
-      label: offHandIsCape ? t('Umhang', 'Cape') : t('Nebenhand', 'Off-Hand'),
-      glyph: offHandIsCape ? '🧣' : '⛨',
-      kind: 'gear',
-      primary: offHand,
-      extras: [],
-      skin: findMatchingSkin(skins, [2, 19], /sub|off|shield|cape|cloak/i)
-    },
-    {
-      key: 'wings',
-      label: t('Flügel', 'Wings'),
-      glyph: '🪽',
-      kind: 'wing',
-      wing: hasWings
-        ? {
-            name: pw?.wingName || wingSkin?.name || t('Daeva-Flügel', 'Daeva Wings'),
-            grade: pw?.wingGrade || wingSkin?.rarity || 'Unique',
-            iconUrl: pw?.wingIconUrl || wingSkin?.iconUrl || '',
-            skinName: pw?.wingName && wingSkin?.name && wingSkin.name !== pw.wingName ? wingSkin.name : ''
-          }
-        : null
-    },
+    ...slotDefs.filter((d) => d.side === 'left').map(toGearSlot),
     {
       key: 'pet',
       label: t('Begleiter', 'Pet'),
       glyph: '🐾',
       kind: 'pet',
-      pet: hasPet
-        ? {
-            name: pw?.petName || t('Begleiter', 'Pet'),
-            level: Number(pw?.petLevel || 0),
-            iconUrl: pw?.petIconUrl || ''
-          }
-        : null
-    },
-    {
-      key: 'necklace',
-      label: t('Halskette', 'Necklace'),
-      glyph: '📿',
-      kind: 'gear',
-      primary: necklace,
-      extras: []
-    },
-    {
-      key: 'earrings',
-      label: t('Ohrringe', 'Earrings'),
-      glyph: '✦',
-      kind: 'gear',
-      primary: earrings[0] || null,
-      extras: earrings.slice(1)
-    },
-    {
-      key: 'ringsBelt',
-      label: t('Ringe / Gürtel', 'Rings / Belt'),
-      glyph: '💍',
-      kind: 'gear',
-      primary: ringsBelt[0] || null,
-      extras: ringsBelt.slice(1)
+      pet: petObj
     }
   ];
 
-  return { leftSlots, rightSlots, mainHand };
+  const rightGearDefs = slotDefs.filter((d) => d.side === 'right');
+  const rightSlots = [
+    toGearSlot(rightGearDefs[0]), // Main Weapon
+    toGearSlot(rightGearDefs[1]), // Offhand / Guard
+    {
+      key: 'wings',
+      label: t('Flügel', 'Wings'),
+      glyph: '🪽',
+      kind: 'wing',
+      wing: wingObj
+    },
+    ...rightGearDefs.slice(2).map(toGearSlot) // Necklace, Earring 1/2, Ring 1/2, Bracelet 1/2, Rune 1/2
+  ];
+
+  return {
+    leftSlots,
+    rightSlots,
+    mainHand: matchedByKey.get('mainHand') || null,
+    wingObj
+  };
 }
 
 function analyzeCharacterSummary(character, classColorHex) {
@@ -1060,7 +978,7 @@ function renderPaperdollSlotHtml(slot) {
     return `
       <button type="button" class="armory-paperdoll-slot rarity-${esc(r.key)}" data-rarity="${esc(r.key)}" data-slot-key="${esc(slot.key)}"
         aria-label="${esc(slot.label)}: ${esc(w.name)}"
-        style="border-color:${r.border};background:${r.bg};box-shadow:inset 0 0 12px ${r.glow}, 0 4px 12px rgba(0,0,0,0.45);">
+        style="border-color:${r.border};background:${r.bg};box-shadow:inset 0 0 10px ${r.glow}, 0 4px 10px rgba(0,0,0,0.45);">
         <div class="armory-paperdoll-icon-wrap">
           ${w.iconUrl
             ? `<img src="${esc(w.iconUrl)}" alt="${esc(w.name)}" referrerpolicy="no-referrer"
@@ -1082,7 +1000,7 @@ function renderPaperdollSlotHtml(slot) {
     return `
       <button type="button" class="armory-paperdoll-slot" data-slot-key="${esc(slot.key)}"
         aria-label="${esc(slot.label)}: ${esc(p.name)}"
-        style="border-color:rgba(56,189,248,0.58);background:rgba(56,189,248,0.12);box-shadow:inset 0 0 10px rgba(56,189,248,0.2), 0 4px 12px rgba(0,0,0,0.45);">
+        style="border-color:rgba(56,189,248,0.58);background:rgba(56,189,248,0.12);box-shadow:inset 0 0 10px rgba(56,189,248,0.2), 0 4px 10px rgba(0,0,0,0.45);">
         <div class="armory-paperdoll-icon-wrap">
           ${p.iconUrl
             ? `<img src="${esc(p.iconUrl)}" alt="${esc(p.name)}" referrerpolicy="no-referrer"
@@ -1107,7 +1025,6 @@ function renderPaperdollSlotHtml(slot) {
   const iconUrl = String(item.iconUrl || slot.skin?.iconUrl || '').trim();
   const ench = Number(item.enchantLevel || 0);
   const exc = Number(item.exceedLevel || 0);
-  const totalCount = 1 + (Array.isArray(slot.extras) ? slot.extras.length : 0);
 
   return `
     <button type="button" class="armory-paperdoll-slot rarity-${esc(r.key)}"
@@ -1115,7 +1032,7 @@ function renderPaperdollSlotHtml(slot) {
       data-slot-key="${esc(slot.key)}"
       data-slot-gear-idx="${entry.idx}"
       aria-label="${esc(slot.label)}: ${esc(item.itemName)}"
-      style="border-color:${r.border};background:${r.bg};box-shadow:inset 0 0 12px ${r.glow}, 0 4px 12px rgba(0,0,0,0.48);">
+      style="border-color:${r.border};background:${r.bg};box-shadow:inset 0 0 10px ${r.glow}, 0 4px 10px rgba(0,0,0,0.48);">
       <div class="armory-paperdoll-icon-wrap">
         ${iconUrl
           ? `<img src="${esc(iconUrl)}" alt="${esc(item.itemName)}" referrerpolicy="no-referrer"
@@ -1125,7 +1042,6 @@ function renderPaperdollSlotHtml(slot) {
       </div>
       ${ench > 0 ? `<span class="armory-paperdoll-enchant">+${ench}</span>` : ''}
       ${exc > 0 ? `<span class="armory-paperdoll-subbadge">♦${exc}</span>` : ''}
-      ${totalCount > 1 ? `<span class="armory-paperdoll-count">×${totalCount}</span>` : ''}
     </button>`;
 }
 
@@ -1199,7 +1115,6 @@ function renderSlotTooltipHtml(slot, vis, t) {
     ? item.subStats
     : (Array.isArray(item.bonusStats) ? item.bonusStats.map((line) => ({ name: String(line), value: '', isAdded: false })) : []);
   const subSkills = Array.isArray(item.subSkills) ? item.subSkills : [];
-  const extras = Array.isArray(slot.extras) ? slot.extras : [];
 
   const ilvlDisplay = baseIlvl > 0
     ? `${baseIlvl}${bonusIlvl > 0 ? ` <span style="color:#4ade80;">(+${bonusIlvl})</span>` : ''}`
@@ -1219,7 +1134,7 @@ function renderSlotTooltipHtml(slot, vis, t) {
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:0.67rem;color:rgba(255,255,255,0.85);margin-top:2px;">
           <span style="font-weight:700;">${esc(r.label)}</span>
           <span style="opacity:0.55;">·</span>
-          <span>${esc(item.weaponType || item.slot || slot.label)}</span>
+          <span>${esc(item.weaponType || slot.label)}</span>
           <span style="opacity:0.55;">·</span>
           <span class="mono">iLvl ${ilvlDisplay}</span>
         </div>
@@ -1280,21 +1195,6 @@ function renderSlotTooltipHtml(slot, vis, t) {
 
       ${slot.skin?.name ? `
         <div style="font-size:0.67rem;color:#a5b4fc;">🎨 ${t('Skin', 'Skin')}: ${esc(slot.skin.name)}</div>` : ''}
-
-      ${extras.length > 0 ? `
-        <div class="armory-studio-tt-div"></div>
-        <div style="font-size:0.65rem;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;">
-          ${t('Weitere Slots', 'Additional Equipped')} (${extras.length})
-        </div>
-        ${extras.slice(0, 4).map((ex) => {
-          const er = slotRarityMeta(ex.item?.rarity);
-          const eEnch = Number(ex.item?.enchantLevel || 0);
-          return `
-            <div class="armory-studio-tt-row" style="font-size:0.68rem;">
-              <span style="color:${er.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${eEnch > 0 ? `+${eEnch} ` : ''}${esc(ex.item?.itemName || '')}</span>
-              <span class="mono" style="color:#94a3b8;flex-shrink:0;">${ex.item?.itemLevel ? `iLvl ${ex.item.itemLevel}` : ''}</span>
-            </div>`;
-        }).join('')}` : ''}
     </div>
 
     <div class="armory-studio-tt-foot">
@@ -1303,7 +1203,7 @@ function renderSlotTooltipHtml(slot, vis, t) {
     </div>`;
 }
 
-// ==================== AMBIENT STUDIO LIGHTING & AETHER MOTES CANVAS ====================
+// ==================== AMBIENT LIGHTING & AETHER MOTES CANVAS ====================
 
 function createStudioMotes(count) {
   const motes = [];
@@ -1324,7 +1224,6 @@ function createStudioMotes(count) {
 function renderStudioBackdrop(ctx2d, w, h, preset, vis, rotY, rotX, motes, time) {
   ctx2d.clearRect(0, 0, w, h);
 
-  // 1. Clean matte studio cyclorama base gradient
   const baseGrad = ctx2d.createLinearGradient(0, 0, 0, h);
   baseGrad.addColorStop(0, preset.bgTop);
   baseGrad.addColorStop(0.54, preset.bgMid);
@@ -1332,11 +1231,9 @@ function renderStudioBackdrop(ctx2d, w, h, preset, vis, rotY, rotX, motes, time)
   ctx2d.fillStyle = baseGrad;
   ctx2d.fillRect(0, 0, w, h);
 
-  // Subtle parallax offset linked to 3D tilt angle
   const shiftX = (rotY / 20) * w * 0.09;
   const shiftY = (rotX / 14) * h * 0.06;
 
-  // 2. Soft overhead studio spotlight cone
   const spotX = w * 0.5 - shiftX * 0.8;
   const spotY = h * 0.14 - shiftY * 0.5;
   const spotGrad = ctx2d.createRadialGradient(spotX, spotY, 8, w * 0.5, h * 0.36, Math.max(w, h) * 0.72);
@@ -1346,7 +1243,6 @@ function renderStudioBackdrop(ctx2d, w, h, preset, vis, rotY, rotX, motes, time)
   ctx2d.fillStyle = spotGrad;
   ctx2d.fillRect(0, 0, w, h);
 
-  // 3. Soft Heroic / Unique / Special rarity aura halo behind centerpiece character
   const pulse = 0.88 + 0.12 * Math.sin(time * 1.9);
   const haloX = w * 0.5 + shiftX * 0.55;
   const haloY = h * 0.48 + shiftY * 0.45;
@@ -1358,7 +1254,6 @@ function renderStudioBackdrop(ctx2d, w, h, preset, vis, rotY, rotX, motes, time)
   ctx2d.fillStyle = haloGrad;
   ctx2d.fillRect(0, 0, w, h);
 
-  // 4. Subtle studio floor horizon curve & rim glow
   const floorY = h * 0.86;
   const floorGrad = ctx2d.createRadialGradient(w * 0.5, floorY, 6, w * 0.5, floorY, w * 0.48);
   floorGrad.addColorStop(0, rgbCss(vis.rarityRgb, 0.16));
@@ -1367,7 +1262,6 @@ function renderStudioBackdrop(ctx2d, w, h, preset, vis, rotY, rotX, motes, time)
   ctx2d.fillStyle = floorGrad;
   ctx2d.fillRect(0, floorY - 46, w, 92);
 
-  // 5. Delicate floating Aether motes
   for (const m of motes) {
     const yNorm = ((m.y - time * m.vy) % 1 + 1) % 1;
     const xNorm = ((m.x + Math.sin(time * 0.65 + m.phase) * 0.025 + time * m.vx) % 1 + 1) % 1;
@@ -1401,6 +1295,8 @@ export function unmountArmory3dViewer(hostEl) {
   }
 }
 
+export const unmountUserCard = unmountArmory3dViewer;
+
 export function destroyAllArmory3dViewers() {
   for (const ctrl of Array.from(ACTIVE_CONTROLLERS)) {
     try { ctrl.destroy(); } catch {}
@@ -1411,7 +1307,7 @@ export function destroyAllArmory3dViewers() {
 export function mountArmory3dViewer(hostEl, character, opts = {}) {
   if (!hostEl || !character) return null;
 
-  ensureDressingRoomStyles();
+  ensureUserCardStyles();
 
   // Clean up stale or duplicate controllers for this host
   for (const ctrl of Array.from(ACTIVE_CONTROLLERS)) {
@@ -1429,6 +1325,8 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
     ? opts.fmtNum
     : ((n) => Math.round(Number(n) || 0).toLocaleString());
   const onOpenWeaponTooltip = typeof opts?.onOpenWeaponTooltip === 'function' ? opts.onOpenWeaponTooltip : null;
+  const onSelectEquipment = typeof opts?.onSelectEquipment === 'function' ? opts.onSelectEquipment : null;
+  const showCompactStats = Boolean(opts?.showCompactStats);
 
   const vis = analyzeCharacterSummary(character, resolvedClassColor);
   const paperdoll = buildPaperdollSlots(character, t);
@@ -1437,13 +1335,13 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
     allSlotsByKey.set(s.key, s);
   }
 
-  const cacheKey = String(character.id || character.name || 'default');
+  const cacheKey = `${opts?.scope || 'armory'}:${String(character.id || character.name || 'default')}`;
   const saved = STUDIO_STATE_CACHE.get(cacheKey);
   const state = {
-    preset: saved && PRESETS[saved.preset] ? saved.preset : 'studio',
+    preset: saved && PRESETS[saved.preset] ? saved.preset : (opts?.defaultPreset && PRESETS[opts.defaultPreset] ? opts.defaultPreset : 'studio'),
     zoom: saved ? clamp(Number(saved.zoom || 1), 0.8, 1.45) : 1.0,
     autoTilt: saved ? Boolean(saved.autoTilt) : true,
-    viewMode: saved?.viewMode === 'clean' ? 'clean' : 'paperdoll',
+    viewMode: saved?.viewMode === 'clean' ? 'clean' : (opts?.defaultViewMode === 'clean' ? 'clean' : 'paperdoll'),
     targetRotY: saved ? clamp(Number(saved.targetRotY || 0), -20, 20) : 0,
     targetRotX: saved ? clamp(Number(saved.targetRotX || 0), -14, 14) : 0,
     rotY: 0,
@@ -1455,19 +1353,18 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
   const mainWeaponEntry = paperdoll.mainHand;
   const mainWeapon = mainWeaponEntry?.item || null;
   const mainWeaponRarity = mainWeapon ? slotRarityMeta(mainWeapon.rarity) : null;
-  const pw = character?.petWing || null;
-  const wingLabel = pw?.wingName || (vis.isElyos ? t('Elyos Flügel', 'Elyos Wings') : t('Asmodier Flügel', 'Asmodian Wings'));
-  const wingRarity = slotRarityMeta(pw?.wingGrade || (vis.isElyos ? 'Unique' : 'Heroic'));
-  const wingIconUrl = String(pw?.wingIconUrl || '').trim();
+  // Accurate equipped wing ONLY from character.petWing.wingName (never unequipped skin)
+  const equippedWing = paperdoll.wingObj;
+  const wingRarity = equippedWing ? slotRarityMeta(equippedWing.grade || 'Unique') : null;
 
-  const motes = createStudioMotes(28);
+  const motes = createStudioMotes(26);
   const presetObj = () => PRESETS[state.preset] || PRESETS.studio;
 
   hostEl.innerHTML = `
     <div class="armory-3d-stage armory-studio-stage" data-studio-stage data-preset="${esc(state.preset)}" style="border-color:${vis.dominantRarity.hex}44;">
-      <!-- Top Studio Lighting & Controls Toolbar -->
+      <!-- Top Lighting & Controls Toolbar -->
       <div class="armory-studio-toolbar">
-        <div class="armory-studio-presets" role="group" aria-label="${esc(t('Studio-Beleuchtung', 'Studio Lighting'))}">
+        <div class="armory-studio-presets" role="group" aria-label="${esc(t('Beleuchtung', 'Lighting'))}">
           ${Object.values(PRESETS).map((p) => `
             <button type="button" class="armory-studio-btn ${state.preset === p.id ? 'active' : ''}" data-studio-preset="${p.id}">
               ${esc(t(p.labelDe, p.labelEn))}
@@ -1486,23 +1383,23 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
         </div>
       </div>
 
-      <!-- Interactive Dressing Room Studio Stage -->
+      <!-- Interactive User Card Stage -->
       <div class="armory-studio-viewport" data-studio-viewport>
         <canvas class="armory-studio-bg-canvas" data-studio-canvas></canvas>
 
-        <!-- Minimal Top Studio HUD -->
+        <!-- Minimal Top User Card HUD -->
         <div class="armory-studio-hud-top">
           <span class="armory-studio-chip-top" style="color:#e2e8f0;">
-            ✦ ${esc(t('Dressing Room', 'Dressing Room'))}
+            ✦ ${esc(t('User Card', 'User Card'))}
           </span>
           <span class="armory-studio-chip-top" style="border-color:${vis.dominantRarity.hex}66;color:${vis.dominantRarity.text};">
             ✦ ${esc(vis.dominantRarity.label)}${vis.avgEnchant > 0 ? ` · Ø +${vis.avgEnchant}` : ''}${vis.exceedSum > 0 ? ` · ♦${vis.exceedSum}` : ''}
           </span>
         </div>
 
-        <!-- Flanking Paperdoll Columns + Proportional 3D Portrait Centerpiece -->
+        <!-- Flanking Individual Paperdoll Columns (Zero Stacking) + Proportional 3D Portrait Centerpiece -->
         <div class="armory-studio-center ${state.viewMode === 'clean' ? 'is-clean-portrait' : ''}" data-studio-grid>
-          <div class="armory-paperdoll-col is-left" aria-label="${esc(t('Rüstung', 'Armor'))}">
+          <div class="armory-paperdoll-col is-left" aria-label="${esc(t('Rüstung & Schutz', 'Armor & Guard'))}">
             ${paperdoll.leftSlots.map(renderPaperdollSlotHtml).join('')}
           </div>
 
@@ -1515,29 +1412,29 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
                     ? `<img class="armory-studio-portrait-img" src="${esc(portraitUrl)}" alt="${esc(character.name)}" referrerpolicy="no-referrer"
                         onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';" />
                        <div class="armory-studio-portrait-fallback" style="display:none;background:radial-gradient(ellipse at 50% 35%, ${resolvedClassColor}26, #0a0d16 78%);">
-                         <div style="width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
-                           ${renderClassIcon(vis.classKey, 40)}
+                         <div style="width:68px;height:68px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
+                           ${renderClassIcon(vis.classKey, 44)}
                          </div>
-                         <div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
-                         <div style="font-size:0.68rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
+                         <div style="font-size:0.9rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
+                         <div style="font-size:0.7rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
                        </div>`
                     : `<div class="armory-studio-portrait-fallback" style="background:radial-gradient(ellipse at 50% 35%, ${resolvedClassColor}26, #0a0d16 78%);">
-                         <div style="width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
-                           ${renderClassIcon(vis.classKey, 40)}
+                         <div style="width:68px;height:68px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
+                           ${renderClassIcon(vis.classKey, 44)}
                          </div>
-                         <div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
-                         <div style="font-size:0.68rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
+                         <div style="font-size:0.9rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
+                         <div style="font-size:0.7rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
                        </div>`}
                   <div class="armory-studio-vignette"></div>
                 </div>
-                <div class="armory-studio-portrait-nameplate" style="border-top-color:${vis.dominantRarity.hex}38;">
-                  <div class="armory-studio-portrait-nameplate-icon" style="border-color:${resolvedClassColor}66;background:${resolvedClassColor}1a;">
-                    ${renderClassIcon(vis.classKey, 20)}
+                <div class="armory-studio-portrait-nameplate" style="border-top-color:${vis.dominantRarity.hex}44;">
+                  <div class="armory-studio-portrait-nameplate-icon" style="border-color:${resolvedClassColor}77;background:${resolvedClassColor}1f;">
+                    ${renderClassIcon(vis.classKey, 26)}
                   </div>
                   <div class="armory-studio-portrait-nameplate-meta">
                     <div class="armory-studio-portrait-name">${esc(character.name)}</div>
                     <div class="armory-studio-portrait-sub">
-                      <span style="color:${resolvedClassColor};font-weight:700;">${esc(character.className || vis.classKey)}</span>
+                      <span style="color:${resolvedClassColor};font-weight:800;">${esc(character.className || vis.classKey)}</span>
                       <span> · Lv.${Number(character.level || 45)}</span>
                     </div>
                   </div>
@@ -1555,35 +1452,25 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
         </div>
 
         <div class="armory-studio-hint">
-          ${esc(t('Ziehen: 3D-Tilt · Mausrad: Zoom · Slot klicken: Gear hervorheben', 'Drag: 3D-Tilt · Wheel: Zoom · Click slot: Highlight Gear'))}
+          ${esc(t('Ziehen: 3D-Tilt · Mausrad: Zoom · Slot klicken: Gear inspizieren', 'Drag: 3D-Tilt · Wheel: Zoom · Click slot: Inspect Gear'))}
         </div>
       </div>
 
-      <!-- Bottom Studio Pedestal Info Bar -->
+      <!-- Clean Compact Bottom Controls Bar (Zero Duplicate Name/CP/iLvl Rows!) -->
       <div class="armory-studio-pedestal">
-        <div class="armory-studio-ped-row">
-          <div style="min-width:0;flex:1;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <strong style="font-size:0.9rem;color:var(--text-primary,#f8fafc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(character.name)}</strong>
-              <span class="badge ${vis.isElyos ? 'badge-elyos' : 'badge-asmodian'}" style="font-size:0.6rem;padding:1px 6px;">${esc(vis.factionLabel)}</span>
+        ${showCompactStats ? `
+          <div class="armory-studio-ped-row" style="padding-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.12);">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.72rem;color:#cbd5e1;">
+              <span class="badge ${vis.isElyos ? 'badge-elyos' : 'badge-asmodian'}" style="font-size:0.62rem;padding:1px 6px;">${esc(vis.factionLabel)}</span>
+              ${character.server || character.serverName ? `<span>🌐 ${esc(character.server || character.serverName)}</span>` : ''}
             </div>
-            <div style="display:flex;align-items:center;gap:5px;font-size:0.71rem;color:var(--text-secondary,#cbd5e1);margin-top:2px;">
-              ${renderClassIcon(vis.classKey, 14)}
-              <span style="color:${resolvedClassColor};font-weight:700;">${esc(character.className || vis.classKey)}</span>
-              <span>· Lv.${Number(character.level || 45)}</span>
+            <div style="display:flex;align-items:center;gap:10px;font-size:0.78rem;">
+              <span class="mono" style="font-weight:800;color:${resolvedClassColor};">${fmtNum(character.combatPower)} <span style="font-size:0.65rem;color:#94a3b8;font-weight:600;">CP</span></span>
+              ${vis.ilvl > 0 ? `<span class="mono" style="font-weight:700;color:#fbbf24;">${fmtNum(vis.ilvl)} <span style="font-size:0.65rem;color:#94a3b8;font-weight:600;">iLvl</span></span>` : ''}
             </div>
-          </div>
-          <div style="text-align:right;flex-shrink:0;">
-            <div class="mono" style="font-size:0.86rem;font-weight:800;color:${resolvedClassColor};line-height:1.15;">
-              ${fmtNum(character.combatPower)} <span style="font-size:0.62rem;color:var(--text-muted,#94a3b8);font-weight:600;">CP</span>
-            </div>
-            <div class="mono" style="font-size:0.74rem;font-weight:700;color:#fbbf24;line-height:1.2;">
-              ${vis.ilvl > 0 ? fmtNum(vis.ilvl) : '—'} <span style="font-size:0.62rem;color:var(--text-muted,#94a3b8);font-weight:600;">iLvl</span>
-            </div>
-          </div>
-        </div>
+          </div>` : ''}
 
-        <div class="armory-studio-ped-row" style="gap:6px;flex-wrap:wrap;">
+        <div class="armory-studio-ped-row">
           <div class="armory-studio-chips" style="flex:1;min-width:0;">
             ${mainWeapon ? `
               <button type="button" class="armory-studio-chip" data-studio-weapon-chip="${mainWeaponEntry.idx}"
@@ -1594,19 +1481,20 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
                   : '<span>⚔</span>'}
                 <span class="armory-studio-chip-label">${mainWeapon.enchantLevel > 0 ? `+${mainWeapon.enchantLevel} ` : ''}${esc(mainWeapon.itemName)}</span>
               </button>` : ''}
-            <button type="button" class="armory-studio-chip" data-studio-wing-chip
-              title="${esc(wingLabel)}"
-              style="border-color:${wingRarity.border};color:${wingRarity.text};">
-              ${wingIconUrl
-                ? `<img src="${esc(wingIconUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';" />`
-                : '<span>🪽</span>'}
-              <span class="armory-studio-chip-label">${esc(wingLabel)}</span>
-            </button>
+            ${equippedWing ? `
+              <button type="button" class="armory-studio-chip" data-studio-wing-chip
+                title="${esc(equippedWing.name)}"
+                style="border-color:${wingRarity.border};color:${wingRarity.text};">
+                ${equippedWing.iconUrl
+                  ? `<img src="${esc(equippedWing.iconUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';" />`
+                  : '<span>🪽</span>'}
+                <span class="armory-studio-chip-label">${esc(equippedWing.name)}</span>
+              </button>` : ''}
           </div>
 
-          <div class="armory-studio-mode-toggle" role="group" aria-label="${esc(t('Studio-Ansicht', 'Studio View'))}">
+          <div class="armory-studio-mode-toggle" role="group" aria-label="${esc(t('User Card Ansicht', 'User Card View'))}">
             <button type="button" class="armory-studio-mode-btn ${state.viewMode === 'paperdoll' ? 'active' : ''}" data-studio-mode="paperdoll">
-              ${esc(t('Studio + Paperdoll', 'Studio + Paperdoll'))}
+              ${esc(t('User Card + Paperdoll', 'User Card + Paperdoll'))}
             </button>
             <button type="button" class="armory-studio-mode-btn ${state.viewMode === 'clean' ? 'active' : ''}" data-studio-mode="clean">
               ${esc(t('Clean Portrait', 'Clean Portrait'))}
@@ -1657,7 +1545,7 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
     if (!canvas.isConnected) return;
     const rect = viewportEl.getBoundingClientRect();
     const w = Math.max(240, Math.round(rect.width || hostEl.clientWidth || 360));
-    const h = Math.max(320, Math.round(rect.height || 380));
+    const h = Math.max(320, Math.round(rect.height || 370));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     viewW = w;
     viewH = h;
@@ -1675,7 +1563,6 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
   }
   resizeCanvas();
 
-  // Smart viewport-clamped floating tooltip positioning
   const showSlotTooltip = (slotEl, slotData) => {
     if (destroyed || !slotData) return;
     const html = renderSlotTooltipHtml(slotData, vis, t);
@@ -1705,7 +1592,6 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
     tooltipEl.classList.remove('is-visible');
   };
 
-  // Smooth scroll & highlight target item in right-side Equipment list
   const highlightEquipmentItem = (gearIdx, slotBtn = null) => {
     const scope = hostEl.closest('.armory-equip-3d-layout') || document;
     const target = scope.querySelector(`[data-open-gear-idx="${gearIdx}"]`);
@@ -1720,6 +1606,10 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
       highlightTimer = setTimeout(() => {
         target.classList.remove('armory-studio-gear-highlight');
       }, 2400);
+    } else if (onSelectEquipment) {
+      onSelectEquipment(gearIdx);
+    } else if (onOpenWeaponTooltip) {
+      onOpenWeaponTooltip(gearIdx);
     }
     if (slotBtn) {
       hostEl.querySelectorAll('.armory-paperdoll-slot.is-selected').forEach((b) => b.classList.remove('is-selected'));
@@ -1732,10 +1622,11 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
   };
 
   const scrollToWingsPetSection = () => {
-    const bottomGrid = hostEl.closest('.card, section, main, #view-root, body')?.querySelector('.armory-overview-bottom-grid')
+    const target = hostEl.closest('[data-armory-root], .card, section, main, #view-root, body')?.querySelector('[data-armory-wings-pet]')
+      || document.querySelector('[data-armory-wings-pet]')
       || document.querySelector('.armory-overview-bottom-grid');
-    if (bottomGrid) {
-      bottomGrid.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     }
   };
 
@@ -1767,7 +1658,7 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
     });
   });
 
-  // Interactive 3D studio tilt via pointer drag + subtle hover parallax + scroll zoom
+  // Interactive 3D tilt via pointer drag + hover parallax + scroll zoom
   const onPointerDown = (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (e.target.closest('.armory-paperdoll-slot, button')) return;
@@ -1825,7 +1716,6 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
   viewportEl.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('scroll', hideSlotTooltip, { passive: true, capture: true });
 
-  // Toolbar controls: Lighting Presets, Zoom, 3D-Tilt / Auto, Reset
   const syncPresetButtons = () => {
     if (stageEl) stageEl.setAttribute('data-preset', state.preset);
     hostEl.querySelectorAll('[data-studio-preset]').forEach((b) => {
@@ -1869,7 +1759,6 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
   };
   hostEl.querySelector('[data-studio-reset]')?.addEventListener('click', resetView);
 
-  // Pedestal mode toggle: Studio + Paperdoll vs Clean Portrait
   const syncModeUI = () => {
     const isClean = state.viewMode === 'clean';
     gridEl?.classList.toggle('is-clean-portrait', isClean);
@@ -1889,7 +1778,6 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
     });
   });
 
-  // Pedestal quick chips
   hostEl.querySelector('[data-studio-weapon-chip]')?.addEventListener('click', (e) => {
     const idx = Number(e.currentTarget.getAttribute('data-studio-weapon-chip'));
     if (Number.isFinite(idx) && idx >= 0) {
@@ -1902,7 +1790,7 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
   });
   hostEl.querySelector('[data-studio-wing-chip]')?.addEventListener('click', scrollToWingsPetSection);
 
-  // Main 60fps studio lighting & smooth 3D parallax animation loop
+  // Main 60fps ambient lighting & smooth 3D parallax animation loop
   const tick = (now) => {
     if (destroyed || !canvas.isConnected) {
       controller.destroy();
@@ -1993,4 +1881,15 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
   ACTIVE_CONTROLLERS.add(controller);
   rafId = requestAnimationFrame(tick);
   return controller;
+}
+
+/**
+ * Convenience helper for embedding the active character's User Card on the Home Dashboard or other views.
+ */
+export function mountUserCard(hostEl, character, opts = {}) {
+  return mountArmory3dViewer(hostEl, character, {
+    scope: opts?.scope || 'dashboard',
+    showCompactStats: opts?.showCompactStats ?? false,
+    ...opts
+  });
 }

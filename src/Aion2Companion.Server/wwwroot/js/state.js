@@ -167,6 +167,49 @@ export const THEME_PRESETS = [
   }
 ];
 
+export const ATMOSPHERE_PRESETS = [
+  {
+    id: 'clean',
+    nameDe: 'Clean (Standard)',
+    nameEn: 'Clean (Default)',
+    descDe: 'Klare, ruhige Obsidian-Fläche ohne Muster',
+    descEn: 'Crisp, distraction-free dark surface',
+    swatchBg: 'linear-gradient(135deg, #090d16 0%, #111827 100%)'
+  },
+  {
+    id: 'atreia-mist',
+    nameDe: 'Atreia Mist',
+    nameEn: 'Atreia Mist',
+    descDe: 'Sanfter, ätherischer Aether-Schleier im Hintergrund',
+    descEn: 'Soft ethereal Aether mist horizon glow',
+    swatchBg: 'radial-gradient(circle at 25% 25%, rgba(56,189,248,0.28), transparent 60%), radial-gradient(circle at 80% 75%, rgba(129,140,248,0.26), transparent 60%), #090e18'
+  },
+  {
+    id: 'abyssal-nebula',
+    nameDe: 'Abyssal Nebula',
+    nameEn: 'Abyssal Nebula',
+    descDe: 'Dezenter Tiefen-Nebel & feine Sternenpunkte',
+    descEn: 'Subtle deep-space nebula & faint starlight',
+    swatchBg: 'radial-gradient(circle at 20% 30%, rgba(168,85,247,0.28), transparent 58%), radial-gradient(circle at 78% 70%, rgba(244,63,94,0.22), transparent 58%), #0b0814'
+  },
+  {
+    id: 'sanctum-ember',
+    nameDe: 'Sanctum Ember',
+    nameEn: 'Sanctum Ember',
+    descDe: 'Warmer Gold-Bernstein-Schimmer am Horizont',
+    descEn: 'Warm celestial amber & golden light veil',
+    swatchBg: 'radial-gradient(circle at 25% 20%, rgba(245,158,11,0.28), transparent 60%), radial-gradient(circle at 80% 80%, rgba(234,88,12,0.2), transparent 60%), #120e0a'
+  },
+  {
+    id: 'empyrean-grid',
+    nameDe: 'Empyrean Grid',
+    nameEn: 'Empyrean Grid',
+    descDe: 'Ultrafeines geometrisches Sternenraster',
+    descEn: 'Ultra-subtle geometric celestial grid',
+    swatchBg: 'linear-gradient(rgba(129,140,248,0.16) 1px, transparent 1px), linear-gradient(90deg, rgba(129,140,248,0.16) 1px, transparent 1px), #090d16'
+  }
+];
+
 export const LAYOUT_PRESETS = {
   'all-in-one': {
     id: 'all-in-one',
@@ -828,10 +871,12 @@ export function createDefaultSettings() {
     preferredVoice: '',
     voiceVolume: 0.85,
     theme: 'abyss-violet',
+    atmosphere: 'clean',
     accentColor: '#818cf8',
     fontScale: 1.0,
     density: 'compact',
     glassOpacity: 0.92,
+    startWithWindows: false,
     activePreset: 'all-in-one',
     defaultRegion: 'eu',
     defaultServer: 'Lumiel',
@@ -907,7 +952,7 @@ export const state = {
   },
   health: {
     status: 'connecting',
-    version: '7.15.0',
+    version: '7.16.0',
     edition: 'user',
     isAdminClient: false,
     npcapAvailable: false,
@@ -956,6 +1001,9 @@ export const state = {
   selectedArmoryCharacterId: null,
   selectedArmoryServerId: null,
   overlayEditorInitialTab: null,
+  prewarmedArmory: null,
+  databaseCategories: null,
+  loadingCount: 0,
   firedAlerts: new Set()
 };
 
@@ -987,12 +1035,14 @@ export function applyTheme(settings) {
   const root = document.documentElement;
 
   const theme = s.theme || 'abyss-violet';
+  const atmosphere = s.atmosphere || 'clean';
   const density = s.density === 'comfortable' ? 'comfortable' : 'compact';
   const fontScale = Math.min(1.25, Math.max(0.85, Number(s.fontScale) || 1.0));
   const glassOpacity = Math.min(0.98, Math.max(0.35, Number(s.glassOpacity) || 0.92));
   const accent = s.accentColor || '#818cf8';
 
   root.setAttribute('data-theme', theme);
+  root.setAttribute('data-atmosphere', atmosphere);
   root.setAttribute('data-density', density);
   root.lang = s.language === 'en' ? 'en' : 'de';
 
@@ -1000,8 +1050,11 @@ export function applyTheme(settings) {
   root.style.setProperty('--accent-rgb', hexToRgbString(accent));
   root.style.setProperty('--font-scale', String(fontScale));
   root.style.setProperty('--glass-opacity', String(glassOpacity));
-  root.style.setProperty('--density-pad', density === 'compact' ? '0.72rem' : '0.92rem');
-  root.style.setProperty('--radius', density === 'compact' ? '9px' : '11px');
+  root.style.setProperty('--density-pad', density === 'compact' ? '0.56rem' : '1.18rem');
+  root.style.setProperty('--card-gap', density === 'compact' ? '0.55rem' : '1.05rem');
+  root.style.setProperty('--row-pad-y', density === 'compact' ? '0.32rem' : '0.64rem');
+  root.style.setProperty('--radius', density === 'compact' ? '8px' : '13px');
+  root.style.setProperty('--radius-sm', density === 'compact' ? '6px' : '9px');
 }
 
 export function t(de, en) {

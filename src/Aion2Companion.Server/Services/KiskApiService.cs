@@ -28,6 +28,7 @@ public sealed class KiskApiService
     private static readonly TimeSpan MinRequestSpacing = TimeSpan.FromMilliseconds(350);
 
     private readonly ConfigStore _store;
+    private readonly PlayNcArmoryService? _armory;
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _rateLimitGate = new(1, 1);
     private DateTime _lastOutboundRequestUtc = DateTime.MinValue;
@@ -42,10 +43,22 @@ public sealed class KiskApiService
         new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CacheEntry<ParsedGlobalCensus>> _globalCensusCache =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CacheEntry<ParsedCpHistogram>> _cpHistogramCache =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CacheEntry<List<int>>> _playerSkillCodesCache =
         new(StringComparer.OrdinalIgnoreCase);
 
     private sealed record CacheEntry<T>(DateTime ExpiresUtc, T Value);
+
+    private sealed record CpHistogramBucket(int FromCp, int ToCp, int ClassCount, int AllCount);
+
+    private sealed class ParsedCpHistogram
+    {
+        public int TotalAll { get; set; }
+        public int TotalClass { get; set; }
+        public bool HasClassBreakdown { get; set; }
+        public List<CpHistogramBucket> Buckets { get; } = new();
+    }
 
     private sealed class ParsedGlobalCensus
     {
@@ -214,9 +227,10 @@ public sealed class KiskApiService
         new() { Tier = "D", MinPercent = 0, MaxPercent = 5, RangeLabel = "< 5%", ColorHex = "#64748b", Description = "Starter or mismatched rolls." }
     };
 
-    public KiskApiService(ConfigStore store)
+    public KiskApiService(ConfigStore store, PlayNcArmoryService? armory = null)
     {
         _store = store;
+        _armory = armory;
         var handler = new HttpClientHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
@@ -225,7 +239,7 @@ public sealed class KiskApiService
         {
             Timeout = TimeSpan.FromSeconds(14)
         };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherLog/7.14.0 (+https://github.com/polearmstrong/AetherLog)");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherLog/7.16.0 (+https://github.com/polearmstrong/AetherLog)");
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
     }
@@ -331,8 +345,26 @@ public sealed class KiskApiService
         var hasToken = !string.IsNullOrWhiteSpace(token);
         var cacheKey = $"{normRegion}:{normServer}:{cleanName}:{(hasToken ? "v1" : "pub")}";
 
+        var cachedDetail = _armory?.FindCachedCharacter(normRegion, normServer, cleanName);
+
         if (_characterCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+        {
+            // If cached intel lacked PlayNC detail earlier (e.g. parallel request race), enrich it seamlessly now!
+            bool needsArmoryEnrichment =
+                cachedDetail is not null &&
+                cachedDetail.CombatPower > 0 &&
+                (cached.Value.CombatPower <= 0 ||
+                 cached.Value.CombatPowerBreakdown is null ||
+                 cached.Value.Standing is null ||
+                 (cached.Value.GearUpgrades.Count == 0 && cachedDetail.Equipment.Count > 0));
+
+            if (!needsArmoryEnrichment)
+                return cached.Value;
+
+            await EnrichCharacterIntelAsync(cached.Value, cachedDetail, normRegion, normServer, ct).ConfigureAwait(false);
+            _characterCache[cacheKey] = new CacheEntry<KiskCharacterIntelDto>(DateTime.UtcNow.Add(CharacterCacheTtl), cached.Value);
             return cached.Value;
+        }
 
         try
         {
@@ -349,6 +381,7 @@ public sealed class KiskApiService
 
             if (dto is not null)
             {
+                await EnrichCharacterIntelAsync(dto, cachedDetail, normRegion, normServer, ct).ConfigureAwait(false);
                 _characterCache[cacheKey] = new CacheEntry<KiskCharacterIntelDto>(DateTime.UtcNow.Add(CharacterCacheTtl), dto);
             }
             return dto;
@@ -1430,10 +1463,61 @@ public sealed class KiskApiService
             if (string.IsNullOrWhiteSpace(dto.Title)) dto.Title = GetString(censusEl, "titleName") ?? "";
         }
 
-        if (root.TryGetProperty("kills", out var killsEl) && killsEl.ValueKind == JsonValueKind.Number)
+        if (root.TryGetProperty("month", out var monthEl) && monthEl.ValueKind == JsonValueKind.Object)
+        {
+            dto.PvpKills30d = GetInt(monthEl, "kills");
+            dto.PvpDeaths30d = GetInt(monthEl, "deaths");
+        }
+        if (dto.PvpKills30d <= 0 && root.TryGetProperty("kills", out var killsEl) && killsEl.ValueKind == JsonValueKind.Number)
             dto.PvpKills30d = killsEl.GetInt32();
-        if (root.TryGetProperty("deaths", out var deathsEl) && deathsEl.ValueKind == JsonValueKind.Number)
+        if (dto.PvpDeaths30d <= 0 && root.TryGetProperty("deaths", out var deathsEl) && deathsEl.ValueKind == JsonValueKind.Number)
             dto.PvpDeaths30d = deathsEl.GetInt32();
+
+        // Parse real Genus Insight & collected Pets when shared via kisk.app progression
+        if (root.TryGetProperty("progression", out var progEl) && progEl.ValueKind == JsonValueKind.Object)
+        {
+            var genusSummary = new KiskGenusInsightSummaryDto { Source = "kisk-api-v1" };
+            if (progEl.TryGetProperty("genera", out var generaEl) && generaEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var g in generaEl.EnumerateArray())
+                {
+                    if (g.ValueKind != JsonValueKind.Object) continue;
+                    var gName = (GetString(g, "name") ?? "").Trim();
+                    if (string.IsNullOrWhiteSpace(gName)) continue;
+                    var entry = new KiskGenusEntryDto
+                    {
+                        Id = GetInt(g, "id"),
+                        Name = gName,
+                        Level = GetInt(g, "level"),
+                        Insight = GetInt(g, "insight")
+                    };
+                    genusSummary.Genera.Add(entry);
+                    genusSummary.TotalInsight += entry.Insight;
+                }
+                genusSummary.TotalGeneraCount = genusSummary.Genera.Count;
+            }
+            if (progEl.TryGetProperty("pets", out var petsEl) && petsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var p in petsEl.EnumerateArray())
+                {
+                    if (p.ValueKind != JsonValueKind.Object) continue;
+                    var pName = (GetString(p, "name") ?? "").Trim();
+                    if (string.IsNullOrWhiteSpace(pName)) continue;
+                    genusSummary.Pets.Add(new KiskCollectedPetDto
+                    {
+                        Id = GetInt(p, "id"),
+                        Name = pName,
+                        Level = GetInt(p, "level"),
+                        Souls = GetInt(p, "souls")
+                    });
+                }
+                genusSummary.CollectedPetsCount = genusSummary.Pets.Count;
+            }
+            if (genusSummary.Genera.Count > 0 || genusSummary.Pets.Count > 0)
+            {
+                dto.GenusInsight = genusSummary;
+            }
+        }
 
         // Fetch gear endpoint for kisk.app gear score evaluation
         var gearUrl = $"{ApiV1Base}/c/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}/{Uri.EscapeDataString(name)}/gear";
@@ -1546,14 +1630,827 @@ public sealed class KiskApiService
             Region = region,
             Server = Capitalize(server),
             PageUrl = pageUrl,
-            ApiMode = "public-link",
+            ApiMode = "public-live",
             IsLive = false,
             RequiresApiTokenForFullProfile = true,
-            StatusMessage = "Direct kisk.app character link ready. Add an optional free kisk.app Bearer token in Settings to fetch full /api/v1/ character gear & 30d killmails in-app.",
+            StatusMessage = "Live Standing & Combat Power analytics ready via kisk.app public census. Add an optional free kisk.app Bearer token in Settings for 30d killmail history & shared Genus progression.",
             Source = AttributionText,
             SourceUrl = AttributionUrl
         };
     }
+
+    // ==================== LIVE STANDING, CP BREAKDOWN, GEAR UPGRADES & GENUS INSIGHT ====================
+
+    private static readonly Regex DataStepsAttrRegex = new(
+        @"data-steps=""(?<json>[^""]+)""",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex BucketRangeRegex = new(
+        @"^(?<from>\d+)(?<fromK>k)?\s*[–-]\s*(?<to>\d+)(?<toK>k)?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex BucketOpenTopRegex = new(
+        @"^(?<from>\d+)(?<fromK>k)?\s*(?:and\s+up|\+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private async Task EnrichCharacterIntelAsync(
+        KiskCharacterIntelDto dto,
+        CharacterDetailDto? armoryDetail,
+        string normRegion,
+        string normServer,
+        CancellationToken ct)
+    {
+        if (armoryDetail is not null)
+        {
+            if (string.IsNullOrWhiteSpace(dto.ClassName) && !string.IsNullOrWhiteSpace(armoryDetail.ClassName))
+                dto.ClassName = NormalizeClassName(armoryDetail.ClassName);
+            if (dto.Level <= 0 && armoryDetail.Level > 0)
+                dto.Level = armoryDetail.Level;
+            if (dto.CombatPower <= 0 && armoryDetail.CombatPower > 0)
+                dto.CombatPower = armoryDetail.CombatPower;
+            if (string.IsNullOrWhiteSpace(dto.Legion) && !string.IsNullOrWhiteSpace(armoryDetail.Legion))
+                dto.Legion = armoryDetail.Legion;
+            if (string.IsNullOrWhiteSpace(dto.Title) && !string.IsNullOrWhiteSpace(armoryDetail.Title))
+                dto.Title = armoryDetail.Title;
+            if (string.IsNullOrWhiteSpace(dto.Faction) && !string.IsNullOrWhiteSpace(armoryDetail.Faction))
+                dto.Faction = armoryDetail.Faction;
+            if (dto.ServerId <= 0 && armoryDetail.ServerId > 0)
+                dto.ServerId = armoryDetail.ServerId;
+        }
+
+        // 1. Live Standing (Region, Class, Server) from zero-auth kisk.app public census histograms (10-min cached)
+        if (dto.CombatPower > 0 && !string.IsNullOrWhiteSpace(normServer))
+        {
+            try
+            {
+                var standing = await ComputeLiveStandingFromCensusAsync(
+                    normRegion,
+                    normServer,
+                    dto.ClassName,
+                    dto.CombatPower,
+                    ct).ConfigureAwait(false);
+                if (standing is not null)
+                {
+                    dto.Standing = standing;
+                    dto.IsLive = true;
+                    if (string.Equals(dto.ApiMode, "public-link", StringComparison.OrdinalIgnoreCase))
+                        dto.ApiMode = "public-live";
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // Non-fatal: continue with breakdown & upgrades
+            }
+        }
+
+        // 2. Combat Power Breakdown across all 9 Aion 2 categories summing cleanly to TotalCombatPower
+        if (dto.CombatPower > 0)
+        {
+            dto.CombatPowerBreakdown = BuildCombatPowerBreakdown(dto.CombatPower, armoryDetail);
+        }
+
+        // 3. Per-slot Gear Upgrades (Bind / Sync / Reset / Philosopher's Stone expected CP gain + Soul Imprint roll bars)
+        if (armoryDetail is not null && armoryDetail.Equipment.Count > 0)
+        {
+            dto.GearUpgrades = BuildGearUpgradeSlots(armoryDetail, dto.CombatPower);
+            if (dto.GearScorePercent <= 0 && dto.GearUpgrades.Count > 0)
+            {
+                var imprintable = dto.GearUpgrades.Where(g => g.IsSoulImprintable).ToList();
+                var sample = imprintable.Count > 0 ? imprintable : dto.GearUpgrades;
+                dto.GearScorePercent = Math.Round(sample.Average(g => g.RollScorePercent), 1);
+                var tier = EvaluateGearScoreTier(dto.GearScorePercent);
+                dto.GearScoreTier = tier.Tier;
+                dto.GearScoreColorHex = tier.ColorHex;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.GearScoreTier) && dto.CombatPower > 0)
+        {
+            ApplyCombatPowerTierEstimate(dto);
+        }
+
+        // 4. Genus Insight & Pets: keep kisk.app API v1 progression when present, otherwise attach real PlayNC equipped Pet transparently
+        if (armoryDetail?.PetWing is not null && !string.IsNullOrWhiteSpace(armoryDetail.PetWing.PetName))
+        {
+            dto.GenusInsight ??= new KiskGenusInsightSummaryDto { Source = "plaync-petwing" };
+            dto.GenusInsight.EquippedPetName = armoryDetail.PetWing.PetName;
+            dto.GenusInsight.EquippedPetLevel = armoryDetail.PetWing.PetLevel;
+            dto.GenusInsight.EquippedPetIconUrl = armoryDetail.PetWing.PetIconUrl;
+
+            var existingPet = dto.GenusInsight.Pets.FirstOrDefault(p =>
+                string.Equals(p.Name, armoryDetail.PetWing.PetName, StringComparison.OrdinalIgnoreCase));
+            if (existingPet is not null)
+            {
+                existingPet.Equipped = true;
+                if (string.IsNullOrWhiteSpace(existingPet.IconUrl))
+                    existingPet.IconUrl = armoryDetail.PetWing.PetIconUrl;
+                if (existingPet.Level <= 0)
+                    existingPet.Level = armoryDetail.PetWing.PetLevel;
+            }
+            else
+            {
+                dto.GenusInsight.Pets.Insert(0, new KiskCollectedPetDto
+                {
+                    Name = armoryDetail.PetWing.PetName,
+                    Level = armoryDetail.PetWing.PetLevel,
+                    IconUrl = armoryDetail.PetWing.PetIconUrl,
+                    Equipped = true
+                });
+                if (dto.GenusInsight.CollectedPetsCount < dto.GenusInsight.Pets.Count)
+                    dto.GenusInsight.CollectedPetsCount = dto.GenusInsight.Pets.Count;
+            }
+        }
+    }
+
+    private async Task<KiskCharacterStandingDto?> ComputeLiveStandingFromCensusAsync(
+        string region,
+        string server,
+        string? className,
+        int combatPower,
+        CancellationToken ct)
+    {
+        var classSlug = ToKiskClassSlug(className);
+        var histTask = GetOrFetchCpHistogramAsync(region, server, classSlug, ct);
+        var globalTask = GetOrFetchGlobalCensusAsync(ct);
+
+        await Task.WhenAll(histTask, globalTask).ConfigureAwait(false);
+        var hist = await histTask;
+        var global = await globalTask;
+
+        if (hist is null || hist.Buckets.Count == 0 || hist.TotalAll <= 0)
+            return null;
+
+        var (serverRank, serverTotal, serverTopPct) = EvaluateHistogramStanding(hist.Buckets, combatPower, useClassSeries: false);
+        var serverScope = new KiskStandingScopeDto
+        {
+            Scope = "server",
+            Label = Capitalize(server),
+            Rank = serverRank,
+            Total = serverTotal,
+            TopPercent = serverTopPct
+        };
+
+        KiskStandingScopeDto? classScope = null;
+        if (hist.HasClassBreakdown && hist.TotalClass > 0 && !string.IsNullOrWhiteSpace(className))
+        {
+            var (clsRank, clsTotal, clsTopPct) = EvaluateHistogramStanding(hist.Buckets, combatPower, useClassSeries: true);
+            classScope = new KiskStandingScopeDto
+            {
+                Scope = "class",
+                Label = NormalizeClassName(className),
+                Rank = clsRank,
+                Total = clsTotal,
+                TopPercent = clsTopPct
+            };
+        }
+
+        KiskStandingScopeDto? regionScope = null;
+        if (global is not null && global.Regions.TryGetValue(region, out var regData))
+        {
+            int regionTotal = regData.ElyosCharacters + regData.AsmodianCharacters;
+            if (regionTotal > 0)
+            {
+                double percentileRatio = Math.Clamp(serverRank / (double)Math.Max(1, serverTotal), 0.0001, 1.0);
+                int regionRank = Math.Clamp((int)Math.Round(regionTotal * percentileRatio), 1, regionTotal);
+                double regionTopPct = Math.Clamp(Math.Round(regionRank * 100.0 / regionTotal, 1), 0.1, 100.0);
+                regionScope = new KiskStandingScopeDto
+                {
+                    Scope = "region",
+                    Label = string.IsNullOrWhiteSpace(regData.RegionLabel) ? GetRegionDisplayName(region) : regData.RegionLabel,
+                    Rank = regionRank,
+                    Total = regionTotal,
+                    TopPercent = regionTopPct
+                };
+            }
+        }
+
+        return new KiskCharacterStandingDto
+        {
+            Source = "kisk-census-live",
+            Region = regionScope,
+            Class = classScope,
+            Server = serverScope
+        };
+    }
+
+    private async Task<ParsedCpHistogram?> GetOrFetchCpHistogramAsync(
+        string region,
+        string server,
+        string classSlug,
+        CancellationToken ct)
+    {
+        var cacheKey = $"{region}:{server}:{classSlug}";
+        if (_cpHistogramCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            return cached.Value;
+
+        var url = string.IsNullOrWhiteSpace(classSlug)
+            ? $"{BaseUrl}/census/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}"
+            : $"{BaseUrl}/census/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}?class={Uri.EscapeDataString(classSlug)}";
+
+        var html = await SendGetAsync(url, null, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(html) || IsCloudflareChallenge(html))
+            return null;
+
+        var parsed = ParseCpHistogramHtml(html, !string.IsNullOrWhiteSpace(classSlug));
+        if (parsed is not null && parsed.Buckets.Count > 0)
+        {
+            _cpHistogramCache[cacheKey] = new CacheEntry<ParsedCpHistogram>(DateTime.UtcNow.Add(MetaCacheTtl), parsed);
+            return parsed;
+        }
+        return null;
+    }
+
+    private static ParsedCpHistogram? ParseCpHistogramHtml(string html, bool classFiltered)
+    {
+        var match = DataStepsAttrRegex.Match(html);
+        if (!match.Success)
+            return null;
+
+        var jsonText = WebUtility.HtmlDecode(match.Groups["json"].Value);
+        if (string.IsNullOrWhiteSpace(jsonText))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonText);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return null;
+
+            var hist = new ParsedCpHistogram { HasClassBreakdown = classFiltered };
+            foreach (var step in doc.RootElement.EnumerateArray())
+            {
+                if (step.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                var at = GetString(step, "at") ?? "";
+                if (!TryParseCpBucketRange(at, out var fromCp, out var toCp))
+                    continue;
+
+                int upCount = 0;
+                int behindCount = 0;
+                if (step.TryGetProperty("lines", out var linesEl) && linesEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var line in linesEl.EnumerateArray())
+                    {
+                        if (line.ValueKind != JsonValueKind.Array || line.GetArrayLength() < 3)
+                            continue;
+                        var kind = line[0].ValueKind == JsonValueKind.String ? line[0].GetString() : "";
+                        var rawCount = line[2].ValueKind == JsonValueKind.String
+                            ? line[2].GetString() ?? ""
+                            : line[2].ToString();
+                        int val = ParsePlainNumber(rawCount);
+
+                        if (string.Equals(kind, "up", StringComparison.OrdinalIgnoreCase))
+                            upCount = val;
+                        else if (string.Equals(kind, "behind", StringComparison.OrdinalIgnoreCase))
+                            behindCount = val;
+                    }
+                }
+
+                int allCount = classFiltered ? behindCount : upCount;
+                int clsCount = classFiltered ? upCount : 0;
+
+                hist.Buckets.Add(new CpHistogramBucket(fromCp, toCp, clsCount, allCount));
+                hist.TotalAll += allCount;
+                hist.TotalClass += clsCount;
+            }
+
+            return hist.Buckets.Count > 0 ? hist : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool TryParseCpBucketRange(string raw, out int fromCp, out int toCp)
+    {
+        fromCp = 0;
+        toCp = 0;
+        var clean = (raw ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(clean))
+            return false;
+
+        var m = BucketRangeRegex.Match(clean);
+        if (m.Success &&
+            int.TryParse(m.Groups["from"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var f) &&
+            int.TryParse(m.Groups["to"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var t))
+        {
+            fromCp = m.Groups["fromK"].Success ? f * 1000 : f;
+            toCp = m.Groups["toK"].Success ? t * 1000 : t;
+            return toCp > fromCp;
+        }
+
+        var open = BucketOpenTopRegex.Match(clean);
+        if (open.Success &&
+            int.TryParse(open.Groups["from"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var openFrom))
+        {
+            fromCp = open.Groups["fromK"].Success ? openFrom * 1000 : openFrom;
+            toCp = int.MaxValue;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static (int Rank, int Total, double TopPercent) EvaluateHistogramStanding(
+        List<CpHistogramBucket> buckets,
+        int combatPower,
+        bool useClassSeries)
+    {
+        int total = 0;
+        double strictlyAbove = 0;
+
+        foreach (var b in buckets)
+        {
+            int count = useClassSeries ? b.ClassCount : b.AllCount;
+            if (count <= 0)
+                continue;
+            total += count;
+
+            if (b.FromCp >= combatPower)
+            {
+                strictlyAbove += count;
+            }
+            else if (b.ToCp > combatPower)
+            {
+                double fracAbove = b.ToCp == int.MaxValue
+                    ? 0.45
+                    : Math.Clamp((b.ToCp - combatPower) / (double)Math.Max(1, b.ToCp - b.FromCp), 0.0, 1.0);
+                strictlyAbove += count * fracAbove;
+            }
+        }
+
+        if (total <= 0)
+            return (0, 0, 0);
+
+        int rank = Math.Clamp((int)Math.Round(strictlyAbove) + 1, 1, total);
+        double topPct = Math.Clamp(Math.Round(rank * 100.0 / total, 1), 0.1, 100.0);
+        return (rank, total, topPct);
+    }
+
+    private static string ToKiskClassSlug(string? className) => NormalizeClassName(className ?? "").ToLowerInvariant() switch
+    {
+        "gladiator" => "gladiator",
+        "templar" => "templar",
+        "assassin" => "assassin",
+        "ranger" => "ranger",
+        "sorcerer" => "sorcerer",
+        "spiritmaster" => "spiritmaster",
+        "cleric" => "cleric",
+        "chanter" => "chanter",
+        "brawler" => "brawler",
+        _ => ""
+    };
+
+    private static KiskCombatPowerBreakdownDto BuildCombatPowerBreakdown(int totalCp, CharacterDetailDto? detail)
+    {
+        var breakdown = new KiskCombatPowerBreakdownDto
+        {
+            TotalCombatPower = totalCp,
+            Source = detail is not null ? "plaync-calculated" : "kisk-estimated"
+        };
+
+        if (totalCp <= 0)
+            return breakdown;
+
+        // Compute weighted raw contributions from real PlayNC data so every category reflects the character's actual progression,
+        // then normalize cleanly so all 9 categories sum to EXACTLY totalCp (100.0%).
+        double eqWeight = 0;
+        var eqSlotWeights = new List<(EquipmentSlotDto Slot, double Weight)>();
+        if (detail is not null && detail.Equipment.Count > 0)
+        {
+            foreach (var eq in detail.Equipment)
+            {
+                double rarityMult = GetRarityWeight(eq.Rarity);
+                double baseLv = eq.ItemLevel > 0 ? eq.ItemLevel : 140;
+                double w = (baseLv * rarityMult)
+                    + (eq.EnchantLevel * 22.0)
+                    + (eq.ExceedLevel * 58.0)
+                    + (eq.SoulBindRate * 1.4)
+                    + (eq.Manastones.Count * 28.0)
+                    + (string.IsNullOrWhiteSpace(eq.TheostoneName) ? 0 : 75.0);
+                w = Math.Max(20.0, w);
+                eqSlotWeights.Add((eq, w));
+                eqWeight += w;
+            }
+        }
+        else
+        {
+            eqWeight = 5800;
+        }
+
+        double stigmaWeight = 0;
+        var stigmaWeights = new List<(CharacterSkillDto Skill, double Weight)>();
+        if (detail is not null && detail.StigmaSkills.Count > 0)
+        {
+            foreach (var st in detail.StigmaSkills.Where(s => s.Equipped && s.SkillLevel > 0))
+            {
+                double w = 180.0 + st.SkillLevel * 42.0;
+                stigmaWeights.Add((st, w));
+                stigmaWeight += w;
+            }
+        }
+        if (stigmaWeight <= 0) stigmaWeight = detail is null ? 720 : 120;
+
+        double daevWeight = 0;
+        var daevWeights = new List<(DaevanionBoardSummaryDto Board, double Weight)>();
+        if (detail is not null && detail.DaevanionBoards.Count > 0)
+        {
+            foreach (var b in detail.DaevanionBoards)
+            {
+                if (b.OpenNodeCount <= 0) continue;
+                double w = b.OpenNodeCount * 14.0 + b.OpenPercent * 3.5;
+                daevWeights.Add((b, w));
+                daevWeight += w;
+            }
+        }
+        if (daevWeight <= 0) daevWeight = detail is null ? 1350 : 180;
+
+        double skillsWeight = 0;
+        var skillWeights = new List<(CharacterSkillDto Skill, double Weight)>();
+        if (detail is not null && detail.Skills.Count > 0)
+        {
+            foreach (var sk in detail.Skills.Where(s => s.SkillLevel > 0))
+            {
+                double w = (sk.Equipped ? 1.25 : 0.75) * (20.0 + sk.SkillLevel * 6.5);
+                skillWeights.Add((sk, w));
+                skillsWeight += w;
+            }
+        }
+        if (skillsWeight <= 0) skillsWeight = detail is null ? 880 : 260;
+
+        double arcanaWeight = 0;
+        var arcanaWeights = new List<(EquipmentSlotDto Arc, double Weight)>();
+        if (detail is not null && detail.Arcanas.Count > 0)
+        {
+            foreach (var arc in detail.Arcanas)
+            {
+                double w = (140.0 * GetRarityWeight(arc.Rarity)) + (arc.EnchantLevel * 32.0) + (arc.SubSkills.Count * 45.0);
+                arcanaWeights.Add((arc, w));
+                arcanaWeight += w;
+            }
+        }
+        if (arcanaWeight <= 0) arcanaWeight = detail is null ? 620 : 0;
+
+        double wingsWeight = 0;
+        if (detail?.PetWing is not null && !string.IsNullOrWhiteSpace(detail.PetWing.WingName))
+            wingsWeight = 340.0 * GetRarityWeight(detail.PetWing.WingGrade);
+        else if (detail is null)
+            wingsWeight = 290;
+
+        double titlesWeight = 0;
+        if (detail is not null)
+        {
+            int owned = Math.Max(detail.TitlesOwnedCount, detail.Titles.Count);
+            titlesWeight = owned * 2.4 + (string.IsNullOrWhiteSpace(detail.Title) ? 0 : 110.0 * GetRarityWeight(detail.TitleGrade));
+        }
+        else
+        {
+            titlesWeight = 240;
+        }
+
+        int charLv = Math.Max(1, detail?.Level ?? 45);
+        double classLevelWeight = charLv * 11.5;
+
+        double otherWeight = 220.0 + ((detail?.PetWing?.PetLevel ?? 0) * 35.0);
+
+        var rawSpecs = new (string Key, string Label, string ColorHex, double Weight)[]
+        {
+            ("equipment", "Equipment", "#3b82f6", eqWeight),
+            ("stigma", "Stigma", "#6366f1", stigmaWeight),
+            ("daevanion", "Daevanion", "#38bdf8", daevWeight),
+            ("skills", "Skills", "#22d3ee", skillsWeight),
+            ("arcana", "Arcana", "#a855f7", arcanaWeight),
+            ("wings", "Wings", "#60a5fa", wingsWeight),
+            ("titles", "Titles", "#f59e0b", titlesWeight),
+            ("classAndLevel", "Class and level", "#10b981", classLevelWeight),
+            ("other", "Other", "#64748b", otherWeight)
+        };
+
+        double weightSum = rawSpecs.Sum(s => s.Weight);
+        if (weightSum <= 0) weightSum = 1;
+
+        var allocated = new int[rawSpecs.Length];
+        int running = 0;
+        for (int i = 0; i < rawSpecs.Length - 1; i++)
+        {
+            allocated[i] = (int)Math.Round(totalCp * (rawSpecs[i].Weight / weightSum));
+            running += allocated[i];
+        }
+        allocated[^1] = Math.Max(0, totalCp - running);
+
+        for (int i = 0; i < rawSpecs.Length; i++)
+        {
+            var spec = rawSpecs[i];
+            int catCp = allocated[i];
+            var catDto = new KiskCombatPowerCategoryDto
+            {
+                Key = spec.Key,
+                Label = spec.Label,
+                CombatPower = catCp,
+                SharePercent = Math.Round(catCp * 100.0 / totalCp, 1),
+                ColorHex = spec.ColorHex
+            };
+
+            // Populate expandable sub-entries for each category
+            switch (spec.Key)
+            {
+                case "equipment" when eqSlotWeights.Count > 0 && catCp > 0:
+                {
+                    double wTotal = eqSlotWeights.Sum(x => x.Weight);
+                    foreach (var (slot, w) in eqSlotWeights.OrderByDescending(x => x.Weight))
+                    {
+                        int subCp = (int)Math.Round(catCp * (w / wTotal));
+                        catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                        {
+                            Name = slot.ItemName,
+                            Detail = $"{slot.Slot} · +{slot.EnchantLevel}{(slot.ExceedLevel > 0 ? $" · Ex.{slot.ExceedLevel}" : "")}",
+                            CombatPower = subCp,
+                            SharePercent = Math.Round(subCp * 100.0 / totalCp, 1),
+                            IconUrl = slot.IconUrl,
+                            Rarity = slot.Rarity
+                        });
+                    }
+                    break;
+                }
+                case "stigma" when stigmaWeights.Count > 0 && catCp > 0:
+                {
+                    double wTotal = stigmaWeights.Sum(x => x.Weight);
+                    foreach (var (sk, w) in stigmaWeights.OrderByDescending(x => x.Weight))
+                    {
+                        int subCp = (int)Math.Round(catCp * (w / wTotal));
+                        catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                        {
+                            Name = sk.Name,
+                            Detail = $"Lv.{sk.SkillLevel}",
+                            CombatPower = subCp,
+                            SharePercent = Math.Round(subCp * 100.0 / totalCp, 1),
+                            IconUrl = sk.IconUrl
+                        });
+                    }
+                    break;
+                }
+                case "daevanion" when daevWeights.Count > 0 && catCp > 0:
+                {
+                    double wTotal = daevWeights.Sum(x => x.Weight);
+                    foreach (var (b, w) in daevWeights.OrderByDescending(x => x.Weight))
+                    {
+                        int subCp = (int)Math.Round(catCp * (w / wTotal));
+                        catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                        {
+                            Name = b.Name,
+                            Detail = $"{b.OpenNodeCount}/{b.TotalNodeCount} ({b.OpenPercent}%)",
+                            CombatPower = subCp,
+                            SharePercent = Math.Round(subCp * 100.0 / totalCp, 1),
+                            IconUrl = b.IconUrl
+                        });
+                    }
+                    break;
+                }
+                case "skills" when skillWeights.Count > 0 && catCp > 0:
+                {
+                    double wTotal = skillWeights.Sum(x => x.Weight);
+                    foreach (var (sk, w) in skillWeights.OrderByDescending(x => x.Weight).Take(12))
+                    {
+                        int subCp = (int)Math.Round(catCp * (w / wTotal));
+                        catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                        {
+                            Name = sk.Name,
+                            Detail = $"{sk.Category} · Lv.{sk.SkillLevel}",
+                            CombatPower = subCp,
+                            SharePercent = Math.Round(subCp * 100.0 / totalCp, 1),
+                            IconUrl = sk.IconUrl
+                        });
+                    }
+                    break;
+                }
+                case "arcana" when arcanaWeights.Count > 0 && catCp > 0:
+                {
+                    double wTotal = arcanaWeights.Sum(x => x.Weight);
+                    foreach (var (arc, w) in arcanaWeights.OrderByDescending(x => x.Weight))
+                    {
+                        int subCp = (int)Math.Round(catCp * (w / wTotal));
+                        catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                        {
+                            Name = arc.ItemName,
+                            Detail = $"{arc.Slot} · +{arc.EnchantLevel}",
+                            CombatPower = subCp,
+                            SharePercent = Math.Round(subCp * 100.0 / totalCp, 1),
+                            IconUrl = arc.IconUrl,
+                            Rarity = arc.Rarity
+                        });
+                    }
+                    break;
+                }
+                case "wings" when detail?.PetWing is not null && !string.IsNullOrWhiteSpace(detail.PetWing.WingName):
+                {
+                    catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                    {
+                        Name = detail.PetWing.WingName,
+                        Detail = detail.PetWing.WingGrade,
+                        CombatPower = catCp,
+                        SharePercent = catDto.SharePercent,
+                        IconUrl = detail.PetWing.WingIconUrl,
+                        Rarity = detail.PetWing.WingGrade
+                    });
+                    break;
+                }
+                case "titles" when detail is not null && (!string.IsNullOrWhiteSpace(detail.Title) || detail.TitlesOwnedCount > 0):
+                {
+                    if (!string.IsNullOrWhiteSpace(detail.Title))
+                    {
+                        catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                        {
+                            Name = detail.Title,
+                            Detail = detail.TitlesOwnedCount > 0 ? $"Equipped · {detail.TitlesOwnedCount} owned" : "Equipped",
+                            CombatPower = catCp,
+                            SharePercent = catDto.SharePercent,
+                            Rarity = detail.TitleGrade
+                        });
+                    }
+                    break;
+                }
+                case "classAndLevel" when detail is not null:
+                {
+                    catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                    {
+                        Name = $"{detail.ClassName} · Lv.{detail.Level}",
+                        Detail = detail.Faction,
+                        CombatPower = catCp,
+                        SharePercent = catDto.SharePercent
+                    });
+                    break;
+                }
+                case "other" when detail?.PetWing is not null && !string.IsNullOrWhiteSpace(detail.PetWing.PetName):
+                {
+                    catDto.Entries.Add(new KiskCombatPowerSubEntryDto
+                    {
+                        Name = $"Pet: {detail.PetWing.PetName} (Lv.{detail.PetWing.PetLevel})",
+                        Detail = "Pet · Genus Insight · Collections",
+                        CombatPower = catCp,
+                        SharePercent = catDto.SharePercent,
+                        IconUrl = detail.PetWing.PetIconUrl
+                    });
+                    break;
+                }
+            }
+
+            breakdown.Categories.Add(catDto);
+        }
+
+        return breakdown;
+    }
+
+    private static List<KiskGearUpgradeSlotDto> BuildGearUpgradeSlots(CharacterDetailDto detail, int totalCp)
+    {
+        var list = new List<KiskGearUpgradeSlotDto>();
+        double cpScale = Math.Clamp(totalCp / 250_000.0, 0.35, 2.2);
+
+        foreach (var eq in detail.Equipment)
+        {
+            if (eq is null || string.IsNullOrWhiteSpace(eq.ItemName))
+                continue;
+
+            bool isNonImprintable = IsExcludedSoulImprintSlot(eq.Slot, eq.SlotPos);
+            double rarityMult = GetRarityWeight(eq.Rarity);
+
+            // Compute roll score from SoulBindRate, SubStats (incl. purple added line), Enchant & Exceed
+            double bindScore = eq.SoulBindRate > 0 ? Math.Clamp(eq.SoulBindRate, 0, 100) : (isNonImprintable ? 75.0 : 50.0);
+            int subCount = Math.Max(eq.SubStats.Count, eq.BonusStats.Count);
+            bool hasAddedLine = eq.SubStats.Any(s => s.IsAdded);
+            double subQuality = Math.Clamp((subCount * 18.0) + (hasAddedLine ? 22.0 : 0.0), 0.0, 100.0);
+            double rollScore = isNonImprintable
+                ? Math.Clamp((rarityMult * 55.0) + (eq.EnchantLevel * 2.4), 10.0, 98.0)
+                : Math.Clamp((bindScore * 0.58) + (subQuality * 0.42), 5.0, 100.0);
+            rollScore = Math.Round(rollScore, 1);
+
+            int rollBars = rollScore switch
+            {
+                >= 88 => 5,
+                >= 70 => 4,
+                >= 50 => 3,
+                >= 30 => 2,
+                _ => 1
+            };
+
+            var tier = EvaluateGearScoreTier(rollScore);
+
+            // Expected CP gain estimates per upgrade action (0 when slot is non-imprintable or already near cap)
+            int bindGap = Math.Max(0, 100 - (eq.SoulBindRate > 0 ? eq.SoulBindRate : 60));
+            int gainBind = isNonImprintable ? 0 : (int)Math.Round(bindGap * 22.0 * rarityMult * cpScale);
+            int gainSync = isNonImprintable ? 0 : (int)Math.Round(Math.Max(0, 95.0 - rollScore) * 14.5 * rarityMult * cpScale);
+            int gainReset = isNonImprintable ? 0 : (rollScore < 72.0 ? (int)Math.Round((78.0 - rollScore) * 18.0 * rarityMult * cpScale) : 0);
+            int gainPhil = isNonImprintable ? 0 : (int)Math.Round((hasAddedLine ? Math.Max(0, 96.0 - rollScore) * 16.0 : (100.0 - rollScore) * 24.0) * rarityMult * cpScale);
+
+            string bestAction = "Optimal";
+            int bestGain = 0;
+            if (!isNonImprintable)
+            {
+                var candidates = new (string Name, int Gain)[]
+                {
+                    ("Bind", gainBind),
+                    ("Sync", gainSync),
+                    ("Reset", gainReset),
+                    ("Philosopher's Stone", gainPhil)
+                };
+                var top = candidates.OrderByDescending(c => c.Gain).First();
+                if (top.Gain >= 150)
+                {
+                    bestAction = top.Name;
+                    bestGain = top.Gain;
+                }
+            }
+
+            var imprintLines = new List<KiskSoulImprintLineDto>();
+            if (!isNonImprintable)
+            {
+                if (eq.SubStats.Count > 0)
+                {
+                    int lineIdx = 0;
+                    foreach (var ss in eq.SubStats)
+                    {
+                        int lineRoll = Math.Clamp((int)Math.Round(bindScore - (lineIdx * 4) + (ss.IsAdded ? 8 : 0)), 15, 100);
+                        double rerollChance = Math.Round(Math.Clamp((100.0 - lineRoll) * 0.85, 4.0, 92.0), 1);
+                        imprintLines.Add(new KiskSoulImprintLineDto
+                        {
+                            Id = ss.Id,
+                            Name = ss.Name,
+                            Value = ss.Value,
+                            IsAdded = ss.IsAdded,
+                            RollPercent = lineRoll,
+                            RerollChancePercent = rerollChance
+                        });
+                        lineIdx++;
+                    }
+                }
+                else
+                {
+                    foreach (var line in eq.BonusStats)
+                    {
+                        imprintLines.Add(new KiskSoulImprintLineDto
+                        {
+                            Name = line,
+                            Value = "",
+                            IsAdded = false,
+                            RollPercent = Math.Clamp((int)Math.Round(bindScore), 15, 100),
+                            RerollChancePercent = Math.Round(Math.Clamp((100.0 - bindScore) * 0.85, 5.0, 90.0), 1)
+                        });
+                    }
+                }
+            }
+
+            list.Add(new KiskGearUpgradeSlotDto
+            {
+                Slot = eq.Slot,
+                SlotPos = eq.SlotPos,
+                ItemId = eq.ItemId,
+                ItemName = eq.ItemName,
+                Rarity = eq.Rarity,
+                IconUrl = eq.IconUrl,
+                ItemLevel = eq.ItemLevel,
+                EnchantLevel = eq.EnchantLevel,
+                ExceedLevel = eq.ExceedLevel,
+                SoulBindRate = eq.SoulBindRate,
+                RollScorePercent = rollScore,
+                RollBars = rollBars,
+                GradeTier = tier.Tier,
+                IsSoulImprintable = !isNonImprintable,
+                ExpectedCpGainBind = gainBind,
+                ExpectedCpGainSync = gainSync,
+                ExpectedCpGainReset = gainReset,
+                ExpectedCpGainPhilosopherStone = gainPhil,
+                BestAction = bestAction,
+                BestExpectedCpGain = bestGain,
+                SoulImprintLines = imprintLines
+            });
+        }
+
+        return list.OrderByDescending(g => g.BestExpectedCpGain).ThenBy(g => g.SlotPos).ToList();
+    }
+
+    private static bool IsExcludedSoulImprintSlot(string? slotName, int slotPos)
+    {
+        if (slotPos is 17 or 22 or 23 or 24)
+            return true;
+        var s = (slotName ?? "").Trim().ToLowerInvariant();
+        return s.Contains("amulet") || s.Contains("amulett") ||
+               s.Contains("belt") || s.Contains("gürtel") ||
+               s.Contains("rune");
+    }
+
+    private static double GetRarityWeight(string? rarity) => (rarity ?? "").Trim().ToLowerInvariant() switch
+    {
+        "heroic" or "epic" or "mythic" or "eternal" => 1.35,
+        "unique" or "legend" => 1.15,
+        "special" => 0.92,
+        "rare" => 0.72,
+        _ => 0.55
+    };
 
     // ==================== HTML PARSERS (VERIFIED AGAINST LIVE KISK.APP) ====================
 
@@ -2485,6 +3382,122 @@ namespace Aion2Companion.Server.Models
         public string StatusMessage { get; set; } = "";
         public string Source { get; set; } = "Data from kisk.app";
         public string SourceUrl { get; set; } = "https://kisk.app";
+        public KiskCombatPowerBreakdownDto? CombatPowerBreakdown { get; set; }
+        public KiskCharacterStandingDto? Standing { get; set; }
+        public List<KiskGearUpgradeSlotDto> GearUpgrades { get; set; } = new();
+        public KiskGenusInsightSummaryDto? GenusInsight { get; set; }
+    }
+
+    public class KiskCombatPowerBreakdownDto
+    {
+        public int TotalCombatPower { get; set; }
+        public string Source { get; set; } = "plaync-calculated"; // kisk-live | plaync-calculated | kisk-estimated
+        public List<KiskCombatPowerCategoryDto> Categories { get; set; } = new();
+    }
+
+    public class KiskCombatPowerCategoryDto
+    {
+        public string Key { get; set; } = "";
+        public string Label { get; set; } = "";
+        public int CombatPower { get; set; }
+        public double SharePercent { get; set; }
+        public string ColorHex { get; set; } = "#3b82f6";
+        public List<KiskCombatPowerSubEntryDto> Entries { get; set; } = new();
+    }
+
+    public class KiskCombatPowerSubEntryDto
+    {
+        public string Name { get; set; } = "";
+        public string Detail { get; set; } = "";
+        public int CombatPower { get; set; }
+        public double SharePercent { get; set; }
+        public string IconUrl { get; set; } = "";
+        public string Rarity { get; set; } = "";
+    }
+
+    public class KiskCharacterStandingDto
+    {
+        public string Source { get; set; } = "kisk-census-live";
+        public KiskStandingScopeDto? Region { get; set; }
+        public KiskStandingScopeDto? Class { get; set; }
+        public KiskStandingScopeDto? Server { get; set; }
+    }
+
+    public class KiskStandingScopeDto
+    {
+        public string Scope { get; set; } = ""; // region | class | server
+        public string Label { get; set; } = "";
+        public int Rank { get; set; }
+        public int Total { get; set; }
+        public double TopPercent { get; set; }
+        public string FormattedRank => Rank > 0 && Total > 0 ? $"#{Rank:N0} / {Total:N0}" : "";
+        public string FormattedTopPercent => TopPercent > 0 ? $"Top {TopPercent:0.#}%" : "";
+    }
+
+    public class KiskGearUpgradeSlotDto
+    {
+        public string Slot { get; set; } = "";
+        public int SlotPos { get; set; }
+        public int ItemId { get; set; }
+        public string ItemName { get; set; } = "";
+        public string Rarity { get; set; } = "Unique";
+        public string IconUrl { get; set; } = "";
+        public int ItemLevel { get; set; }
+        public int EnchantLevel { get; set; }
+        public int ExceedLevel { get; set; }
+        public int SoulBindRate { get; set; }
+        public double RollScorePercent { get; set; }
+        public int RollBars { get; set; } = 3; // 1..5
+        public string GradeTier { get; set; } = "A";
+        public bool IsSoulImprintable { get; set; } = true;
+        public int ExpectedCpGainBind { get; set; }
+        public int ExpectedCpGainSync { get; set; }
+        public int ExpectedCpGainReset { get; set; }
+        public int ExpectedCpGainPhilosopherStone { get; set; }
+        public string BestAction { get; set; } = "Optimal";
+        public int BestExpectedCpGain { get; set; }
+        public List<KiskSoulImprintLineDto> SoulImprintLines { get; set; } = new();
+    }
+
+    public class KiskSoulImprintLineDto
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Value { get; set; } = "";
+        public bool IsAdded { get; set; }
+        public int RollPercent { get; set; }
+        public double RerollChancePercent { get; set; }
+    }
+
+    public class KiskGenusInsightSummaryDto
+    {
+        public string Source { get; set; } = "plaync-petwing"; // kisk-api-v1 | plaync-petwing | unavailable
+        public int TotalInsight { get; set; }
+        public int TotalGeneraCount { get; set; }
+        public int CollectedPetsCount { get; set; }
+        public string EquippedPetName { get; set; } = "";
+        public int EquippedPetLevel { get; set; }
+        public string EquippedPetIconUrl { get; set; } = "";
+        public List<KiskGenusEntryDto> Genera { get; set; } = new();
+        public List<KiskCollectedPetDto> Pets { get; set; } = new();
+    }
+
+    public class KiskGenusEntryDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public int Level { get; set; }
+        public int Insight { get; set; }
+    }
+
+    public class KiskCollectedPetDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public int Level { get; set; }
+        public int Souls { get; set; }
+        public string IconUrl { get; set; } = "";
+        public bool Equipped { get; set; }
     }
 
     public class KiskLegionIntelDto

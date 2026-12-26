@@ -8,8 +8,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Aion2Companion.Desktop</RootNamespace>
     <AssemblyName>AetherLog</AssemblyName>
-    <Version>7.15.0</Version>
+    <Version>7.16.0</Version>
     <ApplicationIcon>Assets\AetherLog.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF host uses app.manifest PerMonitorV2 DPI awareness; WinForms is only used for tray icon -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <StartupObject>Aion2Companion.Desktop.App</StartupObject>
     <AetherLogEdition Condition="'$(AetherLogEdition)' == ''">User</AetherLogEdition>
     <DefineConstants Condition="'$(AetherLogEdition)' == 'Admin'">$(DefineConstants);AETHERLOG_ADMIN</DefineConstants>

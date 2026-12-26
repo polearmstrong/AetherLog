@@ -254,6 +254,7 @@ const ui = {
   lastLiveFetchMs: 0,
   commandInFlight: false,
   testingPopup: false,
+  viewMode: 'editor', // 'editor' | 'layouts'
   rightTab: 'overlays', // 'overlays' | 'layouts'
   pickerOpen: false,
   pickerQuery: '',
@@ -2564,6 +2565,128 @@ function renderRightLayoutsTabHtml(s, ctx) {
     </div>`;
 }
 
+function renderFullLayoutsWorkspaceHtml(s, ctx) {
+  const t = ctx.t || ((de) => de);
+  const isEn = ctx.state?.settings?.language === 'en';
+  const ov = s.overlay || {};
+  const layoutCardsHtml = ui.layoutsLoading && ui.layouts.length === 0
+    ? `<div class="empty-state">${t('Lade gespeicherte Overlay-Layouts…', 'Loading saved overlay layouts…')}</div>`
+    : ui.layouts.length === 0
+      ? Object.entries(QUICK_LAYOUT_DEFAULTS).map(([id, meta]) => {
+          const isActive = (ov.activeLayoutId || 'default-raid') === id;
+          return `
+            <div class="panel ov-layout-card ${isActive ? 'is-active' : ''}">
+              <div class="flex-between" style="gap:8px;">
+                <strong style="font-size:0.9rem;">${esc(isEn ? meta.labelEn : meta.labelDe)}</strong>
+                ${isActive
+                  ? `<span class="badge badge-live" style="font-size:0.68rem;">✓ ${t('Aktiv', 'Active')}</span>`
+                  : `<button type="button" class="btn btn-primary btn-xs" data-ly-activate="${esc(id)}">${t('Laden', 'Load')}</button>`}
+              </div>
+              <p class="muted" style="font-size:0.76rem;line-height:1.45;">${esc(isEn ? meta.descEn : meta.descDe)}</p>
+              <div class="flex-between" style="margin-top:auto;padding-top:6px;border-top:1px solid var(--border-subtle);">
+                <span class="pill mono" style="font-size:0.68rem;">${meta.enabledIds.length} Widgets</span>
+                <button type="button" class="btn btn-xs" data-ov-viewmode="editor">🪟 ${t('Im Editor anpassen', 'Customize in Editor')}</button>
+              </div>
+            </div>`;
+        }).join('')
+      : ui.layouts.map((ly) => {
+          const isActive = (ov.activeLayoutId || '') === ly.id;
+          const loc = localizeLayoutMeta(ly, isEn);
+          return `
+            <div class="panel ov-layout-card ${isActive ? 'is-active' : ''}">
+              <div class="flex-between" style="gap:8px;">
+                <div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong style="font-size:0.9rem;">${esc(loc.name)}</strong>
+                  ${isActive ? `<span class="badge badge-live" style="font-size:0.66rem;">✓ ${t('Aktiv', 'Active')}</span>` : ''}
+                </div>
+                <div style="display:flex;gap:5px;flex-shrink:0;">
+                  ${!isActive ? `<button type="button" class="btn btn-primary btn-xs" data-ly-activate="${esc(ly.id)}">${t('Laden', 'Load')}</button>` : ''}
+                  <button type="button" class="btn btn-xs" data-ly-copy="${esc(ly.shareCode || '')}" title="${t('A2OV- Share-Code kopieren', 'Copy A2OV- Share Code')}">📋</button>
+                  <button type="button" class="btn btn-ghost btn-xs" data-ly-del="${esc(ly.id)}" style="color:#fda4af;" title="${t('Löschen', 'Delete')}">✕</button>
+                </div>
+              </div>
+              ${loc.description ? `<p class="muted" style="font-size:0.76rem;line-height:1.45;">${esc(loc.description)}</p>` : ''}
+              <div class="flex-between" style="margin-top:auto;padding-top:6px;border-top:1px solid var(--border-subtle);">
+                <span class="mono muted" style="font-size:0.68rem;">${ly.shareCode ? `${esc(String(ly.shareCode).slice(0, 18))}…` : 'Preset'}</span>
+                <button type="button" class="btn btn-xs" data-ov-viewmode="editor">🪟 ${t('Im Editor öffnen', 'Open in Editor')}</button>
+              </div>
+            </div>`;
+        }).join('');
+
+  return `
+    <div class="stack gap-md ov-layouts-workspace">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">⧉ ${t('Overlay-Layouts & Presets', 'Overlay Layouts & Presets')}</h2>
+            <p class="card-subtitle">${t('Wechsle mit einem Klick zwischen Raid-, PvP-, Streamer- oder eigenen Layouts und teile Setups über A2OV-/A2WL-Codes.', 'Switch between Raid, PvP, Streamer, or custom layouts in one click and share setups via A2OV-/A2WL- codes.')}</p>
+          </div>
+          <div class="flex gap-sm">
+            <span class="ql-count-pill">${ui.layouts.length || Object.keys(QUICK_LAYOUT_DEFAULTS).length}</span>
+            <button type="button" class="btn btn-sm btn-primary" data-ov-viewmode="editor">🪟 ${t('Zum visuellen Editor', 'Back to Visual Editor')}</button>
+          </div>
+        </div>
+        <div class="ov-layouts-grid">
+          ${layoutCardsHtml}
+        </div>
+      </section>
+
+      <div class="grid-3">
+        <form data-save-layout-form class="card stack">
+          <h3 class="card-title">💾 ${t('Aktuelles Layout speichern', 'Save Current Layout')}</h3>
+          <p class="muted" style="font-size:0.76rem;">${t('Sichert alle aktiven Widgets, Positionen, Größen & Stile als wiederverwendbares Preset.', 'Saves all enabled widgets, positions, sizes & styles as a reusable preset.')}</p>
+          <input class="input" name="name" required value="${esc(ui.newLayoutName)}" placeholder="${t('Layout-Name (z.B. Sanctuary Raid)', 'Layout name (e.g. Sanctuary Raid)')}" />
+          <input class="input" name="description" value="${esc(ui.newLayoutDesc)}" placeholder="${t('Kurzbeschreibung…', 'Short description…')}" />
+          <button type="submit" class="btn btn-primary btn-sm btn-cta" style="justify-content:center;margin-top:auto;">💾 ${t('Layout speichern', 'Save Layout')}</button>
+        </form>
+
+        <section class="card stack">
+          <h3 class="card-title">📥 ${t('Share-Code Import / Export', 'Share Code Import / Export')}</h3>
+          <p class="muted" style="font-size:0.76rem;">${t('Unterstützt vollständige Layout-Codes (A2OV-) und einzelne Widget-Pakete (A2WL-).', 'Supports full layout codes (A2OV-) and widget bundle codes (A2WL-).')}</p>
+          <input class="input mono" data-import-code-inp value="${esc(ui.importCode)}" placeholder="A2OV-... / A2WL-..." />
+          <div style="display:flex;gap:8px;margin-top:auto;">
+            <button type="button" class="btn btn-sm btn-primary" data-import-code-btn style="flex:1;justify-content:center;">📥 ${t('Importieren', 'Import Code')}</button>
+            <button type="button" class="btn btn-sm" data-export-active-code style="flex:1;justify-content:center;">📋 ${t('Aktuellen kopieren', 'Copy Active')}</button>
+          </div>
+        </section>
+
+        <section class="card stack">
+          <h3 class="card-title">⚙ ${t('In-Game Verhalten & Hotkeys', 'In-Game Behavior & Hotkeys')}</h3>
+          <div class="form-group">
+            <label class="form-label"><span>👁 ${t('Auto-Hide Modus', 'Auto-Hide Mode')}</span></label>
+            <select class="select" data-ov-autohide>
+              ${AUTO_HIDE_MODES.map((m) => `
+                <option value="${m.value}" ${normalizeAutoHideMode(ov.autoHideMode) === m.value ? 'selected' : ''}>${esc(isEn ? m.en : m.de)}</option>
+              `).join('')}
+            </select>
+          </div>
+          <div class="grid-2" style="gap:8px;">
+            <div class="form-group">
+              <label class="form-label"><span>${t('Edit Keybind', 'Edit Hotkey')}</span></label>
+              <select class="select mono" data-hotkey="overlayEditHotkey">
+                ${EDIT_HOTKEYS.map((hk) => `<option value="${hk}" ${(s.overlayEditHotkey || 'Alt+E') === hk ? 'selected' : ''}>${hk}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label"><span>${t('Toggle Keybind', 'Toggle Hotkey')}</span></label>
+              <select class="select mono" data-hotkey="overlayToggleHotkey">
+                ${TOGGLE_HOTKEYS.map((hk) => `<option value="${hk}" ${(s.overlayToggleHotkey || 'Ctrl+Shift+O') === hk ? 'selected' : ''}>${hk}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <label class="switch" style="font-size:0.78rem;">
+            <input type="checkbox" data-ov-bool="alwaysOnTop" ${ov.alwaysOnTop !== false ? 'checked' : ''} />
+            <span class="switch-track"></span>
+            <span>${t('Immer im Vordergrund', 'Always On Top')}</span>
+          </label>
+          <button type="button" class="btn btn-danger btn-sm btn-cta" data-action="reset-all-widgets" style="width:100%;justify-content:center;margin-top:auto;">
+            ⌖ ${t(`Alle ${ALL_WIDGET_DEFS.length} Widgets zurücksetzen`, `Reset All ${ALL_WIDGET_DEFS.length} Widgets`)}
+          </button>
+        </section>
+      </div>
+    </div>`;
+}
+
 function draw(container, ctx) {
   const t = ctx.t || ((de) => de);
   const s = ctx.state?.settings || {};
@@ -2586,11 +2709,19 @@ function draw(container, ctx) {
 
   container.innerHTML = `
     <div data-ov-editor-root class="ql-editor-root">
-      <!-- Top Bar: Title + Master On/Off | Monitor Selector (1, 2, 3) | Lock/Unlock + Live Sim + Edit In-Game -->
+      <!-- Unified Top Mode Bar (Overlay-Editor | Overlay-Layouts) + Quick Controls -->
       <div class="ql-topbar">
         <div class="ql-topbar-left">
-          <span style="font-size:1.05rem;">🪟</span>
-          <h1 class="ql-topbar-title">${t('Overlay-Editor', 'Overlay Editor')}</h1>
+          <div class="tabs ov-unified-tabs" role="tablist" aria-label="${t('Overlay Modus', 'Overlay Mode')}">
+            <button type="button" class="tab-btn ${ui.viewMode === 'editor' ? 'active' : ''}" data-ov-viewmode="editor" role="tab" aria-selected="${ui.viewMode === 'editor'}">
+              <span>🪟</span>
+              <span>${t('Overlay-Editor', 'Overlay Editor')}</span>
+            </button>
+            <button type="button" class="tab-btn ${ui.viewMode === 'layouts' ? 'active' : ''}" data-ov-viewmode="layouts" role="tab" aria-selected="${ui.viewMode === 'layouts'}">
+              <span>⧉</span>
+              <span>${t('Overlay-Layouts', 'Overlay Layouts')}</span>
+            </button>
+          </div>
           <span class="ql-count-pill">${enabledCount}/${ALL_WIDGET_DEFS.length}</span>
           <label class="switch ql-master-switch ${overlayMasterOn ? 'is-on' : 'is-off'}" title="${t('In-Game Overlay Hauptschalter (An / Aus)', 'In-Game Overlay Master Switch (On / Off)')}">
             <input type="checkbox" data-action="toggle-overlay-master" ${overlayMasterOn ? 'checked' : ''} />
@@ -2599,6 +2730,7 @@ function draw(container, ctx) {
           </label>
         </div>
 
+        ${ui.viewMode === 'editor' ? `
         <div class="ql-monitor-bar" role="group" aria-label="${t('Monitor auswählen', 'Select Monitor')}">
           ${[1, 2, 3].map((m) => `
             <button type="button" class="ql-monitor-btn ${activeMonitor === m ? 'active' : ''}" data-ov-monitor="${m}" title="${t(`Monitor ${m}`, `Monitor ${m}`)}">
@@ -2606,7 +2738,7 @@ function draw(container, ctx) {
               ${activeMonitor === m ? `<span class="ql-monitor-count">${enabledCount}</span>` : ''}
             </button>
           `).join('')}
-        </div>
+        </div>` : ''}
 
         <div class="ql-topbar-right">
           <button type="button" class="btn btn-sm ql-lock-btn ${isLocked ? 'is-locked' : 'is-unlocked'}" data-action="toggle-overlay-lock" title="${isLocked ? t('Overlay ist gesperrt (Klick-Durchlass aktiv) — klicken zum Entsperren', 'Overlay is locked (Click-through active) — click to unlock') : t('Overlay ist entsperrt — klicken zum Sperren', 'Overlay is unlocked — click to lock')}">
@@ -2623,6 +2755,7 @@ function draw(container, ctx) {
         </div>
       </div>
 
+      ${ui.viewMode === 'layouts' ? renderFullLayoutsWorkspaceHtml(s, ctx) : `
       <!-- Main QuestLog 2-Column Workspace -->
       <div class="ql-editor-grid">
         <!-- LEFT: Clean Dark Fine-Grid 16:9 Canvas + Docked Bottom Controls (Zero Widget Overlap!) -->
@@ -2683,12 +2816,14 @@ function draw(container, ctx) {
         </aside>
       </div>
 
-      ${renderOverlayPickerModalHtml(widgets, ctx)}
+      ${renderOverlayPickerModalHtml(widgets, ctx)}`}
     </div>
   `;
 
-  computeAndApplyStageScale(container, ctx);
-  attachWindowResizeListener(container, ctx);
+  if (ui.viewMode === 'editor') {
+    computeAndApplyStageScale(container, ctx);
+    attachWindowResizeListener(container, ctx);
+  }
   wireEvents(container, ctx);
 }
 
@@ -3182,6 +3317,16 @@ function wireEvents(container, ctx) {
     };
     window.addEventListener('keydown', ui.escHandler);
   }
+
+  // Unified top mode tabs (Overlay-Editor | Overlay-Layouts)
+  container.querySelectorAll('[data-ov-viewmode]').forEach((btn) => {
+    btn.onclick = () => {
+      const mode = btn.getAttribute('data-ov-viewmode') === 'layouts' ? 'layouts' : 'editor';
+      ui.viewMode = mode;
+      ui.rightTab = mode === 'layouts' ? 'layouts' : 'overlays';
+      draw(container, ctx);
+    };
+  });
 
   // Top Monitor Selector (1, 2, 3)
   container.querySelectorAll('[data-ov-monitor]').forEach((btn) => {
@@ -3917,7 +4062,9 @@ export function cleanupOverlayEditor() {
 
 export function renderOverlayEditor(container, ctx) {
   if (ctx.state?.overlayEditorInitialTab) {
-    ui.rightTab = ctx.state.overlayEditorInitialTab === 'layouts' ? 'layouts' : 'overlays';
+    const wantLayouts = ctx.state.overlayEditorInitialTab === 'layouts';
+    ui.viewMode = wantLayouts ? 'layouts' : 'editor';
+    ui.rightTab = wantLayouts ? 'layouts' : 'overlays';
     ctx.state.overlayEditorInitialTab = null;
   }
   draw(container, ctx);

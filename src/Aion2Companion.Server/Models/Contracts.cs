@@ -35,6 +35,8 @@ public class UserSettings
     public bool AutoInstallUpdates { get; set; } = true;
     public bool OnboardingCompleted { get; set; } = false;
     public string KiskApiToken { get; set; } = "";
+    public bool StartWithWindows { get; set; } = false;
+    public string Atmosphere { get; set; } = "clean";
 
     public static List<DashboardWidgetConfig> CreateDefaultWidgets() => new()
     {
@@ -170,7 +172,7 @@ public class OverlayLayoutPreset
 public class ProfileBundle
 {
     public string ExportedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
-    public string AppVersion { get; set; } = "7.15.0";
+    public string AppVersion { get; set; } = "7.16.0";
     public UserSettings Settings { get; set; } = new();
     public List<TimerEventItem> Timers { get; set; } = new();
     public ChecklistState Checklists { get; set; } = new();

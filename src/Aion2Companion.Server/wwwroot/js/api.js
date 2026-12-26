@@ -1,44 +1,60 @@
-// Typed REST + SSE client wrapper for AetherLog v7.15.0 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.16.0 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
-export const APP_VERSION = '7.15.0';
+export const APP_VERSION = '7.16.0';
 const API_BASE = '';
+let _inFlightRequests = 0;
+
+function emitLoadingDelta(delta) {
+  _inFlightRequests = Math.max(0, _inFlightRequests + delta);
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent('aetherlog:loading', { detail: { count: _inFlightRequests } }));
+    } catch {}
+  }
+}
 
 async function request(path, options = {}) {
+  const { silentLoading = false, ...fetchOpts } = options || {};
   const init = {
     headers: {
       'Accept': 'application/json',
-      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...(options.headers || {})
+      ...(fetchOpts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(fetchOpts.headers || {})
     },
-    ...options
+    ...fetchOpts
   };
 
   if (init.body !== undefined && typeof init.body !== 'string') {
     init.body = JSON.stringify(init.body);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, init);
-  const text = await res.text();
-  let data = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = { raw: text };
+  if (!silentLoading) emitLoadingDelta(1);
+  try {
+    const res = await fetch(`${API_BASE}${path}`, init);
+    const text = await res.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { raw: text };
+      }
     }
-  }
 
-  if (!res.ok) {
-    const msg = data?.error || data?.message || data?.title || `HTTP ${res.status}`;
-    const err = new Error(msg);
-    err.status = res.status;
-    err.payload = data;
-    throw err;
-  }
+    if (!res.ok) {
+      const msg = data?.error || data?.message || data?.title || `HTTP ${res.status}`;
+      const err = new Error(msg);
+      err.status = res.status;
+      err.payload = data;
+      throw err;
+    }
 
-  return data;
+    return data;
+  } finally {
+    if (!silentLoading) emitLoadingDelta(-1);
+  }
 }
 
 function buildQuery(params) {
@@ -82,7 +98,7 @@ export const api = {
     request(`/api/armory/servers${buildQuery({ region, lang: resolveLang(lang) })}`),
 
   getLivePing: (region = 'eu') =>
-    request(`/api/servers/ping${buildQuery({ region })}`),
+    request(`/api/servers/ping${buildQuery({ region })}`, { silentLoading: true }),
 
   getServerPairings: (region = 'eu') =>
     request(`/api/servers/pairings${buildQuery({ region })}`),
@@ -154,7 +170,7 @@ export const api = {
       live: opts.live !== undefined ? opts.live : true,
       deep: opts.deep !== undefined ? opts.deep : true,
       lang: resolveLang(opts.lang)
-    })}`);
+    })}`, opts.silentLoading ? { silentLoading: true } : {});
   },
 
   getArmoryCharacter: (idOrOpts, region = 'eu', serverId = '', opts = {}) => {
@@ -413,7 +429,7 @@ export const api = {
   },
   deleteBuild: (id) => request(`/api/builds/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Local Game Data / Client Importer
+  // Local Game Data / Client Importer & Aion 2 Wiki / Database (v7.16)
   getGameData: (qOrOpts = '', category = 'all') => {
     const opts = typeof qOrOpts === 'object' && qOrOpts !== null
       ? qOrOpts
@@ -423,8 +439,26 @@ export const api = {
   getGameDataStats: () => request('/api/gamedata/stats'),
   importGameData: (payload) => request('/api/gamedata/import', { method: 'POST', body: payload }),
 
-  // System / Admin Elevation & GitHub Auto-Updater
+  getDatabaseCategories: (lang) =>
+    request(`/api/database/categories${buildQuery({ lang: resolveLang(lang) })}`),
+
+  browseDatabase: (params = {}) => {
+    const opts = typeof params === 'string' ? { category: params } : (params || {});
+    return request(`/api/database/browse${buildQuery({
+      category: opts.category ?? '',
+      subCategory: opts.subCategory ?? '',
+      q: opts.q ?? opts.query ?? '',
+      grade: opts.grade ?? '',
+      lang: resolveLang(opts.lang),
+      page: opts.page ?? 1,
+      pageSize: opts.pageSize ?? 40
+    })}`);
+  },
+
+  // System / Admin Elevation, Windows Autostart & GitHub Auto-Updater
   elevateAdmin: () => request('/api/system/elevate', { method: 'POST' }),
+  getAutostart: () => request('/api/system/autostart', { silentLoading: true }),
+  setAutostart: (enabled) => request('/api/system/autostart', { method: 'POST', body: { enabled: Boolean(enabled) } }),
   getUpdateStatus: () => request('/api/update/status'),
   checkUpdate: (autoDownload = false) =>
     request(`/api/update/check${buildQuery({ autoDownload: autoDownload ? 'true' : '' })}`, { method: 'POST' }),

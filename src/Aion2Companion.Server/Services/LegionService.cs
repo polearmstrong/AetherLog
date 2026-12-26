@@ -32,9 +32,9 @@ public sealed class LegionService : IDisposable
     private const int SocialMaxBatchNames = 200;
     private const int BatchMaxNames = 100;
     private const int ConcurrentPlayNcLookups = 3;
-    private const int DiscoveryConcurrency = 2;
-    private const int BaseInfoDispatchSpacingMs = 280;
-    private const int MaxInfoDispatchSpacingMs = 1400;
+    private const int DiscoveryConcurrency = 1;
+    private const int BaseInfoDispatchSpacingMs = 750;
+    private const int MaxInfoDispatchSpacingMs = 2400;
     private const int SustainedRateLimitAbortThreshold = 15;
     private const int SearchPageSize = 50;
     private const int MaxPagesPerKeyword = 3;
@@ -341,12 +341,12 @@ public sealed class LegionService : IDisposable
                 if (Volatile.Read(ref _disposed) != 0 || _harvesterCts.IsCancellationRequested)
                     return;
 
-                // 1. Seed local caches + persistent server-characters.json index
+                // 1. Seed local caches + persistent server-characters.json index (0 PlayNC calls)
                 SeedFromAllLocalSources(cleanLegion, resolvedServerId, resolvedRegion);
                 SeedFromServerIndex(cleanLegion, resolvedServerId, resolvedRegion);
 
-                // 2. Immediately import the full legion roster from kisk.app (<400ms live, <1ms cached)
-                await ImportFromKiskAsync(
+                // 2. Immediately import the full legion roster from kisk.app (<400ms live, <1ms cached, 0 PlayNC calls)
+                var kiskResult = await ImportFromKiskAsync(
                     cleanLegion,
                     resolvedServerId,
                     resolvedRegion,
@@ -357,11 +357,18 @@ public sealed class LegionService : IDisposable
                 if (Volatile.Read(ref _disposed) != 0 || _harvesterCts.IsCancellationRequested)
                     return;
 
+                // Stop here whenever kisk.app returned >= 1 member OR local DB already has >= 5 members
+                // to guarantee zero automatic PlayNC 429 storms during foreground Armory browsing!
+                int kiskMemberCount = kiskResult.MemberNames?.Count ?? 0;
+                var localMembers = GetExistingLegionMembersSnapshot(cleanLegion, resolvedServerId, resolvedRegion);
+                if (kiskMemberCount >= 1 || localMembers.Count >= 5)
+                    return;
+
                 // Respect toggle if user disabled auto-scan while kisk.app import was in flight
                 if (!_store.GetSettings().AutoScanLegionOnArmory)
                     return;
 
-                // 3. Start rate-limit-safe background PlayNC member enrichment (if not already running)
+                // 3. Fallback ONLY when kisk.app returned 0 AND local has < 5 members
                 StartDiscovery(new DiscoverLegionRequest
                 {
                     LegionName = cleanLegion,
@@ -2908,30 +2915,54 @@ public sealed class LegionService : IDisposable
 
     private async Task WaitInfoRateLimitSlotAsync(CancellationToken ct)
     {
-        int waitMs;
-        lock (_rateLimitLock)
+        while (true)
         {
-            var now = Environment.TickCount64;
-            var earliest = Math.Max(now, Math.Max(_infoRateLimitUntilTickMs, _nextInfoDispatchTickMs));
-            waitMs = (int)Math.Max(0, earliest - now);
-            _nextInfoDispatchTickMs = earliest + _adaptiveInfoSpacingMs;
-        }
+            int waitMs;
+            bool yieldedToForeground;
+            lock (_rateLimitLock)
+            {
+                var now = Environment.TickCount64;
+                var foregroundBusyUntil = PlayNcArmoryService.ForegroundBusyUntilTickMs;
+                var earliest = Math.Max(now, Math.Max(_infoRateLimitUntilTickMs, _nextInfoDispatchTickMs));
+                earliest = Math.Max(earliest, foregroundBusyUntil);
+                waitMs = (int)Math.Max(0, earliest - now);
+                yieldedToForeground = foregroundBusyUntil > now && earliest == foregroundBusyUntil;
+                if (!yieldedToForeground)
+                    _nextInfoDispatchTickMs = earliest + _adaptiveInfoSpacingMs;
+            }
 
-        if (waitMs > 0)
+            if (waitMs <= 0)
+                return;
+
             await Task.Delay(waitMs, ct);
+            if (!yieldedToForeground)
+                return;
+        }
     }
 
     private async Task WaitSearchRateLimitSlotAsync(CancellationToken ct)
     {
-        int waitMs;
-        lock (_rateLimitLock)
+        while (true)
         {
-            var now = Environment.TickCount64;
-            waitMs = (int)Math.Max(0, _searchRateLimitUntilTickMs - now);
-        }
+            int waitMs;
+            bool yieldedToForeground;
+            lock (_rateLimitLock)
+            {
+                var now = Environment.TickCount64;
+                var foregroundBusyUntil = PlayNcArmoryService.ForegroundBusyUntilTickMs;
+                var earliest = Math.Max(now, _searchRateLimitUntilTickMs);
+                earliest = Math.Max(earliest, foregroundBusyUntil);
+                waitMs = (int)Math.Max(0, earliest - now);
+                yieldedToForeground = foregroundBusyUntil > now && earliest == foregroundBusyUntil;
+            }
 
-        if (waitMs > 0)
+            if (waitMs <= 0)
+                return;
+
             await Task.Delay(waitMs, ct);
+            if (!yieldedToForeground)
+                return;
+        }
     }
 
     private int RecordInfoRateLimit(HttpResponseMessage? resp, int attempt)

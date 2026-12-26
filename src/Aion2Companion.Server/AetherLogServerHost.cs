@@ -7,6 +7,7 @@ using System.Threading.Channels;
 using Aion2Companion.Server.Models;
 using Aion2Companion.Server.Services;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Win32;
 
 namespace Aion2Companion.Server;
 
@@ -38,9 +39,14 @@ public sealed class SwitchMyCharacterRequest
     public string? Region { get; set; }
 }
 
+public sealed class SetAutostartRequest
+{
+    public bool Enabled { get; set; }
+}
+
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.15.0";
+    public const string AppVersion = "7.16.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -653,6 +659,44 @@ public static class AetherLogServerHost
             });
         });
 
+        app.MapGet("/api/system/autostart", (ConfigStore store) =>
+        {
+            var isAdmin = IsRunningAsAdministrator();
+            var enabled = OperatingSystem.IsWindows()
+                ? IsWindowsAutostartEnabled()
+                : store.GetSettings().StartWithWindows;
+            return Results.Ok(new
+            {
+                ok = true,
+                enabled,
+                isAdmin
+            });
+        });
+
+        app.MapPost("/api/system/autostart", (SetAutostartRequest req, ConfigStore store) =>
+        {
+            var isAdmin = IsRunningAsAdministrator();
+            var ok = TrySetWindowsAutostart(req.Enabled, out _, out var error);
+            var effectiveEnabled = ok
+                ? req.Enabled
+                : (OperatingSystem.IsWindows() ? IsWindowsAutostartEnabled() : store.GetSettings().StartWithWindows);
+
+            var settings = store.GetSettings();
+            if (settings.StartWithWindows != effectiveEnabled)
+            {
+                settings.StartWithWindows = effectiveEnabled;
+                store.SaveSettings(settings);
+            }
+
+            return Results.Ok(new
+            {
+                ok,
+                enabled = effectiveEnabled,
+                isAdmin,
+                error
+            });
+        });
+
         app.MapPost("/api/system/shutdown", () =>
         {
             var handler = DesktopOverlayCommandHandler;
@@ -741,6 +785,7 @@ public static class AetherLogServerHost
         {
             var prev = store.GetSettings();
             var prevLang = (prev.Language ?? "de").Trim();
+            settings.Atmosphere = NormalizeAtmosphere(settings.Atmosphere);
             settings.Overlay ??= prev.Overlay ?? new OverlaySettings();
             settings.Overlay.AutoHideMode = NormalizeAutoHideMode(settings.Overlay.AutoHideMode);
             SanitizeTimerPopupSettings(settings.Overlay);
@@ -757,6 +802,11 @@ public static class AetherLogServerHost
             if (string.Equals(prevJson, nextJson, StringComparison.Ordinal))
             {
                 return Results.Ok(prev);
+            }
+
+            if (prev.StartWithWindows != settings.StartWithWindows && OperatingSystem.IsWindows())
+            {
+                TrySetWindowsAutostart(settings.StartWithWindows, out _, out _);
             }
 
             var saved = store.SaveSettings(settings);
@@ -799,12 +849,17 @@ public static class AetherLogServerHost
             if (bundle.Settings is not null)
             {
                 var prev = store.GetSettings();
+                bundle.Settings.Atmosphere = NormalizeAtmosphere(bundle.Settings.Atmosphere);
                 bundle.Settings.Overlay ??= prev.Overlay ?? new OverlaySettings();
                 bundle.Settings.Overlay.AutoHideMode = NormalizeAutoHideMode(bundle.Settings.Overlay.AutoHideMode);
                 SanitizeTimerPopupSettings(bundle.Settings.Overlay);
                 if (!IsAdminEdition)
                 {
                     bundle.Settings.ArmoryEndpoints = prev.ArmoryEndpoints ?? new ArmoryEndpointsConfig();
+                }
+                if (prev.StartWithWindows != bundle.Settings.StartWithWindows && OperatingSystem.IsWindows())
+                {
+                    TrySetWindowsAutostart(bundle.Settings.StartWithWindows, out _, out _);
                 }
                 store.SaveSettings(bundle.Settings);
             }
@@ -864,9 +919,11 @@ public static class AetherLogServerHost
             bool? live,
             string? lang,
             PlayNcArmoryService armory,
+            ConfigStore store,
             CancellationToken ct) =>
         {
-            var res = await armory.SearchAsync(keyword, region, serverId, live, ct, lang);
+            var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
+            var res = await armory.SearchAsync(keyword, region, serverId, live, ct, effectiveLang);
             return Results.Ok(res);
         });
 
@@ -891,6 +948,7 @@ public static class AetherLogServerHost
             if (string.IsNullOrWhiteSpace(effectiveId))
                 return Results.BadRequest(new { error = "Character id or name is required." });
 
+            var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
             var res = await armory.GetCharacterDetailAsync(
                 effectiveId,
                 region,
@@ -898,7 +956,7 @@ public static class AetherLogServerHost
                 live,
                 ct,
                 deep ?? true,
-                lang,
+                effectiveLang,
                 fallbackName: fallbackName);
 
             var detail = res?.Character;
@@ -1039,9 +1097,11 @@ public static class AetherLogServerHost
             int? boardId,
             string? lang,
             PlayNcArmoryService armory,
+            ConfigStore store,
             CancellationToken ct) =>
         {
-            var board = await armory.GetDaevanionBoardAsync(id, region, serverId, boardId ?? 11, ct, lang);
+            var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
+            var board = await armory.GetDaevanionBoardAsync(id, region, serverId, boardId ?? 11, ct, effectiveLang);
             return Results.Ok(board);
         });
 
@@ -1908,8 +1968,35 @@ public static class AetherLogServerHost
 
         // ==================== DATABASE (18+ CATEGORIES), LIVE ITEM DICT & LIVE WIKI ====================
 
-        app.MapGet("/api/database/categories", (DatabaseCatalogService db) =>
-            Results.Ok(db.GetCategories()));
+        app.MapGet("/api/database/categories", (string? lang, Aion2CatalogService catalog, ConfigStore store) =>
+        {
+            var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
+            return Results.Ok(catalog.GetDatabaseCategoriesSummary(effectiveLang));
+        });
+
+        app.MapGet("/api/database/browse", (
+            string? category,
+            string? subCategory,
+            string? q,
+            string? query,
+            string? grade,
+            string? lang,
+            int? page,
+            int? pageSize,
+            Aion2CatalogService catalog,
+            ConfigStore store) =>
+        {
+            var effectiveQuery = !string.IsNullOrWhiteSpace(q) ? q : query;
+            var effectiveLang = NormalizeApiLanguage(lang, store.GetSettings().Language);
+            return Results.Ok(catalog.BrowseDatabase(
+                category,
+                subCategory,
+                effectiveQuery,
+                grade,
+                effectiveLang,
+                page ?? 1,
+                pageSize ?? 40));
+        });
 
         app.MapGet("/api/database/live-items", async (string? q, int? page, int? size, DatabaseCatalogService db, CancellationToken ct) =>
             Results.Ok(await db.SearchLiveItemsAsync(q, page ?? 1, size ?? 30, ct)));
@@ -3330,6 +3417,83 @@ public static class AetherLogServerHost
     {
         var normalized = (mode ?? "").Trim().ToLowerInvariant();
         return normalized is "off" or "fade" or "hide" or "minimized" ? normalized : "minimized";
+    }
+
+    private static string NormalizeAtmosphere(string? atmosphere)
+    {
+        var normalized = (atmosphere ?? "").Trim().ToLowerInvariant();
+        return string.IsNullOrWhiteSpace(normalized) ? "clean" : normalized;
+    }
+
+    private static string NormalizeApiLanguage(string? lang, string? fallbackLang)
+    {
+        var raw = !string.IsNullOrWhiteSpace(lang) ? lang.Trim() : (fallbackLang ?? "de").Trim();
+        return raw.StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : "de";
+    }
+
+    private const string AutostartRunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string AutostartValueName = "AetherLog";
+
+    private static bool IsWindowsAutostartEnabled()
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(AutostartRunKeyPath, writable: false);
+            var val = key?.GetValue(AutostartValueName) as string;
+            return !string.IsNullOrWhiteSpace(val);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TrySetWindowsAutostart(bool enabled, out string? commandPath, out string? error)
+    {
+        commandPath = null;
+        error = null;
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "Windows autostart is only supported on Windows.";
+            return false;
+        }
+
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(AutostartRunKeyPath, writable: true);
+            if (key is null)
+            {
+                error = "Unable to open HKCU Run registry key.";
+                return false;
+            }
+
+            if (enabled)
+            {
+                var exePath = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exePath))
+                {
+                    error = "Unable to determine current executable path.";
+                    return false;
+                }
+
+                var quoted = exePath.StartsWith('"') && exePath.EndsWith('"') ? exePath : $"\"{exePath}\"";
+                key.SetValue(AutostartValueName, quoted, RegistryValueKind.String);
+                commandPath = quoted;
+            }
+            else
+            {
+                key.DeleteValue(AutostartValueName, throwOnMissingValue: false);
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
     }
 
     private static bool AreStringDictionariesEqual(Dictionary<string, string>? a, Dictionary<string, string>? b)
