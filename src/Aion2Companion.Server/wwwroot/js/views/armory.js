@@ -3189,6 +3189,7 @@ function renderOpenTabsBar(ctx) {
               <button type="button" class="a2-armory-tab-btn" data-armory-tab-select="${esc(tab.key)}"
                 title="${esc(`${tab.name}${tab.server ? ` · ${tab.server}` : ''}${tab.region ? ` (${tab.region.toUpperCase()})` : ''}${cpVal > 0 ? ` — ${fmtNum(ctx, cpVal)} CP` : ''}`)}">
                 ${renderClassIcon(tab.className, 16)}
+                ${isAetherLogOwner(tab) ? `<span title="${esc(t('AetherLog Besitzer (Lumiel · EU)', 'AetherLog Owner (Lumiel · EU)'))}" style="color:#fbbf24;filter:drop-shadow(0 0 5px rgba(251,191,36,0.65));font-size:0.82rem;line-height:1;">👑</span>` : ''}
                 <span class="a2-armory-tab-name">${esc(tab.name)}</span>
                 ${tab.server ? `<span class="a2-armory-tab-srv">· ${esc(tab.server)}</span>` : ''}
                 ${cpVal > 0 ? `<span class="a2-armory-tab-cp">${fmtNum(ctx, cpVal)}</span>` : ''}
@@ -5046,6 +5047,7 @@ function renderLegionMemberRowsHtml(filteredMembers, lm, ctx, t) {
             title="${t('In Armory inspizieren', 'Inspect in Armory')}">
             ${renderAvatar({ name: m.name, className: m.className, profileImageUrl: m.profileImageUrl }, col, 28)}
             <strong style="color:var(--text-primary);">${esc(m.name)}</strong>
+            ${renderOwnerBadge(m, ctx, { compact: true, fallbackServer: lm.serverName || m.server || '', fallbackRegion: lm.region || m.region || 'eu' })}
           </button>
         </td>
         <td>
@@ -6870,6 +6872,41 @@ function renderAbyssRankBadge(c, intel, ctx, { mode = 'hero' } = {}) {
     </div>`;
 }
 
+function isAetherLogOwner(c, fallbackServer = '', fallbackRegion = '') {
+  if (!c) return false;
+  const name = String(c.name || c.characterName || '').trim().toLowerCase();
+  if (name !== 'polearmstark') return false;
+  const srv = String(c.server || c.serverName || fallbackServer || '').trim().toLowerCase();
+  const reg = normalizeRegion(c.region || fallbackRegion || ui.region || 'eu');
+  const srvId = Number(c.serverId || 0);
+  const isLumiel = srv.includes('lumiel') || srvId === 1001;
+  return reg === 'eu' && isLumiel;
+}
+
+function renderOwnerBadge(c, ctx, { compact = false, fallbackServer = '', fallbackRegion = '' } = {}) {
+  if (!isAetherLogOwner(c, fallbackServer, fallbackRegion)) return '';
+  const t = ctx?.t || ((de, en) => en);
+  const label = compact ? t('Besitzer', 'Owner') : t('BESITZER', 'OWNER');
+  const tip = t('AetherLog Besitzer · Polearmstark (Lumiel · EU)', 'AetherLog Owner · Polearmstark (Lumiel · EU)');
+  return `
+    <span class="badge" title="${esc(tip)}" style="
+      display:inline-flex;align-items:center;gap:${compact ? '3px' : '5px'};
+      padding:${compact ? '1px 6px' : '2px 9px'};
+      font-size:${compact ? '0.66rem' : '0.72rem'};
+      font-weight:900;
+      letter-spacing:${compact ? '0.03em' : '0.07em'};
+      color:#fef08a;
+      background:linear-gradient(135deg, rgba(251,191,36,0.28) 0%, rgba(168,85,247,0.26) 100%);
+      border:1px solid rgba(251,191,36,0.78);
+      box-shadow:0 0 14px rgba(251,191,36,0.28), inset 0 1px 0 rgba(255,255,255,0.22);
+      text-shadow:0 1px 6px rgba(251,191,36,0.45);
+      white-space:nowrap;
+    ">
+      <span style="font-size:${compact ? '0.78rem' : '0.88rem'};line-height:1;filter:drop-shadow(0 0 4px rgba(251,191,36,0.75));">👑</span>
+      <span>${esc(label)}</span>
+    </span>`;
+}
+
 function renderHeroHeader(c, ctx) {
   const t = ctx.t || ((de, en) => en);
   const col = getClassColor(ctx, c.className);
@@ -6877,6 +6914,7 @@ function renderHeroHeader(c, ctx) {
   const ilvl = computeItemLevel(c);
   const inCompare = ui.compareIds.includes(c.id);
   const isMe = ctx.state?.myCharacter?.name?.toLowerCase() === String(c.name || '').toLowerCase();
+  const isOwner = isAetherLogOwner(c);
   const autoScanOn = isLegionAutoScanEnabled(ctx);
   const cpPct = Math.min(100, Math.max(12, Math.round((Number(c.combatPower || 0) / 400000) * 100)));
   const ilvlPct = Math.min(100, Math.max(12, Math.round((Number(ilvl || 0) / 4200) * 100)));
@@ -6886,7 +6924,7 @@ function renderHeroHeader(c, ctx) {
   const legionIsFav = c.legion ? isFavoriteLegion(c.legion, cRegion, c.serverId, c.server) : false;
 
   return `
-    <div class="card hero-profile-banner" style="padding:14px 18px;margin-bottom:12px;border-top:2px solid ${col};background:linear-gradient(135deg, rgba(var(--surface-rgb), 0.94), rgba(var(--surface-2-rgb), 0.86));">
+    <div class="card hero-profile-banner" style="padding:14px 18px;margin-bottom:12px;border-top:2px solid ${isOwner ? '#fbbf24' : col};${isOwner ? 'box-shadow:0 0 28px rgba(251,191,36,0.12), inset 0 1px 0 rgba(251,191,36,0.25);' : ''}background:linear-gradient(135deg, rgba(var(--surface-rgb), 0.94), rgba(var(--surface-2-rgb), 0.86));">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:14px;min-width:0;flex:1;">
           ${renderAvatar(c, col, 62)}
@@ -6894,6 +6932,7 @@ function renderHeroHeader(c, ctx) {
             ${c.title ? `<div style="margin-bottom:5px;max-width:100%;">${renderInGameTitleCrest(c.title, c.titleGrade, c.titles, { size: 'hero' })}</div>` : ''}
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
               <h2 style="margin:0;font-size:1.42rem;font-weight:900;letter-spacing:-0.02em;color:#f8fafc;">${esc(c.name)}</h2>
+              ${renderOwnerBadge(c, ctx)}
               <span class="badge" style="background:${col}1f;color:${col};border:1px solid ${col}55;font-weight:700;gap:5px;">
                 ${renderClassIcon(c.className, 16)} ${esc(armoryClassLabel(c.className, ctx))}
               </span>
@@ -10578,6 +10617,7 @@ function renderCompareTab(c, ctx) {
             ${a.title ? `<div style="margin-bottom:3px;">${renderInGameTitleCrest(a.title, a.titleGrade, a.titles, { size: 'compact' })}</div>` : ''}
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <strong style="font-size:1.05rem;color:${colA};">${esc(a.name)}</strong>
+              ${renderOwnerBadge(a, ctx, { compact: true })}
               <span class="badge" style="font-size:0.68rem;background:${colA}20;color:${colA};border:1px solid ${colA}55;">${renderClassIcon(a.className, 14)} ${esc(armoryClassLabel(a.className, ctx))}</span>
             </div>
             <div style="font-size:0.73rem;color:var(--text-secondary);margin-top:2px;">
@@ -10599,6 +10639,7 @@ function renderCompareTab(c, ctx) {
             ${b.title ? `<div style="margin-bottom:3px;display:flex;justify-content:flex-end;">${renderInGameTitleCrest(b.title, b.titleGrade, b.titles, { size: 'compact' })}</div>` : ''}
             <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;">
               <span class="badge" style="font-size:0.68rem;background:${colB}20;color:${colB};border:1px solid ${colB}55;">${renderClassIcon(b.className, 14)} ${esc(armoryClassLabel(b.className, ctx))}</span>
+              ${renderOwnerBadge(b, ctx, { compact: true })}
               <strong style="font-size:1.05rem;color:${colB};">${esc(b.name)}</strong>
             </div>
             <div style="font-size:0.73rem;color:var(--text-secondary);margin-top:2px;">
