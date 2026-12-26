@@ -5847,7 +5847,21 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         return afterReset;
     }
 
-    public List<EncounterSummaryDto> GetHistory() => _store.GetCombatHistory();
+    public List<EncounterSummaryDto> GetHistory()
+    {
+        var list = _store.GetCombatHistory();
+        foreach (var e in list)
+        {
+            if (e is null) continue;
+            var cur = e.BossIconUrl ?? "";
+            if (string.IsNullOrWhiteSpace(cur) || cur.StartsWith("/assets/classes/", StringComparison.OrdinalIgnoreCase))
+            {
+                var lookupName = !string.IsNullOrWhiteSpace(e.BossName) ? e.BossName : e.EncounterName;
+                e.BossIconUrl = _catalog.ResolveBossOrNpcIconUrl(0, lookupName);
+            }
+        }
+        return list;
+    }
 
     public bool DeleteHistory(string id)
     {
@@ -5867,6 +5881,7 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
 
         bool isDummy;
         string selfClass;
+        int archivedBossMobCode = 0;
         lock (_stateLock)
         {
             isDummy = _activeBossIsDummy ||
@@ -5874,6 +5889,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
                       snap.EncounterName.Contains("Punching Bag", StringComparison.OrdinalIgnoreCase) ||
                       snap.EncounterName.Contains("Training", StringComparison.OrdinalIgnoreCase);
             selfClass = _detectedSelfClass;
+            if (_activeBossEntityId != 0 && _mobs.TryGetValue(_activeBossEntityId, out var archivedBossMob))
+                archivedBossMobCode = archivedBossMob.MobCode;
         }
 
         var cleanEncounter = CleanEncounterDisplayName(snap.EncounterName);
@@ -5883,7 +5900,6 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
         var bannerClass = !string.IsNullOrWhiteSpace(selfCombatant?.ClassName)
             ? selfCombatant.ClassName
             : (!string.IsNullOrWhiteSpace(top?.ClassName) ? top.ClassName : selfClass);
-        var classIconPath = _catalog.GetClassIconPath(bannerClass);
 
         var (instanceName, bossName, bannerColor) = ResolveEncounterMetadata(cleanEncounter, isDummy);
         var summary = new EncounterSummaryDto
@@ -5892,8 +5908,8 @@ public class CombatEngineService : IAion2CombatSink, IDisposable
             EncounterName = cleanEncounter,
             InstanceName = instanceName,
             BossName = bossName,
-            // Authentic Aion 2 Class PNG icon (/assets/classes/{slug}.png) for clean Combat History banner (Item #5)
-            BossIconUrl = !string.IsNullOrWhiteSpace(classIconPath) ? classIconPath : "/assets/classes/gladiator.png",
+            // Authentic Aion 2 Boss Portrait PNG from PlayNC CDN (verified HTTP 200 via Aion2CatalogService)
+            BossIconUrl = _catalog.ResolveBossOrNpcIconUrl(archivedBossMobCode, bossName),
             BannerColor = bannerColor,
             IsDummy = isDummy,
             TimestampUtc = DateTime.UtcNow.ToString("O"),

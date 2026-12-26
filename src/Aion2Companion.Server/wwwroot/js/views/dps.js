@@ -804,7 +804,7 @@ function renderHistoryTabHtml(ctx) {
         <div class="card-header">
           <div>
             <h3 class="card-title">🏆 ${t('Visuelle Kampf-Historie', 'Visual Combat History')} <span class="pill mono">${items.length}</span></h3>
-            <p class="card-subtitle">${t('Jede Begegnung mit echtem Aion 2 Klassen-Icon im Banner. Klicke eine Karte, um die Details direkt darunter aufzuklappen.', 'Every saved encounter displays your real Aion 2 Class PNG icon on the banner. Click any card to expand details directly beneath it.')}</p>
+            <p class="card-subtitle">${t('Jeder gespeicherte Kampf zeigt das echte Aion-2-Boss-Porträt. Klicke eine Karte an, um die Details direkt darunter aufzuklappen.', 'Every saved encounter displays its authentic Aion 2 Boss Portrait. Click any card to expand details directly beneath it.')}</p>
           </div>
           <div class="flex gap-sm flex-wrap">
             ${items.length > 0 ? `<button type="button" class="btn btn-sm btn-cta" data-export-logs>⬇ ${t('Logs exportieren (JSON)', 'Export Logs (JSON)')}</button>` : ''}
@@ -853,8 +853,8 @@ function renderHistoryTabHtml(ctx) {
                         <span class="pill mono" style="font-size:0.71rem;font-weight:700;background:rgba(9,13,22,0.82);border-color:rgba(148,163,184,0.34);color:#f8fafc;">⏱ ${fmtDur(ctx, h.durationSeconds)}</span>
                       </div>
                       <div style="display:flex;align-items:center;gap:11px;">
-                        <div style="width:46px;height:46px;border-radius:11px;display:grid;place-items:center;background:rgba(9,13,22,0.88);border:1.5px solid ${topColor};box-shadow:0 0 16px ${topColor}36;flex-shrink:0;overflow:hidden;">
-                          <img src="${esc(getClassIcon(bannerClass, h.playerClassIconUrl, ctx))}" alt="${esc(bannerClass)}" width="36" height="36" style="width:36px;height:36px;object-fit:contain;" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='/assets/classes/gladiator.png';}else{this.style.display='none';}" />
+                        <div style="width:48px;height:48px;border-radius:11px;display:grid;place-items:center;background:rgba(9,13,22,0.92);border:1.5px solid ${isBossKill ? 'rgba(251,191,36,0.68)' : topColor};box-shadow:0 0 16px ${isBossKill ? 'rgba(251,191,36,0.28)' : `${topColor}36`};flex-shrink:0;overflow:hidden;">
+                          <img src="${esc(h.bossIconUrl && !String(h.bossIconUrl).startsWith('/assets/classes/') ? h.bossIconUrl : getClassIcon(bannerClass, h.playerClassIconUrl, ctx))}" alt="${esc(bossTitle)}" width="46" height="46" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${esc(getClassIcon(bannerClass, h.playerClassIconUrl, ctx))}';this.style.objectFit='contain';this.style.padding='4px';}else{this.style.display='none';}" />
                         </div>
                         <div style="min-width:0;flex:1;">
                           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -941,8 +941,10 @@ function renderHistoryDetailHtml(enc, ctx) {
   return `
     <div class="card" style="margin:0;border-color:${accentCol}70;box-shadow:0 12px 32px rgba(0,0,0,0.36);background:rgba(10,15,28,0.96);">
       <div class="card-header" style="margin-bottom:12px;">
-        <div class="flex-wrap" style="gap:9px;align-items:center;">
-          ${renderClassIconImg(bannerClass, 30, '', ctx)}
+        <div class="flex-wrap" style="gap:10px;align-items:center;">
+          ${enc.bossIconUrl && !String(enc.bossIconUrl).startsWith('/assets/classes/')
+            ? `<div style="width:40px;height:40px;border-radius:10px;overflow:hidden;border:1.5px solid rgba(251,191,36,0.62);background:rgba(9,13,22,0.92);box-shadow:0 0 14px rgba(251,191,36,0.22);flex-shrink:0;"><img src="${esc(enc.bossIconUrl)}" alt="${esc(enc.bossName || enc.encounterName || 'Boss')}" width="40" height="40" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none';" /></div>`
+            : renderClassIconImg(bannerClass, 30, '', ctx)}
           <div>
             <div class="flex-wrap" style="gap:7px;align-items:center;">
               <h3 class="card-title" style="margin:0;">${esc(enc.bossName || enc.encounterName || 'Aion 2 Live')}</h3>
