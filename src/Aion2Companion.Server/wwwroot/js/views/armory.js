@@ -2913,6 +2913,10 @@ const ui = {
   compareSection: 'all',
   compareExpandedSlots: new Set(),
   compareLoadingIds: new Set(),
+  compareSearch: [
+    { query: '', region: '', loading: false, results: [], error: '', open: false },
+    { query: '', region: '', loading: false, results: [], error: '', open: false }
+  ],
   // Legion Roster Modal state
   legionModal: {
     open: false,
@@ -3237,7 +3241,9 @@ async function ensureCompareCharDetail(idOrKey, container, ctx) {
     || ui.openTabs.find((tab) => String(tab.id) === String(idOrKey) || String(tab.key) === String(idOrKey))
     || ui.roster.find((x) => String(x.id || x.name) === String(idOrKey))
     || ui.pinned.find((x) => String(x.id || x.name) === String(idOrKey))
-    || ui.results.find((x) => String(x.id || x.name) === String(idOrKey));
+    || ui.results.find((x) => String(x.id || x.name) === String(idOrKey))
+    || (ui.compareSearch?.[0]?.results || []).find((x) => String(x.id || x.name) === String(idOrKey))
+    || (ui.compareSearch?.[1]?.results || []).find((x) => String(x.id || x.name) === String(idOrKey));
   if (!cand) return existing;
 
   ui.compareLoadingIds.add(String(idOrKey));
@@ -10360,6 +10366,7 @@ function renderCompareTab(c, ctx) {
     });
   }
   if (c) addCand(c);
+  for (const det of Object.values(ui.compareDetails || {})) addCand(det);
   for (const r of ui.roster) addCand(r);
   for (const p of ui.pinned) addCand(p);
   for (const s of ui.results) addCand(s);
@@ -11101,36 +11108,215 @@ function renderCompareTab(c, ctx) {
     `;
   };
 
+  const renderCompareSlotPicker = (slotIdx, selectedId, activeChar) => {
+    const cs = ui.compareSearch[slotIdx] || (ui.compareSearch[slotIdx] = { query: '', region: '', loading: false, results: [], error: '', open: false });
+    const activeReg = normalizeRegion(cs.region || activeChar?.region || ui.region || 'eu');
+    const slotTitle = slotIdx === 0 ? t('Charakter A', 'Character A') : t('Charakter B', 'Character B');
+    const accent = slotIdx === 0 ? '#38bdf8' : '#c084fc';
+    const placeholder = activeChar?.name
+      ? t(`Suchen… (aktuell: ${activeChar.name})`, `Type name… (current: ${activeChar.name})`)
+      : t('Charaktername eintippen…', 'Type character name…');
+
+    return `
+      <div class="a2-cmp-picker-col" data-compare-picker-col="${slotIdx}" style="flex:1 1 280px;min-width:240px;position:relative;padding:9px 10px;border-radius:10px;background:rgba(9,13,24,0.68);border:1px solid ${accent}38;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
+          <span style="font-size:0.7rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:${accent};">
+            ${slotIdx === 0 ? '🅰' : '🅱'} ${slotTitle}
+          </span>
+          ${activeChar?.name ? `<span class="mono" style="font-size:0.69rem;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;">${esc(activeChar.name)}${activeChar.server ? ` · ${esc(activeChar.server)}` : ''}</span>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;margin-bottom:6px;">
+          <input type="text"
+            class="input"
+            data-compare-search-input="${slotIdx}"
+            value="${esc(cs.query || '')}"
+            placeholder="${esc(placeholder)}"
+            autocomplete="off"
+            spellcheck="false"
+            style="flex:1 1 auto;min-width:110px;padding:6px 9px;font-size:0.79rem;" />
+          <select class="select" data-compare-search-region="${slotIdx}" style="width:74px;padding:6px 5px;font-size:0.74rem;" title="${t('Suchregion', 'Search Region')}">
+            ${['eu', 'nae', 'naw', 'la', 'as', 'kr', 'tw'].map((rk) => `<option value="${rk}" ${activeReg === rk ? 'selected' : ''}>${rk.toUpperCase()}</option>`).join('')}
+          </select>
+          <button type="button" class="btn btn-xs btn-primary" data-compare-search-btn="${slotIdx}" style="padding:6px 9px;flex-shrink:0;" title="${t('Charakter suchen', 'Search character')}">🔍</button>
+        </div>
+        <div data-compare-search-dropdown="${slotIdx}" style="display:${cs.open ? 'block' : 'none'};position:absolute;left:10px;right:10px;top:72px;z-index:80;max-height:270px;overflow-y:auto;border-radius:10px;background:rgba(10,14,26,0.98);border:1px solid ${accent}66;box-shadow:0 16px 38px rgba(0,0,0,0.68);padding:5px;">
+          ${renderCompareSearchResultsHtml(slotIdx, ctx)}
+        </div>
+        <select class="select" data-compare-slot="${slotIdx}" style="width:100%;font-size:0.76rem;padding:5px 8px;opacity:0.9;">
+          <option value="">— ${t('Oder aus offenen / gespeicherten wählen', 'Or pick from open / saved')} —</option>
+          ${candidates.map((x) => {
+            const cid = String(x.id || x.name);
+            const srv = x.server || x.serverName || '';
+            return `<option value="${esc(cid)}" ${selectedId === cid ? 'selected' : ''}>${esc(x.name)}${x.className ? ` (${esc(x.className)})` : ''}${srv ? ` · ${esc(srv)}` : ''}</option>`;
+          }).join('')}
+        </select>
+      </div>`;
+  };
+
   return `
     <div class="card" style="padding:13px 16px;margin-bottom:12px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <h4 style="font-size:0.96rem;margin:0;">⇄ ${t('Tiefen-Charaktervergleich', 'Deep Character Comparison')}</h4>
           ${isHydratingAny ? `<span class="badge" style="font-size:0.68rem;background:rgba(56,189,248,0.16);color:#7dd3fc;border:1px solid rgba(56,189,248,0.45);display:inline-flex;align-items:center;gap:5px;"><span class="legion-spinner" style="width:10px;height:10px;border-width:1.8px;"></span> ${t('Lade Gear-Details…', 'Loading deep gear…')}</span>` : ''}
         </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <select class="select" data-compare-slot="0" style="min-width:180px;">
-            <option value="">— ${t('Charakter A', 'Character A')} —</option>
-            ${candidates.map((x) => {
-              const cid = String(x.id || x.name);
-              const srv = x.server || x.serverName || '';
-              return `<option value="${esc(cid)}" ${idA === cid ? 'selected' : ''}>${esc(x.name)}${x.className ? ` (${esc(x.className)})` : ''}${srv ? ` · ${esc(srv)}` : ''}</option>`;
-            }).join('')}
-          </select>
-          <button type="button" class="btn btn-xs btn-ghost" data-compare-swap style="border:1px solid var(--border-subtle);" title="${t('Charakter A & B tauschen', 'Swap Character A & B')}">⇄</button>
-          <select class="select" data-compare-slot="1" style="min-width:180px;">
-            <option value="">— ${t('Charakter B', 'Character B')} —</option>
-            ${candidates.map((x) => {
-              const cid = String(x.id || x.name);
-              const srv = x.server || x.serverName || '';
-              return `<option value="${esc(cid)}" ${idB === cid ? 'selected' : ''}>${esc(x.name)}${x.className ? ` (${esc(x.className)})` : ''}${srv ? ` · ${esc(srv)}` : ''}</option>`;
-            }).join('')}
-          </select>
+        <span class="muted" style="font-size:0.73rem;">${t('Tippe links oder rechts direkt einen beliebigen Spielernamen ein (Enter oder Klick wählt sofort)', 'Type any player name on the left or right (press Enter or click to compare live)')}</span>
+      </div>
+      <div style="display:flex;align-items:stretch;gap:10px;flex-wrap:wrap;">
+        ${renderCompareSlotPicker(0, idA, a)}
+        <div style="display:flex;align-items:center;justify-content:center;">
+          <button type="button" class="btn btn-sm btn-ghost" data-compare-swap style="border:1px solid var(--border-subtle);height:38px;width:38px;padding:0;font-size:1rem;" title="${t('Charakter A & B tauschen', 'Swap Character A & B')}">⇄</button>
         </div>
+        ${renderCompareSlotPicker(1, idB, b)}
       </div>
     </div>
     ${renderDeepComparisonBody()}
   `;
+}
+
+const _compareSearchTimers = [null, null];
+const _compareSearchSeq = [0, 0];
+
+function renderCompareSearchResultsHtml(slotIdx, ctx) {
+  const t = ctx?.t || ((de, en) => en);
+  const cs = ui.compareSearch[slotIdx];
+  if (!cs) return '';
+  if (cs.loading) {
+    return `<div style="padding:10px 12px;font-size:0.77rem;color:#7dd3fc;display:flex;align-items:center;gap:8px;"><span class="legion-spinner" style="width:12px;height:12px;border-width:2px;"></span> ${t('Suche in PlayNC Armory…', 'Searching PlayNC Armory…')}</div>`;
+  }
+  if (cs.error) {
+    return `<div style="padding:9px 11px;font-size:0.76rem;color:#fca5a5;">⚠ ${esc(cs.error)}</div>`;
+  }
+  const list = Array.isArray(cs.results) ? cs.results : [];
+  if (list.length === 0) {
+    return `<div style="padding:9px 11px;font-size:0.76rem;color:var(--text-muted);">${cs.query && cs.query.trim().length >= 2
+      ? t(`Keine Treffer für „${cs.query.trim()}“ in ${(cs.region || ui.region || 'eu').toUpperCase()}.`, `No characters found for "${cs.query.trim()}" in ${(cs.region || ui.region || 'eu').toUpperCase()}.`)
+      : t('Mindestens 2 Zeichen eintippen…', 'Type at least 2 characters…')}</div>`;
+  }
+  return list.slice(0, 12).map((ch, idx) => {
+    const col = getClassColor(ctx, ch.className);
+    const srv = ch.server || ch.serverName || '';
+    const reg = normalizeRegion(ch.region || cs.region || ui.region || 'eu');
+    const cpVal = Number(ch.combatPower || 0);
+    return `
+      <button type="button"
+        data-compare-pick-slot="${slotIdx}"
+        data-compare-pick-idx="${idx}"
+        style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--text-primary);cursor:pointer;text-align:left;transition:background 0.12s ease,border-color 0.12s ease;"
+        onmouseenter="this.style.background='rgba(56,189,248,0.14)';this.style.borderColor='rgba(56,189,248,0.35)';"
+        onmouseleave="this.style.background='transparent';this.style.borderColor='transparent';">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          ${renderAvatar(ch, col, 28)}
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <strong style="font-size:0.8rem;color:#f8fafc;">${esc(ch.name)}</strong>
+              ${renderOwnerBadge(ch, ctx, { compact: true, fallbackServer: srv, fallbackRegion: reg })}
+              <span style="display:inline-flex;align-items:center;gap:3px;font-size:0.7rem;color:${col};font-weight:700;">
+                ${renderClassIcon(ch.className, 14)} ${esc(armoryClassLabel(ch.className, ctx))}
+              </span>
+            </div>
+            <div style="font-size:0.69rem;color:var(--text-secondary);">
+              ${esc(srv || 'Server')} · ${esc(reg.toUpperCase())}${ch.level ? ` · Lv.${ch.level}` : ''}${ch.legion ? ` · ⚔ ${esc(ch.legion)}` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="mono" style="font-size:0.74rem;font-weight:800;color:${col};flex-shrink:0;">
+          ${cpVal > 0 ? `${fmtNum(ctx, cpVal)} CP` : '→'}
+        </div>
+      </button>`;
+  }).join('');
+}
+
+function updateCompareSearchDropdownDom(slotIdx, container, ctx) {
+  const dd = container?.querySelector?.(`[data-compare-search-dropdown="${slotIdx}"]`);
+  if (!dd) return;
+  const cs = ui.compareSearch[slotIdx];
+  if (!cs || !cs.open) {
+    dd.style.display = 'none';
+    return;
+  }
+  dd.style.display = 'block';
+  dd.innerHTML = renderCompareSearchResultsHtml(slotIdx, ctx);
+  dd.querySelectorAll(`[data-compare-pick-slot="${slotIdx}"]`).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pickIdx = Number(btn.getAttribute('data-compare-pick-idx'));
+      const picked = cs.results?.[pickIdx];
+      if (!picked) return;
+      await applyCompareSearchSelection(slotIdx, picked, container, ctx);
+    });
+  });
+}
+
+async function applyCompareSearchSelection(slotIdx, picked, container, ctx) {
+  const cs = ui.compareSearch[slotIdx];
+  const reg = normalizeRegion(picked.region || cs?.region || ui.region || 'eu');
+  const normalized = { ...picked, region: reg };
+  const cid = String(normalized.id || normalized.name);
+  if (cs) {
+    cs.query = normalized.name || '';
+    cs.open = false;
+    cs.error = '';
+  }
+  ui.compareDetails[cid] = ui.compareDetails[cid]
+    ? mergeHydratedCharacter(ui.compareDetails[cid], normalized)
+    : normalized;
+  ui.compareIds[slotIdx] = cid;
+  drawPreservingArmoryState(container, ctx);
+  await ensureCompareCharDetail(cid, container, ctx);
+}
+
+async function runCompareSlotSearch(slotIdx, container, ctx, { autoPickOnExact = false } = {}) {
+  const cs = ui.compareSearch[slotIdx];
+  if (!cs) return;
+  const q = String(cs.query || '').trim();
+  const reg = normalizeRegion(cs.region || ui.region || 'eu');
+  cs.region = reg;
+
+  if (q.length < 2) {
+    cs.loading = false;
+    cs.results = [];
+    cs.error = '';
+    cs.open = false;
+    updateCompareSearchDropdownDom(slotIdx, container, ctx);
+    return;
+  }
+
+  const seq = ++_compareSearchSeq[slotIdx];
+  cs.loading = true;
+  cs.error = '';
+  cs.open = true;
+  updateCompareSearchDropdownDom(slotIdx, container, ctx);
+
+  try {
+    const lang = resolvePlayNcLang(ctx);
+    const res = await fetchJson(`/api/armory/search?${new URLSearchParams({
+      keyword: q,
+      region: reg,
+      live: 'true',
+      lang
+    }).toString()}`);
+    if (seq !== _compareSearchSeq[slotIdx]) return;
+    const raw = Array.isArray(res?.results) ? res.results.filter((ch) => !isDemoCharacter(ch)) : [];
+    cs.results = raw.map((ch) => ({ ...ch, region: normalizeRegion(ch.region || reg) }));
+    cs.loading = false;
+    cs.open = true;
+
+    if (autoPickOnExact && cs.results.length > 0) {
+      const exact = cs.results.find((ch) => String(ch.name || '').trim().toLowerCase() === q.toLowerCase()) || cs.results[0];
+      if (exact) {
+        await applyCompareSearchSelection(slotIdx, exact, container, ctx);
+        return;
+      }
+    }
+    updateCompareSearchDropdownDom(slotIdx, container, ctx);
+  } catch (err) {
+    if (seq !== _compareSearchSeq[slotIdx]) return;
+    cs.loading = false;
+    cs.results = [];
+    cs.error = err?.message || (ctx?.t ? ctx.t('Suche fehlgeschlagen', 'Search failed') : 'Search failed');
+    cs.open = true;
+    updateCompareSearchDropdownDom(slotIdx, container, ctx);
+  }
 }
 
 // ==================== MAIN DRAW & EVENT BINDING ====================
@@ -12654,6 +12840,10 @@ function bindEvents(container, ctx) {
       const slotIdx = Number(sel.getAttribute('data-compare-slot'));
       const val = e.target.value;
       ui.compareIds[slotIdx] = val;
+      if (ui.compareSearch[slotIdx]) {
+        ui.compareSearch[slotIdx].open = false;
+        ui.compareSearch[slotIdx].query = '';
+      }
       draw(container, ctx);
       if (val) {
         await ensureCompareCharDetail(val, container, ctx);
@@ -12661,10 +12851,100 @@ function bindEvents(container, ctx) {
     });
   });
 
+  // Live type-to-search inputs inside Deep Character Compare (Char A & Char B)
+  container.querySelectorAll('[data-compare-search-input]').forEach((inp) => {
+    const slotIdx = Number(inp.getAttribute('data-compare-search-input'));
+    const cs = ui.compareSearch[slotIdx] || (ui.compareSearch[slotIdx] = { query: '', region: '', loading: false, results: [], error: '', open: false });
+
+    inp.addEventListener('input', () => {
+      cs.query = inp.value;
+      if (_compareSearchTimers[slotIdx]) clearTimeout(_compareSearchTimers[slotIdx]);
+      if (cs.query.trim().length < 2) {
+        cs.open = false;
+        cs.results = [];
+        cs.error = '';
+        updateCompareSearchDropdownDom(slotIdx, container, ctx);
+        return;
+      }
+      _compareSearchTimers[slotIdx] = setTimeout(() => {
+        runCompareSlotSearch(slotIdx, container, ctx, { autoPickOnExact: false });
+      }, 300);
+    });
+
+    inp.addEventListener('focus', () => {
+      if ((cs.results?.length || 0) > 0 || cs.loading) {
+        cs.open = true;
+        updateCompareSearchDropdownDom(slotIdx, container, ctx);
+      }
+    });
+
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (_compareSearchTimers[slotIdx]) clearTimeout(_compareSearchTimers[slotIdx]);
+        if (cs.results?.length > 0 && !cs.loading) {
+          const q = cs.query.trim().toLowerCase();
+          const match = cs.results.find((ch) => String(ch.name || '').trim().toLowerCase() === q) || cs.results[0];
+          if (match) {
+            applyCompareSearchSelection(slotIdx, match, container, ctx);
+            return;
+          }
+        }
+        runCompareSlotSearch(slotIdx, container, ctx, { autoPickOnExact: true });
+      } else if (e.key === 'Escape') {
+        cs.open = false;
+        updateCompareSearchDropdownDom(slotIdx, container, ctx);
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-compare-search-region]').forEach((sel) => {
+    const slotIdx = Number(sel.getAttribute('data-compare-search-region'));
+    sel.addEventListener('change', () => {
+      const cs = ui.compareSearch[slotIdx];
+      if (!cs) return;
+      cs.region = normalizeRegion(sel.value || 'eu');
+      if (String(cs.query || '').trim().length >= 2) {
+        runCompareSlotSearch(slotIdx, container, ctx, { autoPickOnExact: false });
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-compare-search-btn]').forEach((btn) => {
+    const slotIdx = Number(btn.getAttribute('data-compare-search-btn'));
+    btn.addEventListener('click', () => {
+      if (_compareSearchTimers[slotIdx]) clearTimeout(_compareSearchTimers[slotIdx]);
+      const inp = container.querySelector(`[data-compare-search-input="${slotIdx}"]`);
+      if (inp && ui.compareSearch[slotIdx]) ui.compareSearch[slotIdx].query = inp.value;
+      runCompareSlotSearch(slotIdx, container, ctx, { autoPickOnExact: false });
+    });
+  });
+
+  // Bind clicks on already-open compare search dropdowns and close on outside click
+  [0, 1].forEach((slotIdx) => {
+    if (ui.compareSearch[slotIdx]?.open) {
+      updateCompareSearchDropdownDom(slotIdx, container, ctx);
+    }
+  });
+  container.querySelectorAll('[data-compare-picker-col]').forEach((colEl) => {
+    colEl.addEventListener('focusout', () => {
+      const slotIdx = Number(colEl.getAttribute('data-compare-picker-col'));
+      setTimeout(() => {
+        if (!colEl.contains(document.activeElement) && ui.compareSearch[slotIdx]?.open) {
+          ui.compareSearch[slotIdx].open = false;
+          updateCompareSearchDropdownDom(slotIdx, container, ctx);
+        }
+      }, 180);
+    });
+  });
+
   container.querySelector('[data-compare-swap]')?.addEventListener('click', () => {
     const aId = ui.compareIds[0] || ui.inspectedChar?.id || '';
     const bId = ui.compareIds[1] || (ui.openTabs.find((tb) => String(tb.id) !== String(aId))?.id || '');
     ui.compareIds = [bId, aId];
+    const tmp = ui.compareSearch[0];
+    ui.compareSearch[0] = ui.compareSearch[1];
+    ui.compareSearch[1] = tmp;
     drawPreservingArmoryState(container, ctx);
   });
 
