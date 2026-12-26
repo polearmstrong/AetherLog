@@ -4048,6 +4048,68 @@ function renderMetaTab(ctx) {
   const filteredOverallScore = charSb ? computeFilteredSoulBindingScore(eligiblePieces, charSb.overallScore) : 0;
   const overallTier = charSb ? soulBindingTierInfo(filteredOverallScore) : null;
 
+  // Build equipment icon lookup so every Soul Binding row / upgrade / BiS slot shows authentic PlayNC item icons
+  const importedEq = Array.isArray(ui.importedChar?.equipment) ? ui.importedChar.equipment : [];
+  const eqByPos = new Map(importedEq.map((e) => [String(e.slotPos || ''), e]));
+  const eqBySlot = new Map(importedEq.map((e) => [String(e.slot || '').trim().toLowerCase(), e]));
+  const eqByName = new Map(importedEq.map((e) => [String(e.itemName || '').trim().toLowerCase(), e]));
+
+  const resolvePieceIcon = (pc) => {
+    if (!pc) return '';
+    if (hasValidIconUrl(pc.iconUrl)) return pc.iconUrl;
+    const match = eqByPos.get(String(pc.slotPos || ''))
+      || eqBySlot.get(String(pc.slot || '').trim().toLowerCase())
+      || eqByName.get(String(pc.itemName || '').trim().toLowerCase());
+    return match && hasValidIconUrl(match.iconUrl) ? match.iconUrl : '';
+  };
+
+  const resolveSlotGlyph = (slotText) => {
+    const s = String(slotText || '').toLowerCase();
+    if (s.includes('main') || s.includes('waffe') || s.includes('weapon')) return '⚔';
+    if (s.includes('sub') || s.includes('guard') || s.includes('shield')) return '🛡';
+    if (s.includes('helm') || s.includes('kopf')) return '🪖';
+    if (s.includes('shoulder') || s.includes('schulter')) return '❖';
+    if (s.includes('torso') || s.includes('chest') || s.includes('brust') || s.includes('rüst') || s.includes('armor')) return '🥋';
+    if (s.includes('pant') || s.includes('bein') || s.includes('greave')) return '👖';
+    if (s.includes('glove') || s.includes('hand')) return '🧤';
+    if (s.includes('boot') || s.includes('schuh')) return '🥾';
+    if (s.includes('neck') || s.includes('hals')) return '📿';
+    if (s.includes('ear') || s.includes('ohr')) return '✦';
+    if (s.includes('ring')) return '💍';
+    if (s.includes('brace') || s.includes('armband')) return '⭕';
+    if (s.includes('cape') || s.includes('cloak') || s.includes('umhang')) return '🧣';
+    if (s.includes('wing') || s.includes('flügel')) return '🪽';
+    return '◈';
+  };
+
+  const resolveGroupIcons = (slotGroupText) => {
+    const s = String(slotGroupText || '').toLowerCase();
+    const icons = [];
+    const pick = (pred) => {
+      const found = importedEq.find((e) => pred(String(e.slot || '').toLowerCase()) && hasValidIconUrl(e.iconUrl));
+      if (found && !icons.some((x) => x.iconUrl === found.iconUrl)) icons.push(found);
+    };
+    if (s.includes('weapon') || s.includes('waff') || s.includes('main')) {
+      pick((sl) => sl.includes('main'));
+      pick((sl) => sl.includes('sub'));
+    }
+    if (s.includes('armor') || s.includes('rüst') || s.includes('torso') || s.includes('helm')) {
+      pick((sl) => sl.includes('torso'));
+      pick((sl) => sl.includes('helmet'));
+      pick((sl) => sl.includes('glove'));
+    }
+    if (s.includes('accessor') || s.includes('schmuck') || s.includes('ring') || s.includes('neck') || s.includes('ear')) {
+      pick((sl) => sl.includes('necklace'));
+      pick((sl) => sl.includes('ring'));
+      pick((sl) => sl.includes('earring'));
+    }
+    if (s.includes('cape') || s.includes('umhang') || s.includes('brace')) {
+      pick((sl) => sl.includes('cape'));
+      pick((sl) => sl.includes('bracelet'));
+    }
+    return icons.slice(0, 3);
+  };
+
   return `
     ${ui.metaLoading ? `<div class="card" style="padding:18px;text-align:center;color:var(--text-muted);margin-bottom:12px;">${t('Lade Klassen-Meta-Daten…', 'Loading class meta guide…')}</div>` : ''}
 
@@ -4130,7 +4192,12 @@ function renderMetaTab(ctx) {
                 </div>
 
                 <div style="display:flex;align-items:center;gap:8px;">
-                  ${hasValidIconUrl(up.iconUrl) ? `<img src="${esc(up.iconUrl)}" referrerpolicy="no-referrer" width="32" height="32" style="width:32px;height:32px;border-radius:6px;border:1px solid ${r.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />` : ''}
+                  ${(() => {
+                    const iconSrc = resolvePieceIcon(up);
+                    return iconSrc
+                      ? `<img src="${esc(iconSrc)}" referrerpolicy="no-referrer" width="32" height="32" style="width:32px;height:32px;border-radius:6px;border:1px solid ${r.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />`
+                      : `<span style="width:32px;height:32px;border-radius:6px;border:1px solid ${r.border};background:${r.bg};display:inline-flex;align-items:center;justify-content:center;color:${r.text};font-size:0.9rem;flex-shrink:0;">${resolveSlotGlyph(up.slot)}</span>`;
+                  })()}
                   <div style="min-width:0;">
                     <div style="font-weight:700;font-size:0.84em;color:${r.text};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(up.itemName)}">
                       ${ench > 0 ? `+${ench} ` : ''}${esc(up.itemName)}
@@ -4172,14 +4239,51 @@ function renderMetaTab(ctx) {
                     const pr = strictRarity(pc.rarity);
                     const pt = soulBindingTierInfo(pc.score);
                     const ench = Number(pc.enchantLevel || 0);
+                    const exc = Number(pc.exceedLevel || 0);
+                    const scoreVal = Math.max(0, Math.min(100, Number(pc.score || 0)));
+                    const iconSrc = resolvePieceIcon(pc);
+                    const slotGlyph = resolveSlotGlyph(pc.slot);
                     return `
                       <tr style="border-bottom:1px solid rgba(148,163,184,0.08);">
-                        <td class="mono" style="padding:5px 7px;color:var(--text-secondary);white-space:nowrap;">${esc(pc.slot)}</td>
-                        <td style="padding:5px 7px;color:${pr.text};font-weight:600;">${ench > 0 ? `+${ench} ` : ''}${esc(pc.itemName)}</td>
-                        <td style="padding:5px 7px;color:${pr.text};">${esc(pr.label)}</td>
-                        <td class="mono" style="padding:5px 7px;text-align:right;font-weight:700;color:${pt.textColor};">${Number(pc.score || 0)}%</td>
-                        <td style="padding:5px 7px;text-align:right;">
-                          <span class="badge mono" style="font-size:0.86em;background:${pt.bg};color:${pt.textColor};border-color:${pt.border};">${esc(pt.label)}</span>
+                        <td class="mono" style="padding:6px 7px;color:var(--text-secondary);white-space:nowrap;">
+                          <span style="display:inline-flex;align-items:center;gap:6px;">
+                            <span style="width:20px;height:20px;border-radius:5px;background:rgba(148,163,184,0.1);border:1px solid rgba(148,163,184,0.2);display:inline-flex;align-items:center;justify-content:center;font-size:0.78em;flex-shrink:0;">${slotGlyph}</span>
+                            <span>${esc(pc.slot)}</span>
+                          </span>
+                        </td>
+                        <td style="padding:6px 7px;">
+                          <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+                            <div style="position:relative;flex-shrink:0;">
+                              ${iconSrc
+                                ? `<img src="${esc(iconSrc)}" alt="${esc(pc.itemName)}" referrerpolicy="no-referrer" width="30" height="30"
+                                    style="width:30px;height:30px;border-radius:6px;border:1.5px solid ${pr.border};background:rgba(9,13,24,0.75);object-fit:cover;display:block;"
+                                    onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';" />
+                                   <span style="display:none;width:30px;height:30px;border-radius:6px;border:1.5px solid ${pr.border};background:${pr.bg};align-items:center;justify-content:center;color:${pr.text};font-size:0.85rem;">${slotGlyph}</span>`
+                                : `<span style="display:inline-flex;width:30px;height:30px;border-radius:6px;border:1.5px solid ${pr.border};background:${pr.bg};align-items:center;justify-content:center;color:${pr.text};font-size:0.85rem;">${slotGlyph}</span>`}
+                              ${exc > 0
+                                ? `<span class="mono" style="position:absolute;top:-4px;right:-5px;font-size:0.62em;font-weight:800;padding:0 3px;border-radius:3px;background:#38bdf8;color:#090b12;line-height:1.25;">♦${exc}</span>`
+                                : ench > 0
+                                  ? `<span class="mono" style="position:absolute;top:-4px;right:-5px;font-size:0.62em;font-weight:800;padding:0 3px;border-radius:3px;background:rgba(15,23,42,0.95);color:${pr.text};border:1px solid ${pr.border};line-height:1.25;">+${ench}</span>`
+                                  : ''}
+                            </div>
+                            <span style="color:${pr.text};font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(pc.itemName)}">
+                              ${ench > 0 ? `+${ench} ` : ''}${esc(pc.itemName)}
+                            </span>
+                          </div>
+                        </td>
+                        <td style="padding:6px 7px;white-space:nowrap;">
+                          <span class="badge" style="font-size:0.84em;background:${pr.bg};color:${pr.text};border:1px solid ${pr.border};padding:2px 8px;">◆ ${esc(pr.label)}</span>
+                        </td>
+                        <td class="mono" style="padding:6px 7px;text-align:right;white-space:nowrap;">
+                          <div style="display:inline-flex;align-items:center;gap:7px;justify-content:flex-end;">
+                            <div style="width:48px;height:5px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;">
+                              <div style="height:100%;width:${scoreVal}%;background:${pt.textColor};border-radius:999px;"></div>
+                            </div>
+                            <span style="font-weight:800;color:${pt.textColor};min-width:32px;text-align:right;">${scoreVal}%</span>
+                          </div>
+                        </td>
+                        <td style="padding:6px 7px;text-align:right;white-space:nowrap;">
+                          <span class="badge mono" style="font-size:0.86em;background:${pt.bg};color:${pt.textColor};border-color:${pt.border};">✦ ${esc(pt.label)}</span>
                         </td>
                       </tr>`;
                   }).join('')}
@@ -4236,9 +4340,23 @@ function renderMetaTab(ctx) {
     <div class="card" style="padding:14px 16px;margin-bottom:12px;">
       <h4 style="font-size:0.94rem;margin-bottom:10px;">💎 ${t('Slot-spezifische BiS Soul Binding Rerolls & Steine', 'Per-Slot BiS Soul Binding Rerolls & Manastones/Soulstones')}</h4>
       <div class="grid-2" style="gap:10px;">
-        ${slotRerolls.map((sr) => `
+        ${slotRerolls.map((sr) => {
+          const groupIcons = resolveGroupIcons(sr.slot);
+          return `
           <div class="panel" style="padding:11px 13px;">
-            <div style="font-weight:700;font-size:0.88em;color:#fbbf24;margin-bottom:6px;">${esc(sr.slot)}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+              <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:0.88em;color:#fbbf24;">
+                <span style="font-size:1em;">${resolveSlotGlyph(sr.slot)}</span>
+                <span>${esc(sr.slot)}</span>
+              </div>
+              ${groupIcons.length > 0 ? `
+                <div style="display:flex;align-items:center;gap:4px;">
+                  ${groupIcons.map((gi) => {
+                    const gr = strictRarity(gi.rarity);
+                    return `<img src="${esc(gi.iconUrl)}" alt="${esc(gi.itemName || gi.slot)}" title="${esc(gi.itemName || gi.slot)}" referrerpolicy="no-referrer" width="22" height="22" style="width:22px;height:22px;border-radius:5px;border:1px solid ${gr.border};object-fit:cover;" onerror="this.style.display='none';" />`;
+                  }).join('')}
+                </div>` : ''}
+            </div>
             <div style="margin-bottom:6px;">
               <div style="font-size:0.69em;text-transform:uppercase;color:var(--text-muted);margin-bottom:3px;">${t('Ideale Soul Binding Linien', 'Ideal Soul Binding Lines')}</div>
               <div style="display:flex;flex-wrap:wrap;gap:4px;">
@@ -4252,7 +4370,8 @@ function renderMetaTab(ctx) {
                   ${sr.manastones.map((m) => `<span class="pill" style="font-size:0.72em;">◆ ${esc(m)}</span>`).join('')}
                 </div>
               </div>` : ''}
-          </div>`).join('')}
+          </div>`;
+        }).join('')}
       </div>
     </div>
   `;

@@ -8018,6 +8018,8 @@ function renderSoulBindingTab(c, ctx) {
           ${priority.map((p, idx) => {
             const r = strictRarity(p.rarity);
             const pts = tierStyle(p.score);
+            const eqMatch = eqByPos.get(String(p.slotPos)) || eqBySlot.get(String(p.slot || '').toLowerCase());
+            const iconSrc = p.iconUrl || eqMatch?.item?.iconUrl || '';
             return `
               <div class="panel" style="padding:10px 12px;border-left:3px solid ${r.color};">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
@@ -8025,7 +8027,7 @@ function renderSoulBindingTab(c, ctx) {
                   <span class="badge mono" style="background:${pts.bg};color:${pts.color};border:1px solid ${pts.border};font-size:0.72em;">${p.score}% ${pts.label}</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
-                  ${p.iconUrl ? `<img src="${esc(p.iconUrl)}" referrerpolicy="no-referrer" style="width:30px;height:30px;border-radius:6px;border:1px solid ${r.border};object-fit:cover;" onerror="this.style.display='none';" />` : ''}
+                  ${iconSrc ? `<img src="${esc(iconSrc)}" referrerpolicy="no-referrer" style="width:30px;height:30px;border-radius:6px;border:1px solid ${r.border};object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />` : ''}
                   <div style="font-weight:700;font-size:0.84em;color:${r.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.itemName)}</div>
                 </div>
                 ${p.recommendation ? `<div style="font-size:0.76em;color:var(--text-primary);margin-bottom:5px;">→ ${esc(p.recommendation)}</div>` : ''}
@@ -8073,8 +8075,8 @@ function renderSoulBindingTab(c, ctx) {
             ">
               <div style="display:flex;align-items:flex-start;gap:9px;margin-bottom:7px;">
                 <div style="position:relative;flex-shrink:0;">
-                  ${p.iconUrl
-                    ? `<img src="${esc(p.iconUrl)}" alt="${esc(p.itemName)}" referrerpolicy="no-referrer"
+                  ${(p.iconUrl || eqItem?.iconUrl)
+                    ? `<img src="${esc(p.iconUrl || eqItem?.iconUrl)}" alt="${esc(p.itemName)}" referrerpolicy="no-referrer"
                         style="width:40px;height:40px;border-radius:8px;object-fit:cover;border:1px solid ${r.border};background:rgba(0,0,0,0.45);display:block;"
                         onerror="this.style.display='none';" />`
                     : `<div style="width:40px;height:40px;border-radius:8px;border:1px solid ${r.border};background:rgba(0,0,0,0.35);display:grid;place-items:center;color:${r.text};">◈</div>`}
@@ -11576,19 +11578,35 @@ function renderHistoryTab(c, ctx) {
                 <!-- Enchant / Exceed Jumps -->
                 ${ev.enchants.length > 0 ? `
                   <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                    ${ev.enchants.map((en) => `
-                      <span class="badge" style="font-size:0.71rem;background:rgba(245,158,11,0.14);color:#fde68a;border:1px solid rgba(245,158,11,0.38);">
-                        ✦ ${esc(en.itemName || en.slot || 'Enchant')}: <strong class="mono">${esc(en.from || '')} → ${esc(en.to || '')}</strong>
-                      </span>`).join('')}
+                    ${ev.enchants.map((en) => {
+                      const eqHit = (Array.isArray(c.equipment) ? c.equipment : []).find((x) =>
+                        (en.itemName && String(x.itemName || '').toLowerCase() === String(en.itemName).toLowerCase()) ||
+                        (en.slot && String(x.slot || '').toLowerCase() === String(en.slot).toLowerCase())
+                      );
+                      const enIcon = en.iconUrl || eqHit?.iconUrl || '';
+                      return `
+                      <span class="badge" style="display:inline-flex;align-items:center;gap:5px;font-size:0.71rem;background:rgba(245,158,11,0.14);color:#fde68a;border:1px solid rgba(245,158,11,0.38);">
+                        ${enIcon ? `<img src="${esc(enIcon)}" alt="" referrerpolicy="no-referrer" style="width:16px;height:16px;border-radius:3px;object-fit:cover;" onerror="this.style.display='none';" />` : '✦'}
+                        <span>${esc(en.itemName || en.slot || 'Enchant')}: <strong class="mono">${esc(en.from || '')} → ${esc(en.to || '')}</strong></span>
+                      </span>`;
+                    }).join('')}
                   </div>` : ''}
 
                 <!-- Arcana Swaps -->
                 ${ev.arcanas.length > 0 ? `
                   <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                    ${ev.arcanas.map((ar) => `
-                      <span class="badge" style="font-size:0.71rem;background:rgba(168,85,247,0.16);color:#e9d5ff;border:1px solid rgba(168,85,247,0.42);">
-                        🃏 ${esc(ar.slot || 'Arcana')}: ${ar.oldName ? `${esc(ar.oldName)} → ` : ''}<strong>${esc(ar.newName || ar.name || '')}</strong>
-                      </span>`).join('')}
+                    ${ev.arcanas.map((ar) => {
+                      const arHit = (Array.isArray(c.arcanas) ? c.arcanas : []).find((x) =>
+                        (ar.newName && String(x.itemName || '').toLowerCase() === String(ar.newName).toLowerCase()) ||
+                        (ar.slot && String(x.slot || '').toLowerCase() === String(ar.slot).toLowerCase())
+                      );
+                      const arIcon = ar.iconUrl || ar.newIconUrl || arHit?.iconUrl || '';
+                      return `
+                      <span class="badge" style="display:inline-flex;align-items:center;gap:5px;font-size:0.71rem;background:rgba(168,85,247,0.16);color:#e9d5ff;border:1px solid rgba(168,85,247,0.42);">
+                        ${arIcon ? `<img src="${esc(arIcon)}" alt="" referrerpolicy="no-referrer" style="width:16px;height:16px;border-radius:3px;object-fit:cover;" onerror="this.style.display='none';" />` : '🃏'}
+                        <span>${esc(ar.slot || 'Arcana')}: ${ar.oldName ? `${esc(ar.oldName)} → ` : ''}<strong>${esc(ar.newName || ar.name || '')}</strong></span>
+                      </span>`;
+                    }).join('')}
                   </div>` : ''}
 
                 <!-- Daevanion Board Progress Bars -->
