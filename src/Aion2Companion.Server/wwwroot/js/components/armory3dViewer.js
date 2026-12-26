@@ -1,12 +1,57 @@
-// AetherLog v7.12 — Experimental 3D Character Model Viewer (Beta · 3D Preview)
-// Zero-CDN-failure, pure browser ES module 3D perspective mesh & lighting renderer for WebView2.
-// Dynamically visualizes Aion 2 Class silhouette & 3D Weapon, Faction Daeva Wings (Elyos vs Asmodian),
-// Equipped Gear Rarity Tint/Aura (Heroic Red / Unique Gold / Special Cyan), and Enchant Glow.
+// AetherLog v7.13 — QuestLog-Inspired Dressing Room Character Studio
+// Pure browser ES module driven 100% by real PlayNC API character assets (HD Portrait, Gear, Skins, Wings & Pet).
+// Features selectable Studio/Abyss/Sanctum lighting presets, interactive 3D studio depth tilt & specular sheen,
+// flanking Paperdoll equipment overlay with In-Game item hover tooltips & smooth Equipment-list highlight scroll.
 
 import { rarityInfo, renderClassIcon } from '../state.js';
 
-const CAMERA_CACHE = new Map();
+const STUDIO_STATE_CACHE = new Map();
 const ACTIVE_CONTROLLERS = new Set();
+
+const PRESETS = {
+  studio: {
+    id: 'studio',
+    labelDe: 'Studio',
+    labelEn: 'Studio',
+    bgTop: '#1b1f2a',
+    bgMid: '#12151e',
+    bgBot: '#090b11',
+    spotRgb: [226, 232, 240],
+    rimRgb: [148, 163, 184],
+    moteRgb: [203, 213, 225],
+    spotAlpha: 0.16,
+    rimAlpha: 0.14,
+    cardBg: '#10131c'
+  },
+  abyss: {
+    id: 'abyss',
+    labelDe: 'Abyss',
+    labelEn: 'Abyss',
+    bgTop: '#231333',
+    bgMid: '#130c20',
+    bgBot: '#08050f',
+    spotRgb: [192, 132, 252],
+    rimRgb: [239, 68, 68],
+    moteRgb: [216, 180, 254],
+    spotAlpha: 0.22,
+    rimAlpha: 0.22,
+    cardBg: '#120b1d'
+  },
+  sanctum: {
+    id: 'sanctum',
+    labelDe: 'Sanctum',
+    labelEn: 'Sanctum',
+    bgTop: '#242336',
+    bgMid: '#141726',
+    bgBot: '#090c16',
+    spotRgb: [253, 224, 71],
+    rimRgb: [56, 189, 248],
+    moteRgb: [254, 240, 138],
+    spotAlpha: 0.2,
+    rimAlpha: 0.18,
+    cardBg: '#111524'
+  }
+};
 
 function esc(val) {
   return String(val ?? '')
@@ -31,21 +76,80 @@ function hexToRgb(hex) {
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 
-function mixRgb(a, b, t) {
-  const k = clamp(t, 0, 1);
-  return [
-    Math.round(a[0] + (b[0] - a[0]) * k),
-    Math.round(a[1] + (b[1] - a[1]) * k),
-    Math.round(a[2] + (b[2] - a[2]) * k)
-  ];
-}
-
 function rgbCss(rgb, alpha = 1) {
   if (alpha >= 0.995) return `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
   return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
 }
 
-// ==================== CHARACTER VISUAL PROFILE ANALYSIS ====================
+// Exact Aion 2 Dressing Room Paperdoll rarity colors:
+// Heroic Red #ef4444, Unique Gold #f59e0b, Special Blue #38bdf8, Rare Green #22c55e, Common Slate #94a3b8
+function slotRarityMeta(rawRarity) {
+  const raw = String(rawRarity || 'Common').trim().toLowerCase();
+  if (raw === 'heroic' || raw === 'epic' || raw === 'mythic') {
+    return {
+      key: 'heroic',
+      label: 'Heroic',
+      hex: '#ef4444',
+      text: '#f87171',
+      border: 'rgba(239, 68, 68, 0.78)',
+      bg: 'rgba(239, 68, 68, 0.15)',
+      glow: 'rgba(239, 68, 68, 0.34)',
+      headerGrad: 'linear-gradient(135deg, rgba(185,28,28,0.92), rgba(69,10,10,0.96))',
+      rank: 4
+    };
+  }
+  if (raw === 'unique' || raw === 'fabled' || raw === 'radiant') {
+    return {
+      key: 'unique',
+      label: 'Unique',
+      hex: '#f59e0b',
+      text: '#fbbf24',
+      border: 'rgba(245, 158, 11, 0.78)',
+      bg: 'rgba(245, 158, 11, 0.15)',
+      glow: 'rgba(245, 158, 11, 0.32)',
+      headerGrad: 'linear-gradient(135deg, rgba(180,83,9,0.92), rgba(69,26,3,0.96))',
+      rank: 3
+    };
+  }
+  if (raw === 'special' || raw === 'legend' || raw === 'legendary' || raw === 'strong') {
+    return {
+      key: 'special',
+      label: 'Special',
+      hex: '#38bdf8',
+      text: '#7dd3fc',
+      border: 'rgba(56, 189, 248, 0.72)',
+      bg: 'rgba(56, 189, 248, 0.14)',
+      glow: 'rgba(56, 189, 248, 0.28)',
+      headerGrad: 'linear-gradient(135deg, rgba(3,105,161,0.92), rgba(8,47,73,0.96))',
+      rank: 2
+    };
+  }
+  if (raw === 'rare' || raw === 'superior' || raw === 'stirring') {
+    return {
+      key: 'rare',
+      label: 'Rare',
+      hex: '#22c55e',
+      text: '#4ade80',
+      border: 'rgba(34, 197, 94, 0.68)',
+      bg: 'rgba(34, 197, 94, 0.13)',
+      glow: 'rgba(34, 197, 94, 0.24)',
+      headerGrad: 'linear-gradient(135deg, rgba(21,128,61,0.92), rgba(5,46,22,0.96))',
+      rank: 1
+    };
+  }
+  const fallback = rarityInfo(rawRarity);
+  return {
+    key: fallback.key || 'common',
+    label: fallback.label || 'Common',
+    hex: '#94a3b8',
+    text: '#cbd5e1',
+    border: 'rgba(148, 163, 184, 0.45)',
+    bg: 'rgba(148, 163, 184, 0.1)',
+    glow: 'rgba(148, 163, 184, 0.18)',
+    headerGrad: 'linear-gradient(135deg, rgba(51,65,85,0.92), rgba(15,23,42,0.96))',
+    rank: 0
+  };
+}
 
 function normalizeClassKey(rawClass) {
   const s = String(rawClass || '').toLowerCase();
@@ -54,28 +158,790 @@ function normalizeClassKey(rawClass) {
   if (/assassin|살성|assassine/.test(s)) return 'Assassin';
   if (/ranger|궁성|jäger|waldläufer/.test(s)) return 'Ranger';
   if (/sorcerer|마도성|zauberer/.test(s)) return 'Sorcerer';
-  if (/spiritmaster|정령성|beschwörer/.test(s)) return 'Spiritmaster';
+  if (/spiritmaster|정령성|beschwörer|elementalist/.test(s)) return 'Spiritmaster';
   if (/cleric|치유성|kleriker/.test(s)) return 'Cleric';
   if (/chanter|호법성|kantor/.test(s)) return 'Chanter';
-  if (/brawler|격투|raufer|fighter|martial/.test(s)) return 'Brawler';
+  if (/brawler|격투|raufer|raufbold|fighter|martial/.test(s)) return 'Brawler';
   return 'Gladiator';
 }
 
-function analyzeCharacterVisuals(char, classColorHex) {
-  const classKey = normalizeClassKey(char?.className);
-  const isElyos = String(char?.faction || '').toLowerCase().includes('elyos')
-    || String(char?.faction || '').toLowerCase().includes('천족');
-  const eq = Array.isArray(char?.equipment) ? char.equipment : [];
+function ensureDressingRoomStyles() {
+  if (typeof document === 'undefined' || document.getElementById('armory-dressing-room-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'armory-dressing-room-styles';
+  style.textContent = `
+    .armory-studio-stage {
+      position: sticky;
+      top: 64px;
+      display: flex;
+      flex-direction: column;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: #0b0e16;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 16px 40px rgba(0, 0, 0, 0.52);
+      user-select: none;
+    }
+    .armory-studio-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 7px 9px;
+      background: rgba(11, 14, 22, 0.94);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      z-index: 4;
+    }
+    .armory-studio-presets,
+    .armory-studio-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .armory-studio-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 3px 7px;
+      min-height: 24px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(20, 25, 38, 0.88);
+      color: #94a3b8;
+      font-family: var(--font-sans, system-ui, sans-serif);
+      font-size: 0.68rem;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+    }
+    .armory-studio-btn:hover {
+      border-color: rgba(148, 163, 184, 0.48);
+      color: #f8fafc;
+      background: rgba(36, 44, 64, 0.92);
+    }
+    .armory-studio-btn.active {
+      border-color: rgba(56, 189, 248, 0.72);
+      color: #e0f2fe;
+      background: rgba(56, 189, 248, 0.18);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.14);
+    }
+    .armory-studio-viewport {
+      position: relative;
+      min-height: 374px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      overflow: hidden;
+      cursor: grab;
+      touch-action: none;
+    }
+    .armory-studio-viewport.is-dragging {
+      cursor: grabbing;
+    }
+    .armory-studio-bg-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .armory-studio-hud-top {
+      position: absolute;
+      top: 8px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .armory-studio-chip-top {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 0.62rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      background: rgba(9, 12, 20, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      color: #cbd5e1;
+      backdrop-filter: blur(6px);
+      white-space: nowrap;
+    }
+    .armory-studio-stage .armory-studio-center {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: 48px minmax(0, 1fr) 48px;
+      align-items: center;
+      gap: 8px;
+      padding: 34px 10px 24px;
+      min-height: 368px;
+      width: 100%;
+      box-sizing: border-box;
+      perspective: 920px;
+      overflow: visible;
+    }
+    .armory-studio-stage .armory-studio-center.is-clean-portrait {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 34px 18px 26px;
+    }
+    .armory-studio-stage .armory-studio-center.is-clean-portrait .armory-paperdoll-col {
+      display: none;
+    }
+    .armory-studio-stage .armory-paperdoll-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      z-index: 3;
+    }
+    .armory-studio-stage .armory-paperdoll-col.is-right {
+      gap: 5px;
+    }
+    .armory-studio-stage .armory-paperdoll-slot {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border-radius: 9px;
+      border: 1.5px solid rgba(148, 163, 184, 0.26);
+      background: rgba(11, 15, 24, 0.84);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 10px rgba(0, 0, 0, 0.42);
+      overflow: visible;
+    }
+    .armory-studio-stage .armory-paperdoll-col.is-right .armory-paperdoll-slot {
+      width: 40px;
+      height: 40px;
+      border-radius: 8px;
+    }
+    .armory-studio-stage .armory-paperdoll-slot:hover,
+    .armory-studio-stage .armory-paperdoll-slot:focus-visible {
+      transform: translateY(-1px) scale(1.07);
+      z-index: 6;
+      outline: none;
+    }
+    .armory-studio-stage .armory-paperdoll-slot.is-empty {
+      border-style: dashed;
+      border-color: rgba(148, 163, 184, 0.2);
+      background: rgba(10, 13, 22, 0.48);
+      cursor: default;
+      opacity: 0.62;
+    }
+    .armory-studio-stage .armory-paperdoll-slot.is-empty:hover {
+      transform: none;
+    }
+    .armory-studio-stage .armory-paperdoll-slot.is-selected {
+      box-shadow: 0 0 0 2px #f8fafc, 0 0 16px rgba(56, 189, 248, 0.65) !important;
+    }
+    .armory-paperdoll-icon-wrap {
+      width: 100%;
+      height: 100%;
+      border-radius: 7px;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at 50% 35%, rgba(255,255,255,0.06), rgba(6,9,16,0.92));
+    }
+    .armory-paperdoll-icon-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .armory-paperdoll-glyph {
+      font-size: 0.95rem;
+      line-height: 1;
+      opacity: 0.72;
+      pointer-events: none;
+    }
+    .armory-paperdoll-enchant {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      padding: 1px 4px;
+      border-radius: 5px;
+      background: rgba(6, 9, 17, 0.94);
+      border: 1px solid rgba(251, 191, 36, 0.62);
+      color: #fde68a;
+      font-family: var(--font-mono, ui-monospace, monospace);
+      font-size: 0.57rem;
+      font-weight: 800;
+      line-height: 1.15;
+      pointer-events: none;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+    }
+    .armory-paperdoll-subbadge {
+      position: absolute;
+      bottom: -4px;
+      left: -4px;
+      padding: 0 3px;
+      border-radius: 4px;
+      background: rgba(7, 11, 20, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.6);
+      color: #7dd3fc;
+      font-family: var(--font-mono, ui-monospace, monospace);
+      font-size: 0.54rem;
+      font-weight: 800;
+      line-height: 1.25;
+      pointer-events: none;
+    }
+    .armory-paperdoll-count {
+      position: absolute;
+      bottom: -4px;
+      right: -4px;
+      padding: 0 3px;
+      border-radius: 4px;
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      color: #e2e8f0;
+      font-family: var(--font-mono, ui-monospace, monospace);
+      font-size: 0.54rem;
+      font-weight: 700;
+      line-height: 1.25;
+      pointer-events: none;
+    }
+    .armory-studio-showcase {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      perspective: 920px;
+      min-width: 0;
+      width: 100%;
+    }
+    .armory-studio-card-3d {
+      position: relative;
+      width: 100%;
+      max-width: 224px;
+      aspect-ratio: 3 / 4;
+      transform-style: preserve-3d;
+      will-change: transform;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .armory-studio-stage .armory-studio-center.is-clean-portrait .armory-studio-card-3d {
+      max-width: 272px;
+    }
+    .armory-studio-halo {
+      position: absolute;
+      inset: -14px -18px -8px;
+      border-radius: 26px;
+      pointer-events: none;
+      filter: blur(22px);
+      opacity: 0.58;
+      transform: translateZ(-24px);
+    }
+    .armory-studio-portrait-frame {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow:
+        0 20px 38px rgba(0, 0, 0, 0.62),
+        0 0 28px rgba(0, 0, 0, 0.35),
+        inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      background: #10131c;
+      transform: translateZ(8px);
+    }
+    .armory-studio-portrait-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center top;
+      display: block;
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    .armory-studio-portrait-fallback {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 18px;
+      text-align: center;
+      box-sizing: border-box;
+    }
+    .armory-studio-vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        linear-gradient(180deg, rgba(8, 10, 16, 0.14) 0%, rgba(8, 10, 16, 0) 18%, rgba(8, 10, 16, 0) 74%, rgba(7, 9, 15, 0.88) 100%),
+        radial-gradient(ellipse 85% 90% at 50% 38%, transparent 62%, rgba(5, 7, 13, 0.45) 100%);
+    }
+    .armory-studio-sheen {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      mix-blend-mode: screen;
+      opacity: 0.42;
+    }
+    .armory-studio-floor-shadow {
+      width: 78%;
+      height: 18px;
+      margin-top: -4px;
+      border-radius: 50%;
+      pointer-events: none;
+      filter: blur(5px);
+      opacity: 0.85;
+    }
+    .armory-studio-hint {
+      position: absolute;
+      bottom: 6px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 0.61rem;
+      color: rgba(148, 163, 184, 0.72);
+      pointer-events: none;
+      z-index: 3;
+      letter-spacing: 0.02em;
+    }
+    .armory-studio-pedestal {
+      position: relative;
+      z-index: 3;
+      padding: 10px 11px 11px;
+      background: linear-gradient(180deg, rgba(11, 14, 22, 0.96) 0%, rgba(7, 10, 17, 0.99) 100%);
+      border-top: 1px solid rgba(148, 163, 184, 0.15);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .armory-studio-ped-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .armory-studio-mode-toggle {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 7px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      flex-shrink: 0;
+    }
+    .armory-studio-mode-btn {
+      padding: 2px 7px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: #94a3b8;
+      font-size: 0.63rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+      white-space: nowrap;
+    }
+    .armory-studio-mode-btn:hover {
+      color: #e2e8f0;
+    }
+    .armory-studio-mode-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      color: #e0f2fe;
+    }
+    .armory-studio-chips {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .armory-studio-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 7px;
+      border-radius: 7px;
+      background: rgba(15, 20, 32, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      color: #e2e8f0;
+      font-size: 0.65rem;
+      font-weight: 600;
+      max-width: 100%;
+      min-width: 0;
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .armory-studio-chip:hover {
+      background: rgba(30, 41, 59, 0.92);
+    }
+    .armory-studio-chip img {
+      width: 15px;
+      height: 15px;
+      border-radius: 3px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .armory-studio-chip-label {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    div.armory-studio-tooltip {
+      position: fixed;
+      z-index: 9999;
+      width: 274px;
+      max-width: calc(100vw - 24px);
+      padding: 0;
+      border-radius: 11px;
+      overflow: hidden;
+      background: rgba(9, 12, 21, 0.97);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      color: #e2e8f0;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(3px);
+      transition: opacity 0.1s ease, transform 0.1s ease;
+      font-family: var(--font-sans, system-ui, sans-serif);
+    }
+    div.armory-studio-tooltip.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .armory-studio-tt-head {
+      padding: 9px 10px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .armory-studio-tt-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 7px;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      background: rgba(0, 0, 0, 0.45);
+      display: grid;
+      place-items: center;
+    }
+    .armory-studio-tt-icon img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .armory-studio-tt-body {
+      padding: 8px 10px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 0.72rem;
+    }
+    .armory-studio-tt-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      line-height: 1.3;
+    }
+    .armory-studio-tt-div {
+      height: 1px;
+      background: rgba(148, 163, 184, 0.16);
+      margin: 2px 0;
+    }
+    .armory-studio-tt-foot {
+      padding: 5px 10px;
+      background: rgba(15, 23, 42, 0.78);
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
+      font-size: 0.63rem;
+      color: #94a3b8;
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    @keyframes armoryStudioGearPulse {
+      0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.85), 0 0 22px rgba(56, 189, 248, 0.55); transform: scale(1.012); }
+      55% { box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.18), 0 0 24px rgba(56, 189, 248, 0.35); transform: scale(1.005); }
+      100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); transform: scale(1); }
+    }
+    .armory-studio-gear-highlight {
+      animation: armoryStudioGearPulse 1.15s ease-out 2;
+      outline: 1.5px solid rgba(56, 189, 248, 0.85);
+      outline-offset: 1px;
+    }
+    @media (max-width: 1080px) {
+      .armory-studio-stage {
+        position: relative;
+        top: 0;
+      }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+// ==================== EQUIPMENT & PAPERDOLL MAPPING ====================
+
+function getSkinsList(character) {
+  if (Array.isArray(character?.skins) && character.skins.length > 0) return character.skins;
+  if (Array.isArray(character?.equippedSkins) && character.equippedSkins.length > 0) return character.equippedSkins;
+  return [];
+}
+
+function findMatchingSkin(skins, slotPosList, regex) {
+  if (!Array.isArray(skins) || skins.length === 0) return null;
+  for (const sk of skins) {
+    if (!sk) continue;
+    const pos = Number(sk.slotPos || 0);
+    const name = `${sk.slotName || ''} ${sk.category || ''}`;
+    if (slotPosList.includes(pos) || (regex && regex.test(name))) {
+      return sk;
+    }
+  }
+  return null;
+}
+
+function buildPaperdollSlots(character, t) {
+  const eq = Array.isArray(character?.equipment) ? character.equipment : [];
+  const skins = getSkinsList(character);
+  const used = new Set();
+
+  const pickOne = (posList, rx, excludeRx = null) => {
+    // 1. Exact slotPos match first
+    for (let i = 0; i < eq.length; i++) {
+      if (used.has(i) || !eq[i]) continue;
+      const pos = Number(eq[i].slotPos || 0);
+      if (pos > 0 && posList.includes(pos)) {
+        used.add(i);
+        return { item: eq[i], idx: i };
+      }
+    }
+    // 2. Fallback slot text match
+    for (let i = 0; i < eq.length; i++) {
+      if (used.has(i) || !eq[i]) continue;
+      const s = `${eq[i].slot || ''} ${eq[i].weaponType || ''}`;
+      if (excludeRx && excludeRx.test(s)) continue;
+      if (rx && rx.test(s)) {
+        used.add(i);
+        return { item: eq[i], idx: i };
+      }
+    }
+    return null;
+  };
+
+  const pickMany = (posList, rx) => {
+    const found = [];
+    for (let i = 0; i < eq.length; i++) {
+      if (used.has(i) || !eq[i]) continue;
+      const pos = Number(eq[i].slotPos || 0);
+      const s = `${eq[i].slot || ''} ${eq[i].weaponType || ''}`;
+      if ((pos > 0 && posList.includes(pos)) || (rx && rx.test(s))) {
+        used.add(i);
+        found.push({ item: eq[i], idx: i });
+      }
+    }
+    // Sort highest rarity / itemLevel first so the best piece leads the slot icon
+    found.sort((a, b) => {
+      const ra = slotRarityMeta(a.item?.rarity).rank;
+      const rb = slotRarityMeta(b.item?.rarity).rank;
+      if (rb !== ra) return rb - ra;
+      return Number(b.item?.itemLevel || 0) - Number(a.item?.itemLevel || 0);
+    });
+    return found;
+  };
+
+  const helm = pickOne([3], /helm|head|hat|kopf/i);
+  const shoulders = pickOne([4], /shoulder|pauldron|schulter/i);
+  const chest = pickOne([5], /torso|chest|top|brust|armor|breastplate|cuirass|robe/i);
+  const gloves = pickOne([7], /glove|hand|gauntlet|handschuh/i);
+  const legs = pickOne([6], /pant|leg|greave|hose|bein/i);
+  const boots = pickOne([8], /boot|shoe|feet|stiefel|schuh/i);
+
+  const mainHand = pickOne([1], /main|weapon|waffe|right/i, /sub|off|shield|guard|nebenhand|schild/i);
+  let offHand = pickOne([2], /sub|off|shield|guard|nebenhand|schild/i);
+  let offHandIsCape = false;
+  if (!offHand) {
+    const cape = pickOne([19], /cape|cloak|umhang/i);
+    if (cape) {
+      offHand = cape;
+      offHandIsCape = true;
+    }
+  }
+
+  const necklace = pickOne([10], /neck|halskette/i);
+  const earrings = pickMany([11, 12], /ear|ohrring/i);
+  const ringsBelt = pickMany([13, 14, 17, 15, 16, 22], /ring|belt|gürtel|waist|bracelet|armband|amulet|talisman/i);
+
+  const pw = character?.petWing || null;
+  const wingSkin = findMatchingSkin(skins, [99], /wing|flügel/i);
+  const hasWings = Boolean(pw?.wingName || pw?.wingIconUrl || wingSkin);
+  const hasPet = Boolean(pw?.petName || pw?.petIconUrl);
+
+  const leftSlots = [
+    {
+      key: 'helm',
+      label: t('Helm', 'Helm'),
+      glyph: '⛑',
+      kind: 'gear',
+      primary: helm,
+      extras: [],
+      skin: findMatchingSkin(skins, [3], /helm|head|hat|kopf/i)
+    },
+    {
+      key: 'shoulders',
+      label: t('Schultern', 'Shoulders'),
+      glyph: '🛡',
+      kind: 'gear',
+      primary: shoulders,
+      extras: [],
+      skin: findMatchingSkin(skins, [4], /shoulder|pauldron|schulter/i)
+    },
+    {
+      key: 'chest',
+      label: t('Brust / Rüstung', 'Chest / Armor'),
+      glyph: '❖',
+      kind: 'gear',
+      primary: chest,
+      extras: [],
+      skin: findMatchingSkin(skins, [5], /torso|chest|top|armor|costume|outfit|brust/i)
+    },
+    {
+      key: 'gloves',
+      label: t('Handschuhe', 'Gloves'),
+      glyph: '🧤',
+      kind: 'gear',
+      primary: gloves,
+      extras: [],
+      skin: findMatchingSkin(skins, [7], /glove|hand|gauntlet/i)
+    },
+    {
+      key: 'legs',
+      label: t('Beine', 'Legs'),
+      glyph: '👖',
+      kind: 'gear',
+      primary: legs,
+      extras: [],
+      skin: findMatchingSkin(skins, [6], /pant|leg|greave/i)
+    },
+    {
+      key: 'boots',
+      label: t('Stiefel', 'Boots'),
+      glyph: '🥾',
+      kind: 'gear',
+      primary: boots,
+      extras: [],
+      skin: findMatchingSkin(skins, [8], /boot|shoe|feet/i)
+    }
+  ];
+
+  const rightSlots = [
+    {
+      key: 'mainHand',
+      label: t('Hauptwaffe', 'Main-Hand'),
+      glyph: '⚔',
+      kind: 'gear',
+      primary: mainHand,
+      extras: [],
+      skin: findMatchingSkin(skins, [1], /main|weapon|waffe/i)
+    },
+    {
+      key: 'offHand',
+      label: offHandIsCape ? t('Umhang', 'Cape') : t('Nebenhand', 'Off-Hand'),
+      glyph: offHandIsCape ? '🧣' : '⛨',
+      kind: 'gear',
+      primary: offHand,
+      extras: [],
+      skin: findMatchingSkin(skins, [2, 19], /sub|off|shield|cape|cloak/i)
+    },
+    {
+      key: 'wings',
+      label: t('Flügel', 'Wings'),
+      glyph: '🪽',
+      kind: 'wing',
+      wing: hasWings
+        ? {
+            name: pw?.wingName || wingSkin?.name || t('Daeva-Flügel', 'Daeva Wings'),
+            grade: pw?.wingGrade || wingSkin?.rarity || 'Unique',
+            iconUrl: pw?.wingIconUrl || wingSkin?.iconUrl || '',
+            skinName: pw?.wingName && wingSkin?.name && wingSkin.name !== pw.wingName ? wingSkin.name : ''
+          }
+        : null
+    },
+    {
+      key: 'pet',
+      label: t('Begleiter', 'Pet'),
+      glyph: '🐾',
+      kind: 'pet',
+      pet: hasPet
+        ? {
+            name: pw?.petName || t('Begleiter', 'Pet'),
+            level: Number(pw?.petLevel || 0),
+            iconUrl: pw?.petIconUrl || ''
+          }
+        : null
+    },
+    {
+      key: 'necklace',
+      label: t('Halskette', 'Necklace'),
+      glyph: '📿',
+      kind: 'gear',
+      primary: necklace,
+      extras: []
+    },
+    {
+      key: 'earrings',
+      label: t('Ohrringe', 'Earrings'),
+      glyph: '✦',
+      kind: 'gear',
+      primary: earrings[0] || null,
+      extras: earrings.slice(1)
+    },
+    {
+      key: 'ringsBelt',
+      label: t('Ringe / Gürtel', 'Rings / Belt'),
+      glyph: '💍',
+      kind: 'gear',
+      primary: ringsBelt[0] || null,
+      extras: ringsBelt.slice(1)
+    }
+  ];
+
+  return { leftSlots, rightSlots, mainHand };
+}
+
+function analyzeCharacterSummary(character, classColorHex) {
+  const classKey = normalizeClassKey(character?.className);
+  const factionRaw = String(character?.faction || character?.race || '').toLowerCase();
+  const isElyos = factionRaw.includes('elyos') || factionRaw.includes('천족');
+  const eq = Array.isArray(character?.equipment) ? character.equipment : [];
 
   const counts = { heroic: 0, unique: 0, special: 0, rare: 0, common: 0 };
   let enchantSum = 0;
   let enchantCount = 0;
   let exceedSum = 0;
-  let mainWeapon = null;
 
   for (const item of eq) {
     if (!item) continue;
-    const r = rarityInfo(item.rarity);
+    const r = slotRarityMeta(item.rarity);
     if (counts[r.key] !== undefined) counts[r.key] += 1;
     const ench = Number(item.enchantLevel || 0);
     if (ench > 0) {
@@ -83,896 +949,393 @@ function analyzeCharacterVisuals(char, classColorHex) {
       enchantCount += 1;
     }
     exceedSum += Number(item.exceedLevel || 0);
-    if (!mainWeapon) {
-      const slot = String(item.slot || '').toLowerCase();
-      const pos = Number(item.slotPos || 0);
-      if (pos === 1 || /main|weapon|waffe|right/i.test(slot)) {
-        mainWeapon = item;
-      }
-    }
   }
-  if (!mainWeapon && eq.length > 0) mainWeapon = eq[0];
 
-  const avgEnchant = enchantCount > 0 ? enchantSum / enchantCount : 0;
-  let dominantRarity = 'rare';
+  let dominantKey = 'rare';
   if (counts.heroic >= 2 || (counts.heroic >= 1 && counts.heroic >= counts.unique)) {
-    dominantRarity = 'heroic';
-  } else if (counts.unique >= 2 || counts.unique >= counts.special) {
-    dominantRarity = counts.unique > 0 ? 'unique' : (counts.special > 0 ? 'special' : 'rare');
-  } else if (counts.special > 0) {
-    dominantRarity = 'special';
+    dominantKey = 'heroic';
+  } else if (counts.unique >= 1 && counts.unique >= counts.special) {
+    dominantKey = 'unique';
+  } else if (counts.special >= 1) {
+    dominantKey = 'special';
+  } else if (counts.rare === 0 && eq.length === 0) {
+    dominantKey = 'common';
   }
 
-  const rarityPalette = {
-    heroic: { key: 'heroic', label: 'Heroic', hex: '#ef4444', trim: '#f87171', glow: '#ff4d4d', armorTint: [78, 32, 40] },
-    unique: { key: 'unique', label: 'Unique', hex: '#f59e0b', trim: '#fbbf24', glow: '#fcd34d', armorTint: [74, 58, 30] },
-    special: { key: 'special', label: 'Special', hex: '#38bdf8', trim: '#7dd3fc', glow: '#38bdf8', armorTint: [28, 56, 82] },
-    rare: { key: 'rare', label: 'Rare', hex: '#60a5fa', trim: '#93c5fd', glow: '#60a5fa', armorTint: [34, 48, 76] },
-    common: { key: 'common', label: 'Common', hex: '#94a3b8', trim: '#cbd5e1', glow: '#94a3b8', armorTint: [48, 56, 70] }
-  }[dominantRarity];
-
-  const wingRarity = rarityInfo(char?.petWing?.wingGrade || (isElyos ? 'Unique' : 'Heroic'));
-  const weaponStr = `${mainWeapon?.weaponType || ''} ${mainWeapon?.itemName || ''}`.toLowerCase();
-  const prefersGreatsword = classKey === 'Gladiator' && /greatsword|großschwert|2h\s*sword|대검/i.test(weaponStr);
-  const prefersTome = classKey === 'Sorcerer' && /tome|book|spellbook|buch|법서/i.test(weaponStr);
-
-  const classRgb = hexToRgb(classColorHex || rarityPalette.hex);
-  const rarityRgb = hexToRgb(rarityPalette.hex);
-  const trimRgb = hexToRgb(rarityPalette.trim);
-
-  // Armor base blends sleek dark steel/cloth with subtle rarity & class reflection
-  const isCloth = classKey === 'Sorcerer' || classKey === 'Spiritmaster';
-  const isLeather = classKey === 'Assassin' || classKey === 'Ranger' || classKey === 'Brawler';
-  const isPlate = classKey === 'Gladiator' || classKey === 'Templar';
-
-  const baseDark = isCloth ? [30, 28, 56] : isLeather ? [28, 34, 46] : isPlate ? [44, 52, 68] : [40, 48, 66];
-  const armorPrimary = mixRgb(baseDark, rarityPalette.armorTint, 0.55);
-  const armorSecondary = mixRgb(armorPrimary, classRgb, 0.28);
-  const armorTrim = mixRgb(trimRgb, [248, 250, 252], 0.18);
-  const auraStrength = clamp(0.45 + (avgEnchant / 20) * 0.45 + Math.min(0.25, exceedSum * 0.04), 0.45, 1.25);
-
-  const wingPalette = isElyos
-    ? {
-        primary: [248, 245, 232],
-        secondary: [254, 240, 138],
-        tip: [245, 158, 11],
-        glow: '#fde68a',
-        vein: [255, 251, 235]
-      }
-    : {
-        primary: [34, 24, 62],
-        secondary: [109, 40, 217],
-        tip: [192, 132, 252],
-        glow: '#a855f7',
-        vein: [216, 180, 254]
-      };
-
-  const ilvl = Number(char?.itemLevel || 0)
+  const dominantRarity = slotRarityMeta(dominantKey);
+  const avgEnchant = enchantCount > 0 ? Math.round((enchantSum / enchantCount) * 10) / 10 : 0;
+  const ilvl = Number(character?.itemLevel || 0)
     || eq.reduce((s, e) => s + Number(e?.itemLevel || 0), 0);
 
   return {
     classKey,
     isElyos,
-    isCloth,
-    isLeather,
-    isPlate,
-    prefersGreatsword,
-    prefersTome,
-    counts,
-    avgEnchant: Math.round(avgEnchant * 10) / 10,
+    factionLabel: isElyos ? 'Elyos' : 'Asmodian',
+    dominantRarity,
+    rarityRgb: hexToRgb(dominantRarity.hex),
+    classRgb: hexToRgb(classColorHex || dominantRarity.hex),
+    avgEnchant,
     exceedSum,
-    dominantRarity: rarityPalette,
-    wingRarity,
-    wingPalette,
-    armorPrimary,
-    armorSecondary,
-    armorTrim,
-    rarityRgb,
-    classRgb,
-    auraStrength,
-    mainWeapon,
     ilvl,
     eqCount: eq.length
   };
 }
 
-// ==================== 3D GEOMETRY PRIMITIVES ====================
+// ==================== SLOT RENDERING & IN-GAME HOVER TOOLTIP ====================
 
-function makeBox(cx, cy, cz, sx, sy, sz, color, opts = {}) {
-  const hx = sx / 2;
-  const hy = sy / 2;
-  const hz = sz / 2;
-  const taperTop = opts.taperTop ?? 1;
-  const taperBot = opts.taperBot ?? 1;
-  const tx = hx * taperTop;
-  const tz = hz * taperTop;
-  const bx = hx * taperBot;
-  const bz = hz * taperBot;
-
-  const v = [
-    [cx - bx, cy - hy, cz - bz], // 0: bot back left
-    [cx + bx, cy - hy, cz - bz], // 1: bot back right
-    [cx + bx, cy - hy, cz + bz], // 2: bot front right
-    [cx - bx, cy - hy, cz + bz], // 3: bot front left
-    [cx - tx, cy + hy, cz - tz], // 4: top back left
-    [cx + tx, cy + hy, cz - tz], // 5: top back right
-    [cx + tx, cy + hy, cz + tz], // 6: top front right
-    [cx - tx, cy + hy, cz + tz]  // 7: top front left
-  ];
-
-  const faces = [
-    [3, 2, 6, 7], // front (+z)
-    [1, 0, 4, 5], // back (-z)
-    [0, 3, 7, 4], // left (-x)
-    [2, 1, 5, 6], // right (+x)
-    [7, 6, 5, 4], // top (+y)
-    [0, 1, 2, 3]  // bottom (-y)
-  ];
-
-  return faces.map((idx) => ({
-    pts: idx.map((i) => v[i]),
-    color,
-    metallic: opts.metallic ?? 0.35,
-    emissive: opts.emissive ?? 0,
-    alpha: opts.alpha ?? 1,
-    doubleSided: Boolean(opts.doubleSided),
-    stroke: opts.stroke || null
-  }));
-}
-
-function makeOctPrism(cx, cy, cz, rTop, rBot, h, color, opts = {}) {
-  const sides = opts.sides || 8;
-  const hy = h / 2;
-  const top = [];
-  const bot = [];
-  for (let i = 0; i < sides; i++) {
-    const a = (i / sides) * Math.PI * 2 + (opts.phase || 0);
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    top.push([cx + ca * rTop, cy + hy, cz + sa * rTop]);
-    bot.push([cx + ca * rBot, cy - hy, cz + sa * rBot]);
-  }
-  const out = [];
-  for (let i = 0; i < sides; i++) {
-    const j = (i + 1) % sides;
-    out.push({
-      pts: [bot[i], bot[j], top[j], top[i]],
-      color,
-      metallic: opts.metallic ?? 0.4,
-      emissive: opts.emissive ?? 0,
-      alpha: opts.alpha ?? 1,
-      doubleSided: Boolean(opts.doubleSided)
-    });
-  }
-  if (!opts.openCaps) {
-    if (rTop > 0.001) {
-      out.push({
-        pts: [...top].reverse(),
-        color,
-        metallic: opts.metallic ?? 0.4,
-        emissive: opts.emissive ?? 0,
-        alpha: opts.alpha ?? 1,
-        doubleSided: Boolean(opts.doubleSided)
-      });
+function renderPaperdollSlotHtml(slot) {
+  if (slot.kind === 'wing') {
+    const w = slot.wing;
+    if (!w) {
+      return `
+        <button type="button" class="armory-paperdoll-slot is-empty" data-slot-key="${esc(slot.key)}" title="${esc(slot.label)}">
+          <div class="armory-paperdoll-icon-wrap"><span class="armory-paperdoll-glyph">${slot.glyph}</span></div>
+        </button>`;
     }
-    if (rBot > 0.001) {
-      out.push({
-        pts: [...bot],
-        color,
-        metallic: opts.metallic ?? 0.4,
-        emissive: opts.emissive ?? 0,
-        alpha: opts.alpha ?? 1,
-        doubleSided: Boolean(opts.doubleSided)
-      });
-    }
-  }
-  return out;
-}
-
-function makeDiamond(cx, cy, cz, rx, ry, rz, color, opts = {}) {
-  const top = [cx, cy + ry, cz];
-  const bot = [cx, cy - ry, cz];
-  const mid = [
-    [cx + rx, cy, cz],
-    [cx, cy, cz + rz],
-    [cx - rx, cy, cz],
-    [cx, cy, cz - rz]
-  ];
-  const out = [];
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    out.push({
-      pts: [mid[i], mid[j], top],
-      color,
-      metallic: opts.metallic ?? 0.65,
-      emissive: opts.emissive ?? 0.35,
-      alpha: opts.alpha ?? 1,
-      doubleSided: Boolean(opts.doubleSided)
-    });
-    out.push({
-      pts: [mid[j], mid[i], bot],
-      color,
-      metallic: opts.metallic ?? 0.65,
-      emissive: opts.emissive ?? 0.35,
-      alpha: opts.alpha ?? 1,
-      doubleSided: Boolean(opts.doubleSided)
-    });
-  }
-  return out;
-}
-
-function transformFaces(faces, fn) {
-  for (const f of faces) {
-    f.pts = f.pts.map(fn);
-  }
-  return faces;
-}
-
-function rotatePointX(p, a) {
-  const c = Math.cos(a), s = Math.sin(a);
-  return [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c];
-}
-function rotatePointY(p, a) {
-  const c = Math.cos(a), s = Math.sin(a);
-  return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
-}
-function rotatePointZ(p, a) {
-  const c = Math.cos(a), s = Math.sin(a);
-  return [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
-}
-function translatePoint(p, tx, ty, tz) {
-  return [p[0] + tx, p[1] + ty, p[2] + tz];
-}
-
-// ==================== CLASS-SPECIFIC 3D WEAPON BUILDERS ====================
-
-function buildClassWeaponFaces(vis, time, breathY) {
-  const faces = [];
-  const steel = [188, 202, 224];
-  const darkMetal = [52, 62, 82];
-  const trim = vis.armorTrim;
-  const glow = vis.rarityRgb;
-  const glowAmt = clamp(0.42 + (vis.avgEnchant / 25) * 0.45, 0.42, 0.92);
-  const pulse = 0.85 + 0.15 * Math.sin(time * 3.1);
-
-  if (vis.classKey === 'Gladiator') {
-    if (vis.prefersGreatsword) {
-      // Massive 2H Aether Greatsword angled across right side
-      const gw = [
-        ...makeBox(0, -0.35, 0, 0.06, 0.52, 0.06, darkMetal, { metallic: 0.6 }),
-        ...makeBox(0, -0.06, 0, 0.42, 0.08, 0.11, trim, { metallic: 0.85 }),
-        ...makeBox(0, 0.62, 0, 0.18, 1.32, 0.045, steel, { taperTop: 0.35, metallic: 0.92 }),
-        ...makeBox(0, 0.62, 0, 0.065, 1.18, 0.06, glow, { taperTop: 0.3, emissive: glowAmt * pulse, metallic: 0.4 }),
-        ...makeDiamond(0, -0.06, 0, 0.08, 0.08, 0.08, glow, { emissive: 0.85 })
-      ];
-      transformFaces(gw, (p) => translatePoint(rotatePointZ(rotatePointX(p, 0.15), -0.38), 0.72, 0.18 + breathY, 0.24));
-      faces.push(...gw);
-    } else {
-      // Tall Heroic Aion 2 Polearm / Halberd
-      const pa = [
-        ...makeOctPrism(0, 0.08, 0, 0.036, 0.036, 2.55, darkMetal, { sides: 6, metallic: 0.7 }),
-        ...makeDiamond(0, -1.22, 0, 0.065, 0.14, 0.065, trim, { metallic: 0.85, emissive: 0.2 }),
-        ...makeBox(0, 1.08, 0, 0.14, 0.22, 0.12, trim, { metallic: 0.85 }),
-        // Crescent Polearm Blade
-        ...makeBox(0.16, 1.24, 0, 0.32, 0.62, 0.04, steel, { taperTop: 0.28, taperBot: 0.55, metallic: 0.92 }),
-        ...makeBox(0.24, 1.24, 0, 0.12, 0.56, 0.055, glow, { taperTop: 0.2, taperBot: 0.4, emissive: glowAmt * pulse }),
-        // Top Spear Tip
-        ...makeDiamond(0, 1.62, 0, 0.085, 0.34, 0.05, steel, { metallic: 0.95, emissive: 0.25 }),
-        ...makeDiamond(0, 1.12, 0, 0.085, 0.09, 0.085, glow, { emissive: 0.9 })
-      ];
-      transformFaces(pa, (p) => translatePoint(rotatePointZ(rotatePointX(p, 0.14), -0.22), 0.68, 0.1 + breathY, 0.26));
-      faces.push(...pa);
-    }
-  } else if (vis.classKey === 'Templar') {
-    // Broadsword (right hand)
-    const sw = [
-      ...makeBox(0, -0.22, 0, 0.055, 0.32, 0.055, darkMetal),
-      ...makeBox(0, -0.04, 0, 0.32, 0.07, 0.09, trim, { metallic: 0.85 }),
-      ...makeBox(0, 0.48, 0, 0.12, 0.96, 0.04, steel, { taperTop: 0.25, metallic: 0.92 }),
-      ...makeBox(0, 0.45, 0, 0.045, 0.82, 0.052, glow, { taperTop: 0.2, emissive: glowAmt * pulse })
-    ];
-    transformFaces(sw, (p) => translatePoint(rotatePointZ(rotatePointX(p, 0.32), -0.35), 0.66, 0.12 + breathY, 0.34));
-    faces.push(...sw);
-
-    // Ornate Tower / Kite Shield (left arm)
-    const sh = [
-      ...makeBox(0, 0, 0, 0.56, 0.92, 0.08, vis.armorPrimary, { taperBot: 0.45, taperTop: 0.92, metallic: 0.72 }),
-      ...makeBox(0, 0, 0.035, 0.62, 0.96, 0.04, trim, { taperBot: 0.45, taperTop: 0.92, metallic: 0.88 }),
-      ...makeDiamond(0, 0.08, 0.08, 0.14, 0.24, 0.07, glow, { emissive: glowAmt * pulse })
-    ];
-    transformFaces(sh, (p) => translatePoint(rotatePointY(rotatePointZ(p, 0.1), -0.58), -0.66, 0.05 + breathY, 0.32));
-    faces.push(...sh);
-  } else if (vis.classKey === 'Assassin') {
-    // Dual Reverse-Grip Aether Daggers
-    for (const side of [-1, 1]) {
-      const dg = [
-        ...makeBox(0, 0, 0, 0.045, 0.22, 0.045, darkMetal),
-        ...makeBox(0, 0.11, 0, 0.15, 0.045, 0.06, trim, { metallic: 0.8 }),
-        ...makeBox(0, 0.42, 0, 0.085, 0.58, 0.03, steel, { taperTop: 0.15, metallic: 0.92 }),
-        ...makeBox(0.025 * side, 0.42, 0, 0.032, 0.52, 0.04, glow, { taperTop: 0.1, emissive: glowAmt * pulse })
-      ];
-      transformFaces(dg, (p) =>
-        translatePoint(rotatePointX(rotatePointZ(p, side * -2.25), 0.35), side * 0.62, -0.02 + breathY, 0.32)
-      );
-      faces.push(...dg);
-    }
-  } else if (vis.classKey === 'Ranger') {
-    // Sculpted 3D Recurve Longbow (left hand) + Glowing Arrow
-    const bow = [
-      ...makeBox(0, 0, 0, 0.06, 0.34, 0.07, trim, { metallic: 0.75 }),
-      ...transformFaces(makeBox(0, 0.42, 0, 0.055, 0.58, 0.05, vis.armorSecondary, { taperTop: 0.5, metallic: 0.65 }), (p) => rotatePointX(p, -0.35)),
-      ...transformFaces(makeBox(0, -0.42, 0, 0.055, 0.58, 0.05, vis.armorSecondary, { taperBot: 0.5, metallic: 0.65 }), (p) => rotatePointX(p, 0.35)),
-      ...makeDiamond(0, 0.72, -0.22, 0.05, 0.12, 0.05, glow, { emissive: glowAmt * pulse }),
-      ...makeDiamond(0, -0.72, -0.22, 0.05, 0.12, 0.05, glow, { emissive: glowAmt * pulse }),
-      // Luminous Bowstring
-      ...makeBox(0, 0, -0.24, 0.016, 1.44, 0.016, [224, 242, 254], { emissive: 0.85 }),
-      // Nocked Aether Arrow
-      ...makeBox(0, 0.02, 0.12, 0.024, 0.024, 0.88, glow, { emissive: glowAmt * pulse }),
-      ...makeDiamond(0, 0.02, 0.58, 0.048, 0.048, 0.1, [254, 240, 138], { emissive: 0.95 })
-    ];
-    transformFaces(bow, (p) => translatePoint(rotatePointY(rotatePointZ(p, 0.18), -0.32), -0.62, 0.16 + breathY, 0.38));
-    faces.push(...bow);
-  } else if (vis.classKey === 'Sorcerer' || vis.classKey === 'Spiritmaster') {
-    const hoverY = 0.24 + breathY + Math.sin(time * 2.6) * 0.07;
-    if (vis.classKey === 'Spiritmaster' || vis.prefersTome) {
-      // Floating Open Grimoire / Spellbook
-      const book = [
-        ...transformFaces(makeBox(-0.16, 0, 0, 0.3, 0.36, 0.035, vis.armorPrimary, { metallic: 0.5 }), (p) => rotatePointY(p, 0.38)),
-        ...transformFaces(makeBox(0.16, 0, 0, 0.3, 0.36, 0.035, vis.armorPrimary, { metallic: 0.5 }), (p) => rotatePointY(p, -0.38)),
-        ...transformFaces(makeBox(-0.15, 0.01, 0.028, 0.26, 0.32, 0.018, [241, 245, 249], { emissive: 0.35 }), (p) => rotatePointY(p, 0.38)),
-        ...transformFaces(makeBox(0.15, 0.01, 0.028, 0.26, 0.32, 0.018, [241, 245, 249], { emissive: 0.35 }), (p) => rotatePointY(p, -0.38)),
-        ...makeDiamond(0, 0.06, 0.14, 0.09, 0.13, 0.09, glow, { emissive: 0.95 })
-      ];
-      transformFaces(book, (p) => translatePoint(rotatePointX(rotatePointY(p, Math.sin(time * 1.4) * 0.25), -0.35), 0.68, hoverY, 0.44));
-      faces.push(...book);
-
-      // Spiritmaster orbiting Elemental Spirit Wisp!
-      if (vis.classKey === 'Spiritmaster') {
-        const sx = -0.82 + Math.cos(time * 1.9) * 0.12;
-        const sy = 0.84 + Math.sin(time * 2.4) * 0.1;
-        const sz = 0.2 + Math.sin(time * 1.9) * 0.14;
-        const wisp = [
-          ...makeDiamond(0, 0, 0, 0.17, 0.25, 0.17, [56, 189, 248], { emissive: 0.92, alpha: 0.92 }),
-          ...makeDiamond(0, 0, 0, 0.24, 0.09, 0.24, [167, 139, 250], { emissive: 0.78, alpha: 0.7 })
-        ];
-        transformFaces(wisp, (p) => translatePoint(rotatePointY(p, time * 2.2), sx, sy, sz));
-        faces.push(...wisp);
-      }
-    } else {
-      // Levitating Faceted Aether Orb + Orbiting Arcane Ring
-      const orb = [
-        ...makeDiamond(0, 0, 0, 0.2, 0.22, 0.2, glow, { emissive: 0.92 }),
-        ...makeDiamond(0, 0, 0, 0.13, 0.14, 0.13, [255, 255, 255], { emissive: 1.0 })
-      ];
-      transformFaces(orb, (p) => translatePoint(rotatePointY(rotatePointX(p, time * 1.5), time * 2.1), 0.7, hoverY, 0.42));
-      faces.push(...orb);
-
-      const ring = makeOctPrism(0, 0, 0, 0.34, 0.34, 0.04, trim, { sides: 8, openCaps: true, doubleSided: true, emissive: 0.75 });
-      transformFaces(ring, (p) => translatePoint(rotatePointZ(rotatePointX(p, 0.85 + Math.sin(time * 1.8) * 0.25), time * 1.6), 0.7, hoverY, 0.42));
-      faces.push(...ring);
-    }
-  } else if (vis.classKey === 'Cleric') {
-    // Sacred Flanged Battle Mace (right hand)
-    const mace = [
-      ...makeOctPrism(0, 0.1, 0, 0.036, 0.036, 0.92, darkMetal, { sides: 6 }),
-      ...makeDiamond(0, 0.64, 0, 0.16, 0.2, 0.16, trim, { metallic: 0.9, emissive: 0.25 }),
-      ...makeDiamond(0, 0.64, 0, 0.11, 0.14, 0.21, glow, { emissive: glowAmt * pulse })
-    ];
-    transformFaces(mace, (p) => translatePoint(rotatePointZ(rotatePointX(p, 0.26), -0.3), 0.64, 0.12 + breathY, 0.34));
-    faces.push(...mace);
-
-    // Sacred Buckler Shield (left arm)
-    const sh = [
-      ...makeOctPrism(0, 0, 0, 0.36, 0.36, 0.07, vis.armorSecondary, { sides: 8, metallic: 0.75 }),
-      ...makeDiamond(0, 0.04, 0, 0.14, 0.14, 0.14, glow, { emissive: glowAmt * pulse })
-    ];
-    transformFaces(sh, (p) => translatePoint(rotatePointY(rotatePointX(p, Math.PI / 2), -0.52), -0.62, 0.12 + breathY, 0.3));
-    faces.push(...sh);
-  } else if (vis.classKey === 'Chanter') {
-    // Tall Ornate Battle Staff with Mantra Ring
-    const staff = [
-      ...makeOctPrism(0, 0.08, 0, 0.038, 0.038, 2.38, darkMetal, { sides: 6, metallic: 0.7 }),
-      ...makeBox(0, 1.12, 0, 0.14, 0.18, 0.14, trim, { metallic: 0.88 }),
-      ...makeOctPrism(0, 1.4, 0, 0.22, 0.22, 0.05, trim, { sides: 8, openCaps: true, doubleSided: true, emissive: 0.5 }),
-      ...makeDiamond(0, 1.4, 0, 0.1, 0.16, 0.1, glow, { emissive: glowAmt * pulse }),
-      ...makeDiamond(0, -1.12, 0, 0.07, 0.16, 0.07, trim, { metallic: 0.85 })
-    ];
-    transformFaces(staff, (p) => translatePoint(rotatePointZ(rotatePointX(p, 0.12), -0.24), 0.66, 0.12 + breathY, 0.26));
-    faces.push(...staff);
-  } else if (vis.classKey === 'Brawler') {
-    // Heavy Armored Aether Gauntlets on both fists
-    for (const side of [-1, 1]) {
-      const gaunt = [
-        ...makeBox(0, 0, 0, 0.26, 0.34, 0.28, vis.armorPrimary, { taperTop: 0.86, metallic: 0.8 }),
-        ...makeBox(0, -0.08, 0.08, 0.28, 0.14, 0.16, trim, { metallic: 0.9 }),
-        ...makeDiamond(0, -0.08, 0.18, 0.11, 0.08, 0.09, glow, { emissive: glowAmt * pulse })
-      ];
-      transformFaces(gaunt, (p) => translatePoint(rotatePointX(p, 0.35), side * 0.56, 0.02 + breathY, 0.34));
-      faces.push(...gaunt);
-    }
+    const r = slotRarityMeta(w.grade);
+    return `
+      <button type="button" class="armory-paperdoll-slot rarity-${esc(r.key)}" data-rarity="${esc(r.key)}" data-slot-key="${esc(slot.key)}"
+        aria-label="${esc(slot.label)}: ${esc(w.name)}"
+        style="border-color:${r.border};background:${r.bg};box-shadow:inset 0 0 12px ${r.glow}, 0 4px 12px rgba(0,0,0,0.45);">
+        <div class="armory-paperdoll-icon-wrap">
+          ${w.iconUrl
+            ? `<img src="${esc(w.iconUrl)}" alt="${esc(w.name)}" referrerpolicy="no-referrer"
+                onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" />
+               <span class="armory-paperdoll-glyph" style="display:none;color:${r.text};">${slot.glyph}</span>`
+            : `<span class="armory-paperdoll-glyph" style="color:${r.text};">${slot.glyph}</span>`}
+        </div>
+      </button>`;
   }
 
-  return faces;
+  if (slot.kind === 'pet') {
+    const p = slot.pet;
+    if (!p) {
+      return `
+        <button type="button" class="armory-paperdoll-slot is-empty" data-slot-key="${esc(slot.key)}" title="${esc(slot.label)}">
+          <div class="armory-paperdoll-icon-wrap"><span class="armory-paperdoll-glyph">${slot.glyph}</span></div>
+        </button>`;
+    }
+    return `
+      <button type="button" class="armory-paperdoll-slot" data-slot-key="${esc(slot.key)}"
+        aria-label="${esc(slot.label)}: ${esc(p.name)}"
+        style="border-color:rgba(56,189,248,0.58);background:rgba(56,189,248,0.12);box-shadow:inset 0 0 10px rgba(56,189,248,0.2), 0 4px 12px rgba(0,0,0,0.45);">
+        <div class="armory-paperdoll-icon-wrap">
+          ${p.iconUrl
+            ? `<img src="${esc(p.iconUrl)}" alt="${esc(p.name)}" referrerpolicy="no-referrer"
+                onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" />
+               <span class="armory-paperdoll-glyph" style="display:none;color:#7dd3fc;">${slot.glyph}</span>`
+            : `<span class="armory-paperdoll-glyph" style="color:#7dd3fc;">${slot.glyph}</span>`}
+        </div>
+        ${p.level > 0 ? `<span class="armory-paperdoll-subbadge">Lv${p.level}</span>` : ''}
+      </button>`;
+  }
+
+  const entry = slot.primary;
+  if (!entry || !entry.item) {
+    return `
+      <button type="button" class="armory-paperdoll-slot is-empty" data-slot-key="${esc(slot.key)}" title="${esc(slot.label)}">
+        <div class="armory-paperdoll-icon-wrap"><span class="armory-paperdoll-glyph">${slot.glyph}</span></div>
+      </button>`;
+  }
+
+  const item = entry.item;
+  const r = slotRarityMeta(item.rarity);
+  const iconUrl = String(item.iconUrl || slot.skin?.iconUrl || '').trim();
+  const ench = Number(item.enchantLevel || 0);
+  const exc = Number(item.exceedLevel || 0);
+  const totalCount = 1 + (Array.isArray(slot.extras) ? slot.extras.length : 0);
+
+  return `
+    <button type="button" class="armory-paperdoll-slot rarity-${esc(r.key)}"
+      data-rarity="${esc(r.key)}"
+      data-slot-key="${esc(slot.key)}"
+      data-slot-gear-idx="${entry.idx}"
+      aria-label="${esc(slot.label)}: ${esc(item.itemName)}"
+      style="border-color:${r.border};background:${r.bg};box-shadow:inset 0 0 12px ${r.glow}, 0 4px 12px rgba(0,0,0,0.48);">
+      <div class="armory-paperdoll-icon-wrap">
+        ${iconUrl
+          ? `<img src="${esc(iconUrl)}" alt="${esc(item.itemName)}" referrerpolicy="no-referrer"
+              onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" />
+             <span class="armory-paperdoll-glyph" style="display:none;color:${r.text};">${slot.glyph}</span>`
+          : `<span class="armory-paperdoll-glyph" style="color:${r.text};">${slot.glyph}</span>`}
+      </div>
+      ${ench > 0 ? `<span class="armory-paperdoll-enchant">+${ench}</span>` : ''}
+      ${exc > 0 ? `<span class="armory-paperdoll-subbadge">♦${exc}</span>` : ''}
+      ${totalCount > 1 ? `<span class="armory-paperdoll-count">×${totalCount}</span>` : ''}
+    </button>`;
 }
 
-// ==================== ANIMATED 3D DAEVA WINGS BUILDER ====================
+function renderSlotTooltipHtml(slot, vis, t) {
+  if (!slot) return '';
 
-function buildDaevaWingFaces(vis, time, breathY) {
-  const faces = [];
-  const wp = vis.wingPalette;
-  const flap = Math.sin(time * 1.85) * 0.14;
-  const secondaryFlap = Math.sin(time * 1.85 - 0.55) * 0.16;
-  const emissiveBase = vis.isElyos ? 0.52 : 0.34;
-  const tipEmissive = vis.isElyos ? 0.82 : 0.72;
-
-  for (const side of [-1, 1]) {
-    const wingFaces = [];
-
-    // Wing shoulder arch / pinion spar
-    wingFaces.push(
-      ...transformFaces(
-        makeBox(side * 0.42, 0.28, -0.1, 0.74, 0.12, 0.06, wp.secondary, { taperTop: 0.8, emissive: emissiveBase, doubleSided: true }),
-        (p) => rotatePointZ(p, side * 0.48)
-      )
-    );
-
-    // 4 Sweeping Upper Primary Pinion Feathers
-    const primaries = [
-      { x: 0.98, y: 0.72, z: -0.22, len: 1.02, w: 0.2, angZ: 0.52, angY: -0.32 },
-      { x: 1.06, y: 0.42, z: -0.26, len: 0.96, w: 0.19, angZ: 0.22, angY: -0.38 },
-      { x: 1.02, y: 0.1, z: -0.28, len: 0.86, w: 0.18, angZ: -0.12, angY: -0.42 },
-      { x: 0.86, y: -0.22, z: -0.26, len: 0.74, w: 0.16, angZ: -0.46, angY: -0.36 }
-    ];
-
-    for (let i = 0; i < primaries.length; i++) {
-      const f = primaries[i];
-      const fMesh = [
-        // Feather quad blade (faceted diamond-like feather)
-        {
-          pts: [
-            [0, -f.w * 0.45, 0],
-            [side * f.len * 0.62, -f.w * 0.35, 0.02],
-            [side * f.len, 0, -0.02],
-            [side * f.len * 0.55, f.w * 0.55, 0.03]
-          ],
-          color: i % 2 === 0 ? wp.primary : wp.secondary,
-          metallic: 0.25,
-          emissive: emissiveBase + (i === 0 ? 0.15 : 0),
-          alpha: 0.94,
-          doubleSided: true
-        },
-        // Glowing Aether Tip
-        {
-          pts: [
-            [side * f.len * 0.62, -f.w * 0.28, 0.02],
-            [side * f.len * 1.18, 0.03, -0.04],
-            [side * f.len * 0.58, f.w * 0.4, 0.02]
-          ],
-          color: wp.tip,
-          metallic: 0.4,
-          emissive: tipEmissive,
-          alpha: 0.9,
-          doubleSided: true
-        }
-      ];
-      transformFaces(fMesh, (p) => {
-        let q = rotatePointZ(p, side * f.angZ);
-        q = rotatePointY(q, side * (f.angY + secondaryFlap * (0.6 + i * 0.15)));
-        return translatePoint(q, side * (f.x - 0.56), f.y - 0.12, f.z);
-      });
-      wingFaces.push(...fMesh);
-    }
-
-    // 3 Lower Sweeping Secondary Plumes
-    for (let i = 0; i < 3; i++) {
-      const len = 0.64 - i * 0.1;
-      const plume = [{
-        pts: [
-          [0, 0.08, 0],
-          [side * len * 0.6, -0.08, 0.02],
-          [side * len, -0.26, -0.03],
-          [side * len * 0.42, -0.22, 0.01]
-        ],
-        color: i === 1 ? wp.tip : wp.primary,
-        metallic: 0.2,
-        emissive: emissiveBase + 0.12,
-        alpha: 0.86,
-        doubleSided: true
-      }];
-      transformFaces(plume, (p) => {
-        let q = rotatePointZ(p, side * (-0.42 - i * 0.24));
-        q = rotatePointY(q, side * (-0.34 + secondaryFlap));
-        return translatePoint(q, side * (0.28 + i * 0.08), -0.18 - i * 0.14, -0.22);
-      });
-      wingFaces.push(...plume);
-    }
-
-    // Attach wing at upper back with live flapping pivot
-    transformFaces(wingFaces, (p) => {
-      let q = rotatePointY(p, side * (-0.28 + flap));
-      q = rotatePointZ(q, side * (flap * 0.35));
-      return translatePoint(q, side * 0.18, 0.58 + breathY, -0.24);
-    });
-    faces.push(...wingFaces);
+  if (slot.kind === 'wing' && slot.wing) {
+    const w = slot.wing;
+    const r = slotRarityMeta(w.grade);
+    return `
+      <div class="armory-studio-tt-head" style="background:${r.headerGrad};">
+        <div class="armory-studio-tt-icon" style="border-color:${r.border};">
+          ${w.iconUrl
+            ? `<img src="${esc(w.iconUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" /><span style="display:none;color:${r.text};">🪽</span>`
+            : `<span style="color:${r.text};">🪽</span>`}
+        </div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:800;font-size:0.8rem;color:#ffffff;line-height:1.22;word-break:break-word;">${esc(w.name)}</div>
+          <div style="font-size:0.68rem;color:rgba(255,255,255,0.82);margin-top:2px;">${esc(slot.label)} · ${esc(r.label)}</div>
+        </div>
+      </div>
+      <div class="armory-studio-tt-body">
+        <div class="armory-studio-tt-row">
+          <span style="color:#94a3b8;">${t('Fraktion', 'Faction')}</span>
+          <span style="color:${vis.isElyos ? '#fde68a' : '#d8b4fe'};font-weight:700;">${esc(vis.factionLabel)}</span>
+        </div>
+        ${w.skinName ? `
+          <div class="armory-studio-tt-row">
+            <span style="color:#94a3b8;">${t('Flügel-Skin', 'Wing Skin')}</span>
+            <span style="color:#7dd3fc;font-weight:600;text-align:right;">${esc(w.skinName)}</span>
+          </div>` : ''}
+      </div>
+      <div class="armory-studio-tt-foot">
+        <span>${t('Klicken: Zu Flügel & Begleiter scrollen', 'Click: Scroll to Wings & Pet')}</span>
+      </div>`;
   }
 
-  return faces;
+  if (slot.kind === 'pet' && slot.pet) {
+    const p = slot.pet;
+    return `
+      <div class="armory-studio-tt-head" style="background:linear-gradient(135deg, rgba(14,116,144,0.9), rgba(15,23,42,0.96));">
+        <div class="armory-studio-tt-icon" style="border-color:rgba(56,189,248,0.65);">
+          ${p.iconUrl
+            ? `<img src="${esc(p.iconUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" /><span style="display:none;color:#7dd3fc;">🐾</span>`
+            : '<span style="color:#7dd3fc;">🐾</span>'}
+        </div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:800;font-size:0.8rem;color:#ffffff;line-height:1.22;word-break:break-word;">${esc(p.name)}</div>
+          <div style="font-size:0.68rem;color:rgba(255,255,255,0.82);margin-top:2px;">${esc(slot.label)}${p.level > 0 ? ` · Lv.${p.level}` : ''}</div>
+        </div>
+      </div>
+      <div class="armory-studio-tt-foot">
+        <span>${t('Klicken: Zu Flügel & Begleiter scrollen', 'Click: Scroll to Wings & Pet')}</span>
+      </div>`;
+  }
+
+  const item = slot.primary?.item;
+  if (!item) return '';
+
+  const r = slotRarityMeta(item.rarity);
+  const ench = Number(item.enchantLevel || 0);
+  const exc = Number(item.exceedLevel || 0);
+  const baseIlvl = Number(item.baseItemLevel || 0);
+  const bonusIlvl = Number(item.bonusItemLevel || 0);
+  const totalIlvl = Number(item.itemLevel || (baseIlvl + bonusIlvl) || 0);
+  const soulRate = Number(item.soulBindRate || 0);
+  const iconUrl = String(item.iconUrl || slot.skin?.iconUrl || '').trim();
+
+  const mainStats = Array.isArray(item.mainStats) ? item.mainStats : [];
+  const subStats = Array.isArray(item.subStats) && item.subStats.length > 0
+    ? item.subStats
+    : (Array.isArray(item.bonusStats) ? item.bonusStats.map((line) => ({ name: String(line), value: '', isAdded: false })) : []);
+  const subSkills = Array.isArray(item.subSkills) ? item.subSkills : [];
+  const extras = Array.isArray(slot.extras) ? slot.extras : [];
+
+  const ilvlDisplay = baseIlvl > 0
+    ? `${baseIlvl}${bonusIlvl > 0 ? ` <span style="color:#4ade80;">(+${bonusIlvl})</span>` : ''}`
+    : (totalIlvl > 0 ? String(totalIlvl) : '—');
+
+  return `
+    <div class="armory-studio-tt-head" style="background:${r.headerGrad};">
+      <div class="armory-studio-tt-icon" style="border-color:${r.border};">
+        ${iconUrl
+          ? `<img src="${esc(iconUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" /><span style="display:none;color:${r.text};">${slot.glyph}</span>`
+          : `<span style="color:${r.text};">${slot.glyph}</span>`}
+      </div>
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:800;font-size:0.8rem;color:#ffffff;line-height:1.22;word-break:break-word;">
+          ${ench > 0 ? `<span class="mono" style="color:#fde68a;">+${ench}</span> ` : ''}${esc(item.itemName)}
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:0.67rem;color:rgba(255,255,255,0.85);margin-top:2px;">
+          <span style="font-weight:700;">${esc(r.label)}</span>
+          <span style="opacity:0.55;">·</span>
+          <span>${esc(item.weaponType || item.slot || slot.label)}</span>
+          <span style="opacity:0.55;">·</span>
+          <span class="mono">iLvl ${ilvlDisplay}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="armory-studio-tt-body">
+      ${(exc > 0 || soulRate > 0) ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.69rem;">
+          ${exc > 0
+            ? `<span style="color:#7dd3fc;font-weight:700;">${'♦'.repeat(Math.min(5, exc))} Exceed +${exc}</span>`
+            : '<span></span>'}
+          ${soulRate > 0
+            ? `<span class="mono" style="color:#fbbf24;font-weight:700;">✦ Soulbind ${soulRate.toFixed(soulRate % 1 ? 1 : 0)}%</span>`
+            : ''}
+        </div>` : ''}
+
+      ${mainStats.length > 0 ? `
+        <div class="armory-studio-tt-div"></div>
+        ${mainStats.slice(0, 4).map((st) => {
+          const isExc = Boolean(st.isExceed);
+          const rawVal = String(st.value || '').trim();
+          const rawExtra = String(st.extra || '').trim();
+          const hasExtra = rawExtra && rawExtra !== '0' && rawExtra !== '0%' && rawExtra !== '+0';
+          const valText = (!rawVal || rawVal === '0') && hasExtra
+            ? rawExtra.replace(/^\+/, '')
+            : `${rawVal}${hasExtra ? ` (${rawExtra.startsWith('+') || rawExtra.startsWith('-') ? rawExtra : `+${rawExtra}`})` : ''}`;
+          return `
+            <div class="armory-studio-tt-row" style="color:${isExc ? '#fb923c' : '#e2e8f0'};">
+              <span style="color:${isExc ? '#fb923c' : '#cbd5e1'};">${isExc ? '♦ ' : ''}${esc(st.name)}</span>
+              <span class="mono" style="font-weight:700;text-align:right;">${esc(valText)}</span>
+            </div>`;
+        }).join('')}` : ''}
+
+      ${subStats.length > 0 ? `
+        <div class="armory-studio-tt-div"></div>
+        ${subStats.slice(0, 4).map((sub) => `
+          <div class="armory-studio-tt-row" style="color:${sub.isAdded ? '#e9d5ff' : '#cbd5e1'};">
+            <span>${sub.isAdded ? '✦ ' : ''}${esc(sub.name)}</span>
+            ${sub.value ? `<span class="mono" style="font-weight:700;color:${sub.isAdded ? '#d8b4fe' : '#f8fafc'};">${esc(sub.value)}</span>` : ''}
+          </div>`).join('')}` : ''}
+
+      ${subSkills.length > 0 ? `
+        <div class="armory-studio-tt-div"></div>
+        ${subSkills.slice(0, 2).map((sk) => {
+          const skName = sk.skillName || sk.name || '';
+          const lv = Number(sk.bonusLevel || sk.level || 1);
+          return skName ? `
+            <div class="armory-studio-tt-row" style="color:#7dd3fc;">
+              <span>✦ ${esc(skName)}</span>
+              <span class="mono" style="font-weight:800;">+${lv}</span>
+            </div>` : '';
+        }).join('')}` : ''}
+
+      ${item.theostoneName ? `
+        <div class="armory-studio-tt-div"></div>
+        <div style="font-size:0.69rem;color:#38bdf8;font-weight:600;">✦ ${esc(item.theostoneName)}</div>` : ''}
+
+      ${slot.skin?.name ? `
+        <div style="font-size:0.67rem;color:#a5b4fc;">🎨 ${t('Skin', 'Skin')}: ${esc(slot.skin.name)}</div>` : ''}
+
+      ${extras.length > 0 ? `
+        <div class="armory-studio-tt-div"></div>
+        <div style="font-size:0.65rem;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;">
+          ${t('Weitere Slots', 'Additional Equipped')} (${extras.length})
+        </div>
+        ${extras.slice(0, 4).map((ex) => {
+          const er = slotRarityMeta(ex.item?.rarity);
+          const eEnch = Number(ex.item?.enchantLevel || 0);
+          return `
+            <div class="armory-studio-tt-row" style="font-size:0.68rem;">
+              <span style="color:${er.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${eEnch > 0 ? `+${eEnch} ` : ''}${esc(ex.item?.itemName || '')}</span>
+              <span class="mono" style="color:#94a3b8;flex-shrink:0;">${ex.item?.itemLevel ? `iLvl ${ex.item.itemLevel}` : ''}</span>
+            </div>`;
+        }).join('')}` : ''}
+    </div>
+
+    <div class="armory-studio-tt-foot">
+      <span>${t('Klicken: In Gear-Liste hervorheben', 'Click: Highlight in Equipment list')}</span>
+      <span style="color:#7dd3fc;">Shift+Click: ⓘ</span>
+    </div>`;
 }
 
-// ==================== FULL HERO CHARACTER & PEDESTAL SCENE BUILDER ====================
+// ==================== AMBIENT STUDIO LIGHTING & AETHER MOTES CANVAS ====================
 
-function buildCharacterSceneFaces(vis, time) {
-  const faces = [];
-  const breathY = Math.sin(time * 2.1) * 0.024;
-  const shoulderW = vis.isPlate ? 0.56 : vis.isCloth ? 0.44 : 0.48;
-  const chestW = vis.isPlate ? 0.62 : vis.isCloth ? 0.48 : 0.53;
-  const waistW = vis.isPlate ? 0.44 : 0.37;
-
-  const skinTone = vis.isElyos ? [232, 198, 178] : [206, 196, 220];
-  const darkUnder = [22, 27, 42];
-  const pedDark = [18, 25, 42];
-  const pedTrim = vis.armorTrim;
-  const glow = vis.rarityRgb;
-
-  // 1. Ornate 3D Aether Pedestal
-  faces.push(
-    ...makeOctPrism(0, -1.26, 0, 1.06, 1.18, 0.14, pedDark, { sides: 8, metallic: 0.65 }),
-    ...makeOctPrism(0, -1.17, 0, 0.94, 1.02, 0.06, vis.armorPrimary, { sides: 8, metallic: 0.78 }),
-    ...makeOctPrism(0, -1.13, 0, 0.88, 0.88, 0.025, pedTrim, { sides: 8, openCaps: true, doubleSided: true, emissive: 0.45 })
-  );
-  // Slowly rotating pedestal rune ring
-  const runeRing = makeOctPrism(0, -1.11, 0, 1.0, 1.0, 0.03, glow, { sides: 8, openCaps: true, doubleSided: true, emissive: 0.82, alpha: 0.78 });
-  transformFaces(runeRing, (p) => rotatePointY(p, time * 0.55));
-  faces.push(...runeRing);
-
-  // 2. Boots & Armored Greaves
-  for (const side of [-1, 1]) {
-    const legX = side * 0.19;
-    const legZ = side > 0 ? 0.04 : -0.03;
-    faces.push(
-      // Boot foot
-      ...makeBox(legX, -1.04, legZ + 0.06, 0.17, 0.14, 0.3, darkUnder, { metallic: 0.55 }),
-      ...makeBox(legX, -1.02, legZ + 0.12, 0.18, 0.08, 0.18, vis.armorPrimary, { metallic: 0.75 }),
-      // Greave / Lower leg
-      ...makeBox(legX, -0.74, legZ, 0.16, 0.48, 0.18, vis.armorPrimary, { taperBot: 0.82, metallic: 0.72 }),
-      // Knee Guard
-      ...makeDiamond(legX, -0.49, legZ + 0.1, 0.08, 0.09, 0.06, pedTrim, { metallic: 0.88, emissive: 0.18 }),
-      // Thigh
-      ...makeBox(legX, -0.3, legZ * 0.6, 0.19, 0.38, 0.2, vis.armorSecondary, { taperTop: 1.05, taperBot: 0.85, metallic: 0.5 })
-    );
-  }
-
-  // 3. Pelvis / Belt / Tassets / Robe Skirt
-  faces.push(
-    ...makeBox(0, -0.07 + breathY * 0.3, 0, waistW + 0.06, 0.16, 0.28, darkUnder, { metallic: 0.4 }),
-    ...makeBox(0, -0.03 + breathY * 0.3, 0, waistW + 0.1, 0.09, 0.31, pedTrim, { metallic: 0.82 }),
-    ...makeDiamond(0, -0.03 + breathY * 0.3, 0.17, 0.07, 0.07, 0.05, glow, { emissive: 0.85 })
-  );
-
-  if (vis.isCloth) {
-    // Flowing Mystic Robe Lower Skirt
-    faces.push(
-      ...makeOctPrism(0, -0.52 + breathY * 0.25, -0.01, 0.26, 0.44, 0.88, vis.armorPrimary, { sides: 8, openCaps: true, doubleSided: true, metallic: 0.25 }),
-      ...makeBox(0, -0.48 + breathY * 0.25, 0.22, 0.2, 0.76, 0.04, pedTrim, { taperBot: 1.25, metallic: 0.55, doubleSided: true })
-    );
-  } else {
-    // Armored Side Tassets & Flowing Back Cape
-    for (const side of [-1, 1]) {
-      faces.push(
-        ...transformFaces(
-          makeBox(0, -0.22, 0, 0.18, 0.36, 0.22, vis.armorPrimary, { taperBot: 1.12, metallic: 0.68 }),
-          (p) => translatePoint(rotatePointZ(p, side * 0.16), side * 0.24, -0.04 + breathY * 0.3, 0)
-        )
-      );
-    }
-    // Flowing Cape
-    const capeSway = Math.sin(time * 2.2) * 0.06;
-    const cape = [{
-      pts: [
-        [-0.28, 0.62, -0.18],
-        [0.28, 0.62, -0.18],
-        [0.42, -0.78, -0.34 + capeSway],
-        [-0.42, -0.78, -0.34 + capeSway]
-      ],
-      color: vis.armorSecondary,
-      metallic: 0.2,
-      emissive: 0.1,
-      alpha: 0.9,
-      doubleSided: true
-    }];
-    faces.push(...cape);
-  }
-
-  // 4. Sculpted Torso / Cuirass + Luminous Aether Core
-  faces.push(
-    ...makeBox(0, 0.34 + breathY, 0, chestW, 0.66, 0.34, vis.armorPrimary, { taperBot: waistW / chestW, taperTop: 1.04, metallic: vis.isPlate ? 0.78 : 0.45 }),
-    // Chestplate bevel & collar
-    ...makeBox(0, 0.44 + breathY, 0.11, chestW * 0.78, 0.38, 0.18, vis.armorSecondary, { taperBot: 0.68, metallic: 0.75 }),
-    ...makeBox(0, 0.68 + breathY, 0, chestW * 0.56, 0.1, 0.24, pedTrim, { metallic: 0.85 }),
-    // Glowing Aether Core Crystal on Chest
-    ...makeDiamond(0, 0.46 + breathY, 0.22, 0.085, 0.12, 0.06, glow, { emissive: 0.88 })
-  );
-
-  // 5. Class-Specific Pauldrons & Arms
-  for (const side of [-1, 1]) {
-    const shX = side * shoulderW;
-    const shY = 0.58 + breathY;
-    // Pauldron armor
-    if (vis.isPlate) {
-      faces.push(
-        ...transformFaces(
-          makeBox(0, 0, 0, 0.32, 0.26, 0.34, vis.armorPrimary, { taperTop: 0.72, metallic: 0.85 }),
-          (p) => translatePoint(rotatePointZ(p, side * -0.28), shX, shY, 0)
-        ),
-        ...transformFaces(
-          makeDiamond(0, 0.18, 0, 0.09, 0.16, 0.09, pedTrim, { metallic: 0.92, emissive: 0.22 }),
-          (p) => translatePoint(rotatePointZ(p, side * -0.42), shX + side * 0.05, shY + 0.04, 0)
-        )
-      );
-    } else if (vis.isCloth) {
-      faces.push(
-        ...transformFaces(
-          makeBox(0, 0, 0, 0.24, 0.18, 0.26, vis.armorSecondary, { taperTop: 1.2, metallic: 0.55 }),
-          (p) => translatePoint(rotatePointZ(p, side * 0.25), shX, shY + 0.04, 0)
-        ),
-        ...makeDiamond(shX + side * 0.08, shY + 0.2, -0.02, 0.06, 0.11, 0.06, glow, { emissive: 0.85 })
-      );
-    } else {
-      faces.push(
-        ...transformFaces(
-          makeBox(0, 0, 0, 0.25, 0.2, 0.26, vis.armorPrimary, { taperTop: 0.82, metallic: 0.72 }),
-          (p) => translatePoint(rotatePointZ(p, side * -0.2), shX, shY, 0)
-        )
-      );
-    }
-
-    // Upper Arm & Forearm
-    const armFwd = side > 0 ? 0.14 : (vis.classKey === 'Templar' || vis.classKey === 'Ranger' || vis.classKey === 'Cleric' || vis.classKey === 'Brawler' || vis.classKey === 'Assassin' ? 0.16 : 0.06);
-    faces.push(
-      ...transformFaces(
-        makeBox(0, -0.18, 0, 0.14, 0.36, 0.15, darkUnder, { metallic: 0.45 }),
-        (p) => translatePoint(rotatePointX(rotatePointZ(p, side * 0.12), -0.25), shX + side * 0.02, shY - 0.04, 0.02)
-      ),
-      ...transformFaces(
-        makeBox(0, -0.16, 0, 0.15, 0.34, 0.16, vis.armorPrimary, { taperBot: 0.85, metallic: 0.75 }),
-        (p) => translatePoint(rotatePointX(p, -0.68), shX + side * 0.06, shY - 0.36, armFwd)
-      )
-    );
-  }
-
-  // 6. Neck, Sculpted Head, Helm / Crown & Glowing Daeva Eyes
-  const headY = 0.96 + breathY;
-  faces.push(
-    ...makeOctPrism(0, 0.76 + breathY, 0, 0.085, 0.1, 0.14, skinTone, { sides: 6, metallic: 0.1 }),
-    // Face / Head core
-    ...makeBox(0, headY, 0.01, 0.26, 0.3, 0.27, skinTone, { taperBot: 0.82, taperTop: 0.96, metallic: 0.15 }),
-    // Helm / Hair Crest
-    ...makeBox(0, headY + 0.09, -0.02, 0.29, 0.18, 0.3, vis.armorPrimary, { taperTop: 0.78, metallic: vis.isPlate ? 0.85 : 0.45 }),
-    ...makeDiamond(0, headY + 0.24, 0.05, 0.06, 0.12, 0.12, pedTrim, { metallic: 0.9, emissive: 0.28 }),
-    // Luminous Daeva Eyes
-    ...makeBox(-0.06, headY + 0.01, 0.145, 0.045, 0.025, 0.02, glow, { emissive: 1.0 }),
-    ...makeBox(0.06, headY + 0.01, 0.145, 0.045, 0.025, 0.02, glow, { emissive: 1.0 })
-  );
-
-  // 7. Animated 3D Daeva Wings
-  faces.push(...buildDaevaWingFaces(vis, time, breathY));
-
-  // 8. Class-Specific 3D Weapon(s)
-  faces.push(...buildClassWeaponFaces(vis, time, breathY));
-
-  return faces;
-}
-
-// ==================== 3D PROJECTION & SHADING RENDERER ====================
-
-function createParticles(count) {
-  const list = [];
+function createStudioMotes(count) {
+  const motes = [];
   for (let i = 0; i < count; i++) {
-    list.push({
-      angle: (i / count) * Math.PI * 2 + Math.random() * 0.5,
-      radius: 0.72 + Math.random() * 0.95,
-      y: -1.15 + Math.random() * 2.75,
-      speedY: 0.18 + Math.random() * 0.32,
-      speedA: (Math.random() > 0.5 ? 1 : -1) * (0.25 + Math.random() * 0.45),
-      size: 1.5 + Math.random() * 2.8,
-      phase: Math.random() * Math.PI * 2
+    motes.push({
+      x: Math.random(),
+      y: Math.random(),
+      r: 0.9 + Math.random() * 2.2,
+      vy: 0.018 + Math.random() * 0.036,
+      vx: (Math.random() - 0.5) * 0.012,
+      phase: Math.random() * Math.PI * 2,
+      useRarity: Math.random() < 0.42
     });
   }
-  return list;
+  return motes;
 }
 
-function renderFrame(ctx2d, w, h, vis, cam, particles, time) {
+function renderStudioBackdrop(ctx2d, w, h, preset, vis, rotY, rotX, motes, time) {
   ctx2d.clearRect(0, 0, w, h);
 
-  // Deep atmospheric backdrop glow matching faction + rarity
-  const bgGrad = ctx2d.createRadialGradient(w * 0.5, h * 0.46, 16, w * 0.5, h * 0.5, Math.max(w, h) * 0.65);
-  const haloRgb = mixRgb(vis.rarityRgb, vis.isElyos ? [251, 191, 36] : [139, 92, 246], 0.45);
-  bgGrad.addColorStop(0, rgbCss(haloRgb, 0.24 * vis.auraStrength));
-  bgGrad.addColorStop(0.45, 'rgba(13, 21, 38, 0.68)');
-  bgGrad.addColorStop(1, 'rgba(5, 8, 17, 0.96)');
-  ctx2d.fillStyle = bgGrad;
+  // 1. Clean matte studio cyclorama base gradient
+  const baseGrad = ctx2d.createLinearGradient(0, 0, 0, h);
+  baseGrad.addColorStop(0, preset.bgTop);
+  baseGrad.addColorStop(0.54, preset.bgMid);
+  baseGrad.addColorStop(1, preset.bgBot);
+  ctx2d.fillStyle = baseGrad;
   ctx2d.fillRect(0, 0, w, h);
 
-  // Subtle vertical rarity energy pillar behind pedestal
-  const beamW = Math.min(w * 0.44, 170);
-  const beamGrad = ctx2d.createLinearGradient(0, h * 0.12, 0, h * 0.86);
-  beamGrad.addColorStop(0, 'rgba(0,0,0,0)');
-  beamGrad.addColorStop(0.55, rgbCss(vis.rarityRgb, 0.11 * vis.auraStrength));
-  beamGrad.addColorStop(1, rgbCss(haloRgb, 0.22 * vis.auraStrength));
-  ctx2d.fillStyle = beamGrad;
-  ctx2d.fillRect((w - beamW) / 2, h * 0.12, beamW, h * 0.74);
+  // Subtle parallax offset linked to 3D tilt angle
+  const shiftX = (rotY / 20) * w * 0.09;
+  const shiftY = (rotX / 14) * h * 0.06;
 
-  const fov = Math.min(w, h) * 0.96 * cam.zoom;
-  const camDist = 4.65;
-  const centerX = w * 0.5;
-  const centerY = h * 0.52;
+  // 2. Soft overhead studio spotlight cone
+  const spotX = w * 0.5 - shiftX * 0.8;
+  const spotY = h * 0.14 - shiftY * 0.5;
+  const spotGrad = ctx2d.createRadialGradient(spotX, spotY, 8, w * 0.5, h * 0.36, Math.max(w, h) * 0.72);
+  spotGrad.addColorStop(0, rgbCss(preset.spotRgb, preset.spotAlpha));
+  spotGrad.addColorStop(0.45, rgbCss(preset.spotRgb, preset.spotAlpha * 0.34));
+  spotGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx2d.fillStyle = spotGrad;
+  ctx2d.fillRect(0, 0, w, h);
 
-  const cosY = Math.cos(cam.yaw);
-  const sinY = Math.sin(cam.yaw);
-  const cosP = Math.cos(cam.pitch);
-  const sinP = Math.sin(cam.pitch);
+  // 3. Soft Heroic / Unique / Special rarity aura halo behind centerpiece character
+  const pulse = 0.88 + 0.12 * Math.sin(time * 1.9);
+  const haloX = w * 0.5 + shiftX * 0.55;
+  const haloY = h * 0.48 + shiftY * 0.45;
+  const haloRad = Math.min(w, h) * 0.52;
+  const haloGrad = ctx2d.createRadialGradient(haloX, haloY, 10, haloX, haloY, haloRad);
+  haloGrad.addColorStop(0, rgbCss(vis.rarityRgb, 0.22 * pulse));
+  haloGrad.addColorStop(0.5, rgbCss(preset.rimRgb, preset.rimAlpha * pulse));
+  haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx2d.fillStyle = haloGrad;
+  ctx2d.fillRect(0, 0, w, h);
 
-  const toView = (p) => {
-    const x1 = p[0] * cosY + p[2] * sinY;
-    const z1 = -p[0] * sinY + p[2] * cosY;
-    const y2 = p[1] * cosP - z1 * sinP;
-    const z2 = p[1] * sinP + z1 * cosP;
-    return [x1, y2, z2];
-  };
+  // 4. Subtle studio floor horizon curve & rim glow
+  const floorY = h * 0.86;
+  const floorGrad = ctx2d.createRadialGradient(w * 0.5, floorY, 6, w * 0.5, floorY, w * 0.48);
+  floorGrad.addColorStop(0, rgbCss(vis.rarityRgb, 0.16));
+  floorGrad.addColorStop(0.6, rgbCss(preset.rimRgb, 0.08));
+  floorGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx2d.fillStyle = floorGrad;
+  ctx2d.fillRect(0, floorY - 46, w, 92);
 
-  const project = (vp) => {
-    const denom = Math.max(0.4, camDist - vp[2]);
-    const scale = fov / denom;
-    return [centerX + vp[0] * scale, centerY - vp[1] * scale, scale];
-  };
+  // 5. Delicate floating Aether motes
+  for (const m of motes) {
+    const yNorm = ((m.y - time * m.vy) % 1 + 1) % 1;
+    const xNorm = ((m.x + Math.sin(time * 0.65 + m.phase) * 0.025 + time * m.vx) % 1 + 1) % 1;
+    const px = xNorm * w + shiftX * 0.35;
+    const py = yNorm * h + shiftY * 0.25;
+    const fade = Math.sin(yNorm * Math.PI);
+    const twinkle = 0.55 + 0.45 * Math.sin(time * 2.4 + m.phase);
+    const alpha = clamp(fade * twinkle * 0.52, 0, 0.65);
+    if (alpha <= 0.02) continue;
 
-  // Pedestal floor ellipse glow
-  const floorCenter = project(toView([0, -1.26, 0]));
-  const floorRadX = 1.28 * floorCenter[2];
-  const floorRadY = Math.max(12, floorRadX * Math.max(0.22, Math.abs(Math.sin(cam.pitch + 0.34))));
-  const floorGlow = ctx2d.createRadialGradient(
-    floorCenter[0], floorCenter[1], 4,
-    floorCenter[0], floorCenter[1], floorRadX * 1.35
-  );
-  floorGlow.addColorStop(0, rgbCss(vis.rarityRgb, 0.42 * vis.auraStrength));
-  floorGlow.addColorStop(0.55, rgbCss(haloRgb, 0.16 * vis.auraStrength));
-  floorGlow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx2d.save();
-  ctx2d.translate(floorCenter[0], floorCenter[1]);
-  ctx2d.scale(1, floorRadY / Math.max(1, floorRadX));
-  ctx2d.beginPath();
-  ctx2d.arc(0, 0, floorRadX * 1.35, 0, Math.PI * 2);
-  ctx2d.fillStyle = floorGlow;
-  ctx2d.fill();
-  ctx2d.restore();
-
-  // Build & project 3D scene faces
-  const rawFaces = buildCharacterSceneFaces(vis, time);
-  const renderQueue = [];
-
-  // Normalized key & fill light vectors in view space
-  const keyLight = [0.46, 0.62, 0.64];
-  const fillLight = [-0.68, 0.25, 0.68];
-
-  for (const f of rawFaces) {
-    const vpts = f.pts.map(toView);
-    // Compute face normal in view space
-    const a = vpts[0], b = vpts[1], c = vpts[2];
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
-    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
-    let nx = uy * vz - uz * vy;
-    let ny = uz * vx - ux * vz;
-    let nz = ux * vy - uy * vx;
-    const nLen = Math.hypot(nx, ny, nz) || 1;
-    nx /= nLen; ny /= nLen; nz /= nLen;
-
-    // Backface culling (perspective view looks toward -Z from +camDist)
-    let avgX = 0, avgY = 0, avgZ = 0;
-    for (const vp of vpts) {
-      avgX += vp[0]; avgY += vp[1]; avgZ += vp[2];
-    }
-    avgX /= vpts.length; avgY /= vpts.length; avgZ /= vpts.length;
-    const viewX = -avgX;
-    const viewY = -avgY;
-    const viewZ = camDist - avgZ;
-    const facing = nx * viewX + ny * viewY + nz * viewZ;
-
-    if (facing <= 0) {
-      if (!f.doubleSided) continue;
-      nx = -nx; ny = -ny; nz = -nz;
-    }
-
-    const vLen = Math.hypot(viewX, viewY, viewZ) || 1;
-    const ndv = clamp((nx * viewX + ny * viewY + nz * viewZ) / vLen, 0, 1);
-    const diffKey = Math.max(0, nx * keyLight[0] + ny * keyLight[1] + nz * keyLight[2]);
-    const diffFill = Math.max(0, nx * fillLight[0] + ny * fillLight[1] + nz * fillLight[2]);
-    const rim = Math.pow(1 - ndv, 2.4) * (0.45 + 0.35 * vis.auraStrength);
-
-    // Blinn-Phong specular highlight
-    const hx = keyLight[0] + viewX / vLen;
-    const hy = keyLight[1] + viewY / vLen;
-    const hz = keyLight[2] + viewZ / vLen;
-    const hLen = Math.hypot(hx, hy, hz) || 1;
-    const spec = Math.pow(Math.max(0, (nx * hx + ny * hy + nz * hz) / hLen), 18) * (f.metallic || 0.3) * 0.65;
-
-    const shade = clamp(0.28 + diffKey * 0.72 + diffFill * 0.24 + (f.emissive || 0) * 0.78, 0.18, 1.45);
-    const base = f.color;
-    const r = clamp(Math.round(base[0] * shade + haloRgb[0] * rim * 0.52 + 255 * spec), 0, 255);
-    const g = clamp(Math.round(base[1] * shade + haloRgb[1] * rim * 0.52 + 255 * spec), 0, 255);
-    const bl = clamp(Math.round(base[2] * shade + haloRgb[2] * rim * 0.52 + 255 * spec), 0, 255);
-
-    const screenPts = vpts.map(project);
-    renderQueue.push({
-      type: 'face',
-      depth: avgZ,
-      pts: screenPts,
-      fill: rgbCss([r, g, bl], f.alpha ?? 1),
-      emissive: f.emissive || 0,
-      rimColor: rgbCss(mixRgb([r, g, bl], haloRgb, 0.35), (f.alpha ?? 1) * 0.45)
-    });
-  }
-
-  // Add rising 3D Aether Particles into depth queue so they pass both behind & in front of the hero!
-  for (const pt of particles) {
-    const a = pt.angle + time * pt.speedA;
-    const y = -1.18 + (((pt.y + 1.18 + time * pt.speedY) % 2.85) + 2.85) % 2.85;
-    const vp = toView([Math.cos(a) * pt.radius, y, Math.sin(a) * pt.radius]);
-    const sp = project(vp);
-    const alpha = clamp(Math.sin(((y + 1.18) / 2.85) * Math.PI) * 0.85, 0, 0.9);
-    renderQueue.push({
-      type: 'particle',
-      depth: vp[2],
-      x: sp[0],
-      y: sp[1],
-      r: clamp(pt.size * (sp[2] / 120), 1.1, 5.2),
-      alpha: alpha * (0.65 + 0.35 * Math.sin(time * 3.5 + pt.phase)),
-      color: pt.phase > 3.1 ? vis.wingPalette.tip : vis.rarityRgb
-    });
-  }
-
-  // Painter's depth sort (furthest Z first; in our view space +Z is toward viewer)
-  renderQueue.sort((a, b) => a.depth - b.depth);
-
-  for (const item of renderQueue) {
-    if (item.type === 'particle') {
-      if (item.alpha <= 0.03) continue;
-      const pg = ctx2d.createRadialGradient(item.x, item.y, 0, item.x, item.y, item.r * 2.4);
-      pg.addColorStop(0, rgbCss([255, 255, 255], item.alpha));
-      pg.addColorStop(0.4, rgbCss(item.color, item.alpha * 0.8));
-      pg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx2d.fillStyle = pg;
-      ctx2d.beginPath();
-      ctx2d.arc(item.x, item.y, item.r * 2.4, 0, Math.PI * 2);
-      ctx2d.fill();
-      continue;
-    }
-
-    const pts = item.pts;
+    const col = m.useRarity ? vis.rarityRgb : preset.moteRgb;
+    const g = ctx2d.createRadialGradient(px, py, 0, px, py, m.r * 2.6);
+    g.addColorStop(0, rgbCss([255, 255, 255], alpha));
+    g.addColorStop(0.45, rgbCss(col, alpha * 0.72));
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx2d.fillStyle = g;
     ctx2d.beginPath();
-    ctx2d.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) {
-      ctx2d.lineTo(pts[i][0], pts[i][1]);
-    }
-    ctx2d.closePath();
-
-    if (item.emissive >= 0.65) {
-      ctx2d.save();
-      ctx2d.shadowColor = item.fill;
-      ctx2d.shadowBlur = 10 * vis.auraStrength;
-      ctx2d.fillStyle = item.fill;
-      ctx2d.fill();
-      ctx2d.restore();
-    } else {
-      ctx2d.fillStyle = item.fill;
-      ctx2d.fill();
-    }
-    ctx2d.strokeStyle = item.rimColor;
-    ctx2d.lineWidth = 0.65;
-    ctx2d.stroke();
+    ctx2d.arc(px, py, m.r * 2.6, 0, Math.PI * 2);
+    ctx2d.fill();
   }
 }
 
 // ==================== PUBLIC MOUNT & LIFECYCLE API ====================
+
+export function unmountArmory3dViewer(hostEl) {
+  for (const ctrl of Array.from(ACTIVE_CONTROLLERS)) {
+    if (!hostEl || ctrl.hostEl === hostEl || !ctrl.hostEl?.isConnected) {
+      try { ctrl.destroy(); } catch {}
+      ACTIVE_CONTROLLERS.delete(ctrl);
+    }
+  }
+}
 
 export function destroyAllArmory3dViewers() {
   for (const ctrl of Array.from(ACTIVE_CONTROLLERS)) {
@@ -984,7 +1347,9 @@ export function destroyAllArmory3dViewers() {
 export function mountArmory3dViewer(hostEl, character, opts = {}) {
   if (!hostEl || !character) return null;
 
-  // Clean up any detached/stale viewer controllers first
+  ensureDressingRoomStyles();
+
+  // Clean up stale or duplicate controllers for this host
   for (const ctrl of Array.from(ACTIVE_CONTROLLERS)) {
     if (!ctrl.hostEl || !ctrl.hostEl.isConnected || ctrl.hostEl === hostEl) {
       try { ctrl.destroy(); } catch {}
@@ -992,136 +1357,229 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
     }
   }
 
-  const t = opts.t || ((de, en) => en);
-  const classColor = opts.classColor || '#60a5fa';
-  const fmtNum = opts.fmtNum || ((n) => Math.round(Number(n) || 0).toLocaleString());
-  const onOpenWeaponTooltip = typeof opts.onOpenWeaponTooltip === 'function' ? opts.onOpenWeaponTooltip : null;
+  const t = typeof opts?.t === 'function' ? opts.t : ((de, en) => en);
+  const resolvedClassColor = typeof opts?.classColor === 'function'
+    ? opts.classColor(character.className)
+    : (typeof opts?.classColor === 'string' && opts.classColor ? opts.classColor : '#60a5fa');
+  const fmtNum = typeof opts?.fmtNum === 'function'
+    ? opts.fmtNum
+    : ((n) => Math.round(Number(n) || 0).toLocaleString());
+  const onOpenWeaponTooltip = typeof opts?.onOpenWeaponTooltip === 'function' ? opts.onOpenWeaponTooltip : null;
 
-  const vis = analyzeCharacterVisuals(character, classColor);
+  const vis = analyzeCharacterSummary(character, resolvedClassColor);
+  const paperdoll = buildPaperdollSlots(character, t);
+  const allSlotsByKey = new Map();
+  for (const s of [...paperdoll.leftSlots, ...paperdoll.rightSlots]) {
+    allSlotsByKey.set(s.key, s);
+  }
+
   const cacheKey = String(character.id || character.name || 'default');
-  const savedCam = CAMERA_CACHE.get(cacheKey);
-  const cam = {
-    yaw: savedCam ? savedCam.yaw : -0.34,
-    pitch: savedCam ? savedCam.pitch : 0.14,
-    zoom: savedCam ? savedCam.zoom : 1.0,
-    autoRotate: savedCam ? savedCam.autoRotate : true,
-    velYaw: 0
+  const saved = STUDIO_STATE_CACHE.get(cacheKey);
+  const state = {
+    preset: saved && PRESETS[saved.preset] ? saved.preset : 'studio',
+    zoom: saved ? clamp(Number(saved.zoom || 1), 0.8, 1.45) : 1.0,
+    autoTilt: saved ? Boolean(saved.autoTilt) : true,
+    viewMode: saved?.viewMode === 'clean' ? 'clean' : 'paperdoll',
+    targetRotY: saved ? clamp(Number(saved.targetRotY || 0), -20, 20) : 0,
+    targetRotX: saved ? clamp(Number(saved.targetRotX || 0), -14, 14) : 0,
+    rotY: 0,
+    rotX: 0
   };
-  CAMERA_CACHE.set(cacheKey, cam);
+  STUDIO_STATE_CACHE.set(cacheKey, state);
 
-  const particleCount = clamp(Math.round(32 + vis.avgEnchant * 1.4 + vis.exceedSum * 2), 32, 62);
-  const particles = createParticles(particleCount);
-  const isElyos = vis.isElyos;
-  const factionLabel = isElyos ? 'Elyos' : 'Asmodian';
-  const wingLabel = character?.petWing?.wingName || (isElyos ? t('Elyos Daeva-Flügel', 'Elyos Daeva Wings') : t('Asmodier Daeva-Flügel', 'Asmodian Daeva Wings'));
-  const weaponLabel = vis.mainWeapon?.itemName || vis.mainWeapon?.weaponType || vis.classKey;
-  const weaponIdx = vis.mainWeapon && Array.isArray(character.equipment)
-    ? character.equipment.indexOf(vis.mainWeapon)
-    : -1;
   const portraitUrl = String(character?.profileImageUrl || '').trim();
-  const betaHint = t(
-    'PlayNC API liefert 2D-Icons & Stats — das 3D-Modell visualisiert Klasse, Fraktions-Flügel, Waffe & Gear-Seltenheit dynamisch.',
-    "PlayNC's API provides 2D icons & stats — this 3D figurine dynamically visualizes class, faction wings, weapon & gear rarity."
-  );
+  const mainWeaponEntry = paperdoll.mainHand;
+  const mainWeapon = mainWeaponEntry?.item || null;
+  const mainWeaponRarity = mainWeapon ? slotRarityMeta(mainWeapon.rarity) : null;
+  const pw = character?.petWing || null;
+  const wingLabel = pw?.wingName || (vis.isElyos ? t('Elyos Flügel', 'Elyos Wings') : t('Asmodier Flügel', 'Asmodian Wings'));
+  const wingRarity = slotRarityMeta(pw?.wingGrade || (vis.isElyos ? 'Unique' : 'Heroic'));
+  const wingIconUrl = String(pw?.wingIconUrl || '').trim();
+
+  const motes = createStudioMotes(28);
+  const presetObj = () => PRESETS[state.preset] || PRESETS.studio;
 
   hostEl.innerHTML = `
-    <div class="armory-3d-stage" style="border-color:${vis.dominantRarity.hex}55;background:radial-gradient(ellipse 80% 55% at 50% 24%, ${vis.dominantRarity.hex}24, transparent 68%), radial-gradient(ellipse 70% 42% at 50% 88%, ${isElyos ? 'rgba(251,191,36,0.16)' : 'rgba(168,85,247,0.18)'}, transparent 72%), linear-gradient(180deg, rgba(13,19,34,0.98) 0%, rgba(7,10,19,0.99) 100%);">
-      <!-- Top HUD Overlay: Beta Badge + Equipped Weapon/Wings Quick Badges -->
-      <div class="armory-3d-hud">
-        <div style="display:flex;flex-direction:column;gap:4px;max-width:64%;">
-          <span class="badge" title="${esc(betaHint)}" style="background:rgba(15,23,42,0.88);color:#7dd3fc;border:1px solid rgba(56,189,248,0.45);font-size:0.66rem;padding:2px 8px;backdrop-filter:blur(6px);width:fit-content;">
-            🧊 Beta · 3D Preview
+    <div class="armory-3d-stage armory-studio-stage" data-studio-stage data-preset="${esc(state.preset)}" style="border-color:${vis.dominantRarity.hex}44;">
+      <!-- Top Studio Lighting & Controls Toolbar -->
+      <div class="armory-studio-toolbar">
+        <div class="armory-studio-presets" role="group" aria-label="${esc(t('Studio-Beleuchtung', 'Studio Lighting'))}">
+          ${Object.values(PRESETS).map((p) => `
+            <button type="button" class="armory-studio-btn ${state.preset === p.id ? 'active' : ''}" data-studio-preset="${p.id}">
+              ${esc(t(p.labelDe, p.labelEn))}
+            </button>`).join('')}
+        </div>
+        <div class="armory-studio-actions">
+          <button type="button" class="armory-studio-btn" data-studio-zoom="-0.1" title="${esc(t('Herauszoomen', 'Zoom out'))}">−</button>
+          <button type="button" class="armory-studio-btn" data-studio-zoom="0.1" title="${esc(t('Hineinzoomen', 'Zoom in'))}">+</button>
+          <button type="button" class="armory-studio-btn ${state.autoTilt ? 'active' : ''}" data-studio-autotilt
+            title="${esc(t('Sanfte 3D-Tilt-Animation umschalten', 'Toggle smooth 3D-Tilt animation'))}">
+            ↻ ${esc(t('3D-Tilt', '3D-Tilt'))}
+          </button>
+          <button type="button" class="armory-studio-btn" data-studio-reset title="${esc(t('Ansicht zurücksetzen', 'Reset view'))}">
+            ⌖ ${esc(t('Reset', 'Reset'))}
+          </button>
+        </div>
+      </div>
+
+      <!-- Interactive Dressing Room Studio Stage -->
+      <div class="armory-studio-viewport" data-studio-viewport>
+        <canvas class="armory-studio-bg-canvas" data-studio-canvas></canvas>
+
+        <!-- Minimal Top Studio HUD -->
+        <div class="armory-studio-hud-top">
+          <span class="armory-studio-chip-top" style="color:#e2e8f0;">
+            ✦ ${esc(t('Dressing Room', 'Dressing Room'))}
           </span>
-          ${vis.mainWeapon ? `
-            <button type="button" data-3d-open-weapon="${weaponIdx}"
-              title="${esc(t('Klicken für Waffen-Tooltip', 'Click for weapon tooltip'))}: ${esc(weaponLabel)}"
-              style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:7px;background:rgba(9,13,24,0.8);border:1px solid ${rarityInfo(vis.mainWeapon.rarity).border};color:${rarityInfo(vis.mainWeapon.rarity).textColor};font-size:0.65rem;font-weight:700;cursor:pointer;text-align:left;backdrop-filter:blur(6px);max-width:100%;">
-              ${vis.mainWeapon.iconUrl ? `<img src="${esc(vis.mainWeapon.iconUrl)}" referrerpolicy="no-referrer" style="width:16px;height:16px;border-radius:3px;object-fit:cover;flex-shrink:0;" onerror="this.style.display='none';" />` : '<span>⚔</span>'}
-              <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${vis.mainWeapon.enchantLevel > 0 ? `+${vis.mainWeapon.enchantLevel} ` : ''}${esc(weaponLabel)}</span>
-            </button>` : ''}
-          <div style="display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:7px;background:rgba(9,13,24,0.72);border:1px solid ${isElyos ? 'rgba(251,191,36,0.38)' : 'rgba(168,85,247,0.42)'};color:${isElyos ? '#fde68a' : '#e9d5ff'};font-size:0.62rem;font-weight:600;backdrop-filter:blur(6px);max-width:100%;" title="${esc(wingLabel)}">
-            <span>🪽</span>
-            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(wingLabel)}</span>
-          </div>
+          <span class="armory-studio-chip-top" style="border-color:${vis.dominantRarity.hex}66;color:${vis.dominantRarity.text};">
+            ✦ ${esc(vis.dominantRarity.label)}${vis.avgEnchant > 0 ? ` · Ø +${vis.avgEnchant}` : ''}${vis.exceedSum > 0 ? ` · ♦${vis.exceedSum}` : ''}
+          </span>
         </div>
 
-        <span class="badge" style="background:rgba(15,23,42,0.84);color:${vis.dominantRarity.trim};border:1px solid ${vis.dominantRarity.hex}66;font-size:0.64rem;padding:2px 8px;backdrop-filter:blur(6px);flex-shrink:0;">
-          ✦ ${esc(vis.dominantRarity.label)}${vis.avgEnchant > 0 ? ` · Ø +${vis.avgEnchant}` : ''}${vis.exceedSum > 0 ? ` · ♦${vis.exceedSum}` : ''}
-        </span>
-      </div>
-
-      <!-- Interactive 3D Canvas -->
-      <canvas class="armory-3d-canvas" data-3d-canvas></canvas>
-
-      <!-- Interactive Controls Bar -->
-      <div class="armory-3d-controls">
-        <span style="font-size:0.65rem;color:var(--text-muted);">${t('Ziehen: 360° · Rad: Zoom', 'Drag: 360° · Wheel: Zoom')}</span>
-        <div style="display:flex;align-items:center;gap:4px;">
-          <button type="button" class="armory-3d-btn ${cam.autoRotate ? 'active' : ''}" data-3d-autorotate
-            title="${t('Automatische 360°-Drehung umschalten', 'Toggle 360° Auto-Rotate')}">
-            ↻ ${t('Auto', 'Auto')}
-          </button>
-          <button type="button" class="armory-3d-btn" data-3d-zoom="-0.15" title="${t('Herauszoomen', 'Zoom out')}">−</button>
-          <button type="button" class="armory-3d-btn" data-3d-zoom="0.15" title="${t('Hineinzoomen', 'Zoom in')}">+</button>
-          <button type="button" class="armory-3d-btn" data-3d-reset title="${t('Kamera zurücksetzen', 'Reset Camera')}">
-            ⌖ ${t('Reset', 'Reset')}
-          </button>
-        </div>
-      </div>
-
-      <!-- Pedestal Character HUD -->
-      <div style="position:relative;z-index:2;padding:9px 11px;background:rgba(7,11,20,0.92);border-top:1px solid rgba(148,163,184,0.14);">
-        <div style="display:flex;align-items:center;gap:9px;margin-bottom:5px;">
-          <div style="position:relative;width:40px;height:40px;flex-shrink:0;">
-            ${portraitUrl
-              ? `<img src="${esc(portraitUrl)}" alt="${esc(character.name)}" referrerpolicy="no-referrer"
-                  style="width:40px;height:40px;border-radius:50%;object-fit:cover;object-position:top center;border:2px solid ${classColor};box-shadow:0 0 12px ${classColor}66;display:block;"
-                  onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid';" />
-                <div style="display:none;position:absolute;inset:0;border-radius:50%;place-items:center;background:${classColor}22;border:2px solid ${classColor};">${renderClassIcon(vis.classKey, 22)}</div>`
-              : `<div style="width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:${classColor}22;border:2px solid ${classColor};">${renderClassIcon(vis.classKey, 22)}</div>`}
+        <!-- Flanking Paperdoll Columns + Proportional 3D Portrait Centerpiece -->
+        <div class="armory-studio-center ${state.viewMode === 'clean' ? 'is-clean-portrait' : ''}" data-studio-grid>
+          <div class="armory-paperdoll-col is-left" aria-label="${esc(t('Rüstung', 'Armor'))}">
+            ${paperdoll.leftSlots.map(renderPaperdollSlotHtml).join('')}
           </div>
-          <div style="min-width:0;flex:1;">
-            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-              <strong style="font-size:0.88rem;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(character.name)}</strong>
-              <span class="badge ${isElyos ? 'badge-elyos' : 'badge-asmodian'}" style="font-size:0.6rem;padding:1px 6px;">${esc(factionLabel)}</span>
+
+          <div class="armory-studio-showcase">
+            <div class="armory-studio-card-3d" data-studio-card>
+              <div class="armory-studio-halo" style="background:radial-gradient(circle at 50% 42%, ${vis.dominantRarity.hex}66, ${resolvedClassColor}33 55%, transparent 75%);"></div>
+              <div class="armory-studio-portrait-frame" data-studio-frame style="background:${presetObj().cardBg};border-color:${vis.dominantRarity.hex}55;">
+                ${portraitUrl
+                  ? `<img class="armory-studio-portrait-img" src="${esc(portraitUrl)}" alt="${esc(character.name)}" referrerpolicy="no-referrer"
+                      onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';" />
+                     <div class="armory-studio-portrait-fallback" style="display:none;background:radial-gradient(ellipse at 50% 35%, ${resolvedClassColor}26, #0a0d16 78%);">
+                       <div style="width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
+                         ${renderClassIcon(vis.classKey, 40)}
+                       </div>
+                       <div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
+                       <div style="font-size:0.68rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
+                     </div>`
+                  : `<div class="armory-studio-portrait-fallback" style="background:radial-gradient(ellipse at 50% 35%, ${resolvedClassColor}26, #0a0d16 78%);">
+                       <div style="width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:${resolvedClassColor}22;border:1.5px solid ${resolvedClassColor}88;box-shadow:0 0 20px ${resolvedClassColor}44;">
+                         ${renderClassIcon(vis.classKey, 40)}
+                       </div>
+                       <div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">${esc(character.name)}</div>
+                       <div style="font-size:0.68rem;color:#94a3b8;">${esc(character.className || vis.classKey)} · ${esc(vis.factionLabel)}</div>
+                     </div>`}
+                <div class="armory-studio-vignette"></div>
+                <div class="armory-studio-sheen" data-studio-sheen></div>
+              </div>
             </div>
-            <div style="display:flex;align-items:center;gap:4px;font-size:0.71rem;color:var(--text-secondary);margin-top:1px;">
-              ${renderClassIcon(vis.classKey, 13)}
-              <span style="color:${classColor};font-weight:700;">${esc(character.className || vis.classKey)}</span>
+            <div class="armory-studio-floor-shadow" data-studio-shadow
+              style="background:radial-gradient(ellipse at 50% 50%, ${vis.dominantRarity.hex}55, rgba(0,0,0,0.85) 68%, transparent 100%);"></div>
+          </div>
+
+          <div class="armory-paperdoll-col is-right" aria-label="${esc(t('Waffen, Flügel & Schmuck', 'Weapons, Wings & Accessories'))}">
+            ${paperdoll.rightSlots.map(renderPaperdollSlotHtml).join('')}
+          </div>
+        </div>
+
+        <div class="armory-studio-hint">
+          ${esc(t('Ziehen: 3D-Tilt · Mausrad: Zoom · Slot klicken: Gear hervorheben', 'Drag: 3D-Tilt · Wheel: Zoom · Click slot: Highlight Gear'))}
+        </div>
+      </div>
+
+      <!-- Bottom Studio Pedestal Info Bar -->
+      <div class="armory-studio-pedestal">
+        <div class="armory-studio-ped-row">
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:0.9rem;color:var(--text-primary,#f8fafc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(character.name)}</strong>
+              <span class="badge ${vis.isElyos ? 'badge-elyos' : 'badge-asmodian'}" style="font-size:0.6rem;padding:1px 6px;">${esc(vis.factionLabel)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;font-size:0.71rem;color:var(--text-secondary,#cbd5e1);margin-top:2px;">
+              ${renderClassIcon(vis.classKey, 14)}
+              <span style="color:${resolvedClassColor};font-weight:700;">${esc(character.className || vis.classKey)}</span>
               <span>· Lv.${Number(character.level || 45)}</span>
             </div>
           </div>
           <div style="text-align:right;flex-shrink:0;">
-            <div class="mono" style="font-size:0.84rem;font-weight:800;color:${classColor};line-height:1.15;">${fmtNum(character.combatPower)} <span style="font-size:0.63rem;color:var(--text-muted);font-weight:600;">CP</span></div>
-            <div class="mono" style="font-size:0.74rem;font-weight:700;color:#fbbf24;line-height:1.2;">${vis.ilvl > 0 ? fmtNum(vis.ilvl) : '—'} <span style="font-size:0.63rem;color:var(--text-muted);font-weight:600;">iLvl</span></div>
+            <div class="mono" style="font-size:0.86rem;font-weight:800;color:${resolvedClassColor};line-height:1.15;">
+              ${fmtNum(character.combatPower)} <span style="font-size:0.62rem;color:var(--text-muted,#94a3b8);font-weight:600;">CP</span>
+            </div>
+            <div class="mono" style="font-size:0.74rem;font-weight:700;color:#fbbf24;line-height:1.2;">
+              ${vis.ilvl > 0 ? fmtNum(vis.ilvl) : '—'} <span style="font-size:0.62rem;color:var(--text-muted,#94a3b8);font-weight:600;">iLvl</span>
+            </div>
           </div>
         </div>
-        <div style="font-size:0.64rem;color:var(--text-muted);line-height:1.35;">
-          ℹ ${esc(betaHint)}
+
+        <div class="armory-studio-ped-row" style="gap:6px;flex-wrap:wrap;">
+          <div class="armory-studio-chips" style="flex:1;min-width:0;">
+            ${mainWeapon ? `
+              <button type="button" class="armory-studio-chip" data-studio-weapon-chip="${mainWeaponEntry.idx}"
+                title="${esc(mainWeapon.itemName)}"
+                style="border-color:${mainWeaponRarity.border};color:${mainWeaponRarity.text};">
+                ${mainWeapon.iconUrl
+                  ? `<img src="${esc(mainWeapon.iconUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';" />`
+                  : '<span>⚔</span>'}
+                <span class="armory-studio-chip-label">${mainWeapon.enchantLevel > 0 ? `+${mainWeapon.enchantLevel} ` : ''}${esc(mainWeapon.itemName)}</span>
+              </button>` : ''}
+            <button type="button" class="armory-studio-chip" data-studio-wing-chip
+              title="${esc(wingLabel)}"
+              style="border-color:${wingRarity.border};color:${wingRarity.text};">
+              ${wingIconUrl
+                ? `<img src="${esc(wingIconUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';" />`
+                : '<span>🪽</span>'}
+              <span class="armory-studio-chip-label">${esc(wingLabel)}</span>
+            </button>
+          </div>
+
+          <div class="armory-studio-mode-toggle" role="group" aria-label="${esc(t('Studio-Ansicht', 'Studio View'))}">
+            <button type="button" class="armory-studio-mode-btn ${state.viewMode === 'paperdoll' ? 'active' : ''}" data-studio-mode="paperdoll">
+              ${esc(t('Studio + Paperdoll', 'Studio + Paperdoll'))}
+            </button>
+            <button type="button" class="armory-studio-mode-btn ${state.viewMode === 'clean' ? 'active' : ''}" data-studio-mode="clean">
+              ${esc(t('Clean Portrait', 'Clean Portrait'))}
+            </button>
+          </div>
         </div>
       </div>
     </div>
   `;
 
-  const canvas = hostEl.querySelector('[data-3d-canvas]');
+  const stageEl = hostEl.querySelector('[data-studio-stage]');
+  const viewportEl = hostEl.querySelector('[data-studio-viewport]');
+  const canvas = hostEl.querySelector('[data-studio-canvas]');
   const ctx2d = canvas?.getContext('2d');
-  if (!canvas || !ctx2d) return null;
+  const cardEl = hostEl.querySelector('[data-studio-card]');
+  const frameEl = hostEl.querySelector('[data-studio-frame]');
+  const sheenEl = hostEl.querySelector('[data-studio-sheen]');
+  const shadowEl = hostEl.querySelector('[data-studio-shadow]');
+  const gridEl = hostEl.querySelector('[data-studio-grid]');
+
+  if (!viewportEl || !canvas || !ctx2d || !cardEl) return null;
+
+  // Floating In-Game Item Tooltip (attached to body so never clipped by stage overflow)
+  const tooltipEl = document.createElement('div');
+  tooltipEl.className = 'armory-studio-tooltip';
+  tooltipEl.setAttribute('role', 'tooltip');
+  document.body.appendChild(tooltipEl);
 
   let destroyed = false;
   let rafId = 0;
   let lastTs = performance.now();
   let animTime = 0;
+  let viewW = 360;
+  let viewH = 380;
+
   let dragging = false;
-  let lastX = 0;
-  let lastY = 0;
-  let viewW = 340;
-  let viewH = 395;
+  let pointerStartX = 0;
+  let pointerStartY = 0;
+  let dragStartRotY = 0;
+  let dragStartRotX = 0;
+  let hoverRotY = 0;
+  let hoverRotX = 0;
+  let isHoveringStage = false;
+  let highlightTimer = 0;
+  let selectedSlotTimer = 0;
 
   const resizeCanvas = () => {
     if (!canvas.isConnected) return;
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(220, Math.round(rect.width || hostEl.clientWidth || 340));
-    const h = Math.max(320, Math.round(rect.height || 395));
+    const rect = viewportEl.getBoundingClientRect();
+    const w = Math.max(240, Math.round(rect.width || hostEl.clientWidth || 360));
+    const h = Math.max(320, Math.round(rect.height || 380));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     viewW = w;
     viewH = h;
@@ -1135,76 +1593,238 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
   let resizeObs = null;
   if (typeof ResizeObserver !== 'undefined') {
     resizeObs = new ResizeObserver(() => resizeCanvas());
-    resizeObs.observe(canvas);
+    resizeObs.observe(viewportEl);
   }
   resizeCanvas();
 
-  // Interactive Pointer Drag (360° Yaw + Vertical Pitch + Inertia)
+  // Smart viewport-clamped floating tooltip positioning
+  const showSlotTooltip = (slotEl, slotData) => {
+    if (destroyed || !slotData) return;
+    const html = renderSlotTooltipHtml(slotData, vis, t);
+    if (!html) return;
+    tooltipEl.innerHTML = html;
+    tooltipEl.classList.add('is-visible');
+
+    const rect = slotEl.getBoundingClientRect();
+    const ttW = tooltipEl.offsetWidth || 274;
+    const ttH = tooltipEl.offsetHeight || 180;
+    const margin = 10;
+
+    let left = rect.right + margin;
+    if (left + ttW > window.innerWidth - 12) {
+      left = rect.left - ttW - margin;
+    }
+    left = clamp(left, 10, Math.max(10, window.innerWidth - ttW - 10));
+
+    let top = rect.top + rect.height * 0.5 - ttH * 0.35;
+    top = clamp(top, 10, Math.max(10, window.innerHeight - ttH - 10));
+
+    tooltipEl.style.left = `${Math.round(left)}px`;
+    tooltipEl.style.top = `${Math.round(top)}px`;
+  };
+
+  const hideSlotTooltip = () => {
+    tooltipEl.classList.remove('is-visible');
+  };
+
+  // Smooth scroll & highlight target item in right-side Equipment list
+  const highlightEquipmentItem = (gearIdx, slotBtn = null) => {
+    const scope = hostEl.closest('.armory-equip-3d-layout') || document;
+    const target = scope.querySelector(`[data-open-gear-idx="${gearIdx}"]`);
+    if (target) {
+      scope.querySelectorAll('.armory-studio-gear-highlight').forEach((el) => {
+        el.classList.remove('armory-studio-gear-highlight');
+      });
+      target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      void target.offsetWidth;
+      target.classList.add('armory-studio-gear-highlight');
+      clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => {
+        target.classList.remove('armory-studio-gear-highlight');
+      }, 2400);
+    }
+    if (slotBtn) {
+      hostEl.querySelectorAll('.armory-paperdoll-slot.is-selected').forEach((b) => b.classList.remove('is-selected'));
+      slotBtn.classList.add('is-selected');
+      clearTimeout(selectedSlotTimer);
+      selectedSlotTimer = setTimeout(() => {
+        slotBtn.classList.remove('is-selected');
+      }, 1800);
+    }
+  };
+
+  const scrollToWingsPetSection = () => {
+    const bottomGrid = hostEl.closest('.card, section, main, #view-root, body')?.querySelector('.armory-overview-bottom-grid')
+      || document.querySelector('.armory-overview-bottom-grid');
+    if (bottomGrid) {
+      bottomGrid.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
+  };
+
+  // Bind Paperdoll slot hover & click interactions
+  hostEl.querySelectorAll('.armory-paperdoll-slot').forEach((btn) => {
+    const key = btn.getAttribute('data-slot-key');
+    const slotData = allSlotsByKey.get(key);
+    if (!slotData || btn.classList.contains('is-empty')) return;
+
+    btn.addEventListener('mouseenter', () => showSlotTooltip(btn, slotData));
+    btn.addEventListener('focus', () => showSlotTooltip(btn, slotData));
+    btn.addEventListener('mouseleave', hideSlotTooltip);
+    btn.addEventListener('blur', hideSlotTooltip);
+    btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideSlotTooltip();
+      if (slotData.kind === 'wing' || slotData.kind === 'pet') {
+        scrollToWingsPetSection();
+        return;
+      }
+      const gearIdx = Number(btn.getAttribute('data-slot-gear-idx'));
+      if (!Number.isFinite(gearIdx) || gearIdx < 0) return;
+      if (e.shiftKey && onOpenWeaponTooltip) {
+        onOpenWeaponTooltip(gearIdx);
+      } else {
+        highlightEquipmentItem(gearIdx, btn);
+      }
+    });
+  });
+
+  // Interactive 3D studio tilt via pointer drag + subtle hover parallax + scroll zoom
   const onPointerDown = (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (e.target.closest('.armory-paperdoll-slot, button')) return;
     dragging = true;
-    lastX = e.clientX;
-    lastY = e.clientY;
-    cam.velYaw = 0;
-    canvas.style.cursor = 'grabbing';
-    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    pointerStartX = e.clientX;
+    pointerStartY = e.clientY;
+    dragStartRotY = state.targetRotY;
+    dragStartRotX = state.targetRotX;
+    viewportEl.classList.add('is-dragging');
+    try { viewportEl.setPointerCapture(e.pointerId); } catch {}
   };
+
   const onPointerMove = (e) => {
-    if (!dragging) return;
-    const dx = e.clientX - lastX;
-    const dy = e.clientY - lastY;
-    lastX = e.clientX;
-    lastY = e.clientY;
-    const dYaw = dx * 0.0115;
-    cam.yaw += dYaw;
-    cam.velYaw = dYaw;
-    cam.pitch = clamp(cam.pitch + dy * 0.0085, -0.44, 0.54);
+    if (dragging) {
+      const dx = e.clientX - pointerStartX;
+      const dy = e.clientY - pointerStartY;
+      state.targetRotY = clamp(dragStartRotY + dx * 0.14, -20, 20);
+      state.targetRotX = clamp(dragStartRotX - dy * 0.1, -14, 14);
+      return;
+    }
+    const rect = viewportEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+      const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+      isHoveringStage = true;
+      hoverRotY = clamp(nx * 6.5, -7, 7);
+      hoverRotX = clamp(-ny * 4.5, -5, 5);
+    }
   };
+
   const onPointerUp = (e) => {
     if (!dragging) return;
     dragging = false;
-    canvas.style.cursor = 'grab';
-    try { canvas.releasePointerCapture(e.pointerId); } catch {}
+    viewportEl.classList.remove('is-dragging');
+    try { viewportEl.releasePointerCapture(e.pointerId); } catch {}
   };
+
+  const onPointerLeave = () => {
+    isHoveringStage = false;
+    hoverRotY = 0;
+    hoverRotX = 0;
+  };
+
   const onWheel = (e) => {
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.1 : -0.1;
-    cam.zoom = clamp(Math.round((cam.zoom + delta) * 100) / 100, 0.68, 1.68);
+    const delta = e.deltaY < 0 ? 0.08 : -0.08;
+    state.zoom = clamp(Math.round((state.zoom + delta) * 100) / 100, 0.8, 1.45);
   };
 
-  canvas.addEventListener('pointerdown', onPointerDown);
-  canvas.addEventListener('pointermove', onPointerMove);
-  canvas.addEventListener('pointerup', onPointerUp);
-  canvas.addEventListener('pointercancel', onPointerUp);
-  canvas.addEventListener('wheel', onWheel, { passive: false });
+  viewportEl.addEventListener('pointerdown', onPointerDown);
+  viewportEl.addEventListener('pointermove', onPointerMove);
+  viewportEl.addEventListener('pointerup', onPointerUp);
+  viewportEl.addEventListener('pointercancel', onPointerUp);
+  viewportEl.addEventListener('pointerleave', onPointerLeave);
+  viewportEl.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('scroll', hideSlotTooltip, { passive: true, capture: true });
 
-  // Toolbar buttons
-  const autoBtn = hostEl.querySelector('[data-3d-autorotate]');
-  const syncAutoBtn = () => {
-    if (!autoBtn) return;
-    autoBtn.classList.toggle('active', cam.autoRotate);
+  // Toolbar controls: Lighting Presets, Zoom, 3D-Tilt / Auto, Reset
+  const syncPresetButtons = () => {
+    if (stageEl) stageEl.setAttribute('data-preset', state.preset);
+    hostEl.querySelectorAll('[data-studio-preset]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-studio-preset') === state.preset);
+    });
+    if (frameEl) frameEl.style.background = presetObj().cardBg;
   };
-  autoBtn?.addEventListener('click', () => {
-    cam.autoRotate = !cam.autoRotate;
-    syncAutoBtn();
-  });
-  hostEl.querySelector('[data-3d-reset]')?.addEventListener('click', () => {
-    cam.yaw = -0.34;
-    cam.pitch = 0.14;
-    cam.zoom = 1.0;
-    cam.velYaw = 0;
-  });
-  hostEl.querySelectorAll('[data-3d-zoom]').forEach((btn) => {
+
+  hostEl.querySelectorAll('[data-studio-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const d = Number(btn.getAttribute('data-3d-zoom') || 0);
-      cam.zoom = clamp(Math.round((cam.zoom + d) * 100) / 100, 0.68, 1.68);
+      const id = btn.getAttribute('data-studio-preset');
+      if (id && PRESETS[id]) {
+        state.preset = id;
+        syncPresetButtons();
+      }
     });
   });
-  hostEl.querySelector('[data-3d-open-weapon]')?.addEventListener('click', (e) => {
-    const idx = Number(e.currentTarget.getAttribute('data-3d-open-weapon'));
-    if (idx >= 0 && onOpenWeaponTooltip) onOpenWeaponTooltip(idx);
+
+  const autoBtn = hostEl.querySelector('[data-studio-autotilt]');
+  const syncAutoBtn = () => {
+    if (autoBtn) autoBtn.classList.toggle('active', state.autoTilt);
+  };
+  autoBtn?.addEventListener('click', () => {
+    state.autoTilt = !state.autoTilt;
+    syncAutoBtn();
   });
 
+  hostEl.querySelectorAll('[data-studio-zoom]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const d = Number(btn.getAttribute('data-studio-zoom') || 0);
+      state.zoom = clamp(Math.round((state.zoom + d) * 100) / 100, 0.8, 1.45);
+    });
+  });
+
+  const resetView = () => {
+    state.zoom = 1.0;
+    state.targetRotY = 0;
+    state.targetRotX = 0;
+    hoverRotY = 0;
+    hoverRotX = 0;
+  };
+  hostEl.querySelector('[data-studio-reset]')?.addEventListener('click', resetView);
+
+  // Pedestal mode toggle: Studio + Paperdoll vs Clean Portrait
+  const syncModeUI = () => {
+    const isClean = state.viewMode === 'clean';
+    gridEl?.classList.toggle('is-clean-portrait', isClean);
+    hostEl.querySelectorAll('[data-studio-mode]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-studio-mode') === state.viewMode);
+    });
+    hideSlotTooltip();
+  };
+
+  hostEl.querySelectorAll('[data-studio-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.getAttribute('data-studio-mode');
+      if (mode === 'paperdoll' || mode === 'clean') {
+        state.viewMode = mode;
+        syncModeUI();
+      }
+    });
+  });
+
+  // Pedestal quick chips
+  hostEl.querySelector('[data-studio-weapon-chip]')?.addEventListener('click', (e) => {
+    const idx = Number(e.currentTarget.getAttribute('data-studio-weapon-chip'));
+    if (Number.isFinite(idx) && idx >= 0) {
+      if (onOpenWeaponTooltip) {
+        onOpenWeaponTooltip(idx);
+      } else {
+        highlightEquipmentItem(idx);
+      }
+    }
+  });
+  hostEl.querySelector('[data-studio-wing-chip]')?.addEventListener('click', scrollToWingsPetSection);
+
+  // Main 60fps studio lighting & smooth 3D parallax animation loop
   const tick = (now) => {
     if (destroyed || !canvas.isConnected) {
       controller.destroy();
@@ -1214,16 +1834,39 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
     lastTs = now;
     animTime += dt;
 
+    let goalY = state.targetRotY;
+    let goalX = state.targetRotX;
     if (!dragging) {
-      if (Math.abs(cam.velYaw) > 0.0006) {
-        cam.yaw += cam.velYaw;
-        cam.velYaw *= 0.92;
-      } else if (cam.autoRotate) {
-        cam.yaw += dt * 0.42;
+      if (isHoveringStage) {
+        goalY = clamp(state.targetRotY + hoverRotY, -20, 20);
+        goalX = clamp(state.targetRotX + hoverRotX, -14, 14);
+      } else if (state.autoTilt) {
+        goalY = clamp(state.targetRotY + Math.sin(animTime * 0.82) * 5.8, -20, 20);
+        goalX = clamp(state.targetRotX + Math.cos(animTime * 0.61) * 2.2, -14, 14);
       }
     }
 
-    renderFrame(ctx2d, viewW, viewH, vis, cam, particles, animTime);
+    const smooth = 1 - Math.exp(-dt * 9.5);
+    state.rotY += (goalY - state.rotY) * smooth;
+    state.rotX += (goalX - state.rotX) * smooth;
+
+    const floatY = state.autoTilt && !dragging ? Math.sin(animTime * 1.45) * 2.2 : 0;
+    cardEl.style.transform =
+      `translate3d(0, ${floatY.toFixed(2)}px, 0) rotateX(${state.rotX.toFixed(2)}deg) rotateY(${state.rotY.toFixed(2)}deg) scale(${state.zoom.toFixed(3)})`;
+
+    if (sheenEl) {
+      const sx = clamp(50 - state.rotY * 2.1, 10, 90);
+      const sy = clamp(24 + state.rotX * 2.2, 6, 85);
+      sheenEl.style.background =
+        `radial-gradient(circle 150px at ${sx.toFixed(1)}% ${sy.toFixed(1)}%, rgba(255,255,255,0.22), rgba(255,255,255,0.05) 45%, transparent 74%)`;
+    }
+    if (shadowEl) {
+      const shShift = (-state.rotY * 0.45).toFixed(1);
+      const shScale = clamp(state.zoom * 0.96, 0.82, 1.24).toFixed(3);
+      shadowEl.style.transform = `translateX(${shShift}px) scale(${shScale})`;
+    }
+
+    renderStudioBackdrop(ctx2d, viewW, viewH, presetObj(), vis, state.rotY, state.rotX, motes, animTime);
     rafId = requestAnimationFrame(tick);
   };
 
@@ -1233,25 +1876,39 @@ export function mountArmory3dViewer(hostEl, character, opts = {}) {
       if (destroyed) return;
       destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      clearTimeout(highlightTimer);
+      clearTimeout(selectedSlotTimer);
       if (resizeObs) {
         try { resizeObs.disconnect(); } catch {}
       }
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      canvas.removeEventListener('pointermove', onPointerMove);
-      canvas.removeEventListener('pointerup', onPointerUp);
-      canvas.removeEventListener('pointercancel', onPointerUp);
-      canvas.removeEventListener('wheel', onWheel);
+      viewportEl.removeEventListener('pointerdown', onPointerDown);
+      viewportEl.removeEventListener('pointermove', onPointerMove);
+      viewportEl.removeEventListener('pointerup', onPointerUp);
+      viewportEl.removeEventListener('pointercancel', onPointerUp);
+      viewportEl.removeEventListener('pointerleave', onPointerLeave);
+      viewportEl.removeEventListener('wheel', onWheel);
+      window.removeEventListener('scroll', hideSlotTooltip, { capture: true });
+      if (tooltipEl.parentNode) tooltipEl.parentNode.removeChild(tooltipEl);
       ACTIVE_CONTROLLERS.delete(controller);
     },
     resetCamera() {
-      cam.yaw = -0.34;
-      cam.pitch = 0.14;
-      cam.zoom = 1.0;
-      cam.velYaw = 0;
+      resetView();
     },
     setAutoRotate(on) {
-      cam.autoRotate = Boolean(on);
+      state.autoTilt = Boolean(on);
       syncAutoBtn();
+    },
+    setPreset(presetId) {
+      if (PRESETS[presetId]) {
+        state.preset = presetId;
+        syncPresetButtons();
+      }
+    },
+    setViewMode(mode) {
+      if (mode === 'paperdoll' || mode === 'clean') {
+        state.viewMode = mode;
+        syncModeUI();
+      }
     }
   };
 

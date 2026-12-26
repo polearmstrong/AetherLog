@@ -40,7 +40,7 @@ public sealed class SwitchMyCharacterRequest
 
 public static class AetherLogServerHost
 {
-    public const string AppVersion = "7.12.0";
+    public const string AppVersion = "7.13.0";
 
 #if AETHERLOG_ADMIN
     public static readonly bool IsAdminEdition = true;
@@ -167,8 +167,22 @@ public static class AetherLogServerHost
         _ = app.Services.GetRequiredService<CommunityStatsService>();
         var pvp = app.Services.GetRequiredService<PvpTrackerService>();
 
-        // Wire live Npcap-observed specialties fallback into Armory when a character has no local saved picks
+        // Wire live In-Game DB observed specialties (Npcap + Combat History + kisk.app) into Armory
         armory.ObservedSpecialtiesProvider = (name, cls) => specialties.GetObservedSpecialtyPicksForArmory(name, cls);
+        armory.ObservedSpecialtySourcesProvider = (name, cls) => specialties.GetObservedSpecialtySourcesForArmory(name, cls);
+
+        // Automatically feed every archived combat encounter's 8-digit skill codes into persistent specialty DB
+        combat.EncounterArchived += summary =>
+        {
+            try
+            {
+                specialties.RecordEncounterArchived(summary);
+            }
+            catch
+            {
+                // Non-fatal background specialty archive hook
+            }
+        };
 
         // Feed live Npcap combat skill events into SpecialtyTrackerService for real-time player & class specialty tracking
         combat.LiveCombatEvent += ev =>
@@ -1616,11 +1630,44 @@ public static class AetherLogServerHost
             return Results.Ok(intel);
         });
 
-        app.MapGet("/api/specialties/observed", (
+        app.MapGet("/api/specialties/observed", async (
             string? name,
             string? className,
-            SpecialtyTrackerService specialties) =>
-            Results.Ok(specialties.GetPlayerSpecialties(name ?? "", className)));
+            string? region,
+            string? server,
+            SpecialtyTrackerService specialties,
+            KiskApiService kisk,
+            CancellationToken ct) =>
+        {
+            var cleanName = (name ?? "").Trim();
+            var current = specialties.GetPlayerSpecialties(cleanName, className);
+
+            if (!string.IsNullOrWhiteSpace(cleanName) &&
+                current.DecodedSpecialtySkillCount < 3 &&
+                !string.IsNullOrWhiteSpace(region) &&
+                !string.IsNullOrWhiteSpace(server))
+            {
+                try
+                {
+                    var discoveredCodes = await kisk.FetchPlayerSkillCodesAsync(region, server, cleanName, ct);
+                    if (discoveredCodes.Count > 0)
+                    {
+                        specialties.RecordExternalApiSkillCodes(cleanName, className, discoveredCodes, "kisk-api");
+                        current = specialties.GetPlayerSpecialties(cleanName, className);
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Non-fatal: return local DB observations even if kisk.app lookup fails
+                }
+            }
+
+            return Results.Ok(current);
+        });
 
         app.MapGet("/api/specialties/meta", (
             string? className,
@@ -1630,7 +1677,7 @@ public static class AetherLogServerHost
         app.MapGet("/api/community/meta", (string? boss, CommunityStatsService community) =>
             Results.Ok(community.GetMetaReport(boss)));
 
-        app.MapPost("/api/community/logs/import", async (HttpRequest req, CommunityStatsService community, ConfigStore store) =>
+        app.MapPost("/api/community/logs/import", async (HttpRequest req, CommunityStatsService community, SpecialtyTrackerService specialties, ConfigStore store) =>
         {
             var isEn = (store.GetSettings().Language ?? "de").Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
             List<EncounterSummaryDto>? logs = null;
@@ -1664,6 +1711,14 @@ public static class AetherLogServerHost
                         ? "Invalid JSON format for combat log import."
                         : "Ungültiges JSON-Format für Combat-Log-Import."
                 });
+            }
+
+            if (logs is { Count: > 0 })
+            {
+                foreach (var log in logs)
+                {
+                    try { specialties.RecordEncounterArchived(log); } catch { }
+                }
             }
 
             return Results.Ok(community.ImportLogs(logs));

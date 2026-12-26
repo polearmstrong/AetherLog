@@ -1,4 +1,4 @@
-// Typed REST + SSE client wrapper for AetherLog v7.12 Aion 2 Companion API
+// Typed REST + SSE client wrapper for AetherLog v7.13 Aion 2 Companion API
 
 import { getPlayNcLang, getShortLang } from './state.js';
 
@@ -280,11 +280,11 @@ export const api = {
   getCommunityMeta: (boss = 'all') => request(`/api/community/meta${buildQuery({ boss })}`),
   importCommunityLogs: (logs) => request('/api/community/logs/import', { method: 'POST', body: logs }),
 
-  // kisk.app Live Meta & Observed Skill Specialties (v7.12)
+  // kisk.app Live Meta & Observed Skill Specialties (v7.13)
   getKiskMeta: (region = 'eu', server = '') => request('/api/kisk/meta' + buildQuery({ region, server })),
   getKiskBattles: (region = 'eu', server = '', days = 7) => request('/api/kisk/battles' + buildQuery({ region, server, days })),
   getKiskCharacter: (region = 'eu', server = '', name = '') => request('/api/kisk/character' + buildQuery({ region, server, name })),
-  getObservedSpecialties: (name = '', className = '') => request('/api/specialties/observed' + buildQuery({ name, className })),
+  getObservedSpecialties: (name = '', className = '', region = '', server = '') => request('/api/specialties/observed' + buildQuery({ name, className, region, server })),
   getSpecialtyMeta: (className = '') => request('/api/specialties/meta' + buildQuery({ className })),
 
   // PvP (Abyss Sessions, Loot Tracking & Arena of Solitude)

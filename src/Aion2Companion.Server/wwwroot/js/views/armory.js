@@ -14,53 +14,341 @@ import {
   destroyAllArmory3dViewers
 } from '../components/armory3dViewer.js';
 
-function ensureArmoryV712Styles() {
-  if (typeof document === 'undefined' || document.getElementById('armory-v712-styles')) return;
+function ensureArmoryV713Styles() {
+  if (typeof document === 'undefined') return;
+  const legacy = document.getElementById('armory-v712-styles');
+  if (legacy) legacy.remove();
+
+  if (!document.getElementById('aetherlog-daev-ingame-v713')) {
+    const shared = document.createElement('style');
+    shared.id = 'aetherlog-daev-ingame-v713';
+    shared.textContent = `
+      /* AetherLog v7.13 — Authentic In-Game Self-Contained Daevanion Framed Tiles (Zero Overlap) */
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile:hover,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-active,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-locked,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-added,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-removed,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-start,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-keystone,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-keystone.daev-grade-heroic.is-active,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-major,
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.daev-ingame-minor {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        outline: none !important;
+        overflow: visible !important;
+        cursor: pointer;
+        box-sizing: border-box;
+        transition: transform 0.14s ease, filter 0.14s ease;
+        font-family: inherit;
+      }
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile:hover {
+        transform: translate(-50%, -50%) scale(1.08) !important;
+        z-index: 28 !important;
+      }
+      .daev-board-canvas .daev-node-tile.daev-ingame-tile.is-selected {
+        z-index: 24 !important;
+        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.85)) !important;
+      }
+
+      /* Start Node (96 x 60px) — Golden Beveled Diamond-Hex Medallion */
+      .daev-ingame-tile.daev-ingame-start {
+        width: 96px;
+        height: 60px;
+      }
+      .daev-ingame-start .daev-tile-frame {
+        width: 100%;
+        height: 100%;
+        clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
+        padding: 2px;
+        background: linear-gradient(135deg, #fef08a 0%, #f59e0b 52%, #b45309 100%);
+        box-sizing: border-box;
+      }
+      .daev-ingame-start .daev-tile-inner {
+        width: 100%;
+        height: 100%;
+        clip-path: polygon(13px 0, calc(100% - 13px) 0, 100% 50%, calc(100% - 13px) 100%, 13px 100%, 0 50%);
+        background: radial-gradient(ellipse at 50% 24%, rgba(251, 191, 36, 0.38) 0%, rgba(46, 24, 6, 0.96) 62%, #0c0a09 100%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1px;
+        padding: 3px 13px;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+      .daev-ingame-start.is-active {
+        filter: drop-shadow(0 0 11px rgba(251, 191, 36, 0.72));
+      }
+      .daev-ingame-start .daev-tile-star {
+        font-size: 11px;
+        line-height: 1;
+        color: #fef08a;
+        text-shadow: 0 0 6px rgba(251, 191, 36, 0.95);
+      }
+
+      /* Keystone / Skill Node (102 x 64px) — Glowing Golden / Heroic-Red Beveled Hex-Badge Card */
+      .daev-ingame-tile.daev-ingame-keystone {
+        width: 102px;
+        height: 64px;
+      }
+      .daev-ingame-keystone .daev-tile-frame {
+        width: 100%;
+        height: 100%;
+        clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 13px, 100% calc(100% - 13px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 13px), 0 13px);
+        padding: 2px;
+        background: var(--tile-rim, linear-gradient(145deg, #fde047, #d97706));
+        box-sizing: border-box;
+      }
+      .daev-ingame-keystone .daev-tile-inner {
+        width: 100%;
+        height: 100%;
+        clip-path: polygon(9px 0, calc(100% - 9px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 9px) 100%, 9px 100%, 0 calc(100% - 12px), 0 12px);
+        background: var(--tile-bg, linear-gradient(160deg, rgba(120, 53, 15, 0.94), rgba(10, 14, 26, 0.98)));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        padding: 3px 6px;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+      .daev-ingame-keystone.is-active {
+        filter: drop-shadow(0 0 10px var(--tile-glow, rgba(251, 191, 36, 0.72)));
+      }
+      .daev-ingame-keystone .daev-tile-icon {
+        width: 15px;
+        height: 15px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .daev-ingame-keystone .daev-tile-icon img {
+        width: 15px;
+        height: 15px;
+        border-radius: 3px;
+        object-fit: cover;
+        display: block;
+      }
+
+      /* Major Stat Node (94 x 52px) — Luminous Rounded-Hex Medallion */
+      .daev-ingame-tile.daev-ingame-major {
+        width: 94px;
+        height: 52px;
+      }
+      .daev-ingame-major .daev-tile-frame {
+        width: 100%;
+        height: 100%;
+        border-radius: 12px;
+        border: 1.8px solid var(--tile-rim-color, rgba(56, 189, 248, 0.78));
+        background: var(--tile-bg, linear-gradient(160deg, rgba(15, 45, 76, 0.94), rgba(8, 13, 25, 0.97)));
+        box-shadow: var(--tile-shadow, 0 0 12px rgba(56, 189, 248, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1px;
+        padding: 3px 5px;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+
+      /* Minor Stat Node (88 x 46px) — Clean Luminous Pill-Medallion Tile */
+      .daev-ingame-tile.daev-ingame-minor {
+        width: 88px;
+        height: 46px;
+      }
+      .daev-ingame-minor .daev-tile-frame {
+        width: 100%;
+        height: 100%;
+        border-radius: 10px;
+        border: 1.5px solid var(--tile-rim-color, rgba(56, 189, 248, 0.62));
+        background: var(--tile-bg, linear-gradient(160deg, rgba(12, 32, 58, 0.92), rgba(7, 11, 22, 0.97)));
+        box-shadow: var(--tile-shadow, 0 0 9px rgba(56, 189, 248, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1px;
+        padding: 2px 5px;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+
+      /* Subtle Glowing Orb Indicator inside Major & Minor Stat Tiles */
+      .daev-tile-orb {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        margin-bottom: 1px;
+        background: var(--orb-bg, #38bdf8);
+        border: 1px solid var(--orb-border, #e0f2fe);
+        box-shadow: var(--orb-glow, 0 0 6px rgba(56, 189, 248, 0.85));
+      }
+      .daev-ingame-major .daev-tile-orb {
+        width: 7px;
+        height: 7px;
+      }
+
+      /* Crisp Inside-Tile Typography (Zero Ellipsis, Zero Overflow) */
+      .daev-tile-line1 {
+        font-size: 10.5px;
+        font-weight: 800;
+        line-height: 1.06;
+        letter-spacing: -0.01em;
+        color: var(--tile-l1, #f8fafc);
+        text-align: center;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: clip;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+      }
+      .daev-tile-line2 {
+        font-size: 8.6px;
+        font-weight: 700;
+        line-height: 1.06;
+        letter-spacing: 0.01em;
+        color: var(--tile-l2, #bae6fd);
+        text-align: center;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: clip;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+      }
+      .daev-ingame-keystone .daev-tile-line1 {
+        font-size: 8.8px;
+        font-weight: 800;
+        color: var(--tile-l1, #fef08a);
+      }
+      .daev-ingame-keystone .daev-tile-line1.is-long {
+        font-size: 8px;
+      }
+      .daev-ingame-keystone .daev-tile-line2 {
+        font-size: 9.8px;
+        font-weight: 900;
+        color: var(--tile-l2, #ffffff);
+      }
+      .daev-ingame-start .daev-tile-line1 {
+        font-size: 9.8px;
+        font-weight: 900;
+        color: #fef08a;
+      }
+      .daev-ingame-start .daev-tile-line2 {
+        font-size: 7.2px;
+        font-weight: 800;
+        letter-spacing: 0.09em;
+        color: rgba(251, 191, 36, 0.88);
+      }
+
+      /* Locked / Preview-Diff States */
+      .daev-ingame-tile.is-locked {
+        opacity: 0.78;
+      }
+      .daev-ingame-tile.is-locked:hover {
+        opacity: 1;
+      }
+      .daev-ingame-tile.is-added .daev-tile-frame {
+        border-color: #4ade80 !important;
+        box-shadow: 0 0 14px rgba(74, 222, 128, 0.52), inset 0 1px 0 rgba(187, 247, 208, 0.25) !important;
+      }
+      .daev-ingame-keystone.is-added .daev-tile-frame,
+      .daev-ingame-start.is-added .daev-tile-frame {
+        background: linear-gradient(145deg, #86efac, #16a34a) !important;
+      }
+      .daev-ingame-tile.is-removed .daev-tile-frame {
+        border-color: #f87171 !important;
+        border-style: dashed !important;
+        opacity: 0.74;
+      }
+      .daev-ingame-keystone.is-removed .daev-tile-frame,
+      .daev-ingame-start.is-removed .daev-tile-frame {
+        background: linear-gradient(145deg, #f87171, #7f1d1d) !important;
+        opacity: 0.74;
+      }
+    `;
+    document.head.appendChild(shared);
+  }
+
+  if (document.getElementById('armory-v713-styles')) return;
   const style = document.createElement('style');
-  style.id = 'armory-v712-styles';
+  style.id = 'armory-v713-styles';
   style.textContent = `
+    [data-armory-root] {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      overflow-x: clip;
+    }
+    .armory-daev-grid,
     .armory-daev-grid.daev-layout-wide {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 248px;
-      gap: 10px;
+      display: grid !important;
+      grid-template-columns: minmax(0, 1fr) 236px !important;
+      gap: 12px !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      overflow: hidden !important;
+      box-sizing: border-box !important;
       align-items: start;
     }
-    .daev-side-panel {
-      width: 248px;
-      max-width: 100%;
+    .armory-daev-grid > *,
+    .armory-daev-grid.daev-layout-wide > * {
+      min-width: 0 !important;
+      max-width: 100% !important;
+      box-sizing: border-box !important;
+    }
+    .armory-daev-grid .daev-side-panel {
+      width: 236px !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
       display: flex;
       flex-direction: column;
       gap: 8px;
-      font-size: 0.76rem;
+      font-size: 0.75rem;
+      overflow: hidden;
+      box-sizing: border-box;
     }
-    .daev-side-panel .card {
+    .armory-daev-grid .daev-side-panel .card,
+    .armory-daev-grid .daev-side-panel .daev-side-card {
       padding: 10px 11px;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+      box-sizing: border-box;
     }
-    .daev-board-canvas .daev-node-caption,
-    .daev-board-canvas.daev-zoom-out .daev-node-tile:not(.is-skill) .daev-node-caption,
-    .daev-board-canvas.daev-zoom-out .daev-node-tile.is-skill .daev-node-caption {
-      display: -webkit-box !important;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 2;
-      white-space: normal !important;
-      word-break: normal !important;
-      overflow-wrap: break-word !important;
-      text-overflow: clip !important;
-      overflow: hidden !important;
-      max-width: 138px !important;
-      line-height: 1.14 !important;
-      text-align: center;
-      padding: 2px 5px !important;
-    }
-    .daev-board-canvas .daev-node-tile.is-skill .daev-node-caption,
-    .daev-board-canvas .daev-node-tile.daev-tier-keystone .daev-node-caption {
-      max-width: 148px !important;
+    .armory-daev-grid .daev-bonus-chip {
+      max-width: 100%;
+      white-space: normal;
+      word-break: break-word;
     }
     .armory-equip-3d-layout {
       display: grid;
-      grid-template-columns: minmax(300px, 368px) minmax(0, 1fr);
-      gap: 12px;
+      grid-template-columns: minmax(340px, 430px) minmax(0, 1fr);
+      gap: 14px;
       align-items: start;
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .armory-equip-3d-layout > * {
+      min-width: 0;
     }
     .armory-equip-3d-layout.is-3d-hidden {
       grid-template-columns: 1fr;
@@ -88,6 +376,8 @@ function ensureArmoryV712Styles() {
       background: #050811;
       padding: 10px 14px 14px;
       gap: 10px;
+      box-sizing: border-box;
+      overflow: hidden;
     }
     .daev-armory-fullscreen .daev-board-viewport {
       height: calc(100vh - 110px) !important;
@@ -102,11 +392,12 @@ function ensureArmoryV712Styles() {
       }
     }
     @media (max-width: 1040px) {
+      .armory-daev-grid,
       .armory-daev-grid.daev-layout-wide {
-        grid-template-columns: 1fr;
+        grid-template-columns: 1fr !important;
       }
-      .daev-side-panel {
-        width: 100%;
+      .armory-daev-grid .daev-side-panel {
+        width: 100% !important;
       }
     }
   `;
@@ -226,85 +517,129 @@ function computeItemLevel(c) {
   return eq.reduce((s, e) => s + Number(e.itemLevel || 0), 0);
 }
 
-// Word-boundary safe trim (NEVER slices mid-word!)
-function trimAtWordBoundary(str, maxLen = 28) {
+// Word-boundary safe trim (NEVER slices mid-word and NEVER appends "...")
+function trimAtWordBoundary(str, maxLen = 15) {
   const s = String(str || '').replace(/\s+/g, ' ').trim();
   if (s.length <= maxLen) return s;
   const cut = s.slice(0, maxLen);
   const lastSpace = cut.lastIndexOf(' ');
-  return lastSpace >= Math.floor(maxLen * 0.5) ? cut.slice(0, lastSpace).trim() : cut.trim();
+  return lastSpace >= Math.floor(maxLen * 0.45) ? cut.slice(0, lastSpace).trim() : cut.trim();
 }
 
-// Parse crisp, non-truncated readable caption for Daevanion board nodes
-function compactNodeCaption(node) {
+const DAEV_SHORT_STAT_MAP = [
+  [/pvp\s*attack(?:\s*power)?|pvp-angriff/i, 'PvP Atk'],
+  [/pvp\s*defense|pvp-vert/i, 'PvP Def'],
+  [/pve\s*attack(?:\s*power)?|pve-angriff/i, 'PvE Atk'],
+  [/pve\s*defense|pve-vert/i, 'PvE Def'],
+  [/crit(?:ical)?\s*(?:hit\s*)?resist|krit.*resist/i, 'Crit Res'],
+  [/crit(?:ical)?\s*damage(?:\s*boost)?|krit.*schaden/i, 'Crit Dmg'],
+  [/crit(?:ical)?\s*(?:hit|rate)|krit.*treffer|krit.*rate/i, 'Crit'],
+  [/boss\s*damage(?:\s*boost)?|boss-schaden/i, 'Boss Dmg'],
+  [/weapon\s*damage(?:\s*boost)?|waffenschaden/i, 'Wpn Dmg'],
+  [/damage\s*tolerance|damage\s*reduction|schadenstoleranz|schadensred/i, 'Dmg Res'],
+  [/damage\s*boost|schadensverst|schadensbonus/i, 'Dmg+'],
+  [/combat\s*speed|attack\s*speed|kampftempo|angriffstempo/i, 'Spd'],
+  [/cast(?:ing)?\s*speed|wirkgeschwindigkeit|zaubertempo/i, 'Cast Spd'],
+  [/move(?:ment)?\s*speed|bewegungstempo/i, 'Move Spd'],
+  [/cooldown|abklingzeit/i, 'CD'],
+  [/multi-?hit(?:\s*chance)?|mehrfachtreffer/i, 'Multi-Hit'],
+  [/magic\s*resist(?:ance)?|magieresist/i, 'M.Res'],
+  [/magic\s*boost|magieverst/i, 'M.Boost'],
+  [/magic\s*attack|magieangriff/i, 'M.Atk'],
+  [/magic\s*acc|magiepräz/i, 'M.Acc'],
+  [/attack\s*(?:power|bonus)?|angriffskraft|angriffsbonus|^angriff$/i, 'Atk'],
+  [/accuracy|präzision|genauigkeit/i, 'Acc'],
+  [/defense|verteidigung|abwehr/i, 'Def'],
+  [/evasion|ausweichen/i, 'Eva'],
+  [/parry|parieren/i, 'Parry'],
+  [/block/i, 'Block'],
+  [/hp\s*regen|tp-regen/i, 'HP Reg'],
+  [/mp\s*regen|mp-regen/i, 'MP Reg'],
+  [/max\.?\s*hp|^hp$|^tp$|lebenspunkte|max\.?\s*tp/i, 'HP'],
+  [/max\.?\s*mp|^mp$|mana/i, 'MP'],
+  [/stamina|ausdauer/i, 'Stam'],
+  [/heal(?:ing)?|heilung/i, 'Heal'],
+  [/penetrat|durchschlag/i, 'Pen']
+];
+
+function abbreviateDaevStat(rawStat, maxLen = 11) {
+  const clean = String(rawStat || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  for (const [rx, label] of DAEV_SHORT_STAT_MAP) {
+    if (rx.test(clean)) return label;
+  }
+  const stripped = clean
+    .replace(/\b(bonus|increase|erhöhung|power|kraft|rate|chance)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return trimAtWordBoundary(stripped || clean, maxLen);
+}
+
+// Parse concise 2-line inside-node labels for In-Game Daevanion Tiles (never overflows, never uses "...")
+function compactNodeCaption(node, boardTitle = '') {
   const eff = Array.isArray(node?.effects) && node.effects.length > 0 ? String(node.effects[0]).trim() : '';
   const typeStr = String(node?.type || '');
   const isStart = /start|origin|center/i.test(typeStr) || /\bstart\b/i.test(String(node?.name || ''));
   const isSkill = /skill|core|keystone/i.test(typeStr) || /lv\.?\s*\+/i.test(eff);
 
-  if (isStart && !eff) {
-    const cleanName = String(node?.name || 'Start')
+  if (isStart) {
+    const cleanBoard = String(boardTitle || node?.name || 'Start')
       .replace(/empyrean\s*lord\s*/gi, '')
-      .replace(/\s*[-–—:]\s*/g, ' ')
-      .replace(/\bnode\b/gi, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    return { text: trimAtWordBoundary(cleanName || 'Start', 24), isSkill: false };
-  }
-
-  if (!eff) {
-    const nm = String(node?.name || '')
-      .replace(/empyrean\s*lord\s*/gi, '')
-      .replace(/\b(empyrean|minor|node)\b/gi, '')
+      .replace(/\(.*?\)/g, '')
+      .replace(/\b(start|origin|node|board)\b/gi, '')
       .replace(/\s*[-–—:]\s*/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    return { text: trimAtWordBoundary(nm, 24), isSkill };
+    const label = trimAtWordBoundary(cleanBoard || 'Start', 12);
+    return {
+      text: label,
+      line1: label,
+      line2: label.toLowerCase() === 'start' ? '' : 'START',
+      isSkill: false
+    };
   }
 
-  // Match "Overhead Slam Lv. +1", "Rending Blow +1", "Attack Bonus +5", "Critical Hit +22"
+  // Match "Abwärtsschlag Lv. +1", "Abklingzeit -1.5%", "Critical Hit +22", "Max HP +100"
   const m = eff.match(/^(.+?)\s*(?:Lv\.?\s*)?([+\-]\s*[\d.,]+%?)$/i);
   if (m) {
     const rawStat = m[1].replace(/\s*Lv\.?$/i, '').replace(/\s+/g, ' ').trim();
     const val = m[2].replace(/\s+/g, '');
 
     if (isSkill) {
-      return { text: `${trimAtWordBoundary(rawStat, 24)} ${val}`, isSkill: true };
+      const skillLabel = trimAtWordBoundary(rawStat, 15);
+      return {
+        text: `${skillLabel} ${val}`,
+        line1: skillLabel,
+        line2: val,
+        isSkill: true
+      };
     }
 
-    const cleanStatMap = [
-      [/^attack\s*bonus$/i, 'Attack Bonus'],
-      [/^attack\s*power$|^angriffskraft$/i, 'Attack'],
-      [/^pvp\s*attack(?:\s*power)?$|^pvp-angriff/i, 'PvP Atk'],
-      [/^pvp\s*defense$|^pvp-vert/i, 'PvP Def'],
-      [/^pve\s*attack(?:\s*power)?$|^pve-angriff/i, 'PvE Atk'],
-      [/^pve\s*defense$|^pve-vert/i, 'PvE Def'],
-      [/crit(?:ical)?\s*(?:hit\s*)?resist|krit.*resist/i, 'Crit Resist'],
-      [/crit(?:ical)?\s*damage(?:\s*boost)?|krit.*schaden/i, 'Crit Dmg'],
-      [/crit(?:ical)?\s*(?:hit|rate)|krit.*treffer/i, 'Crit Hit'],
-      [/boss\s*damage(?:\s*boost)?|boss-schaden/i, 'Boss Dmg'],
-      [/weapon\s*damage(?:\s*boost)?|waffenschaden/i, 'Wpn Dmg'],
-      [/damage\s*boost|schadensverst/i, 'Dmg Boost'],
-      [/damage\s*tolerance|schadenstoleranz/i, 'Dmg Tol'],
-      [/combat\s*speed|attack\s*speed|kampftempo/i, 'Combat Spd'],
-      [/cast(?:ing)?\s*speed|wirkgeschwindigkeit/i, 'Cast Spd'],
-      [/multi-?hit(?:\s*chance)?|mehrfachtreffer/i, 'Multi-Hit'],
-      [/magic\s*resist(?:ance)?|magieresist/i, 'Magic Res'],
-      [/magic\s*boost|magieverst/i, 'Magic Boost'],
-      [/accuracy|präzision/i, 'Accuracy'],
-      [/defense|verteidigung/i, 'Defense'],
-      [/evasion|ausweichen/i, 'Evasion'],
-      [/block/i, 'Block'],
-      [/max\s*hp|^hp$|^tp$/i, 'Max HP'],
-      [/max\s*mp|^mp$/i, 'Max MP']
-    ];
-    for (const [rx, label] of cleanStatMap) {
-      if (rx.test(rawStat)) return { text: `${label} ${val}`, isSkill: false };
-    }
-    return { text: `${trimAtWordBoundary(rawStat, 22)} ${val}`, isSkill: false };
+    const shortStat = abbreviateDaevStat(rawStat, 11);
+    const keyLabel = trimAtWordBoundary(rawStat, 14);
+    return {
+      text: `${val} ${shortStat}`,
+      line1: val,
+      line2: shortStat,
+      keystoneLine1: keyLabel,
+      keystoneLine2: val,
+      isSkill: false
+    };
   }
 
-  return { text: trimAtWordBoundary(eff.replace(/\s*[-–—]\s*/g, ' '), 26), isSkill };
+  if (eff) {
+    const cleanEff = trimAtWordBoundary(eff.replace(/\s*[-–—]\s*/g, ' '), 13);
+    return { text: cleanEff, line1: cleanEff, line2: '', isSkill };
+  }
+
+  const nm = String(node?.name || '')
+    .replace(/empyrean\s*lord\s*/gi, '')
+    .replace(/\b(empyrean|minor|major|node)\b/gi, '')
+    .replace(/\s*[-–—:]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cleanNm = trimAtWordBoundary(nm || 'Node', 12);
+  return { text: cleanNm, line1: cleanNm, line2: '', isSkill };
 }
 
 function splitStatString(line) {
@@ -477,8 +812,9 @@ function normalizeSkillSpecialties(sk, ctx, { isStigma = false } = {}) {
   const unlockedCount = slots.filter((s) => s.unlocked).length;
   const note = String(sk?.specialtyNote || '').trim();
   const observedMeta = sk?._observedMeta || null;
-  const isObservedLive = source === 'observed-live' || source === 'observed' || source === 'npcap';
-  const isKiskMeta = source === 'kisk-meta' || source === 'meta';
+  const isObservedLive = source === 'observed-live' || source === 'observed' || source === 'npcap' || source === 'combat-db' || source === 'combat-history';
+  const isKiskApi = source === 'kisk-api' || source === 'kisk-killmail';
+  const isKiskMeta = source === 'kisk-meta' || source === 'meta' || source === 'community-meta';
   return {
     slots,
     isStigma: stigma,
@@ -487,6 +823,7 @@ function normalizeSkillSpecialties(sk, ctx, { isStigma = false } = {}) {
     isLivePlayNc: source === 'plaync',
     isLocalSaved: source === 'local-saved',
     isObservedLive,
+    isKiskApi,
     isKiskMeta,
     observedMeta,
     unlockedPickSlots,
@@ -983,7 +1320,9 @@ function clearResonanceCacheForChar(charId) {
 }
 
 function makeObservedSpecKey(char) {
-  return `${String(char?.name || '').trim().toLowerCase()}|${String(char?.className || '').trim().toLowerCase()}`;
+  const reg = normalizeRegion(char?.region || ui.region || 'eu');
+  const srv = String(char?.server || char?.serverName || char?.serverId || '').trim().toLowerCase();
+  return `${reg}|${srv}|${String(char?.name || '').trim().toLowerCase()}|${String(char?.className || '').trim().toLowerCase()}`;
 }
 
 function makeKiskCharKey(char) {
@@ -993,11 +1332,18 @@ function makeKiskCharKey(char) {
   return `${reg}|${srv}|${nm}`;
 }
 
+function toSkillBaseId(id) {
+  const num = Number(id || 0);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return num >= 10000000 ? Math.floor(num / 10000) * 10000 : num;
+}
+
 function buildObservedSkillLookup(observedPayload) {
   const byId = new Map();
   const byName = new Map();
   if (!observedPayload || typeof observedPayload !== 'object') return { byId, byName, totalObserved: 0 };
 
+  const payloadSource = String(observedPayload.source || '').trim().toLowerCase();
   const entries = Array.isArray(observedPayload.skills)
     ? observedPayload.skills
     : Array.isArray(observedPayload.entries)
@@ -1020,12 +1366,16 @@ function buildObservedSkillLookup(observedPayload) {
     const slots = rawSlots
       .map((x) => Number(x))
       .filter((n) => Number.isFinite(n) && n >= 1 && n <= 5);
-    const id = Number(entry.skillId || entry.skillCode || entry.id || 0);
+    const id = Number(entry.skillId || entry.baseSkillId || entry.skillCode || entry.id || 0);
+    const baseId = toSkillBaseId(id);
     const name = String(entry.skillName || entry.name || '').trim().toLowerCase();
+    const rawSource = String(entry.source || entry.evidenceSource || payloadSource || 'observed-live').trim().toLowerCase();
     const record = {
       slots: Array.from(new Set(slots)).sort((a, b) => a - b),
       casts: Number(entry.totalHits || entry.casts || entry.castCount || entry.observations || entry.count || 0),
       confidence: Number(entry.confidence || 0),
+      source: rawSource,
+      skillCode: Number(entry.skillCode || entry.lastSkillCode || 0),
       evidence: Array.isArray(entry.observedTraits)
         ? entry.observedTraits
         : Array.isArray(entry.evidence)
@@ -1036,6 +1386,7 @@ function buildObservedSkillLookup(observedPayload) {
       lastSeenUtc: entry.lastObservedUtc || entry.lastSeenUtc || entry.updatedAtUtc || ''
     };
     if (id > 0) byId.set(id, record);
+    if (baseId > 0 && !byId.has(baseId)) byId.set(baseId, record);
     if (name) byName.set(name, record);
   }
 
@@ -1043,11 +1394,22 @@ function buildObservedSkillLookup(observedPayload) {
   if (picksMap && typeof picksMap === 'object' && !Array.isArray(picksMap)) {
     for (const [k, rawSlots] of Object.entries(picksMap)) {
       const id = Number(k);
+      const baseId = toSkillBaseId(id);
       const slots = (Array.isArray(rawSlots) ? rawSlots : [])
         .map((x) => Number(x))
         .filter((n) => Number.isFinite(n) && n >= 1 && n <= 5);
-      if (id > 0 && slots.length > 0 && !byId.has(id)) {
-        byId.set(id, { slots: Array.from(new Set(slots)).sort((a, b) => a - b), casts: 0, confidence: 0, evidence: [], lastSeenUtc: '' });
+      if (id > 0 && slots.length > 0) {
+        const rec = {
+          slots: Array.from(new Set(slots)).sort((a, b) => a - b),
+          casts: 0,
+          confidence: 0,
+          source: payloadSource || 'observed-live',
+          skillCode: 0,
+          evidence: [],
+          lastSeenUtc: ''
+        };
+        if (!byId.has(id)) byId.set(id, rec);
+        if (baseId > 0 && !byId.has(baseId)) byId.set(baseId, rec);
       }
     }
   }
@@ -1114,13 +1476,18 @@ function applyObservedAndMetaSpecialtiesToChar(char, ctx) {
     if (isStigmaSkill(sk, false) || /passive/i.test(String(sk.category || ''))) continue;
 
     const src = String(sk.specialtySource || '').trim().toLowerCase();
-    // Never overwrite PlayNC Live or user's own local-saved selections!
-    if (src === 'plaync' || src === 'local-saved') continue;
+    // Never overwrite official PlayNC Live flags if PlayNC returns them directly
+    if (src === 'plaync') continue;
 
     const skId = Number(sk.id || 0);
+    const skBaseId = toSkillBaseId(skId);
     const skName = String(sk.name || '').trim().toLowerCase();
-    const obsMatch = (skId > 0 ? obsLookup.byId.get(skId) : null) || (skName ? obsLookup.byName.get(skName) : null);
-    const metaMatch = (skId > 0 ? metaLookup.byId.get(skId) : null) || (skName ? metaLookup.byName.get(skName) : null);
+    const obsMatch = (skId > 0 ? obsLookup.byId.get(skId) : null)
+      || (skBaseId > 0 ? obsLookup.byId.get(skBaseId) : null)
+      || (skName ? obsLookup.byName.get(skName) : null);
+    const metaMatch = (skId > 0 ? metaLookup.byId.get(skId) : null)
+      || (skBaseId > 0 ? metaLookup.byId.get(skBaseId) : null)
+      || (skName ? metaLookup.byName.get(skName) : null);
 
     if (obsMatch && obsMatch.slots.length > 0) {
       const maxPicks = Math.max(1, computeUnlockedSpecialtySlots(sk, false));
@@ -1132,16 +1499,22 @@ function applyObservedAndMetaSpecialtiesToChar(char, ctx) {
         const idx = Number(sp.slotIndex);
         sp.selected = picked.has(idx) && Boolean(sp.unlocked || Number(sk.skillLevel || 1) >= Number(sp.unlockLevel || 8));
       });
-      sk.specialtySource = 'observed-live';
+      const fromKiskApi = /kisk/i.test(String(obsMatch.source || ''));
+      sk.specialtySource = fromKiskApi ? 'kisk-api' : 'observed-live';
       sk._observedMeta = obsMatch;
       const evStr = obsMatch.evidence?.length ? ` (${obsMatch.evidence.slice(0, 3).join(', ')})` : '';
-      const castStr = obsMatch.casts > 0 ? `${obsMatch.casts}x ` : '';
-      sk.specialtyNote = t(
-        `📡 Live im Kampf per Npcap beobachtet (${castStr}erkannt${evStr}). Du kannst jede freigeschaltete Option weiterhin lokal überschreiben.`,
-        `📡 Observed live in combat via Npcap (${castStr}detected${evStr}). You can still click any unlocked option to save a local override.`
-      );
+      const castStr = obsMatch.casts > 0 ? ` · ${obsMatch.casts}x` : '';
+      sk.specialtyNote = fromKiskApi
+        ? t(
+            `🌐 Automatisch aus der kisk.app API-Datenbank (8-Digit Skill-Codes${castStr}${evStr}) synchronisiert.`,
+            `🌐 Automatically synced from kisk.app API combat killmails (8-digit skill codes${castStr}${evStr}).`
+          )
+        : t(
+            `📡 Automatisch aus In-Game-Kampfdaten (8-Digit Skill-Codes${castStr}${evStr}) synchronisiert — für alle sichtbar.`,
+            `📡 Automatically synced from in-game combat logs (8-digit skill codes${castStr}${evStr}) — visible to everyone.`
+          );
       changed = true;
-    } else if (src !== 'observed-live' && metaMatch && metaMatch.slots.length > 0) {
+    } else if (src !== 'observed-live' && src !== 'kisk-api' && src !== 'local-saved' && metaMatch && metaMatch.slots.length > 0) {
       const maxPicks = computeUnlockedSpecialtySlots(sk, false);
       if (maxPicks > 0) {
         const picked = new Set(metaMatch.slots.slice(0, maxPicks));
@@ -1156,8 +1529,8 @@ function applyObservedAndMetaSpecialtiesToChar(char, ctx) {
         sk._observedMeta = metaMatch;
         const rateStr = metaMatch.pickRate > 0 ? ` (${Math.round(metaMatch.pickRate)}% Pick-Rate)` : '';
         sk.specialtyNote = t(
-          `🌐 kisk.app & Klassen-Meta Empfehlung${rateStr} — noch keine eigenen/Npcap-Picks vorhanden.`,
-          `🌐 kisk.app & Class Meta recommendation${rateStr} — no local or live Npcap picks recorded yet.`
+          `🌐 Community Meta Empfehlung${rateStr} — automatisch angezeigt, bis In-Game-Kampfdaten für diesen Spieler vorliegen.`,
+          `🌐 Community Meta recommendation${rateStr} — automatically shown until in-game combat logs are recorded for this player.`
         );
         changed = true;
       }
@@ -1181,8 +1554,8 @@ async function enrichCharacterExternalIntel(seq, char, container, ctx) {
   if (ui.observedSpecCache[obsKey] === undefined) {
     ui.observedSpecLoading = true;
     const pObs = (ctx.api?.getObservedSpecialties
-      ? ctx.api.getObservedSpecialties(name, className)
-      : fetchJson(`/api/specialties/observed?${new URLSearchParams({ name, className }).toString()}`))
+      ? ctx.api.getObservedSpecialties(name, className, reg, server)
+      : fetchJson(`/api/specialties/observed?${new URLSearchParams({ name, className, region: reg, server }).toString()}`))
       .then((res) => { ui.observedSpecCache[obsKey] = res || null; })
       .catch(() => { ui.observedSpecCache[obsKey] = null; });
     tasks.push(pObs);
@@ -2978,8 +3351,8 @@ function renderOverviewTab(c, ctx) {
               data-toggle-3d-model
               aria-pressed="${ui.show3dModel ? 'true' : 'false'}"
               style="border:1px solid ${ui.show3dModel ? 'rgba(56,189,248,0.65)' : 'var(--border-subtle)'};font-weight:700;"
-              title="${t('Experimentelle 3D Charakter-Vorschau ein-/ausblenden', 'Toggle experimental 3D Character Preview')}">
-              🧊 ${t('3D Modell (Beta)', '3D Model (Beta)')}
+              title="${t('Dressing Room Charakter-Studio ein-/ausblenden', 'Toggle Dressing Room Character Studio')}">
+              ✨ ${t('Dressing Room', 'Dressing Room')}
             </button>
             <span style="font-size:0.73em;color:var(--text-muted);">
               <span style="color:#ef4444;font-weight:700;">■ Heroic</span> ·
@@ -3489,38 +3862,38 @@ function getSpecialtySourceBadge(specInfo, t, { compact = false } = {}) {
       shortLabel: '✓ PlayNC'
     };
   }
-  if (specInfo.isLocalSaved) {
-    return {
-      style: 'background:rgba(245,158,11,0.2);color:#fde047;border:1px solid rgba(251,191,36,0.55);',
-      label: compact
-        ? `★ ${t('Lokal gespeichert', 'Saved Locally')}`
-        : `★ ${t('Lokal gespeichert', 'Saved Locally')} (${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)})`,
-      shortLabel: `★ ${t('Lokal gespeichert', 'Saved Locally')}`
-    };
-  }
   if (specInfo.isObservedLive) {
     return {
-      style: 'background:rgba(16,185,129,0.18);color:#6ee7b7;border:1px solid rgba(52,211,153,0.55);',
+      style: 'background:rgba(16,185,129,0.2);color:#6ee7b7;border:1px solid rgba(52,211,153,0.58);',
       label: compact
-        ? `📡 ${t('Live beobachtet (Npcap)', 'Live Observed (Npcap)')}`
-        : `📡 ${t('Live beobachtet (Npcap)', 'Live Observed (Npcap)')} (${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)})`,
-      shortLabel: `📡 ${t('Live beobachtet (Npcap)', 'Live Observed (Npcap)')}`
+        ? '📡 In-Game DB (Live)'
+        : `📡 In-Game DB (Live) (${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)})`,
+      shortLabel: '📡 In-Game DB'
+    };
+  }
+  if (specInfo.isKiskApi) {
+    return {
+      style: 'background:rgba(56,189,248,0.2);color:#7dd3fc;border:1px solid rgba(56,189,248,0.58);',
+      label: compact
+        ? '🌐 kisk.app API'
+        : `🌐 kisk.app API (${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)})`,
+      shortLabel: '🌐 kisk.app API'
     };
   }
   if (specInfo.isKiskMeta) {
     return {
       style: 'background:rgba(129,140,248,0.18);color:#c7d2fe;border:1px solid rgba(129,140,248,0.52);',
       label: compact
-        ? '🌐 kisk.app Meta'
-        : `🌐 kisk.app Meta (${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)})`,
-      shortLabel: '🌐 kisk.app Meta'
+        ? '🌐 Community Meta'
+        : `🌐 Community Meta (${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)})`,
+      shortLabel: '🌐 Community Meta'
     };
   }
-  if (specInfo.selectedCount > 0) {
+  if (specInfo.isLocalSaved) {
     return {
-      style: 'background:rgba(245,158,11,0.2);color:#fde047;border:1px solid rgba(251,191,36,0.55);',
-      label: `★ ${t('Lokal gespeichert', 'Saved Locally')} (${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)})`,
-      shortLabel: `★ ${t('Lokal gespeichert', 'Saved Locally')}`
+      style: 'background:rgba(245,158,11,0.16);color:#fde047;border:1px solid rgba(251,191,36,0.45);',
+      label: `★ ${t('Manuell', 'Manual')} (${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)})`,
+      shortLabel: `★ ${t('Manuell', 'Manual')}`
     };
   }
   if (isStigma) {
@@ -3532,16 +3905,16 @@ function getSpecialtySourceBadge(specInfo, t, { compact = false } = {}) {
   }
   return {
     style: 'background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.38);',
-    label: `✎ ${t('Lokal wählbar', 'Click to Pick')}`,
-    shortLabel: `✎ ${t('Wählbar', 'Pick')}`
+    label: `📡 ${t('Auto-Sync DB', 'Auto-Sync DB')}`,
+    shortLabel: '📡 Auto-Sync'
   };
 }
 
 function renderSkillSpecialtyDrawer(sk, specInfo, accent, t) {
   const isStigma = Boolean(specInfo?.isStigma);
-  const canPickLocal = !isStigma && !specInfo.isLivePlayNc && specInfo.unlockedPickSlots > 0;
   const srcBadge = getSpecialtySourceBadge(specInfo, t);
   const obsMeta = specInfo.observedMeta;
+  const isAutoLive = specInfo.isObservedLive || specInfo.isKiskApi;
 
   return `
     <div class="skill-spec-drawer">
@@ -3557,7 +3930,7 @@ function renderSkillSpecialtyDrawer(sk, specInfo, accent, t) {
             ${isStigma
               ? `${specInfo.unlockedCount}/4 ${t('Stufen frei', 'Tiers Unlocked')}`
               : (specInfo.selectedCount > 0
-                  ? `${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)} ${t('Gewählt', 'Selected')}`
+                  ? `${specInfo.selectedCount}/${Math.max(specInfo.unlockedPickSlots, specInfo.selectedCount)} ${t('Aktiv', 'Active')}`
                   : `${specInfo.unlockedPickSlots}/3 ${t('Slots frei', 'Slots Open')}`)}
           </span>
         </div>
@@ -3566,35 +3939,39 @@ function renderSkillSpecialtyDrawer(sk, specInfo, accent, t) {
         </span>
       </div>
 
-      ${(specInfo.isObservedLive && obsMeta && (obsMeta.casts > 0 || obsMeta.evidence?.length > 0)) ? `
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px;padding:5px 8px;border-radius:6px;background:rgba(16,185,129,0.1);border:1px solid rgba(52,211,153,0.32);font-size:0.69em;color:#a7f3d0;">
-          <span>📡 <strong>${t('Npcap Kampf-Nachweis', 'Npcap Combat Evidence')}:</strong></span>
-          ${obsMeta.casts > 0 ? `<span class="pill mono" style="font-size:0.92em;padding:1px 6px;border-color:rgba(52,211,153,0.45);">${obsMeta.casts}x ${t('beobachtet', 'casts')}</span>` : ''}
+      ${(isAutoLive && obsMeta && (obsMeta.casts > 0 || obsMeta.skillCode > 0 || obsMeta.evidence?.length > 0)) ? `
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px;padding:5px 8px;border-radius:6px;background:${specInfo.isKiskApi ? 'rgba(56,189,248,0.1)' : 'rgba(16,185,129,0.1)'};border:1px solid ${specInfo.isKiskApi ? 'rgba(56,189,248,0.34)' : 'rgba(52,211,153,0.34)'};font-size:0.69em;color:${specInfo.isKiskApi ? '#bae6fd' : '#a7f3d0'};">
+          <span>${specInfo.isKiskApi ? '🌐' : '📡'} <strong>${specInfo.isKiskApi ? 'kisk.app API' : t('In-Game Kampfdaten-DB', 'In-Game Combat DB')}:</strong></span>
+          ${obsMeta.casts > 0 ? `<span class="pill mono" style="font-size:0.92em;padding:1px 6px;border-color:rgba(52,211,153,0.45);">${obsMeta.casts}x ${t('erkannt', 'observed')}</span>` : ''}
+          ${obsMeta.skillCode > 0 ? `<span class="pill mono" style="font-size:0.92em;padding:1px 6px;border-color:rgba(56,189,248,0.45);">#${obsMeta.skillCode}</span>` : ''}
           ${(obsMeta.evidence || []).slice(0, 4).map((ev) => `<span class="pill" style="font-size:0.92em;padding:1px 6px;border-color:rgba(52,211,153,0.35);color:#d1fae5;">✦ ${esc(ev)}</span>`).join('')}
         </div>` : ''}
 
       <div class="skill-spec-drawer-list">
         ${specInfo.slots.map((sp) => {
           const stateCls = sp.selected ? 'is-selected' : (sp.unlocked ? 'is-unlocked' : 'is-locked');
-          const interactive = canPickLocal && sp.unlocked;
-          const nameColor = sp.selected ? '#fef08a' : (sp.unlocked ? 'var(--text-primary)' : 'var(--text-muted)');
+          const nameColor = sp.selected ? (specInfo.isObservedLive ? '#a7f3d0' : specInfo.isKiskApi ? '#bae6fd' : '#fef08a') : (sp.unlocked ? 'var(--text-primary)' : 'var(--text-muted)');
           const selectedTag = specInfo.isObservedLive
-            ? `📡 ${t('Beobachtet', 'Observed')}`
-            : specInfo.isKiskMeta
-              ? `🌐 Meta`
-              : `✓ ${t('Gewählt', 'Selected')}`;
+            ? '📡 In-Game DB'
+            : specInfo.isKiskApi
+              ? '🌐 kisk.app API'
+              : specInfo.isKiskMeta
+                ? '🌐 Meta'
+                : `✓ ${t('Aktiv', 'Active')}`;
+          const badgeColors = specInfo.isObservedLive
+            ? 'background:rgba(16,185,129,0.22);color:#6ee7b7;border:1px solid rgba(52,211,153,0.6);'
+            : specInfo.isKiskApi
+              ? 'background:rgba(56,189,248,0.22);color:#7dd3fc;border:1px solid rgba(56,189,248,0.6);'
+              : specInfo.isKiskMeta
+                ? 'background:rgba(129,140,248,0.22);color:#c7d2fe;border:1px solid rgba(129,140,248,0.6);'
+                : 'background:rgba(245,158,11,0.24);color:#fde047;border:1px solid rgba(251,191,36,0.65);';
           const statusBadge = sp.selected
-            ? `<span class="badge" style="background:${specInfo.isObservedLive ? 'rgba(16,185,129,0.22)' : specInfo.isKiskMeta ? 'rgba(129,140,248,0.22)' : 'rgba(245,158,11,0.24)'};color:${specInfo.isObservedLive ? '#6ee7b7' : specInfo.isKiskMeta ? '#c7d2fe' : '#fde047'};border:1px solid ${specInfo.isObservedLive ? 'rgba(52,211,153,0.6)' : specInfo.isKiskMeta ? 'rgba(129,140,248,0.6)' : 'rgba(251,191,36,0.65)'};font-size:0.64em;padding:2px 7px;">${selectedTag}${interactive ? ` · ×` : ''}</span>`
+            ? `<span class="badge" style="${badgeColors}font-size:0.64em;padding:2px 7px;">${selectedTag}</span>`
             : (sp.unlocked
-                ? (interactive
-                    ? `<span class="badge" style="background:rgba(56,189,248,0.18);color:#bae6fd;border:1px solid rgba(56,189,248,0.52);font-size:0.64em;padding:2px 7px;">+ ${t('Auswählen', 'Select')}</span>`
-                    : `<span class="badge" style="background:rgba(56,189,248,0.15);color:#7dd3fc;border:1px solid rgba(56,189,248,0.42);font-size:0.64em;padding:1px 6px;">${isStigma ? `✓ ${t('Aktiv', 'Active')}` : t('Freigeschaltet', 'Unlocked')}</span>`)
+                ? `<span class="badge" style="background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.38);font-size:0.64em;padding:1px 6px;">${isStigma ? `✓ ${t('Aktiv', 'Active')}` : t('Freigeschaltet', 'Unlocked')}</span>`
                 : `<span class="badge" style="background:rgba(148,163,184,0.1);color:#94a3b8;border:1px solid rgba(148,163,184,0.24);font-size:0.64em;padding:1px 6px;">🔒 ${isStigma ? `+${sp.unlockLevel}` : `Lv.${sp.unlockLevel}`}</span>`);
-          const interactiveAttrs = interactive
-            ? `data-pick-skill-spec="1" data-skill-id="${Number(sk.id || 0)}" data-skill-name="${esc(sk.name || '')}" data-slot-index="${sp.slotIndex}" role="button" tabindex="0" title="${esc(sp.selected ? t('Klicken zum Abwählen (lokal gespeichert)', 'Click to deselect (saved locally)') : t('Klicken zum Auswählen (lokal gespeichert)', 'Click to select (saved locally)'))}"`
-            : '';
           return `
-            <div class="skill-spec-item ${stateCls}${interactive ? ' is-interactive' : ''}" ${interactiveAttrs}>
+            <div class="skill-spec-item ${stateCls}">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                 <div style="display:flex;align-items:center;gap:6px;min-width:0;">
                   <span class="skill-spec-pip ${stateCls}${isStigma ? ' is-stigma' : ''}">${esc(sp.pipLabel || sp.roman)}</span>
@@ -3614,8 +3991,8 @@ function renderSkillSpecialtyDrawer(sk, specInfo, accent, t) {
       </div>
 
       ${(!specInfo.isLivePlayNc || specInfo.note) ? `
-        <div style="display:flex;align-items:flex-start;gap:7px;margin-top:9px;padding:7px 9px;border-radius:7px;background:${specInfo.isObservedLive ? 'rgba(16,185,129,0.09)' : specInfo.isKiskMeta ? 'rgba(129,140,248,0.1)' : specInfo.selectedCount > 0 ? 'rgba(245,158,11,0.09)' : 'rgba(56,189,248,0.08)'};border:1px solid ${specInfo.isObservedLive ? 'rgba(52,211,153,0.34)' : specInfo.isKiskMeta ? 'rgba(129,140,248,0.34)' : specInfo.selectedCount > 0 ? 'rgba(251,191,36,0.32)' : 'rgba(56,189,248,0.26)'};font-size:0.7em;color:${specInfo.isObservedLive ? '#a7f3d0' : specInfo.isKiskMeta ? '#c7d2fe' : specInfo.selectedCount > 0 ? '#fde68a' : '#bae6fd'};line-height:1.42;">
-          <span style="flex-shrink:0;">${specInfo.isObservedLive ? '📡' : specInfo.isKiskMeta ? '🌐' : specInfo.selectedCount > 0 ? '★' : 'ℹ'}</span>
+        <div style="display:flex;align-items:flex-start;gap:7px;margin-top:9px;padding:7px 9px;border-radius:7px;background:${specInfo.isObservedLive ? 'rgba(16,185,129,0.09)' : specInfo.isKiskApi ? 'rgba(56,189,248,0.1)' : specInfo.isKiskMeta ? 'rgba(129,140,248,0.1)' : 'rgba(56,189,248,0.08)'};border:1px solid ${specInfo.isObservedLive ? 'rgba(52,211,153,0.34)' : specInfo.isKiskApi ? 'rgba(56,189,248,0.36)' : specInfo.isKiskMeta ? 'rgba(129,140,248,0.34)' : 'rgba(56,189,248,0.26)'};font-size:0.7em;color:${specInfo.isObservedLive ? '#a7f3d0' : specInfo.isKiskApi ? '#bae6fd' : specInfo.isKiskMeta ? '#c7d2fe' : '#bae6fd'};line-height:1.42;">
+          <span style="flex-shrink:0;">${specInfo.isObservedLive ? '📡' : (specInfo.isKiskApi || specInfo.isKiskMeta) ? '🌐' : 'ℹ'}</span>
           <span>
             ${specInfo.note
               ? esc(specInfo.note)
@@ -3625,8 +4002,8 @@ function renderSkillSpecialtyDrawer(sk, specInfo, accent, t) {
                     `Stigmas have strictly 4 specialty tiers (+5 / +10 / +15 / +20). Shown for current Stigma Lv.${specInfo.skillLevel}.`
                   )
                 : t(
-                    `PlayNC liefert nur Skill-Stufen (Lv.8=1 Slot, Lv.12=2, Lv.16=5. Option, Lv.20=3 Slots). Klicke freigeschaltete Optionen an, um deine Auswahl rein lokal zu speichern.`,
-                    `PlayNC only provides skill levels (Lv.8=1 slot, Lv.12=2, Lv.16=5th option, Lv.20=3 slots). Click any unlocked option above to save your picks locally.`
+                    `Skill-Specialties werden automatisch über In-Game-Kampfdaten (8-Digit Skill-Codes) & die kisk.app API-Datenbank bezogen — kein lokales Speichern nötig.`,
+                    `Skill Specialties are automatically synced from in-game combat logs (8-digit skill codes) & the kisk.app API database — no manual local saving required.`
                   )}
           </span>
         </div>` : ''}
@@ -3648,16 +4025,16 @@ function renderSkillsTab(c, ctx) {
   const nonStigma = allSkills.filter((s) => !/^(dp|stigma)$/i.test(String(s.category || '')));
   const passiveSkills = nonStigma.filter((s) => /passive/i.test(String(s.category || '')));
   const activeSkills = nonStigma.filter((s) => !/passive/i.test(String(s.category || '')));
-  const localSavedSkillCount = activeSkills.filter((s) =>
-    String(s.specialtySource || '').toLowerCase() === 'local-saved' ||
-    (Array.isArray(s.specialties) && s.specialties.some((sp) => sp && sp.selected) && !['observed-live', 'observed', 'npcap', 'kisk-meta', 'meta', 'plaync'].includes(String(s.specialtySource || '').toLowerCase()))
-  ).length;
   const observedLiveSkillCount = activeSkills.filter((s) =>
-    ['observed-live', 'observed', 'npcap'].includes(String(s.specialtySource || '').toLowerCase())
+    ['observed-live', 'observed', 'npcap', 'combat-db', 'combat-history'].includes(String(s.specialtySource || '').toLowerCase())
+  ).length;
+  const kiskApiSkillCount = activeSkills.filter((s) =>
+    ['kisk-api', 'kisk-killmail'].includes(String(s.specialtySource || '').toLowerCase())
   ).length;
   const kiskMetaSkillCount = activeSkills.filter((s) =>
-    ['kisk-meta', 'meta'].includes(String(s.specialtySource || '').toLowerCase())
+    ['kisk-meta', 'meta', 'community-meta'].includes(String(s.specialtySource || '').toLowerCase())
   ).length;
+  const autoDetectedTotal = observedLiveSkillCount + kiskApiSkillCount;
 
   const renderSkillCard = (sk, accent, { isStigma = false, isPassive = false, group = 'active', idx = 0 } = {}) => {
     const stigmaFlag = isStigmaSkill(sk, isStigma);
@@ -3670,7 +4047,7 @@ function renderSkillsTab(c, ctx) {
     const specInfo = showSpecialties ? normalizeSkillSpecialties(sk, ctx, { isStigma: stigmaFlag }) : null;
     const srcBadge = specInfo ? getSpecialtySourceBadge(specInfo, t, { compact: true }) : null;
     const showCompactSourcePill = Boolean(
-      specInfo && !specInfo.isStigma && (specInfo.isLivePlayNc || specInfo.isLocalSaved || specInfo.isObservedLive || specInfo.isKiskMeta)
+      specInfo && !specInfo.isStigma && (specInfo.isLivePlayNc || specInfo.isObservedLive || specInfo.isKiskApi || specInfo.isKiskMeta)
     );
 
     return `
@@ -3678,7 +4055,7 @@ function renderSkillsTab(c, ctx) {
         style="padding:9px 11px;min-width:0;border-color:${isExpanded ? '#fbbf24' : (sk.equipped ? `${accent}55` : 'var(--border-subtle)')};background:${sk.equipped ? `${accent}12` : 'rgba(var(--surface-2-rgb),0.55)'};transition:border-color 0.14s ease, background 0.14s ease;">
         <div ${showSpecialties ? `data-toggle-skill-spec="${esc(skillKey)}" role="button" tabindex="0" aria-expanded="${isExpanded ? 'true' : 'false'}"` : ''}
           style="display:flex;flex-direction:column;gap:6px;${showSpecialties ? 'cursor:pointer;' : ''}"
-          title="${showSpecialties ? esc(stigmaFlag ? t('Klicken für 4 Stigma-Stufen (+5 / +10 / +15 / +20)', 'Click to view 4 Stigma tiers (+5 / +10 / +15 / +20)') : t('Klicken für 5 Skill-Spezialitäten & Details', 'Click to view all 5 Skill Specialties & details')) : ''}">
+          title="${showSpecialties ? esc(stigmaFlag ? t('Klicken für 4 Stigma-Stufen (+5 / +10 / +15 / +20)', 'Click to view 4 Stigma tiers (+5 / +10 / +15 / +20)') : t('Klicken für 5 Skill-Spezialitäten & Datenbank-Details', 'Click to view all 5 Skill Specialties & DB details')) : ''}">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;">
             <div style="display:flex;align-items:center;gap:8px;min-width:0;">
               ${sk.iconUrl
@@ -3705,21 +4082,23 @@ function renderSkillsTab(c, ctx) {
                 ${specInfo.slots.map((sp) => {
                   const stateCls = sp.selected ? 'is-selected' : (sp.unlocked ? 'is-unlocked' : 'is-locked');
                   const stateLabel = sp.selected
-                    ? (specInfo.isObservedLive ? t('📡 Live beobachtet', '📡 Live Observed') : specInfo.isKiskMeta ? '🌐 kisk.app Meta' : t('✓ Gewählt', '✓ Selected'))
+                    ? (specInfo.isObservedLive ? '📡 In-Game DB (Live)' : specInfo.isKiskApi ? '🌐 kisk.app API' : specInfo.isKiskMeta ? '🌐 Community Meta' : t('✓ Aktiv', '✓ Active'))
                     : (sp.unlocked ? t('Freigeschaltet', 'Unlocked') : t('Gesperrt', 'Locked'));
                   const lvlText = specInfo.isStigma ? `+${sp.unlockLevel}` : `Lv.${sp.unlockLevel}`;
                   const pipTitle = `${sp.pipLabel}. ${sp.name} (${lvlText}) — ${stateLabel}${sp.description ? `\n${sp.description}` : ''}`;
                   const extraStyle = sp.selected && specInfo.isObservedLive
-                    ? 'border-color:rgba(52,211,153,0.85);background:rgba(16,185,129,0.28);color:#6ee7b7;'
-                    : sp.selected && specInfo.isKiskMeta
-                      ? 'border-color:rgba(129,140,248,0.85);background:rgba(129,140,248,0.24);color:#c7d2fe;'
-                      : '';
+                    ? 'border-color:rgba(52,211,153,0.88);background:rgba(16,185,129,0.28);color:#6ee7b7;'
+                    : sp.selected && specInfo.isKiskApi
+                      ? 'border-color:rgba(56,189,248,0.88);background:rgba(56,189,248,0.26);color:#7dd3fc;'
+                      : sp.selected && specInfo.isKiskMeta
+                        ? 'border-color:rgba(129,140,248,0.85);background:rgba(129,140,248,0.24);color:#c7d2fe;'
+                        : '';
                   return `<span class="skill-spec-pip ${stateCls}${specInfo.isStigma ? ' is-stigma' : ''}" style="${extraStyle}" title="${esc(pipTitle)}">${esc(sp.pipLabel)}</span>`;
                 }).join('')}
               </div>
               <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                 ${showCompactSourcePill && srcBadge ? `<span class="badge" style="font-size:0.61em;padding:1px 6px;${srcBadge.style}">${srcBadge.shortLabel}</span>` : ''}
-                <span class="mono" style="font-size:0.68em;color:${specInfo.isObservedLive ? '#6ee7b7' : specInfo.isKiskMeta ? '#c7d2fe' : specInfo.selectedCount > 0 ? '#fde047' : 'var(--text-muted)'};font-weight:${specInfo.selectedCount > 0 ? '700' : '500'};">
+                <span class="mono" style="font-size:0.68em;color:${specInfo.isObservedLive ? '#6ee7b7' : specInfo.isKiskApi ? '#7dd3fc' : specInfo.isKiskMeta ? '#c7d2fe' : specInfo.selectedCount > 0 ? '#fde047' : 'var(--text-muted)'};font-weight:${specInfo.selectedCount > 0 ? '700' : '500'};">
                   ${specInfo.isStigma
                     ? (specInfo.selectedCount > 0
                         ? `★ ${specInfo.selectedCount}/4 ${t('Aktiv', 'Active')}`
@@ -3768,23 +4147,22 @@ function renderSkillsTab(c, ctx) {
         <div class="armory-skills-header" style="display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;min-width:0;padding-right:4px;margin-bottom:8px;">
           <h4 style="font-size:0.92rem;margin:0;white-space:nowrap;">⚡ ${t('Aktive Skills', 'Active Skills')} (${activeSkills.length})</h4>
           <div class="skill-spec-legend" style="display:flex;align-items:center;gap:6px 10px;font-size:0.7em;color:var(--text-muted);flex-wrap:wrap;min-width:0;max-width:100%;">
-            <span style="white-space:nowrap;"><span style="color:#fbbf24;font-weight:800;">■</span> ${t('Gewählt', 'Selected')}</span>
+            <span style="white-space:nowrap;"><span style="color:#34d399;font-weight:800;">■</span> In-Game DB</span>
+            <span style="white-space:nowrap;"><span style="color:#818cf8;font-weight:800;">■</span> Meta</span>
             <span style="white-space:nowrap;"><span style="color:#38bdf8;font-weight:800;">■</span> ${t('Frei', 'Unlocked')}</span>
             <span style="white-space:nowrap;"><span style="color:#64748b;font-weight:800;">■</span> ${t('Gesperrt', 'Locked')}</span>
           </div>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:9px;padding:7px 10px;border-radius:8px;background:${observedLiveSkillCount > 0 ? 'rgba(16,185,129,0.09)' : localSavedSkillCount > 0 ? 'rgba(245,158,11,0.1)' : 'rgba(56,189,248,0.07)'};border:1px solid ${observedLiveSkillCount > 0 ? 'rgba(52,211,153,0.34)' : localSavedSkillCount > 0 ? 'rgba(251,191,36,0.34)' : 'rgba(56,189,248,0.22)'};font-size:0.72em;">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;line-height:1.35;">
-            ${localSavedSkillCount > 0 ? `<span class="badge" style="font-size:0.88em;padding:1px 7px;background:rgba(245,158,11,0.2);color:#fde047;border:1px solid rgba(251,191,36,0.5);">★ ${localSavedSkillCount} ${t('Lokal gespeichert', 'Saved Locally')}</span>` : ''}
-            ${observedLiveSkillCount > 0 ? `<span class="badge" style="font-size:0.88em;padding:1px 7px;background:rgba(16,185,129,0.18);color:#6ee7b7;border:1px solid rgba(52,211,153,0.5);">📡 ${observedLiveSkillCount} ${t('Live beobachtet (Npcap)', 'Live Observed (Npcap)')}</span>` : ''}
-            ${kiskMetaSkillCount > 0 ? `<span class="badge" style="font-size:0.88em;padding:1px 7px;background:rgba(129,140,248,0.18);color:#c7d2fe;border:1px solid rgba(129,140,248,0.48);">🌐 ${kiskMetaSkillCount} kisk.app Meta</span>` : ''}
-            ${(localSavedSkillCount === 0 && observedLiveSkillCount === 0 && kiskMetaSkillCount === 0)
-              ? `<span style="color:#bae6fd;">✎ ${t('Klicke einen Skill, um bis zu 3 freigeschaltete Specialties lokal zu markieren — Npcap beobachtet fremde Spieler live im Kampf.', 'Click any skill to save up to 3 unlocked specialties locally — Npcap tracks other players live in combat.')}</span>`
-              : ''}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:9px;padding:7px 10px;border-radius:8px;background:${autoDetectedTotal > 0 ? 'rgba(16,185,129,0.09)' : 'rgba(56,189,248,0.08)'};border:1px solid ${autoDetectedTotal > 0 ? 'rgba(52,211,153,0.34)' : 'rgba(56,189,248,0.26)'};font-size:0.72em;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;line-height:1.38;color:${autoDetectedTotal > 0 ? '#a7f3d0' : '#bae6fd'};">
+            <span>📡 ${t('Skill-Specialties automatisch aus In-Game-Kampfdaten (8-Digit Skill-Codes) & kisk.app Datenbank synchronisiert', 'Skill Specialties automatically synced from In-Game Combat Logs (8-digit skill codes) & kisk.app Database')}</span>
           </div>
-          ${localSavedSkillCount > 0
-            ? `<button class="btn btn-sm" data-reset-char-specialties="1" style="padding:3px 9px;min-height:24px;font-size:0.92em;">↺ ${t('Lokal zurücksetzen', 'Reset Local')}</button>`
-            : ''}
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            ${observedLiveSkillCount > 0 ? `<span class="badge" style="font-size:0.88em;padding:1px 7px;background:rgba(16,185,129,0.2);color:#6ee7b7;border:1px solid rgba(52,211,153,0.52);">📡 ${observedLiveSkillCount} In-Game DB (Live)</span>` : ''}
+            ${kiskApiSkillCount > 0 ? `<span class="badge" style="font-size:0.88em;padding:1px 7px;background:rgba(56,189,248,0.2);color:#7dd3fc;border:1px solid rgba(56,189,248,0.52);">🌐 ${kiskApiSkillCount} kisk.app API</span>` : ''}
+            ${kiskMetaSkillCount > 0 ? `<span class="badge" style="font-size:0.88em;padding:1px 7px;background:rgba(129,140,248,0.18);color:#c7d2fe;border:1px solid rgba(129,140,248,0.48);">🌐 ${kiskMetaSkillCount} Community Meta</span>` : ''}
+            ${ui.observedSpecLoading ? `<span class="pill" style="font-size:0.86em;padding:1px 7px;color:#7dd3fc;">⟳ Sync…</span>` : ''}
+          </div>
         </div>
         ${activeSkills.length > 0
           ? `<div data-skills-scroll="active" style="display:flex;flex-direction:column;gap:7px;max-height:560px;overflow-y:auto;padding-right:4px;">
@@ -3817,7 +4195,7 @@ function classifyDaevNode(node, isStart, cap) {
   return 'minor';
 }
 
-function buildDaevanionBoardGraph(detail) {
+function buildDaevanionBoardGraph(detail, boardTitle = '') {
   const rawNodes = Array.isArray(detail?.nodes)
     ? detail.nodes.filter((n) => n && String(n.type || '').toLowerCase() !== 'none')
     : [];
@@ -3829,8 +4207,8 @@ function buildDaevanionBoardGraph(detail) {
   const maxC = Math.max(...rawNodes.map((n) => Number(n.col || 0)));
 
   const STRIDE_X = 116;
-  const STRIDE_Y = 98;
-  const PAD = 68;
+  const STRIDE_Y = 96;
+  const PAD = 72;
   const normNodes = rawNodes.map((n) => {
     const r = Number(n.row || 0) - minR;
     const col = Number(n.col || 0) - minC;
@@ -3840,7 +4218,7 @@ function buildDaevanionBoardGraph(detail) {
       _c: col,
       _x: PAD + col * STRIDE_X,
       _y: PAD + r * STRIDE_Y,
-      _cap: compactNodeCaption(n)
+      _cap: compactNodeCaption(n, boardTitle || detail?.boardName || '')
     };
   });
 
@@ -3943,79 +4321,99 @@ function buildDaevanionBoardGraph(detail) {
   };
 }
 
-function renderDaevNodeGlyph(node, nr) {
+function renderInGameDaevTile(node, nr, boardTitle = '') {
   const tier = node._tier;
   const open = Boolean(node.open);
+  const cap = node._cap || compactNodeCaption(node, boardTitle);
   const hasRealIcon = Boolean(node.iconUrl && !/UT_FWindow_Daevanion_Node_/i.test(node.iconUrl));
-  const color = open ? nr.color : '#94a3b8';
 
   if (tier === 'start') {
+    const cleanBoard = trimAtWordBoundary(
+      String(boardTitle || cap.line1 || 'Start')
+        .replace(/empyrean\s*lord\s*/gi, '')
+        .replace(/\(.*?\)/g, '')
+        .replace(/\b(start|origin|node|board)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Start',
+      12
+    );
     return `
-      <span class="daev-node-glyph daev-node-start"
-        style="width:46px;height:46px;border-radius:11px;transform:rotate(45deg);border:2.5px solid #fbbf24;background:radial-gradient(circle at 35% 35%, rgba(251,191,36,0.52), rgba(146,64,14,0.88) 65%, #090e1c 100%);box-shadow:0 0 22px rgba(251,191,36,0.75), inset 0 0 10px rgba(254,240,138,0.45);">
-        <span style="transform:rotate(-45deg);display:grid;place-items:center;width:100%;height:100%;color:#fef08a;font-size:1.15rem;font-weight:900;text-shadow:0 0 8px rgba(251,191,36,0.9);">★</span>
-      </span>`;
-  }
-
-  if (tier === 'keystone') {
-    const rim = open ? (nr.key === 'heroic' ? '#ef4444' : '#fbbf24') : 'rgba(148,163,184,0.38)';
-    const fill = open
-      ? (nr.key === 'heroic'
-          ? 'linear-gradient(145deg, rgba(153,27,27,0.96), rgba(15,23,42,0.98))'
-          : 'linear-gradient(145deg, rgba(146,64,14,0.95), rgba(15,23,42,0.98))')
-      : 'linear-gradient(145deg, rgba(30,41,59,0.88), rgba(9,13,24,0.96))';
-    const halo = open
-      ? (nr.key === 'heroic'
-          ? 'drop-shadow(0 0 12px rgba(239,68,68,0.82))'
-          : 'drop-shadow(0 0 12px rgba(251,191,36,0.78))')
-      : 'none';
-    const hexStarSvg = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${open ? (nr.key === 'heroic' ? '#fca5a5' : '#fde047') : '#64748b'}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.6 8.2 22 12 15.6 15.8 12 22 8.4 15.8 2 12 8.4 8.2 12 2" fill="${color}38"/><circle cx="12" cy="12" r="2.8" fill="${open ? (nr.key === 'heroic' ? '#fca5a5' : '#fde047') : '#64748b'}"/></svg>`;
-    return `
-      <span class="daev-node-keystone" style="position:relative;width:52px;height:52px;display:grid;place-items:center;filter:${halo};">
-        <span class="daev-node-glyph"
-          style="width:50px;height:50px;border-radius:12px;clip-path:polygon(50% 2%, 94% 26%, 94% 74%, 50% 98%, 6% 74%, 6% 26%);border:none;background:${rim};padding:2.5px;display:grid;place-items:center;box-shadow:none;">
-          <span style="width:100%;height:100%;clip-path:polygon(50% 2%, 94% 26%, 94% 74%, 50% 98%, 6% 74%, 6% 26%);background:${fill};display:grid;place-items:center;">
-            ${hasRealIcon
-              ? `<img src="${esc(node.iconUrl)}" referrerpolicy="no-referrer" alt="" style="width:68%;height:68%;object-fit:contain;" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';" /><span style="display:none;">${hexStarSvg}</span>`
-              : hexStarSvg}
-          </span>
+      <span class="daev-tile-frame">
+        <span class="daev-tile-inner">
+          <span class="daev-tile-star">★</span>
+          <span class="daev-tile-line1">${esc(cleanBoard)}</span>
+          ${cleanBoard.toLowerCase() !== 'start' ? '<span class="daev-tile-line2">START</span>' : ''}
         </span>
       </span>`;
   }
 
-  if (tier === 'major') {
-    const rim = open ? (nr.key === 'special' ? '#38bdf8' : '#818cf8') : 'rgba(148,163,184,0.34)';
+  if (tier === 'keystone') {
+    const isHeroic = nr.key === 'heroic';
+    const rim = open
+      ? (isHeroic ? 'linear-gradient(145deg, #fca5a5, #dc2626)' : 'linear-gradient(145deg, #fef08a, #d97706)')
+      : 'linear-gradient(145deg, rgba(148,163,184,0.45), rgba(71,85,105,0.45))';
     const bg = open
-      ? (nr.key === 'special'
-          ? 'radial-gradient(circle at 35% 30%, rgba(56,189,248,0.52), rgba(14,58,92,0.94) 68%, #070d1b 100%)'
-          : 'radial-gradient(circle at 35% 30%, rgba(129,140,248,0.5), rgba(49,46,129,0.92) 68%, #070d1b 100%)')
-      : 'radial-gradient(circle at 35% 30%, rgba(51,65,85,0.6), rgba(11,18,34,0.96))';
-    const glow = open ? (nr.key === 'special' ? '0 0 15px rgba(56,189,248,0.72)' : '0 0 15px rgba(129,140,248,0.68)') : '0 2px 6px rgba(0,0,0,0.6)';
-    const orbSvg = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="${open ? '#e0f2fe' : '#64748b'}" stroke-width="2"><polygon points="12 3 21 12 12 21 3 12" fill="${color}44"/><circle cx="12" cy="12" r="2.6" fill="${open ? '#e0f2fe' : '#64748b'}"/></svg>`;
+      ? (isHeroic
+          ? 'linear-gradient(160deg, rgba(127,29,29,0.96), rgba(13,18,32,0.98))'
+          : 'linear-gradient(160deg, rgba(113,63,18,0.95), rgba(13,18,32,0.98))')
+      : 'linear-gradient(160deg, rgba(24,33,52,0.94), rgba(8,12,24,0.98))';
+    const l1Color = open ? (isHeroic ? '#fecaca' : '#fef08a') : '#cbd5e1';
+    const l2Color = open ? '#ffffff' : '#94a3b8';
+    const starColor = open ? (isHeroic ? '#fca5a5' : '#fde047') : '#64748b';
+    const starSvg = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="${starColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.6 8.2 22 12 15.6 15.8 12 22 8.4 15.8 2 12 8.4 8.2 12 2" fill="${starColor}44"/></svg>`;
+
+    const line1 = cap.isSkill ? cap.line1 : (cap.keystoneLine1 || cap.line2 || cap.line1);
+    const line2 = cap.isSkill ? cap.line2 : (cap.keystoneLine2 || (cap.keystoneLine1 ? cap.line1 : ''));
+    const longCls = String(line1 || '').length >= 13 ? ' is-long' : '';
+
     return `
-      <span class="daev-node-glyph daev-node-major"
-        style="width:34px;height:34px;border-radius:50%;border:2.2px solid ${rim};background:${bg};box-shadow:${glow};">
-        ${hasRealIcon
-          ? `<img src="${esc(node.iconUrl)}" referrerpolicy="no-referrer" alt="" style="width:72%;height:72%;object-fit:contain;" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';" /><span style="display:none;">${orbSvg}</span>`
-          : orbSvg}
+      <span class="daev-tile-frame" style="--tile-rim:${rim};">
+        <span class="daev-tile-inner" style="--tile-bg:${bg};--tile-l1:${l1Color};--tile-l2:${l2Color};">
+          <span class="daev-tile-icon">
+            ${hasRealIcon
+              ? `<img src="${esc(node.iconUrl)}" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';" /><span style="display:none;">${starSvg}</span>`
+              : starSvg}
+          </span>
+          ${line1 ? `<span class="daev-tile-line1${longCls}">${esc(line1)}</span>` : ''}
+          ${line2 ? `<span class="daev-tile-line2">${esc(line2)}</span>` : ''}
+        </span>
       </span>`;
   }
 
-  // Minor node: clean compact luminous orb matching Pre-Builder palette so roads remain crystal-clear!
-  if (open) {
-    return `
-      <span class="daev-node-glyph daev-node-minor"
-        style="width:22px;height:22px;border-radius:50%;border:2px solid #38bdf8;background:radial-gradient(circle at 35% 35%, #e0f2fe 0%, #38bdf8 48%, #1e3a8a 100%);box-shadow:0 0 12px rgba(56,189,248,0.82), 0 0 3px #e0f2fe;">
-      </span>`;
-  }
+  // Major (94x52) & Minor (88x46) Stat Nodes — Luminous Rounded-Hex / Pill Medallion with Orb + 2-Line Value & Short Stat
+  const isMajor = tier === 'major';
+  const accentHex = nr.key === 'special' ? '#38bdf8' : (nr.key === 'rare' ? '#60a5fa' : '#38bdf8');
+  const rimCol = open
+    ? (isMajor ? (nr.key === 'special' ? 'rgba(56,189,248,0.88)' : 'rgba(129,140,248,0.86)') : 'rgba(56,189,248,0.68)')
+    : 'rgba(148,163,184,0.28)';
+  const bg = open
+    ? (isMajor
+        ? (nr.key === 'special'
+            ? 'linear-gradient(160deg, rgba(14,62,96,0.95), rgba(8,14,28,0.98))'
+            : 'linear-gradient(160deg, rgba(44,42,108,0.94), rgba(8,14,28,0.98))')
+        : 'linear-gradient(160deg, rgba(13,38,66,0.93), rgba(7,12,24,0.97))')
+    : 'linear-gradient(160deg, rgba(20,29,46,0.9), rgba(8,12,22,0.96))';
+  const shadow = open
+    ? (isMajor
+        ? `0 0 13px ${accentHex}4d, inset 0 1px 0 rgba(255,255,255,0.18)`
+        : '0 0 9px rgba(56,189,248,0.28), inset 0 1px 0 rgba(255,255,255,0.14)')
+    : '0 2px 5px rgba(0,0,0,0.55)';
+  const orbBg = open ? (isMajor ? '#7dd3fc' : '#38bdf8') : 'transparent';
+  const orbBorder = open ? '#e0f2fe' : 'rgba(148,163,184,0.45)';
+  const orbGlow = open ? `0 0 6px ${accentHex}` : 'none';
+  const l1Color = open ? '#f8fafc' : '#cbd5e1';
+  const l2Color = open ? (isMajor ? '#bae6fd' : '#7dd3fc') : '#94a3b8';
+
   return `
-    <span class="daev-node-glyph daev-node-minor"
-      style="width:14px;height:14px;border-radius:50%;border:1.5px solid rgba(148,163,184,0.36);background:#0f172a;box-shadow:none;opacity:0.8;">
+    <span class="daev-tile-frame" style="--tile-rim-color:${rimCol};--tile-bg:${bg};--tile-shadow:${shadow};--tile-l1:${l1Color};--tile-l2:${l2Color};">
+      <span class="daev-tile-orb" style="--orb-bg:${orbBg};--orb-border:${orbBorder};--orb-glow:${orbGlow};"></span>
+      ${cap.line1 ? `<span class="daev-tile-line1">${esc(cap.line1)}</span>` : ''}
+      ${cap.line2 ? `<span class="daev-tile-line2">${esc(cap.line2)}</span>` : ''}
     </span>`;
 }
 
-function renderArmoryConstellationBoard(detail, ctx, boardKey) {
-  const graph = buildDaevanionBoardGraph(detail);
+function renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle = '') {
+  const graph = buildDaevanionBoardGraph(detail, boardTitle);
   _activeDaevGraph = graph;
   if (!graph) {
     return `<div style="padding:36px;text-align:center;color:var(--text-muted);">${ctx.t('Keine Nodes in diesem Board gefunden.', 'No nodes found in this board.')}</div>`;
@@ -4044,7 +4442,7 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey) {
       data-daev-board-w="${boardW}"
       data-daev-board-h="${boardH}"
       style="position:relative;width:100%;height:clamp(600px, 74vh, 800px);min-height:600px;overflow:hidden;padding:0;user-select:none;touch-action:none;">
-      <div class="daev-board-canvas${zoom < 0.56 ? ' daev-zoom-out' : ''}"
+      <div class="daev-board-canvas"
         data-daev-canvas
         style="position:absolute;top:0;left:0;margin:0;width:${boardW}px;height:${boardH}px;transform:translate(${panX}px, ${panY}px) scale(${zoom});transform-origin:0 0;transition:none;">
         <svg class="daev-svg-edges" width="${boardW}" height="${boardH}" viewBox="0 0 ${boardW} ${boardH}" style="z-index:1;">
@@ -4064,7 +4462,7 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey) {
             </filter>
           </defs>
 
-          <!-- Layer 1: Ultra-subtle Unskilled Lattice & Frontier Dashed Edges (Pre-Builder Parity) -->
+          <!-- Layer 1: Ultra-subtle Unskilled Lattice & Frontier Dashed Edges -->
           <g class="daev-layer-inactive">
             ${inactiveEdges.map((e) => e.frontier
               ? `<line class="daev-path-inactive" x1="${e.a._x}" y1="${e.a._y}" x2="${e.b._x}" y2="${e.b._y}" style="stroke:rgba(129,140,248,0.34);stroke-width:1.6;" stroke-dasharray="4 4" stroke-linecap="round" />`
@@ -4094,31 +4492,20 @@ function renderArmoryConstellationBoard(detail, ctx, boardKey) {
         ${normNodes.map((node) => {
           const nr = strictRarity(node.grade);
           const isSel = Number(ui.selectedNodeId) === Number(node.nodeId);
-          const cap = node._cap;
-          const fallbackLabel = trimAtWordBoundary(
-            String(node.name || '').replace(/empyrean\s*lord\s*/gi, '').replace(/\b(empyrean|minor|node)\b/gi, '').replace(/\s*[-–—:]\s*/g, ' ').trim(),
-            24
-          );
-          const captionText = cap?.text || fallbackLabel;
           const stateCls = node.open ? 'is-active' : 'is-locked';
           const isKeystone = node._tier === 'keystone';
           const isStart = node._tier === 'start';
-          const capStyle = isKeystone
-            ? 'font-size:10px;font-weight:800;max-width:108px;padding:2px 5px;border-color:rgba(251,191,36,0.82);color:#fef08a;background:rgba(15,12,4,0.94);white-space:normal;overflow:visible;text-overflow:clip;line-height:1.14;'
-            : isStart
-              ? 'font-size:9.8px;font-weight:800;max-width:104px;padding:2px 5px;border-color:rgba(251,191,36,0.75);color:#fef08a;background:rgba(15,12,4,0.92);white-space:normal;overflow:visible;text-overflow:clip;line-height:1.14;'
-              : node._tier === 'major'
-                ? `font-size:9.4px;font-weight:700;max-width:104px;opacity:${node.open ? '0.98' : '0.88'};border-color:${node.open ? 'rgba(56,189,248,0.6)' : 'rgba(148,163,184,0.34)'};white-space:normal;overflow:visible;text-overflow:clip;line-height:1.12;`
-                : `font-size:9px;font-weight:700;max-width:100px;opacity:${node.open ? '0.96' : '0.84'};border-color:${node.open ? 'rgba(56,189,248,0.46)' : 'rgba(148,163,184,0.28)'};white-space:normal;overflow:visible;text-overflow:clip;line-height:1.12;`;
+          const glowCol = isKeystone && nr.key === 'heroic'
+            ? 'rgba(239,68,68,0.75)'
+            : isKeystone || isStart
+              ? 'rgba(251,191,36,0.72)'
+              : `${nr.color}bb`;
           return `
             <button type="button"
               data-daev-node="${esc(node.nodeId)}"
-              class="daev-node-tile daev-grade-${nr.key} daev-tier-${node._tier} ${stateCls} ${isKeystone ? 'is-skill is-keystone' : ''} ${isSel ? 'is-selected' : ''}"
-              style="left:${node._x}px; top:${node._y}px; --node-glow:${nr.color}bb; --node-color:${nr.color}; z-index:${isKeystone || isStart ? 5 : (node.open ? 4 : 2)};">
-              ${renderDaevNodeGlyph(node, nr)}
-              ${captionText
-                ? `<span class="daev-node-caption" style="${capStyle}">${esc(captionText)}</span>`
-                : ''}
+              class="daev-node-tile daev-ingame-tile daev-ingame-${node._tier} daev-grade-${nr.key} daev-tier-${node._tier} ${stateCls} ${isKeystone ? 'is-skill is-keystone' : ''} ${isSel ? 'is-selected' : ''}"
+              style="left:${node._x}px; top:${node._y}px; --tile-glow:${glowCol}; --node-glow:${glowCol}; --node-color:${nr.color}; z-index:${isKeystone || isStart ? 5 : (node.open ? 4 : 2)};">
+              ${renderInGameDaevTile(node, nr, boardTitle || detail?.boardName || '')}
             </button>`;
         }).join('')}
       </div>
@@ -4136,10 +4523,7 @@ function applyDaevanionTransform(viewport, { updateReadout = true } = {}) {
   const z = Math.max(0.32, Math.min(1.85, Number(ui.boardZoom || 0.9)));
   const px = Math.round(Number(ui.boardPanX || 0));
   const py = Math.round(Number(ui.boardPanY || 0));
-  const invCaptionScale = Math.max(0.95, Math.min(1.08, Number((0.76 / Math.max(0.55, z)).toFixed(3))));
   canvas.style.transform = `translate(${px}px, ${py}px) scale(${z})`;
-  canvas.style.setProperty('--daev-caption-scale', String(invCaptionScale));
-  canvas.classList.toggle('daev-zoom-out', z < 0.56);
   if (updateReadout) {
     const readout = viewport.closest('.card, .daev-armory-fullscreen')?.querySelector('[data-daev-zoom-readout]');
     if (readout) readout.textContent = `${Math.round(z * 100)}%`;
@@ -4503,7 +4887,7 @@ function renderDaevanionTab(c, ctx) {
           <div style="min-width:0;">
             ${ui.boardLoading
               ? `<div style="padding:64px;text-align:center;color:var(--text-secondary);">${t('Lade Daevanion-Konstellation von PlayNC…', 'Loading Daevanion constellation from PlayNC…')}</div>`
-              : detail ? renderArmoryConstellationBoard(detail, ctx, boardKey) : ''}
+              : detail ? renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle) : ''}
           </div>
           ${sidePanelHtml}
         </div>
@@ -4566,7 +4950,7 @@ function renderDaevanionTab(c, ctx) {
               ? `<div style="padding:44px;text-align:center;">
                   <button type="button" class="btn btn-primary btn-sm" data-daev-board="${esc(activeBoardId)}">💠 ${t('Board jetzt laden', 'Load Board Now')}</button>
                 </div>`
-              : renderArmoryConstellationBoard(detail, ctx, boardKey)}
+              : renderArmoryConstellationBoard(detail, ctx, boardKey, boardTitle)}
         </div>
 
         ${sidePanelHtml}
@@ -4762,7 +5146,7 @@ function renderCompareTab(c, ctx) {
 // ==================== MAIN DRAW & EVENT BINDING ====================
 
 function draw(container, ctx) {
-  ensureArmoryV712Styles();
+  ensureArmoryV713Styles();
   destroyAllArmory3dViewers();
   const t = ctx.t || ((de, en) => en);
   const c = ui.inspectedChar;
@@ -4908,14 +5292,37 @@ function draw(container, ctx) {
 function bindEvents(container, ctx) {
   const t = ctx.t || ((de, en) => en);
 
-  // Mount Experimental 3D Character Model Viewer (Beta) when Overview tab & toggle active
+  // Mount QuestLog-style Dressing Room Character Studio when Overview tab & toggle active
   const viewerHost = container.querySelector('[data-armory-3d-host]');
   if (viewerHost && ui.show3dModel && ui.inspectedChar) {
     const c3d = ui.inspectedChar;
-    mountArmory3dViewer(viewerHost, c3d, {
+    const charDetail = {
+      ...c3d,
+      equipment: Array.isArray(c3d.equipment) ? c3d.equipment : [],
+      equippedSkins: Array.isArray(c3d.equippedSkins) && c3d.equippedSkins.length > 0
+        ? c3d.equippedSkins
+        : (Array.isArray(c3d.skins) ? c3d.skins : []),
+      skins: Array.isArray(c3d.skins) ? c3d.skins : (Array.isArray(c3d.equippedSkins) ? c3d.equippedSkins : []),
+      petWing: c3d.petWing || null,
+      profileImageUrl: c3d.profileImageUrl || '',
+      className: c3d.className || '',
+      race: c3d.race || c3d.faction || '',
+      faction: c3d.faction || c3d.race || '',
+      combatPower: Number(c3d.combatPower || 0),
+      itemLevel: computeItemLevel(c3d)
+    };
+    mountArmory3dViewer(viewerHost, charDetail, {
       t,
-      classColor: getClassColor(ctx, c3d.className),
+      classColor: getClassColor(ctx, charDetail.className),
       fmtNum: (n) => fmtNum(ctx, n),
+      onSelectEquipment: (idx) => {
+        const card = container.querySelector(`[data-open-gear-idx="${idx}"]`);
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          card.style.outline = '2px solid #38bdf8';
+          setTimeout(() => { if (card) card.style.outline = ''; }, 1400);
+        }
+      },
       onOpenWeaponTooltip: (idx) => {
         const item = ui.inspectedChar?.equipment?.[idx];
         if (item) {

@@ -22,6 +22,7 @@ public sealed class KiskApiService
     private static readonly TimeSpan MetaCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan BattlesCacheTtl = TimeSpan.FromMinutes(6);
     private static readonly TimeSpan CharacterCacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan PlayerSkillCodesCacheTtl = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan MinRequestSpacing = TimeSpan.FromMilliseconds(350);
 
     private readonly ConfigStore _store;
@@ -36,6 +37,8 @@ public sealed class KiskApiService
     private readonly ConcurrentDictionary<string, CacheEntry<KiskCharacterIntelDto>> _characterCache =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CacheEntry<ParsedGlobalCensus>> _globalCensusCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CacheEntry<List<int>>> _playerSkillCodesCache =
         new(StringComparer.OrdinalIgnoreCase);
 
     private sealed record CacheEntry<T>(DateTime ExpiresUtc, T Value);
@@ -126,6 +129,18 @@ public sealed class KiskApiService
         @"""at"":""(?<from>\d+)k[–-](?<to>\d+)k"".*?""Level 45"",""(?<lvl45>\d+)"".*?""note"":""(?<note>[^""]*)""",
         RegexOptions.Compiled | RegexOptions.Singleline);
 
+    private static readonly Regex StructuredSkillCodeRegex = new(
+        @"(?:""(?:skill|skillId|skillCode|skill_id|skill_code)""\s*:\s*""?|data-skill(?:id|code)?=""|/skills?/)(?<code>1[1-9]\d{6})\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex GenericAion2SkillCodeRegex = new(
+        @"\b(?<code>1[1-9]\d{6})\b",
+        RegexOptions.Compiled);
+
+    private static readonly Regex KillmailHrefRegex = new(
+        @"href=""/k/(?<id>[A-Za-z0-9_\-]+)""",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     private static readonly Dictionary<string, string[]> DefaultRegionFallbackServers = new(StringComparer.OrdinalIgnoreCase)
     {
         ["eu"] = new[] { "ariel", "siel" },
@@ -166,7 +181,7 @@ public sealed class KiskApiService
         {
             Timeout = TimeSpan.FromSeconds(14)
         };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherLog/7.12.0 (+https://github.com/polearmstrong/AetherLog)");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherLog/7.13.0 (+https://github.com/polearmstrong/AetherLog)");
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
     }
@@ -353,6 +368,423 @@ public sealed class KiskApiService
         }
 
         return dto;
+    }
+
+    /// <summary>
+    /// Extracts real 8-digit Aion 2 combat skill codes (11xxxxxx..19xxxxxx) used by a player on kisk.app.
+    /// Uses API v1 killmails (/api/v1/c/.../kills -> /api/v1/k/{killmail}) when a KiskApiToken is configured,
+    /// and falls back to inspecting the public character page (cached 15 min) when no token is present.
+    /// Never throws on 404, Cloudflare challenge, or network failure.
+    /// </summary>
+    public async Task<List<int>> FetchPlayerSkillCodesAsync(
+        string region,
+        string server,
+        string name,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return new List<int>();
+
+        var settings = _store.GetSettings();
+        var normRegion = NormalizeRegion(string.IsNullOrWhiteSpace(region) ? settings.DefaultRegion : region);
+        var normServer = NormalizeServerSlug(string.IsNullOrWhiteSpace(server) ? settings.DefaultServer : server);
+        var cleanName = name.Trim();
+        if (string.IsNullOrWhiteSpace(normServer))
+            return new List<int>();
+
+        var token = GetConfiguredApiToken(settings);
+        var hasToken = !string.IsNullOrWhiteSpace(token);
+        var cacheKey = $"{normRegion}:{normServer}:{cleanName}:{(hasToken ? "v1" : "pub")}";
+
+        if (_playerSkillCodesCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            return new List<int>(cached.Value);
+
+        var collected = new List<int>();
+        try
+        {
+            if (hasToken)
+            {
+                await CollectSkillCodesFromApiV1KillsAsync(normRegion, normServer, cleanName, token!, collected, ct)
+                    .ConfigureAwait(false);
+            }
+
+            if (collected.Count == 0)
+            {
+                await CollectSkillCodesFromPublicCharacterPageAsync(normRegion, normServer, cleanName, collected, ct)
+                    .ConfigureAwait(false);
+            }
+
+            _playerSkillCodesCache[cacheKey] = new CacheEntry<List<int>>(
+                DateTime.UtcNow.Add(PlayerSkillCodesCacheTtl),
+                new List<int>(collected));
+            return collected;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new List<int>();
+        }
+        catch
+        {
+            return _playerSkillCodesCache.TryGetValue(cacheKey, out var stale)
+                ? new List<int>(stale.Value)
+                : new List<int>();
+        }
+    }
+
+    private async Task CollectSkillCodesFromApiV1KillsAsync(
+        string region,
+        string server,
+        string playerName,
+        string token,
+        List<int> target,
+        CancellationToken ct)
+    {
+        var killsUrl = $"{ApiV1Base}/c/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}/{Uri.EscapeDataString(playerName)}/kills";
+        var killsJson = await SendGetAsync(killsUrl, token, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(killsJson))
+            return;
+
+        var killmailIds = new List<string>();
+        try
+        {
+            using var doc = JsonDocument.Parse(killsJson);
+            var root = doc.RootElement;
+            ExtractSkillCodesFromKillmailJson(root, playerName, target);
+            ExtractKillmailIdsFromKillsResponse(root, killmailIds);
+        }
+        catch
+        {
+            return;
+        }
+
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int inspected = 0;
+        foreach (var rawId in killmailIds)
+        {
+            if (inspected >= 6 || target.Count >= 240)
+                break;
+
+            var kmId = NormalizeKillmailId(rawId);
+            if (string.IsNullOrWhiteSpace(kmId) || !seenIds.Add(kmId))
+                continue;
+
+            inspected++;
+            try
+            {
+                var kmUrl = $"{ApiV1Base}/k/{Uri.EscapeDataString(kmId)}";
+                var kmJson = await SendGetAsync(kmUrl, token, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(kmJson))
+                    continue;
+
+                using var kmDoc = JsonDocument.Parse(kmJson);
+                ExtractSkillCodesFromKillmailJson(kmDoc.RootElement, playerName, target);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch
+            {
+                // Skip malformed or unreachable killmail
+            }
+        }
+    }
+
+    private async Task CollectSkillCodesFromPublicCharacterPageAsync(
+        string region,
+        string server,
+        string playerName,
+        List<int> target,
+        CancellationToken ct)
+    {
+        var charUrl = $"{BaseUrl}/c/{Uri.EscapeDataString(region)}/{Uri.EscapeDataString(server)}/{Uri.EscapeDataString(playerName)}";
+        var html = await SendGetAsync(charUrl, null, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(html) || IsCloudflareChallenge(html))
+            return;
+
+        ExtractSkillCodesFromPublicHtml(html, target);
+
+        if (target.Count > 0)
+            return;
+
+        // If the public character page links directly to recent killmails without Cloudflare challenge, inspect up to 2
+        var kmIds = new List<string>();
+        foreach (Match m in KillmailHrefRegex.Matches(html))
+        {
+            var id = m.Groups["id"].Value.Trim();
+            if (!string.IsNullOrWhiteSpace(id) && !kmIds.Contains(id, StringComparer.OrdinalIgnoreCase))
+                kmIds.Add(id);
+            if (kmIds.Count >= 2)
+                break;
+        }
+
+        foreach (var kmId in kmIds)
+        {
+            try
+            {
+                var kmHtml = await SendGetAsync($"{BaseUrl}/k/{Uri.EscapeDataString(kmId)}", null, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(kmHtml) || IsCloudflareChallenge(kmHtml))
+                    break;
+                if (kmHtml.Contains(playerName, StringComparison.OrdinalIgnoreCase))
+                {
+                    ExtractSkillCodesFromPublicHtml(kmHtml, target);
+                }
+            }
+            catch
+            {
+                break;
+            }
+        }
+    }
+
+    private static void ExtractKillmailIdsFromKillsResponse(JsonElement root, List<string> ids)
+    {
+        JsonElement listEl = default;
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            listEl = root;
+        }
+        else if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "kills", "killmails", "items", "data", "recentKills" })
+            {
+                if (root.TryGetProperty(prop, out var candidate) && candidate.ValueKind == JsonValueKind.Array)
+                {
+                    listEl = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (listEl.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var item in listEl.EnumerateArray())
+        {
+            if (ids.Count >= 12)
+                break;
+
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                var s = item.GetString();
+                if (!string.IsNullOrWhiteSpace(s))
+                    ids.Add(s);
+            }
+            else if (item.ValueKind == JsonValueKind.Number && item.TryGetInt64(out var numId) && numId > 0)
+            {
+                ids.Add(numId.ToString(CultureInfo.InvariantCulture));
+            }
+            else if (item.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var key in new[] { "killmail", "killmailId", "id", "slug", "hash", "page", "url" })
+                {
+                    if (!item.TryGetProperty(key, out var val))
+                        continue;
+
+                    if (val.ValueKind == JsonValueKind.String)
+                    {
+                        var s = val.GetString();
+                        if (!string.IsNullOrWhiteSpace(s))
+                        {
+                            ids.Add(s);
+                            break;
+                        }
+                    }
+                    else if (val.ValueKind == JsonValueKind.Number && val.TryGetInt64(out var n) && n > 0)
+                    {
+                        ids.Add(n.ToString(CultureInfo.InvariantCulture));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private static void ExtractSkillCodesFromKillmailJson(JsonElement root, string playerName, List<int> target)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+            return;
+
+        if (root.TryGetProperty("hits", out var hitsEl) && hitsEl.ValueKind == JsonValueKind.Array)
+        {
+            CollectMatchingHits(hitsEl, playerName, target);
+            return;
+        }
+
+        foreach (var wrapper in new[] { "killmail", "data", "combat" })
+        {
+            if (root.TryGetProperty(wrapper, out var inner) &&
+                inner.ValueKind == JsonValueKind.Object &&
+                inner.TryGetProperty("hits", out var nestedHits) &&
+                nestedHits.ValueKind == JsonValueKind.Array)
+            {
+                CollectMatchingHits(nestedHits, playerName, target);
+            }
+        }
+
+        foreach (var listProp in new[] { "kills", "killmails", "items" })
+        {
+            if (root.TryGetProperty(listProp, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object &&
+                        item.TryGetProperty("hits", out var itemHits) &&
+                        itemHits.ValueKind == JsonValueKind.Array)
+                    {
+                        CollectMatchingHits(itemHits, playerName, target);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void CollectMatchingHits(JsonElement hitsArray, string playerName, List<int> target)
+    {
+        foreach (var hit in hitsArray.EnumerateArray())
+        {
+            if (target.Count >= 240)
+                break;
+            if (hit.ValueKind != JsonValueKind.Object)
+                continue;
+
+            var sourceName = ExtractHitSourceName(hit);
+            if (string.IsNullOrWhiteSpace(sourceName) ||
+                !string.Equals(sourceName.Trim(), playerName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var skillCode = ExtractHitSkillCode(hit);
+            if (TryNormalizeValidAion2SkillCode(skillCode, requireSpecialtyDigits: false, out var normalized))
+            {
+                target.Add(normalized);
+            }
+        }
+    }
+
+    private static string? ExtractHitSourceName(JsonElement hit)
+    {
+        foreach (var prop in new[] { "source", "attacker", "caster", "actor", "player" })
+        {
+            if (!hit.TryGetProperty(prop, out var el))
+                continue;
+
+            if (el.ValueKind == JsonValueKind.String)
+                return el.GetString();
+
+            if (el.ValueKind == JsonValueKind.Object)
+            {
+                var nested = GetString(el, "name") ?? GetString(el, "character") ?? GetString(el, "playerName");
+                if (!string.IsNullOrWhiteSpace(nested))
+                    return nested;
+            }
+        }
+        return null;
+    }
+
+    private static int ExtractHitSkillCode(JsonElement hit)
+    {
+        foreach (var prop in new[] { "skill", "skillCode", "skillId", "skill_id", "skill_code" })
+        {
+            if (!hit.TryGetProperty(prop, out var el))
+                continue;
+
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var num))
+                return num;
+            if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
+            if (el.ValueKind == JsonValueKind.Object)
+            {
+                var nested = GetInt(el, "id");
+                if (nested <= 0) nested = GetInt(el, "code");
+                if (nested <= 0) nested = GetInt(el, "skillId");
+                if (nested <= 0) nested = GetInt(el, "skillCode");
+                if (nested > 0) return nested;
+            }
+        }
+        return 0;
+    }
+
+    private static void ExtractSkillCodesFromPublicHtml(string html, List<int> target)
+    {
+        var decoded = html.Contains("&quot;", StringComparison.Ordinal) ? WebUtility.HtmlDecode(html) : html;
+
+        // 1. Prefer structured skill code fields/attributes/URLs
+        foreach (Match m in StructuredSkillCodeRegex.Matches(decoded))
+        {
+            if (target.Count >= 120)
+                break;
+            if (int.TryParse(m.Groups["code"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var raw) &&
+                TryNormalizeValidAion2SkillCode(raw, requireSpecialtyDigits: false, out var normalized))
+            {
+                target.Add(normalized);
+            }
+        }
+
+        if (target.Count > 0)
+            return;
+
+        // 2. Fallback scan for embedded 8-digit Aion 2 specialty-encoded skill codes (strictly validated)
+        var seen = new HashSet<int>();
+        foreach (Match m in GenericAion2SkillCodeRegex.Matches(decoded))
+        {
+            if (target.Count >= 64)
+                break;
+            if (int.TryParse(m.Groups["code"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var raw) &&
+                (raw % 10) == 0 &&
+                TryNormalizeValidAion2SkillCode(raw, requireSpecialtyDigits: true, out var normalized) &&
+                seen.Add(normalized))
+            {
+                target.Add(normalized);
+            }
+        }
+    }
+
+    private static bool TryNormalizeValidAion2SkillCode(int rawCode, bool requireSpecialtyDigits, out int normalized)
+    {
+        normalized = 0;
+        if (rawCode <= 0)
+            return false;
+
+        int code = rawCode >= 100_000_000 ? rawCode / 100 : rawCode;
+        if (code is < 11_000_000 or > 19_999_999)
+            return false;
+        if (Aion2CatalogService.IsCrossClassSharedSkill(code))
+            return false;
+
+        int sub = (code / 10_000) % 100;
+        if (sub <= 0 || sub >= 70)
+            return false;
+
+        int specCode = (code / 10) % 1000;
+        if (specCode > 0)
+        {
+            var decoded = SpecialtyTrackerService.DecodeSpecialtySlotsFromSkillCode(code);
+            if (decoded.Count == 0)
+                return false;
+        }
+        else if (requireSpecialtyDigits)
+        {
+            return false;
+        }
+
+        normalized = code;
+        return true;
+    }
+
+    private static string NormalizeKillmailId(string raw)
+    {
+        var s = (raw ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(s))
+            return "";
+        var idx = s.LastIndexOf("/k/", StringComparison.OrdinalIgnoreCase);
+        if (idx >= 0)
+            s = s[(idx + 3)..];
+        var qIdx = s.IndexOf('?');
+        if (qIdx >= 0)
+            s = s[..qIdx];
+        return s.Trim('/');
     }
 
     // ==================== CORE FETCHERS ====================

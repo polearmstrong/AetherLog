@@ -900,7 +900,7 @@ export const state = {
   },
   health: {
     status: 'connecting',
-    version: '7.12.0',
+    version: '7.13.0',
     edition: 'user',
     isAdminClient: false,
     npcapAvailable: false,

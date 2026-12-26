@@ -18,8 +18,9 @@ public sealed class SpecialtyTrackerService : IDisposable
 
     private sealed class ObservedSpecialtiesStoreModel
     {
-        public int SchemaVersion { get; set; } = 1;
+        public int SchemaVersion { get; set; } = 2;
         public string UpdatedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
+        public HashSet<string> SeededEncounterIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, PlayerObservedRecord> Players { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -46,6 +47,7 @@ public sealed class SpecialtyTrackerService : IDisposable
         public int MaxMultihitCount { get; set; }
         public int DotProcs { get; set; }
         public string LastObservedUtc { get; set; } = DateTime.UtcNow.ToString("O");
+        public string LastSource { get; set; } = "observed-live";
         // Maps encoded specialty combo key (e.g. "1-3-5") -> observation count
         public Dictionary<string, int> ObservedComboCounts { get; set; } = new(StringComparer.Ordinal);
         // Tracks distinct raw sub-codes seen for evidence transparency
@@ -57,7 +59,211 @@ public sealed class SpecialtyTrackerService : IDisposable
         _store = store;
         _catalog = catalog;
         _state = LoadInitialState();
+        SeedFromArchivedHistory();
         _flushTimer = new Timer(_ => FlushIfDirty(), null, TimeSpan.FromSeconds(6), TimeSpan.FromSeconds(6));
+    }
+
+    /// <summary>
+    /// Idempotently backfills real 8-digit Aion 2 skill codes (CCSS_ABC_V) from saved combat-history.json
+    /// and community-logs.json (if present) without overwriting newer live Npcap observations.
+    /// </summary>
+    public int SeedFromArchivedHistory()
+    {
+        var allEncounters = new List<EncounterSummaryDto>();
+
+        try
+        {
+            var combatHistory = _store.GetCombatHistory();
+            if (combatHistory is { Count: > 0 })
+                allEncounters.AddRange(combatHistory);
+        }
+        catch
+        {
+            // Non-fatal startup backfill
+        }
+
+        try
+        {
+            var communityPath = Path.Combine(_store.DataDirectory, "community-logs.json");
+            if (File.Exists(communityPath))
+            {
+                var communityLogs = _store.Read("community-logs.json", () => new List<EncounterSummaryDto>());
+                if (communityLogs is { Count: > 0 })
+                    allEncounters.AddRange(communityLogs);
+            }
+        }
+        catch
+        {
+            // Non-fatal startup backfill
+        }
+
+        if (allEncounters.Count == 0)
+            return 0;
+
+        int seededCount = 0;
+        foreach (var enc in allEncounters
+            .Where(e => e is not null)
+            .OrderBy(e => e.TimestampUtc ?? "", StringComparer.Ordinal))
+        {
+            if (IngestEncounterSummary(enc, isBackfill: true))
+                seededCount++;
+        }
+
+        if (seededCount > 0)
+            FlushIfDirty();
+
+        return seededCount;
+    }
+
+    /// <summary>
+    /// Automatically ingests all party/combatant 8-digit skill codes whenever a real combat encounter is archived.
+    /// </summary>
+    public void RecordEncounterArchived(EncounterSummaryDto? summary)
+    {
+        if (summary is null)
+            return;
+
+        if (IngestEncounterSummary(summary, isBackfill: false))
+            FlushIfDirty();
+    }
+
+    /// <summary>
+    /// Ingests real 8-digit Aion 2 skill codes discovered via external APIs (e.g. kisk.app killmails)
+    /// into the persistent specialty database without overwriting fresher live Npcap data.
+    /// </summary>
+    public int RecordExternalApiSkillCodes(
+        string playerName,
+        string? className,
+        IEnumerable<int>? skillCodes,
+        string source = "kisk-api")
+    {
+        if (string.IsNullOrWhiteSpace(playerName) || skillCodes is null)
+            return 0;
+
+        var cleanSource = string.IsNullOrWhiteSpace(source) ? "kisk-api" : source.Trim();
+        var expectedClass = NormalizeClassName(className ?? "");
+        int recorded = 0;
+
+        foreach (var rawCode in skillCodes)
+        {
+            if (rawCode <= 0)
+                continue;
+
+            int normalizedCode = rawCode >= 100_000_000 ? rawCode / 100 : rawCode;
+            if (normalizedCode is < 11_000_000 or > 19_999_999)
+                continue;
+            if (Aion2CatalogService.IsCrossClassSharedSkill(normalizedCode))
+                continue;
+
+            var inferredClass = NormalizeClassName(_catalog.GetClassBySkillCode(normalizedCode) ?? "");
+            if (!string.IsNullOrWhiteSpace(expectedClass) &&
+                !string.IsNullOrWhiteSpace(inferredClass) &&
+                !string.Equals(expectedClass, inferredClass, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var effectiveClass = !string.IsNullOrWhiteSpace(expectedClass) ? expectedClass : inferredClass;
+            if (RecordObservedSkillCore(
+                playerName,
+                effectiveClass,
+                normalizedCode,
+                skillName: null,
+                hitCount: 1,
+                critCount: 0,
+                doubleCount: 0,
+                backAttackCount: 0,
+                multihitProcs: 0,
+                maxMultihit: 0,
+                dotProcs: 0,
+                source: cleanSource,
+                observedAtUtc: null,
+                preserveNewerLive: true,
+                avoidDuplicateLiveCount: false))
+            {
+                recorded++;
+            }
+        }
+
+        if (recorded > 0)
+            FlushIfDirty();
+
+        return recorded;
+    }
+
+    private bool IngestEncounterSummary(EncounterSummaryDto summary, bool isBackfill)
+    {
+        if (summary is null || summary.Combatants is null || summary.Combatants.Count == 0)
+            return false;
+
+        if (string.Equals(summary.Mode, "simulator", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(summary.Mode, "community-baseline", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var encKey = !string.IsNullOrWhiteSpace(summary.Id)
+            ? summary.Id.Trim()
+            : $"{summary.TimestampUtc}|{summary.EncounterName}|{summary.PartyTotalDamage}";
+
+        lock (_sync)
+        {
+            if (_state.SeededEncounterIds.Contains(encKey))
+                return false;
+            _state.SeededEncounterIds.Add(encKey);
+            if (_state.SeededEncounterIds.Count > 2500)
+            {
+                // Keep seeded set bounded while preserving recent history
+                var trimmed = _state.SeededEncounterIds.Skip(_state.SeededEncounterIds.Count - 2000).ToList();
+                _state.SeededEncounterIds = new HashSet<string>(trimmed, StringComparer.OrdinalIgnoreCase);
+            }
+            _dirty = true;
+        }
+
+        var observedAtUtc = !string.IsNullOrWhiteSpace(summary.TimestampUtc)
+            ? summary.TimestampUtc
+            : DateTime.UtcNow.ToString("O");
+
+        bool anyIngested = false;
+        foreach (var c in summary.Combatants)
+        {
+            if (c is null || string.IsNullOrWhiteSpace(c.Name) || c.TopSkills is null || c.TopSkills.Count == 0)
+                continue;
+
+            foreach (var sk in c.TopSkills)
+            {
+                if (sk is null || sk.SkillCode <= 0)
+                    continue;
+
+                int hits = Math.Max(1, sk.Hits);
+                int crits = Math.Clamp(sk.Crits, 0, hits);
+                int doubles = Math.Clamp(sk.DoubleHits, 0, hits);
+                int backs = Math.Clamp(sk.BackAttacks, 0, hits);
+                int multihits = Math.Max(0, sk.MultihitCount);
+
+                if (RecordObservedSkillCore(
+                    c.Name,
+                    c.ClassName,
+                    sk.SkillCode,
+                    sk.SkillName,
+                    hitCount: hits,
+                    critCount: crits,
+                    doubleCount: doubles,
+                    backAttackCount: backs,
+                    multihitProcs: multihits > 0 ? Math.Min(hits, multihits) : 0,
+                    maxMultihit: multihits > 0 ? 2 : 0,
+                    dotProcs: _catalog.IsDotDamageSkill(sk.SkillCode) ? hits : 0,
+                    source: "observed-live",
+                    observedAtUtc: observedAtUtc,
+                    preserveNewerLive: isBackfill,
+                    avoidDuplicateLiveCount: !isBackfill))
+                {
+                    anyIngested = true;
+                }
+            }
+        }
+
+        return anyIngested;
     }
 
     /// <summary>
@@ -77,15 +283,50 @@ public sealed class SpecialtyTrackerService : IDisposable
         int multihitCount,
         bool isDot)
     {
+        RecordObservedSkillCore(
+            playerName,
+            className,
+            skillCode,
+            skillName,
+            hitCount: 1,
+            critCount: isCrit ? 1 : 0,
+            doubleCount: isDouble ? 1 : 0,
+            backAttackCount: isBackAttack ? 1 : 0,
+            multihitProcs: multihitCount > 1 ? 1 : 0,
+            maxMultihit: multihitCount > 1 ? multihitCount : 0,
+            dotProcs: (isDot || _catalog.IsDotDamageSkill(skillCode)) ? 1 : 0,
+            source: "observed-live",
+            observedAtUtc: null,
+            preserveNewerLive: false,
+            avoidDuplicateLiveCount: false);
+    }
+
+    private bool RecordObservedSkillCore(
+        string? playerName,
+        string? className,
+        int skillCode,
+        string? skillName,
+        int hitCount,
+        int critCount,
+        int doubleCount,
+        int backAttackCount,
+        int multihitProcs,
+        int maxMultihit,
+        int dotProcs,
+        string source,
+        string? observedAtUtc,
+        bool preserveNewerLive,
+        bool avoidDuplicateLiveCount)
+    {
         if (skillCode <= 0 || string.IsNullOrWhiteSpace(playerName))
-            return;
+            return false;
 
         var cleanPlayer = playerName.Trim();
         if (cleanPlayer.Length < 2 ||
             cleanPlayer.StartsWith("Entity#", StringComparison.OrdinalIgnoreCase) ||
             cleanPlayer.StartsWith("Unknown", StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            return false;
         }
 
         // Normalize 9-10 digit DoT/effect codes (e.g. 0x3805) back to 8-digit class skillCode
@@ -93,19 +334,19 @@ public sealed class SpecialtyTrackerService : IDisposable
 
         // Only track real Aion 2 player class skills (11xxxxxx..19xxxxxx), skip generic mob/auto/shared buff skills
         if (normalizedCode is < 11_000_000 or > 19_999_999)
-            return;
+            return false;
         if (Aion2CatalogService.IsCrossClassSharedSkill(normalizedCode))
-            return;
+            return false;
 
         int sub = (normalizedCode / 10_000) % 100;
         if (sub <= 0 || sub >= 70) // Exclude mob 00 and passive >=70
-            return;
+            return false;
 
         int baseSkillId = (normalizedCode / 10_000) * 10_000;
         var inferredClass = _catalog.GetClassBySkillCode(normalizedCode);
         var resolvedClass = NormalizeClassName(!string.IsNullOrWhiteSpace(className) ? className : inferredClass ?? "");
         if (string.IsNullOrWhiteSpace(resolvedClass))
-            return;
+            return false;
 
         var resolvedSkillName = _catalog.GetSkillName(baseSkillId);
         if (resolvedSkillName.StartsWith("Skill #", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(skillName))
@@ -114,7 +355,11 @@ public sealed class SpecialtyTrackerService : IDisposable
         // Decode exact Aion 2 specialty slot digits from CCSS_ABC_V
         var decodedSlots = DecodeSpecialtySlotsFromSkillCode(normalizedCode);
         var comboKey = decodedSlots.Count > 0 ? string.Join("-", decodedSlots) : null;
-        var nowUtc = DateTime.UtcNow.ToString("O");
+        var effectiveTimeUtc = !string.IsNullOrWhiteSpace(observedAtUtc)
+            ? observedAtUtc
+            : DateTime.UtcNow.ToString("O");
+        var cleanSource = string.IsNullOrWhiteSpace(source) ? "observed-live" : source.Trim();
+        int safeHits = Math.Max(1, hitCount);
 
         lock (_sync)
         {
@@ -124,8 +369,8 @@ public sealed class SpecialtyTrackerService : IDisposable
                 {
                     PlayerName = cleanPlayer,
                     ClassName = resolvedClass,
-                    FirstSeenUtc = nowUtc,
-                    LastSeenUtc = nowUtc
+                    FirstSeenUtc = effectiveTimeUtc,
+                    LastSeenUtc = effectiveTimeUtc
                 };
                 _state.Players[cleanPlayer] = playerRec;
             }
@@ -133,11 +378,19 @@ public sealed class SpecialtyTrackerService : IDisposable
             {
                 if (!string.IsNullOrWhiteSpace(resolvedClass))
                     playerRec.ClassName = resolvedClass;
-                playerRec.LastSeenUtc = nowUtc;
+                if (string.IsNullOrWhiteSpace(playerRec.FirstSeenUtc) ||
+                    StringComparer.Ordinal.Compare(effectiveTimeUtc, playerRec.FirstSeenUtc) < 0)
+                {
+                    playerRec.FirstSeenUtc = effectiveTimeUtc;
+                }
+                if (string.IsNullOrWhiteSpace(playerRec.LastSeenUtc) ||
+                    StringComparer.Ordinal.Compare(effectiveTimeUtc, playerRec.LastSeenUtc) > 0)
+                {
+                    playerRec.LastSeenUtc = effectiveTimeUtc;
+                }
             }
 
-            playerRec.TotalSkillEvents++;
-
+            bool isNewSkill = false;
             if (!playerRec.Skills.TryGetValue(baseSkillId, out var skillRec))
             {
                 if (playerRec.Skills.Count >= MaxSkillsPerPlayer)
@@ -149,9 +402,12 @@ public sealed class SpecialtyTrackerService : IDisposable
                 {
                     BaseSkillId = baseSkillId,
                     SkillName = resolvedSkillName,
-                    ClassName = resolvedClass
+                    ClassName = resolvedClass,
+                    LastObservedUtc = effectiveTimeUtc,
+                    LastSource = cleanSource
                 };
                 playerRec.Skills[baseSkillId] = skillRec;
+                isNewSkill = true;
             }
             else if (skillRec.SkillName.StartsWith("Skill #", StringComparison.Ordinal) &&
                      !resolvedSkillName.StartsWith("Skill #", StringComparison.Ordinal))
@@ -159,28 +415,65 @@ public sealed class SpecialtyTrackerService : IDisposable
                 skillRec.SkillName = resolvedSkillName;
             }
 
-            skillRec.TotalHits++;
-            if (isCrit) skillRec.CritHits++;
-            if (isDouble) skillRec.DoubleHits++;
-            if (isBackAttack) skillRec.BackAttackHits++;
-            if (multihitCount > 1)
-            {
-                skillRec.MultihitProcs++;
-                if (multihitCount > skillRec.MaxMultihitCount)
-                    skillRec.MaxMultihitCount = multihitCount;
-            }
-            if (isDot || _catalog.IsDotDamageSkill(skillCode))
-                skillRec.DotProcs++;
-
-            skillRec.LastObservedUtc = nowUtc;
-
             if (skillRec.ObservedRawCodes.Count < 16)
                 skillRec.ObservedRawCodes.Add(normalizedCode);
+
+            bool existingHasDecoded = skillRec.ObservedComboCounts.Count > 0;
+            bool existingIsLive = string.Equals(skillRec.LastSource, "observed-live", StringComparison.OrdinalIgnoreCase);
+            bool incomingIsExternal = !string.Equals(cleanSource, "observed-live", StringComparison.OrdinalIgnoreCase);
+            bool incomingIsOlder = !isNewSkill &&
+                !string.IsNullOrWhiteSpace(skillRec.LastObservedUtc) &&
+                StringComparer.Ordinal.Compare(effectiveTimeUtc, skillRec.LastObservedUtc) < 0;
+
+            // Never clobber fresher live Npcap specialty observations during historical backfill or external API hydration
+            if (preserveNewerLive && !isNewSkill && existingHasDecoded &&
+                ((incomingIsExternal && existingIsLive) || incomingIsOlder))
+            {
+                _dirty = true;
+                return false;
+            }
+
+            // When archiving an encounter whose hits were already streamed live via LiveCombatEvent,
+            // avoid double-counting identical combo hits while still capturing any newly resolved combos/deltas.
+            if (avoidDuplicateLiveCount && !isNewSkill && !string.IsNullOrEmpty(comboKey) &&
+                skillRec.ObservedComboCounts.TryGetValue(comboKey, out var existingComboHits) &&
+                existingComboHits >= safeHits &&
+                skillRec.TotalHits >= safeHits)
+            {
+                if (StringComparer.Ordinal.Compare(effectiveTimeUtc, skillRec.LastObservedUtc) > 0)
+                    skillRec.LastObservedUtc = effectiveTimeUtc;
+                _dirty = true;
+                return true;
+            }
+
+            playerRec.TotalSkillEvents += safeHits;
+            skillRec.TotalHits += safeHits;
+            skillRec.CritHits += Math.Max(0, critCount);
+            skillRec.DoubleHits += Math.Max(0, doubleCount);
+            skillRec.BackAttackHits += Math.Max(0, backAttackCount);
+            if (multihitProcs > 0)
+            {
+                skillRec.MultihitProcs += multihitProcs;
+                if (maxMultihit > skillRec.MaxMultihitCount)
+                    skillRec.MaxMultihitCount = maxMultihit;
+            }
+            if (dotProcs > 0)
+                skillRec.DotProcs += dotProcs;
+
+            if (isNewSkill ||
+                string.IsNullOrWhiteSpace(skillRec.LastObservedUtc) ||
+                StringComparer.Ordinal.Compare(effectiveTimeUtc, skillRec.LastObservedUtc) >= 0)
+            {
+                skillRec.LastObservedUtc = effectiveTimeUtc;
+            }
+
+            if (isNewSkill || !existingIsLive || !incomingIsExternal)
+                skillRec.LastSource = cleanSource;
 
             if (!string.IsNullOrEmpty(comboKey))
             {
                 skillRec.ObservedComboCounts.TryGetValue(comboKey, out var cur);
-                skillRec.ObservedComboCounts[comboKey] = cur + 1;
+                skillRec.ObservedComboCounts[comboKey] = cur + safeHits;
             }
 
             if (_state.Players.Count > MaxStoredPlayers)
@@ -188,8 +481,9 @@ public sealed class SpecialtyTrackerService : IDisposable
                 TrimOldestPlayersLocked();
             }
 
-            _state.UpdatedAtUtc = nowUtc;
+            _state.UpdatedAtUtc = DateTime.UtcNow.ToString("O");
             _dirty = true;
+            return true;
         }
     }
 
@@ -219,15 +513,18 @@ public sealed class SpecialtyTrackerService : IDisposable
             {
                 var (slots, confidence, evidence) = ResolveSkillSpecialtySlots(sk);
                 var traits = BuildTraitBadges(sk);
+                var entryEvidence = slots.Count > 0 && string.Equals(sk.LastSource, "kisk-api", StringComparison.OrdinalIgnoreCase)
+                    ? "kisk-api"
+                    : evidence;
 
                 entries.Add(new ObservedSkillSpecialtyEntryDto
                 {
-                    SkillId = sk.BaseSkillId,
+                    SkillId = (sk.BaseSkillId / 10_000) * 10_000,
                     SkillName = sk.SkillName,
                     IconUrl = _catalog.GetSkillIconUrl(sk.BaseSkillId),
                     ObservedSpecialtySlots = slots,
                     Confidence = confidence,
-                    EvidenceSource = evidence,
+                    EvidenceSource = entryEvidence,
                     TotalHits = sk.TotalHits,
                     CritRatePercent = sk.TotalHits > 0 ? Math.Round(sk.CritHits * 100.0 / sk.TotalHits, 1) : 0,
                     DoubleRatePercent = sk.TotalHits > 0 ? Math.Round(sk.DoubleHits * 100.0 / sk.TotalHits, 1) : 0,
@@ -240,6 +537,12 @@ public sealed class SpecialtyTrackerService : IDisposable
             }
 
             int decodedCount = entries.Count(e => e.ObservedSpecialtySlots.Count > 0);
+            bool hasLiveDecoded = entries.Any(e => e.ObservedSpecialtySlots.Count > 0 && !string.Equals(e.EvidenceSource, "kisk-api", StringComparison.OrdinalIgnoreCase));
+            bool hasKiskDecoded = entries.Any(e => e.ObservedSpecialtySlots.Count > 0 && string.Equals(e.EvidenceSource, "kisk-api", StringComparison.OrdinalIgnoreCase));
+            string playerEvidenceSource = decodedCount > 0
+                ? (hasLiveDecoded ? "observed-live" : "kisk-api")
+                : "observed-usage";
+
             return new ObservedPlayerSpecialtiesDto
             {
                 PlayerName = rec.PlayerName,
@@ -249,9 +552,11 @@ public sealed class SpecialtyTrackerService : IDisposable
                 DecodedSpecialtySkillCount = decodedCount,
                 FirstSeenUtc = rec.FirstSeenUtc,
                 LastSeenUtc = rec.LastSeenUtc,
-                EvidenceSource = decodedCount > 0 ? "observed-live" : "observed-usage",
+                EvidenceSource = playerEvidenceSource,
                 Note = decodedCount > 0
-                    ? $"Observed {decodedCount} skill specialty loadout(s) across {rec.TotalSkillEvents:N0} live combat hits."
+                    ? (hasKiskDecoded && !hasLiveDecoded
+                        ? $"Observed {decodedCount} in-game skill specialty loadout(s) via kisk.app killmails."
+                        : $"Observed {decodedCount} in-game skill specialty loadout(s) across {rec.TotalSkillEvents:N0} combat hits.")
                     : $"Observed {entries.Count} combat skill(s) ({rec.TotalSkillEvents:N0} hits); specialty variants decode automatically as skills are cast.",
                 Skills = entries
             };
@@ -426,7 +731,62 @@ public sealed class SpecialtyTrackerService : IDisposable
                 var (slots, confidence, _) = ResolveSkillSpecialtySlots(sk);
                 if (slots.Count > 0 && confidence >= 0.70)
                 {
-                    result[sk.BaseSkillId] = slots;
+                    int normalizedBaseId = (sk.BaseSkillId / 10_000) * 10_000;
+                    if (normalizedBaseId > 0)
+                        result[normalizedBaseId] = slots;
+                    if (sk.BaseSkillId > 0 && sk.BaseSkillId != normalizedBaseId)
+                        result[sk.BaseSkillId] = slots;
+
+                    foreach (var rawCode in sk.ObservedRawCodes)
+                    {
+                        if (rawCode <= 0) continue;
+                        result.TryAdd(rawCode, slots);
+                        int rawBase = (rawCode / 10_000) * 10_000;
+                        if (rawBase > 0)
+                            result.TryAdd(rawBase, slots);
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public Dictionary<int, string> GetObservedSpecialtySourcesForArmory(string playerName, string? className = null)
+    {
+        var result = new Dictionary<int, string>();
+        if (string.IsNullOrWhiteSpace(playerName))
+            return result;
+
+        var cleanPlayer = playerName.Trim();
+        lock (_sync)
+        {
+            if (!_state.Players.TryGetValue(cleanPlayer, out var rec))
+                return result;
+
+            foreach (var sk in rec.Skills.Values)
+            {
+                var (slots, confidence, _) = ResolveSkillSpecialtySlots(sk);
+                if (slots.Count > 0 && confidence >= 0.70)
+                {
+                    var src = string.Equals(sk.LastSource, "kisk-api", StringComparison.OrdinalIgnoreCase)
+                        ? "kisk-api"
+                        : "observed-live";
+
+                    int normalizedBaseId = (sk.BaseSkillId / 10_000) * 10_000;
+                    if (normalizedBaseId > 0)
+                        result[normalizedBaseId] = src;
+                    if (sk.BaseSkillId > 0 && sk.BaseSkillId != normalizedBaseId)
+                        result[sk.BaseSkillId] = src;
+
+                    foreach (var rawCode in sk.ObservedRawCodes)
+                    {
+                        if (rawCode <= 0) continue;
+                        result.TryAdd(rawCode, src);
+                        int rawBase = (rawCode / 10_000) * 10_000;
+                        if (rawBase > 0)
+                            result.TryAdd(rawBase, src);
+                    }
                 }
             }
         }
@@ -548,6 +908,9 @@ public sealed class SpecialtyTrackerService : IDisposable
     private ObservedSpecialtiesStoreModel LoadInitialState()
     {
         var loaded = _store.Read(StoreFileName, () => new ObservedSpecialtiesStoreModel());
+        loaded.SeededEncounterIds = new HashSet<string>(
+            loaded.SeededEncounterIds ?? new HashSet<string>(),
+            StringComparer.OrdinalIgnoreCase);
         loaded.Players = new Dictionary<string, PlayerObservedRecord>(
             loaded.Players ?? new Dictionary<string, PlayerObservedRecord>(),
             StringComparer.OrdinalIgnoreCase);
@@ -557,6 +920,7 @@ public sealed class SpecialtyTrackerService : IDisposable
             p.Skills ??= new Dictionary<int, SkillObservedRecord>();
             foreach (var sk in p.Skills.Values)
             {
+                sk.LastSource = string.IsNullOrWhiteSpace(sk.LastSource) ? "observed-live" : sk.LastSource;
                 sk.ObservedComboCounts ??= new Dictionary<string, int>(StringComparer.Ordinal);
                 sk.ObservedRawCodes ??= new HashSet<int>();
             }
@@ -571,6 +935,7 @@ public sealed class SpecialtyTrackerService : IDisposable
         {
             SchemaVersion = _state.SchemaVersion,
             UpdatedAtUtc = _state.UpdatedAtUtc,
+            SeededEncounterIds = new HashSet<string>(_state.SeededEncounterIds, StringComparer.OrdinalIgnoreCase),
             Players = new Dictionary<string, PlayerObservedRecord>(_state.Players.Count, StringComparer.OrdinalIgnoreCase)
         };
 
@@ -601,6 +966,7 @@ public sealed class SpecialtyTrackerService : IDisposable
                     MaxMultihitCount = sk.MaxMultihitCount,
                     DotProcs = sk.DotProcs,
                     LastObservedUtc = sk.LastObservedUtc,
+                    LastSource = sk.LastSource,
                     ObservedComboCounts = new Dictionary<string, int>(sk.ObservedComboCounts, StringComparer.Ordinal),
                     ObservedRawCodes = new HashSet<int>(sk.ObservedRawCodes)
                 };

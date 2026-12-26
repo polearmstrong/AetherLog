@@ -49,10 +49,15 @@ public class PlayNcArmoryService
     public Action<int>? OnNetworkPingMeasured { get; set; }
 
     /// <summary>
-    /// Optional provider returning Npcap-observed 1-based specialty slot picks per skill ID for a player/class.
-    /// Used as a live fallback in Armory when PlayNC omits selected specialties and no local saved picks exist.
+    /// Optional provider returning Npcap / Combat-DB / kisk.app-observed 1-based specialty slot picks per skill ID for a player/class.
+    /// Keys include normalized 8-digit PlayNC base skill IDs ((skillCode / 10000) * 10000) and raw skill codes.
     /// </summary>
     public Func<string, string?, Dictionary<int, List<int>>>? ObservedSpecialtiesProvider { get; set; }
+
+    /// <summary>
+    /// Optional provider returning the evidence source ("observed-live" | "kisk-api") per observed skill ID.
+    /// </summary>
+    public Func<string, string?, Dictionary<int, string>>? ObservedSpecialtySourcesProvider { get; set; }
 
     public IReadOnlyList<CharacterDetailDto> GetCachedCharacters() =>
         _characterCache.Values.Select(v => v.Data).ToList();
@@ -2649,6 +2654,7 @@ public class PlayNcArmoryService
         var skillMap = saved.Skills ?? new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
 
         Dictionary<int, List<int>>? observedMap = null;
+        Dictionary<int, string>? observedSources = null;
         if (ObservedSpecialtiesProvider is not null && !string.IsNullOrWhiteSpace(detail.Name))
         {
             try
@@ -2658,6 +2664,17 @@ public class PlayNcArmoryService
             catch
             {
                 observedMap = null;
+            }
+        }
+        if (ObservedSpecialtySourcesProvider is not null && !string.IsNullOrWhiteSpace(detail.Name))
+        {
+            try
+            {
+                observedSources = ObservedSpecialtySourcesProvider(detail.Name, detail.ClassName);
+            }
+            catch
+            {
+                observedSources = null;
             }
         }
 
@@ -2670,17 +2687,84 @@ public class PlayNcArmoryService
             if (string.Equals(sk.Category, "Dp", StringComparison.OrdinalIgnoreCase) ||
                 sk.Category.Contains("stigma", StringComparison.OrdinalIgnoreCase))
                 continue;
-            // Live PlayNC data always wins if PlayNC ever begins exposing selected specialties
+
+            // Priority 1: Live PlayNC data always wins if PlayNC ever begins exposing selected specialties
             if (string.Equals(sk.SpecialtySource, "plaync", StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            var maxPicks = ComputeActiveUnlockedSpecialtySlots(sk.SkillLevel);
+            int normalizedSkillCode = sk.Id >= 100_000_000 ? sk.Id / 100 : sk.Id;
+            int baseSkillId = normalizedSkillCode > 0 ? (normalizedSkillCode / 10_000) * 10_000 : 0;
+
+            // Priority 2: Real In-Game DB Observed (observed-live from Npcap/Combat History, or kisk-api killmails)
+            List<int>? obsPicked = null;
+            string? obsSource = null;
+            if (observedMap is { Count: > 0 } && sk.Id > 0)
+            {
+                int matchedKey = 0;
+                if (observedMap.TryGetValue(sk.Id, out obsPicked))
+                {
+                    matchedKey = sk.Id;
+                }
+                else if (baseSkillId > 0 && observedMap.TryGetValue(baseSkillId, out obsPicked))
+                {
+                    matchedKey = baseSkillId;
+                }
+                else if (normalizedSkillCode > 0 && normalizedSkillCode != sk.Id && observedMap.TryGetValue(normalizedSkillCode, out obsPicked))
+                {
+                    matchedKey = normalizedSkillCode;
+                }
+
+                if (matchedKey > 0 && observedSources is not null)
+                {
+                    if (!observedSources.TryGetValue(matchedKey, out obsSource) && baseSkillId > 0)
+                        observedSources.TryGetValue(baseSkillId, out obsSource);
+                }
+            }
+
+            if (obsPicked is { Count: > 0 })
+            {
+                var effectiveCap = Math.Clamp(Math.Max(maxPicks, Math.Min(3, obsPicked.Count)), 1, 3);
+                var observedSet = new HashSet<int>();
+                foreach (var slotIdx in obsPicked)
+                {
+                    if (observedSet.Count >= effectiveCap) break;
+                    var slot = sk.Specialties.FirstOrDefault(s => s.SlotIndex == slotIdx);
+                    if (slot is not null)
+                    {
+                        slot.Unlocked = true;
+                        observedSet.Add(slotIdx);
+                    }
+                }
+
+                if (observedSet.Count > 0)
+                {
+                    foreach (var sp in sk.Specialties)
+                        sp.Selected = observedSet.Contains(sp.SlotIndex);
+
+                    sk.UnlockedSpecialtySlots = Math.Max(sk.UnlockedSpecialtySlots, observedSet.Count);
+                    bool isKiskApi = string.Equals(obsSource, "kisk-api", StringComparison.OrdinalIgnoreCase);
+                    sk.SpecialtySource = isKiskApi ? "kisk-api" : "observed-live";
+                    sk.SpecialtyNote = isKiskApi
+                        ? (isDe
+                            ? $"Echte In-Game-Spezialisierungen aus kisk.app Killmails erkannt ({observedSet.Count}/{Math.Max(maxPicks, observedSet.Count)} aktiv)."
+                            : $"Real in-game skill specialties detected via kisk.app killmails ({observedSet.Count}/{Math.Max(maxPicks, observedSet.Count)} active).")
+                        : (isDe
+                            ? $"Echte In-Game-Spezialisierungen aus Npcap / Kampf-Datenbank erkannt ({observedSet.Count}/{Math.Max(maxPicks, observedSet.Count)} aktiv)."
+                            : $"Real in-game skill specialties observed from Npcap / Combat DB ({observedSet.Count}/{Math.Max(maxPicks, observedSet.Count)} active).");
+                    continue;
+                }
+            }
+
+            // Priority 3: Local saved (optional legacy fallback when no observed In-Game DB entry exists yet)
             List<int>? picked = null;
             if (sk.Id > 0)
                 skillMap.TryGetValue(sk.Id.ToString(), out picked);
+            if (picked is null && baseSkillId > 0 && baseSkillId != sk.Id)
+                skillMap.TryGetValue(baseSkillId.ToString(), out picked);
             if (picked is null && !string.IsNullOrWhiteSpace(sk.Name))
                 skillMap.TryGetValue(sk.Name.Trim(), out picked);
 
-            var maxPicks = ComputeActiveUnlockedSpecialtySlots(sk.SkillLevel);
             var validSet = new HashSet<int>();
             if (picked is { Count: > 0 } && maxPicks > 0)
             {
@@ -2700,53 +2784,19 @@ public class PlayNcArmoryService
 
                 sk.SpecialtySource = "local-saved";
                 sk.SpecialtyNote = isDe
-                    ? $"Lokal gespeicherte Specialty-Auswahl ({validSet.Count}/{maxPicks} aktiv) — klicke auf eine freigeschaltete Option zum Ändern."
-                    : $"Locally saved specialty selection ({validSet.Count}/{maxPicks} active) — click any unlocked option to toggle.";
+                    ? $"Lokal gespeicherte Specialty-Auswahl ({validSet.Count}/{maxPicks} aktiv) — wird automatisch durch echte In-Game-Daten aktualisiert, sobald im Kampf beobachtet."
+                    : $"Locally saved specialty selection ({validSet.Count}/{maxPicks} active) — automatically upgraded once real in-game combat data is observed.";
                 continue;
             }
 
-            // Fallback: overlay Npcap-observed live specialties when no local saved picks exist
-            var observedSet = new HashSet<int>();
-            if (observedMap is { Count: > 0 } && maxPicks > 0 && sk.Id > 0)
-            {
-                if (!observedMap.TryGetValue(sk.Id, out var obsPicked))
-                {
-                    var baseSkillId = (sk.Id / 10000) * 10000;
-                    if (baseSkillId != sk.Id)
-                        observedMap.TryGetValue(baseSkillId, out obsPicked);
-                }
-
-                if (obsPicked is { Count: > 0 })
-                {
-                    foreach (var slotIdx in obsPicked)
-                    {
-                        if (observedSet.Count >= maxPicks) break;
-                        var slot = sk.Specialties.FirstOrDefault(s => s.SlotIndex == slotIdx);
-                        if (slot is not null && slot.Unlocked)
-                            observedSet.Add(slotIdx);
-                    }
-                }
-            }
-
+            // Priority 4: Unlock milestones (frontend can overlay observed Class Meta pick-rates from /api/specialties/meta)
             foreach (var sp in sk.Specialties)
-            {
-                sp.Selected = observedSet.Contains(sp.SlotIndex);
-            }
+                sp.Selected = false;
 
-            if (observedSet.Count > 0)
-            {
-                sk.SpecialtySource = "observed-live";
-                sk.SpecialtyNote = isDe
-                    ? $"Live aus Npcap-Kampfdaten beobachtete Spezialisierungen ({observedSet.Count}/{maxPicks} aktiv) — klicke auf eine freigeschaltete Option zum lokalen Überschreiben."
-                    : $"Live Npcap-observed skill specialties ({observedSet.Count}/{maxPicks} active) — click any unlocked option to override locally.";
-            }
-            else
-            {
-                sk.SpecialtySource = "unlock-milestones";
-                sk.SpecialtyNote = isDe
-                    ? "PlayNC liefert nur Skill-Stufen (Lv.8=1 Slot, Lv.12=2, Lv.16=5. Option, Lv.20=3 Slots) — klicke freigeschaltete Optionen an, um deine Auswahl lokal zu speichern."
-                    : "PlayNC only exposes skill levels (Lv.8=1 slot, Lv.12=2, Lv.16=5th option, Lv.20=3 slots) — click unlocked options to save your picks locally.";
-            }
+            sk.SpecialtySource = "unlock-milestones";
+            sk.SpecialtyNote = isDe
+                ? "PlayNC liefert nur Skill-Stufen (Lv.8=1 Slot, Lv.12=2, Lv.16=5. Option, Lv.20=3 Slots) — echte In-Game-Picks erscheinen automatisch über Npcap, Kampf-DB oder kisk.app."
+                : "PlayNC only exposes skill levels (Lv.8=1 slot, Lv.12=2, Lv.16=5th option, Lv.20=3 slots) — real in-game picks populate automatically via Npcap, Combat DB, or kisk.app.";
         }
     }
 

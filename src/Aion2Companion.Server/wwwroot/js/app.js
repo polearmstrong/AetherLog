@@ -1,4 +1,4 @@
-// AetherLog v7.12 Main Application Bootstrap & Coordinator
+// AetherLog v7.13 Main Application Bootstrap & Coordinator
 
 import { api } from './api.js';
 import {
@@ -300,7 +300,7 @@ function renderMeSwitcherDropdown() {
         const reg = String(ch.region || 'eu').toUpperCase();
         const imgUrl = ch.profileImageUrl || (isCurrent ? state.myCharacter?.profile?.profileImageUrl : '');
         const avatar = imgUrl
-          ? `<img src="${escapeHtml(imgUrl)}" alt="" class="me-switcher-roster-img" style="border-color:${col};" />`
+          ? `<img src="${escapeHtml(imgUrl)}" alt="" class="me-switcher-roster-img" referrerpolicy="no-referrer" style="border-color:${col};" />`
           : `<span class="me-switcher-roster-fallback" style="border-color:${col};">${renderClassIcon(clsName, 22)}</span>`;
 
         return `
@@ -459,16 +459,17 @@ function renderSidebarCharacterCard() {
   const portraitEl = document.getElementById('sidebar-char-portrait');
   if (!card || !nameEl || !portraitEl) return;
 
-  const renderFallback = (clsName, charName, isDetected) => {
+  const renderFallback = (clsName, charName, isDetected, cpVal = 0) => {
     const col = clsName ? classColor(clsName) : 'var(--accent)';
     portraitEl.innerHTML = `
       <div class="sidebar-char-fallback ${clsName ? 'has-class' : ''}" style="--char-class-color:${col};">
         <div class="sidebar-char-silhouette" aria-hidden="true"></div>
         <div class="sidebar-char-fallback-emblem">
-          ${clsName ? renderClassIcon(clsName, 44) : `<span class="sidebar-char-fallback-icon">${isDetected && charName ? escapeHtml(charName.slice(0, 2).toUpperCase()) : '👤'}</span>`}
+          ${clsName ? renderClassIcon(clsName, 48) : `<span class="sidebar-char-fallback-icon">${isDetected && charName ? escapeHtml(charName.slice(0, 2).toUpperCase()) : '👤'}</span>`}
         </div>
         ${!isDetected ? `<span class="sidebar-char-fallback-hint">${t('Charakter verknüpfen', 'Link character')}</span>` : ''}
       </div>
+      ${cpVal ? `<span class="sidebar-char-cp-chip mono" title="${t('Kampfkraft', 'Combat Power')}">⚔ ${formatNumber(cpVal)}</span>` : ''}
     `;
   };
 
@@ -506,16 +507,16 @@ function renderSidebarCharacterCard() {
 
     if (imgUrl) {
       portraitEl.innerHTML = `
-        <img class="sidebar-char-portrait-img" src="${escapeHtml(imgUrl)}" alt="${escapeHtml(me.name)}" />
+        <img class="sidebar-char-portrait-img" src="${escapeHtml(imgUrl)}" alt="${escapeHtml(me.name)}" referrerpolicy="no-referrer" loading="eager" decoding="async" />
         <div class="sidebar-char-portrait-vignette" aria-hidden="true"></div>
         ${cp ? `<span class="sidebar-char-cp-chip mono" title="${t('Kampfkraft', 'Combat Power')}">⚔ ${formatNumber(cp)}</span>` : ''}
       `;
       const img = portraitEl.querySelector('img');
       img?.addEventListener('error', () => {
-        renderFallback(cls, me.name, true);
+        renderFallback(cls, me.name, true, cp);
       }, { once: true });
     } else {
-      renderFallback(cls, me.name, true);
+      renderFallback(cls, me.name, true, cp);
     }
   } else {
     card.classList.remove('has-character');
@@ -530,7 +531,7 @@ function renderSidebarCharacterCard() {
       serverPill.textContent = '';
       serverPill.style.display = 'none';
     }
-    renderFallback('', '', false);
+    renderFallback('', '', false, 0);
   }
 }
 
@@ -1628,7 +1629,7 @@ function syncUpdaterButtonChrome() {
   if (!btn || !iconEl || !labelEl || !badgeEl) return;
 
   const u = state.updateStatus;
-  const curVer = u?.currentVersion || state.health?.version || '7.12.0';
+  const curVer = u?.currentVersion || state.health?.version || '7.13.0';
   const shortVer = curVer.split('.').slice(0, 2).join('.');
   const hasUpdate = Boolean(u?.updateAvailable);
   const st = u?.state || 'idle';
@@ -1694,7 +1695,7 @@ function renderPatcherModal() {
   root.setAttribute('aria-hidden', 'false');
 
   const u = state.updateStatus || {};
-  const curVer = u.currentVersion || state.health?.version || '7.12.0';
+  const curVer = u.currentVersion || state.health?.version || '7.13.0';
   const latestVer = u.latestVersion || curVer;
   const latestTag = u.releaseTag || `v${latestVer}`;
   const isAdminClient = Boolean(state.health?.isAdminClient);
@@ -2184,7 +2185,7 @@ function startGuidedTour({ skipAsk = false } = {}) {
 }
 
 function syncEditionAndVersionChrome() {
-  const ver = state.health?.version || '7.12.0';
+  const ver = state.health?.version || '7.13.0';
   const shortVer = ver.split('.').slice(0, 2).join('.');
   const isAdminClient = Boolean(state.health?.isAdminClient);
   const sub = document.getElementById('sidebar-version-sub');
